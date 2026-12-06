@@ -152,6 +152,7 @@ private fun SearchField(
     onSubmit: (String) -> Unit,
 ) {
     OutlinedTextField(
+        textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 29.sp, lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)),
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
