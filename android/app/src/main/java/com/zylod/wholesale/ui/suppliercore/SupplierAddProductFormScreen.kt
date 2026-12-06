@@ -318,6 +318,7 @@ private fun SupplierAddProductField(
     prefix: (@Composable () -> Unit)? = null,
 ) {
     OutlinedTextField(
+        textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 29.sp, lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)),
         value = value,
         onValueChange = onValueChange,
         singleLine = singleLine,
