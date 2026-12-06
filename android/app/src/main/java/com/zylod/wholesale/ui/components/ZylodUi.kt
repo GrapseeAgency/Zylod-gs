@@ -156,7 +156,7 @@ fun ZylodTextField(
             enabled = enabled,
             isError = isError,
             shape = MaterialTheme.shapes.small,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 25.sp, lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)),
             modifier = Modifier.fillMaxWidth(),
         )
         if (supportingText != null) {
@@ -222,6 +222,8 @@ fun OtpInputBox(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 textStyle = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 18.sp,
+                    lineHeight = 30.sp,
+                    lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None),
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 ),
