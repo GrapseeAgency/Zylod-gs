@@ -428,6 +428,7 @@ private fun ChatbotInputBar(
     ) {
         OutlinedTextField(
             value = input,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 29.sp, lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)),
             onValueChange = onInputChange,
             placeholder = {
                 Text(

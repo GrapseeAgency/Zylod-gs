@@ -149,6 +149,7 @@ fun DeliveryChatScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = input,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 29.sp, lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)),
                         onValueChange = { input = it },
                         placeholder = {
                             Text(

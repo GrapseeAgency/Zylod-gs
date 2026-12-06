@@ -363,7 +363,7 @@ private fun DmInputBar(
                     shape = RoundedCornerShape(22.dp),
                     singleLine = false,
                     maxLines = 4,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 23.sp, lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)),
                     enabled = !state.needsAuth,
                     modifier = Modifier.weight(1f),
                 )
