@@ -285,6 +285,8 @@ fun HomeSearchSection(
                         singleLine = true,
                         textStyle = TextStyle(
                             fontSize = 13.sp,
+                            lineHeight = 23.sp,
+                            lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None),
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
