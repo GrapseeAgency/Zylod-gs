@@ -115,4 +115,9 @@ export const bnSupportMessages:Record<string,string>={
   'Buyer rated this thread':'ক্রেতা এই কথোপকথনের রেটিং দিয়েছেন',
   'Rate support':'সহায়তার রেটিং দিন',
   'Optional resolution feedback':'সমাধান সম্পর্কে ঐচ্ছিক মতামত',
+  'Loaded replies':'লোড হওয়া উত্তর',
+  'Load earlier replies':'আগের উত্তর লোড করুন',
+  'Loading earlier replies…':'আগের উত্তর লোড হচ্ছে…',
+  'Newer replies arrived beyond the loaded window. Earlier replies can be loaded again.':'লোড হওয়া অংশের পরে নতুন উত্তর এসেছে। আগের উত্তর আবার লোড করা যাবে।',
+  'Could not verify the older conversation page. Refresh to retry.':'আগের কথোপকথনের পেজ যাচাই হয়নি। রিফ্রেশ করে আবার চেষ্টা করুন।',
 }

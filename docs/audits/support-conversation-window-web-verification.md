@@ -1,0 +1,16 @@
+# Support conversation window and earlier-message continuation
+
+Buyer and seller thread details and both real administrator thread rails now opt into the existing support API's verified newest chronological 40-message window and earlier cursor. The rendered count distinguishes actually loaded replies from the server's actual total. Earlier pages prepend exact message IDs without duplicate rows; equal recorded timestamps retain deterministic ID ordering. Failed earlier reads preserve shown messages and the same continuation so the reader can retry. Current state and new actual replies are refreshed from the real conversation.
+
+A newest-page refresh retains previously loaded older messages when the new verified newest window overlaps the previous one. If new activity has shifted the entire newest page past the verified earlier window, the UI explicitly restarts that contiguous window and offers earlier continuation, rather than displaying an undetected gap. An exact earlier reply recovery outside the currently loaded range shows its real receipt; it is not spliced into the newest page as if the intervening messages were loaded. The existing reply/status retry controls and lifecycle are unchanged.
+
+## Actual isolated verification
+
+Scoped TypeScript, ESLint and git diff --check passed. Actual styled Chromium used the real buyer, seller and administrative React pages, compiled global CSS, verified loopback request handlers and a copy-only synthetic long-thread fixture.
+
+- Buyer actual 48-message thread: latest 40 first, an actual local administrator reply arrived between pages, one earlier GET transport failure retained the same cursor/list, retry loaded the original eight earlier messages, actual refresh retained all 49 in exact database timestamp/ID order. An actual new buyer reply retained the complete earlier history.
+- The buyer's subsequent actual 201 reply response was interrupted. A 41-row synthetic backlog was modeled only in the disposable database, beyond the latest 40. Reload showed only the verified newest window (40 of 92). Exact HTTP 200 reply recovery returned the original message/key/receipt without inserting a sparse earlier row; earlier continuation retrieved all 92 IDs once, including the exact recovered reply. Another modeled 41-row backlog shifted the newest page entirely; explicit refresh displayed the honest contiguous-window restart and earlier continuation retrieved all 133 exact IDs once.
+- Seller real 56-message thread loaded newest 40 + older 16; an actual new seller reply retained all 57 exact IDs. Existing administrator buyer and seller detail rails independently retrieved all 133 and 57 messages via the same actual APIs and stable ordering.
+- Actual Bangla account preference translated the earlier-message control. Thirty-two representative document reflow checks at 320, 360, 768 and 1440 CSS pixels passed. Original orders, shipments, payments, refunds, wallets, product/stock/variant, cart and review records stayed exact. No unintended support mutation or notice from exact replay/read; only deliberate local replies and explicitly modeled synthetic fixture backlog.
+
+This is real isolated component and route-handler verification; no live support conversation, external message, order, payment, provider, comprehensive deployed routing or physical-device acceptance is implied.

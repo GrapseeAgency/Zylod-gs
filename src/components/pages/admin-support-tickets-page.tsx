@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import {useWebLocale} from '@/lib/web-locale'
-import {SupportThreadActions,supportMessageLabel,supportThreadPath,mergeSupportMessage,type SupportThreadState,type SupportThreadMessage,type SupportRail} from '@/components/support/support-thread-actions'
+import {SupportThreadActions,supportMessageLabel,type SupportThreadState,type SupportThreadMessage,type SupportRail} from '@/components/support/support-thread-actions'
+import {useSupportConversation,SupportConversationWindow} from '@/components/support/use-support-conversation'
 import {
   ArrowLeft, RefreshCw, AlertTriangle, LifeBuoy, Send, CheckCircle2,
   XCircle, ChevronDown, ChevronUp, MessageSquare,
@@ -266,36 +267,19 @@ export function AdminSupportTicketsPage() {
 
 function AdminSupportThread({ticket,rail,owner,token,onRecorded}:{ticket:ApiTicket;rail:SupportRail;owner:string|null;token:string|null;onRecorded:(state:SupportThreadState)=>void}){
   const {t}=useWebLocale()
-  const [messages,setMessages]=useState<SupportThreadMessage[]>([])
-  const [actualStatus,setActualStatus]=useState(ticket.status)
-  const [hasRead,setHasRead]=useState(false)
-  const [loading,setLoading]=useState(true)
-  const [error,setError]=useState('')
-  const seq=useRef(0)
   const id=ticket.id
-  const load=useCallback(async(background=false)=>{
-    const request=++seq.current
-    if(!background)setLoading(true)
-    setError('')
-    try{
-      const res=await fetch(supportThreadPath(rail,id),{credentials:'include',headers:token?{'Authorization':'Bearer '+token}:{}})
-      const j=await res.json().catch(()=>null)
-      if(request!==seq.current)return
-      if(!res.ok||!j?.success||!Array.isArray(j.data?.messages)){setError(j?.error||'Could not load this support ticket.');return}
-      setMessages(j.data.messages);setActualStatus(j.data.status);setHasRead(true)
-    }catch{if(request===seq.current)setError('Could not load this support ticket. Refresh to retry.')}
-    finally{if(request===seq.current)setLoading(false)}
-  },[rail,id,token])
-  useEffect(()=>{void load();return()=>{seq.current++}},[load])
+  const conversation=useSupportConversation<ApiTicket&{messages:SupportThreadMessage[];messageCount?:number}>(rail,id,token)
+  const {data,loading,error}=conversation
+  const messages=data?.messages??[]
+  const actualStatus=data?.status??ticket.status
   const recorded=(state:SupportThreadState,message?:SupportThreadMessage)=>{
-    setActualStatus(state.status)
-    if(message)setMessages(prev=>mergeSupportMessage(prev,message))
-    onRecorded(state);void load(true)
+    conversation.recorded(state,message);onRecorded(state)
   }
   return <div className="space-y-3 min-w-0" data-admin-thread={id}>
     <p className="text-xs break-all text-muted-foreground">{t('Ticket reference')}: <span className="font-mono">{id}</span></p>
     {loading?<p role="status" className="text-sm text-muted-foreground">{t('Loading thread…')}</p>:<>
-      {error&&<div role="alert" className="space-y-2 text-sm text-destructive"><p>{t(error)}</p><Button variant="outline" className="min-h-11" onClick={()=>void load()}>{t('Retry')}</Button></div>}
+      {error&&<div role="alert" className="space-y-2 text-sm text-destructive"><p>{t(error)}</p><Button variant="outline" className="min-h-11" onClick={()=>void conversation.retry()}>{t('Retry')}</Button></div>}
+      {data&&<SupportConversationWindow loaded={messages.length} total={data.messageCount} hasMore={!!conversation.cursor?.hasMore} loadingOlder={conversation.loadingOlder} notice={conversation.notice} onOlder={()=>void conversation.loadOlder()}/>}
       <div className="space-y-2 max-h-80 overflow-y-auto">
         <div className="bg-background rounded-xl border p-3">
           <p className="text-xs text-muted-foreground">{t(rail==='buyer'?'Buyer opened the ticket':'Seller opened the ticket')}</p>
@@ -307,7 +291,7 @@ function AdminSupportThread({ticket,rail,owner,token,onRecorded}:{ticket:ApiTick
         </div>)}
       </div>
       <p className="text-sm font-medium">{t('Current recorded status')}: {t((rail==='buyer'?STATUS_LABELS:SELLER_STATUS_LABELS)[actualStatus]??actualStatus)}</p>
-      {hasRead&&owner&&<SupportThreadActions owner={owner} rail={rail} token={token} ticketId={id} currentStatus={actualStatus} canReply statusOptions={rail==='buyer'?['in_progress','waiting_buyer','resolved','closed']:['in_progress','resolved','closed']} onRecorded={recorded} onRefresh={()=>void load(true)}/>}
+      {data&&owner&&<SupportThreadActions owner={owner} rail={rail} token={token} ticketId={id} currentStatus={actualStatus} canReply statusOptions={rail==='buyer'?['in_progress','waiting_buyer','resolved','closed']:['in_progress','resolved','closed']} onRecorded={recorded} onRefresh={()=>void conversation.refresh()}/>}
       {ticket.rating!=null&&<p className="text-xs text-muted-foreground">{t('Buyer rated this thread')}: {ticket.rating}/5</p>}
     </>}
   </div>

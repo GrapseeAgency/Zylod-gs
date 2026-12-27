@@ -1,9 +1,10 @@
 'use client'
 
-import {useState,useEffect,useRef,useCallback} from 'react'
+import {useState} from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
 import {useAuthStore} from '@/store/auth-store'
-import {SupportThreadActions,supportMessageLabel,mergeSupportMessage,type SupportThreadState,type SupportThreadMessage} from '@/components/support/support-thread-actions'
+import {SupportThreadActions,supportMessageLabel,type SupportThreadMessage} from '@/components/support/support-thread-actions'
+import {useSupportConversation,SupportConversationWindow} from '@/components/support/use-support-conversation'
 import {useWebLocale} from '@/lib/web-locale'
 import {Button} from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -25,6 +26,7 @@ interface TicketData {
   createdAt: string
   updatedAt: string
   messages: SupportThreadMessage[]
+  messageCount?:number
 }
 
 export function TicketDetailPage(){
@@ -36,42 +38,20 @@ export function TicketDetailPage(){
 function TicketDetailContent({owner,ticketId}:{owner:string|null;ticketId:string}){
   const {navigate,goBack}=useNavigationStore()
   const {t}=useWebLocale()
-  const [ticket,setTicket]=useState<TicketData|null>(null)
-  const [loading,setLoading]=useState(true)
-  const [readError,setReadError]=useState('')
+  const conversation=useSupportConversation<TicketData>('buyer',ticketId)
+  const {data:ticket,loading,error:readError}=conversation
   const [rating,setRating]=useState(0)
   const [ratingComment,setRatingComment]=useState('')
-  const [rated,setRated]=useState(false)
+  const rated=!!ticket?.rating
   const [rateBusy,setRateBusy]=useState(false)
   const [rateError,setRateError]=useState('')
-  const sequence=useRef(0)
-  const fetchTicket=useCallback(async(background=false)=>{
-    const seq=++sequence.current
-    if(!background)setLoading(true)
-    setReadError('')
-    if(!ticketId){setLoading(false);setReadError('No ticket reference provided.');return}
-    try{
-      const res=await fetch('/api/support/tickets/'+encodeURIComponent(ticketId),{credentials:'include'})
-      const json=await res.json().catch(()=>null)
-      if(seq!==sequence.current)return
-      if(!res.ok||!json?.success||!json.data){setReadError(json?.error||'Could not load this support ticket.');if(!background)setTicket(null);return}
-      setTicket(json.data);setRated(!!json.data.rating)
-      if(json.data.rating)setRating(json.data.rating)
-    }catch{if(seq===sequence.current)setReadError('Could not load this support ticket. Refresh to retry.')}
-    finally{if(seq===sequence.current)setLoading(false)}
-  },[ticketId])
-  useEffect(()=>{void fetchTicket();return()=>{sequence.current++}},[fetchTicket])
-  const recorded=(state:SupportThreadState,message?:SupportThreadMessage)=>{
-    setTicket(prev=>prev?{...prev,...state,messages:message?mergeSupportMessage(prev.messages,message):prev.messages}:prev)
-    void fetchTicket(true)
-  }
   async function handleRateResolution(){
     if(!rating||!ticket||!owner||rateBusy)return
     setRateBusy(true);setRateError('')
     try{
       const res=await fetch('/api/support/tickets/'+encodeURIComponent(ticket.id)+'/rate',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({rating,ratingComment})})
       const j=await res.json().catch(()=>null)
-      if(res.ok&&j?.success){await fetchTicket(true)}
+      if(res.ok&&j?.success){await conversation.refresh()}
       else setRateError(j?.error||'Could not record this rating.')
     }catch{setRateError('Could not verify the rating response. Refresh the actual ticket before trying again.')}
     finally{setRateBusy(false)}
@@ -101,7 +81,7 @@ function TicketDetailContent({owner,ticketId}:{owner:string|null;ticketId:string
           </div>
         </div>
 
-        <Button type="button" variant="outline" className="min-h-11" onClick={()=>void fetchTicket(!!ticket)} disabled={loading} aria-label={t('Refresh actual thread')}><RefreshCw className="h-4 w-4"/></Button>
+        <Button type="button" variant="outline" className="min-h-11" onClick={()=>void (ticket?conversation.refresh():conversation.retry())} disabled={loading} aria-label={t('Refresh actual thread')}><RefreshCw className="h-4 w-4"/></Button>
       </div>
 
       <div className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full space-y-4 pb-24 md:px-6 md:py-8 md:space-y-6 md:pb-10">
@@ -114,7 +94,7 @@ function TicketDetailContent({owner,ticketId}:{owner:string|null;ticketId:string
           <div className="text-center py-16 bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-100 dark:border-gray-800 space-y-3">
             <AlertCircle className="w-12 h-12 text-gray-300 mx-auto" />
             <p className="text-sm font-bold text-gray-800 dark:text-gray-200" role="alert">{t(readError||'Could not load this support ticket.')}</p>
-            <Button variant="outline" className="min-h-11" onClick={()=>void fetchTicket()}>{t('Retry')}</Button>
+            <Button variant="outline" className="min-h-11" onClick={()=>void conversation.retry()}>{t('Retry')}</Button>
             <button
               onClick={() => navigate('support-tickets')}
               className="px-4 py-2 bg-red-600 text-white text-xs font-semibold rounded-xl"
@@ -161,10 +141,11 @@ function TicketDetailContent({owner,ticketId}:{owner:string|null;ticketId:string
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm space-y-4">
               <h3 className="text-xs font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5 border-b border-gray-100 dark:border-gray-800 pb-2.5">
                 <MessageSquare className="w-3.5 h-3.5 text-red-600" />
-                Discussion Thread ({ticket.messages.length})
+                {t("Discussion Thread")}
               </h3>
 
               <div className="space-y-3">
+                <SupportConversationWindow loaded={ticket.messages.length} total={ticket.messageCount} hasMore={!!conversation.cursor?.hasMore} loadingOlder={conversation.loadingOlder} notice={conversation.notice} onOlder={()=>void conversation.loadOlder()}/>
                 {ticket.messages.length === 0 ? (
                   <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 text-center py-4">
                     {t("No replies have been recorded on this ticket yet.")}
@@ -197,7 +178,7 @@ function TicketDetailContent({owner,ticketId}:{owner:string|null;ticketId:string
                 )}
               </div>
 
-              {owner&&<SupportThreadActions owner={owner} rail="buyer" ticketId={ticket.id} currentStatus={ticket.status} canReply={ticket.status!=='closed'} statusOptions={['closed']} onRecorded={recorded} onRefresh={()=>void fetchTicket(true)}/>}
+              {owner&&<SupportThreadActions owner={owner} rail="buyer" ticketId={ticket.id} currentStatus={ticket.status} canReply={ticket.status!=='closed'} statusOptions={['closed']} onRecorded={conversation.recorded} onRefresh={()=>void conversation.refresh()}/>}
             </div>
 
             {/* Satisfaction Rating (if resolved/closed) */}
