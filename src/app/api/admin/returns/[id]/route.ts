@@ -103,6 +103,9 @@ export async function PATCH(
       )
     }
 
+    if (action === 'approve' && refundAmount !== undefined && refundAmount > existing.estimatedRefund + 1e-8) {
+      return NextResponse.json({ error: 'Approved refund cannot exceed the verified return estimate' }, { status: 422 })
+    }
     const now = new Date()
     const updated = await db.returnRequests.update({
       where: { id },

@@ -268,7 +268,7 @@ export function AdminReturnsPage() {
     setRefundDialog({ ret })
     // Prefill with the row's REAL stored estimate — editable; validated
     // client-side against the real remaining budget (estimate − refunded).
-    setRefundAmount(String(ret.estimatedRefund))
+    setRefundAmount(String(ret.refundRemaining))
     setRefundMethod('')
     setRefundRef('')
     setRefundNote('')
@@ -695,7 +695,7 @@ export function AdminReturnsPage() {
                   </Button>
                 </div>
               )}
-              {r.status === 'approved' && (
+              {(r.status === 'approved' || (r.status === 'refunded' && r.refundRemaining > 0)) && (
                 <div className="flex gap-2 pt-1">
                   <Button
                     onClick={() => openRefundDialog(r)}
@@ -818,7 +818,7 @@ export function AdminReturnsPage() {
                 </DialogTitle>
                 <DialogDescription className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
                   Only record a refund AFTER the money actually left — via bank transfer, mobile banking, or cash.
-                  This writes a real ledger row and marks the return refunded. It does not move money, and the order&rsquo;s
+                  This records an actual external transfer; the return closes only when the approved amount has been settled. It does not move money, and the order&rsquo;s
                   payment status is never modified.
                 </DialogDescription>
               </DialogHeader>
@@ -839,7 +839,7 @@ export function AdminReturnsPage() {
                     className="h-10 rounded-xl text-xs"
                   />
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                    Prefilled with the stored estimate. Must be &gt; 0 and ≤ {formatPrice(refundDialog.ret.refundRemaining)} (estimate minus what is already refunded).
+                    Prefilled with the remaining approved amount. Must be &gt; 0 and ≤ {formatPrice(refundDialog.ret.refundRemaining)} (estimate minus what is already refunded).
                   </p>
                 </div>
 

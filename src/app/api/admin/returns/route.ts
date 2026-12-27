@@ -213,7 +213,7 @@ export async function GET(request: NextRequest) {
         dataNotes: [
           'Order status is derived from sub-order statuses (orders has no status column) using the same derivation as /api/admin/orders.',
           'Buyer name comes from the buyer profile (users table has no name column); a missing profile or email is shown as null.',
-          'Refunds are a real ledger of money that actually moved OUTSIDE this system (bank transfer / mobile banking / cash) — recording one requires a real transaction reference and flips the return to "refunded". This rail never moves money itself.',
+          'Refunds are a real ledger of money that actually moved OUTSIDE this system (bank transfer / mobile banking / cash) — recording one requires a real transaction reference; the return closes only at full approved settlement. This rail never moves money itself.',
           'orders.paymentStatus is deliberately never modified by the refund rail — no real payment write-back exists, and flipping it without one would fake financial truth.',
           'Evidence photos are buyer-provided: they can only be attached while a return request is pending and are locked from the review decision onwards. Bytes are served by /api/attachments/[id] to the uploading buyer and admins only.',
           'Seller receipts (returnReceipts) record the returned GOODS physically arriving back at each supplier\u2019s warehouse — that confirmation, not the approval, is what restores their stock. Money stays on the refunds ledger.',

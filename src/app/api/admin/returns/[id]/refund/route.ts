@@ -36,6 +36,7 @@ const BodySchema = z.object({
 })
 
 const round2 = (n: number): number => Math.round(n * 100) / 100
+const cents = (n: number): number => Math.round(n * 100)
 
 /** Error carrying an HTTP status through the interactive transaction. */
 class GuardError extends Error {
@@ -81,6 +82,9 @@ export async function POST(
       )
     }
     const { amount, method, reference, note } = parsed.data
+    if (cents(amount) <= 0 || Math.abs(amount - round2(amount)) > 1e-8) {
+      return NextResponse.json({ error: 'Refund must be a positive amount in whole poisha.' }, { status: 422 })
+    }
     const trimmedNote = (note ?? '').trim()
     // Captured once — auth.user is narrowed by the 401 guard above and must
     // not be re-derived inside the transaction closure.
@@ -95,7 +99,7 @@ export async function POST(
     // Guard: only an 'approved' return can receive a refund record.
     // (pending → review first; rejected → no refund; refunded → the flip
     // already happened and any further transfer would need a new record flow.)
-    if (existing.status !== 'approved') {
+    if (existing.status !== 'approved' && existing.status !== 'refunded') {
       return NextResponse.json(
         {
           error: `This return request (${existing.returnNumber}) is currently '${existing.status}' — refunds can only be recorded for approved returns.`,
@@ -126,7 +130,7 @@ export async function POST(
     const { refund, updated } = await db.$transaction(async (tx) => {
       const current = await tx.returnRequests.findUnique({ where: { id } })
       if (!current) throw new GuardError(404, 'Return request not found')
-      if (current.status !== 'approved') {
+      if (current.status !== 'approved' && current.status !== 'refunded') {
         throw new GuardError(
           409,
           `This return request (${current.returnNumber}) is currently '${current.status}' — refunds can only be recorded for approved returns.`
@@ -145,6 +149,17 @@ export async function POST(
         )
       }
 
+      // Record each transfer once and cap all refunds by the order's confirmed receipts.
+      const duplicate = await tx.refunds.findFirst({ where: { method, reference }, select: { id: true } })
+      if (duplicate) throw new GuardError(409, 'That transfer reference has already been recorded')
+      const order = await tx.orders.findUnique({ where: { id: current.orderId }, select: { totalAmount: true } })
+      if (!order) throw new GuardError(409, 'Order is missing; reconcile before recording a refund')
+      const [paid, priorOrderRefunds] = await Promise.all([
+        tx.payments.aggregate({ where: { orderId: current.orderId, status: 'success' }, _sum: { amount: true } }),
+        tx.refunds.aggregate({ where: { orderId: current.orderId, status: 'processed' }, _sum: { amount: true } }),
+      ])
+      const orderRemaining = Math.min(cents(order.totalAmount), cents(paid._sum.amount ?? 0)) - cents(priorOrderRefunds._sum.amount ?? 0)
+      if (cents(amount) > orderRemaining) throw new GuardError(422, 'Refund exceeds reconciled verified order receipts')
       const created = await tx.refunds.create({
         data: {
           returnRequestId: id,
@@ -164,7 +179,7 @@ export async function POST(
       // updatedAt is bumped automatically via @updatedAt.
       const updatedRow = await tx.returnRequests.update({
         where: { id },
-        data: { status: 'refunded' },
+        data: { status: cents(amount) === cents(txRemaining) ? 'refunded' : 'approved' },
       })
       return { refund: created, updated: updatedRow }
     })
@@ -227,7 +242,7 @@ export async function POST(
           : null,
         refunds
       ),
-      message: `Refund of ${formatAmount(refund.amount)} recorded for ${updated.returnNumber} (${methodLabel(refund.method)}, ref ${refund.reference}). The return is now marked refunded.`,
+      message: updated.status === 'refunded' ? 'Refund recorded; approved amount is fully settled.' : 'Partial refund recorded; remaining amount stays open for settlement.',
     })
   } catch (error) {
     if (error instanceof GuardError) {
@@ -240,11 +255,4 @@ export async function POST(
 
 function formatAmount(n: number): string {
   return `৳${n.toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
-
-function methodLabel(method: string): string {
-  if (method === 'bank_transfer') return 'bank transfer'
-  if (method === 'mobile_banking') return 'mobile banking'
-  if (method === 'cash') return 'cash'
-  return method
 }

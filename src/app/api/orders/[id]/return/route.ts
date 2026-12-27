@@ -4,7 +4,9 @@ import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { getSettingValue, RETURNS_WINDOW_DAYS_DEFAULT } from '@/lib/admin-settings'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
-import type { returnRequests, returnRequestItems } from '@prisma/client'
+import { roundQty } from '@/lib/product-contract'
+
+class ReturnGuard extends Error { constructor(public status: number, message: string) { super(message) } }
 
 function generateReturnNumber(): string {
   // RTN-<base36 timestamp>-<random suffix>; uniqueness enforced by the unique column + retry below
@@ -73,8 +75,8 @@ export async function POST(
         return NextResponse.json({ error: 'Comments must be text' }, { status: 400 })
       }
       const qty = Number(item.quantity ?? 1)
-      if (!Number.isInteger(qty) || qty < 1 || qty > 100000) {
-        return NextResponse.json({ error: 'Return quantity must be a whole number of at least 1' }, { status: 400 })
+      if (!Number.isFinite(qty) || qty <= 0 || qty > 100000 || Math.abs(qty - roundQty(qty)) > 1e-8) {
+        return NextResponse.json({ error: 'Return quantity must be positive with at most two decimal places' }, { status: 400 })
       }
     }
     const method = shippingMethod === 'dropoff' ? 'dropoff' : 'pickup'
@@ -110,6 +112,7 @@ export async function POST(
 
     // Items must belong to this order, from DELIVERED sub-orders, with sane quantities.
     const itemIds = [...new Set(items.map(i => i.itemId as string))]
+    if (itemIds.length !== items.length) return NextResponse.json({ error: 'List each item only once in a return request' }, { status: 400 })
     const dbItems = await db.orderItems.findMany({
       where: { id: { in: itemIds }, subOrder: { orderId: id } },
       // supplierId rides along so the affected sellers can be told in real
@@ -188,56 +191,39 @@ export async function POST(
       return sum + (dbItem.totalPrice * qty) / dbItem.quantity
     }, 0)
 
-    // Persist the request for real. Retry once if the random return number collides.
-    // (returnRequestItems has no Prisma relation by design — plain string FK, like auditLogs.)
-    let created: returnRequests | null = null
-    let createdItems: returnRequestItems[] = []
-    for (let attempt = 0; attempt < 2 && !created; attempt++) {
-      try {
-        created = await db.returnRequests.create({
-          data: {
-            returnNumber: generateReturnNumber(),
-            orderId: id,
-            buyerId: auth.user.id,
-            status: 'pending',
-            shippingMethod: method,
-            estimatedRefund: Math.round(refundEstimate * 100) / 100,
-          },
-        })
-        createdItems = await db.returnRequestItems.createManyAndReturn({
-          data: items.map(item => ({
-            returnRequestId: created!.id,
-            orderItemId: item.itemId as string,
-            reason: (item.reason as string).trim(),
-            quantity: Number(item.quantity ?? 1),
-            comments: item.comments?.trim() || null,
-          })),
-        })
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : ''
-        if (attempt === 1 || !msg.includes('Unique constraint')) {
-          throw e
+    // Recheck quantities, state and previous non-rejected claims inside the same transaction.
+    const actor = auth.user
+    const { created, createdItems } = await db.$transaction(async (tx) => {
+      const prior = await tx.returnRequests.findMany({ where: { orderId: id, status: { not: 'rejected' } }, select: { id: true, status: true } })
+      if (prior.some(r => r.status === 'pending' || r.status === 'approved')) throw new ReturnGuard(409, 'An open return already exists for this order')
+      const priorItems = await tx.returnRequestItems.findMany({ where: { returnRequestId: { in: prior.map(r => r.id) }, orderItemId: { in: itemIds } } })
+      const actual = await tx.orderItems.findMany({ where: { id: { in: itemIds }, subOrder: { orderId: id } }, select: { id: true, quantity: true, subOrder: { select: { status: true } } } })
+      for (const item of items) {
+        const line = actual.find(l => l.id === item.itemId)
+        const previouslyClaimed = priorItems.filter(p => p.orderItemId === item.itemId).reduce((sum, p) => sum + p.quantity, 0)
+        if (!line || line.subOrder.status !== 'delivered' || roundQty(previouslyClaimed + Number(item.quantity ?? 1)) > roundQty(line.quantity)) {
+          throw new ReturnGuard(409, 'Returned quantity must not exceed delivered quantity remaining after previous return claims')
         }
       }
-    }
-    if (!created) {
-      return NextResponse.json({ error: 'Failed to create the return request' }, { status: 500 })
-    }
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'order_return_request',
-        entityType: 'returnRequests',
-        entityId: created.id,
-        metadata: JSON.stringify({
-          orderNumber: order.orderNumber,
-          returnNumber: created.returnNumber,
-          items: items.map(i => ({ itemId: i.itemId, reason: i.reason, quantity: i.quantity })),
-          shippingMethod: method,
-          estimatedRefund: created.estimatedRefund,
-        }),
-      },
+      // The approved amount can be reduced by admin. It must not exceed confirmed order consideration.
+      const [paid, existingRefunds] = await Promise.all([
+        tx.payments.aggregate({ where: { orderId: id, status: 'success' }, _sum: { amount: true } }),
+        tx.refunds.aggregate({ where: { orderId: id, status: 'processed' }, _sum: { amount: true } }),
+      ])
+      const confirmed = await tx.orders.findUnique({ where: { id }, select: { paymentStatus: true, totalAmount: true } })
+      if (!confirmed || confirmed.paymentStatus !== 'paid') throw new ReturnGuard(409, 'Order payment must remain verified')
+      const remaining = Math.max(0, Math.min(confirmed.totalAmount, paid._sum.amount ?? 0) - (existingRefunds._sum.amount ?? 0))
+      const created = await tx.returnRequests.create({ data: {
+        returnNumber: generateReturnNumber(), orderId: id, buyerId: order.buyerId, status: 'pending', shippingMethod: method,
+        estimatedRefund: Math.round(Math.min(refundEstimate, remaining) * 100) / 100,
+      } })
+      const createdItems = await tx.returnRequestItems.createManyAndReturn({ data: items.map(item => ({
+        returnRequestId: created.id, orderItemId: item.itemId as string, reason: (item.reason as string).trim(),
+        quantity: roundQty(Number(item.quantity ?? 1)), comments: item.comments?.trim() || null,
+      })) })
+      await tx.auditLogs.create({ data: { actorId: actor.id, action: 'order_return_request', entityType: 'returnRequests', entityId: created.id,
+        metadata: JSON.stringify({ orderNumber: order.orderNumber, returnNumber: created.returnNumber, items: items.map(i => ({ itemId: i.itemId, reason: i.reason, quantity: i.quantity })), shippingMethod: method, estimatedRefund: created.estimatedRefund }) } })
+      return { created, createdItems }
     })
 
     // Real-time (Task 59-a): every seller whose goods are being returned
@@ -290,6 +276,7 @@ export async function POST(
       message: 'Return request submitted. It is pending review by the Zylod team — you will see the decision on this order.',
     })
   } catch (error) {
+    if (error instanceof ReturnGuard) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('Return request error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
