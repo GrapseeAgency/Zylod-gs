@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +31,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import com.zylod.wholesale.ui.icons.Icon
@@ -54,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zylod.wholesale.ui.theme.LocalZylodExtra
+import com.zylod.wholesale.data.api.AddressDto
+import android.net.Uri
 
 /**
  * NATIVE typed buyer RFQ list (pageId "rfq-list" — replaces the generated
@@ -165,9 +172,12 @@ fun RfqListScreen(
                 // First launch offline: nothing fetched AND nothing saved —
                 // a themed empty state with Retry, never a white screen.
                 state.error != null -> RfqListEmpty(onRetry = vm::retry)
-                else -> RfqListContent(state = state, vm = vm)
+                else -> RfqListContent(state = state, vm = vm, openPage = openPage)
             }
         }
+    }
+    state.conversion?.takeUnless { state.needsAuth }?.let { review ->
+        RfqConversionDialog(review, vm, onAddAddress = { vm.dismissConversion(); openPage("add-address", "") })
     }
 }
 
@@ -182,9 +192,9 @@ private val RFQ_STATUS_FILTERS = listOf(
 )
 
 @Composable
-private fun RfqListContent(state: RfqListUiState, vm: RfqListViewModel) {
+private fun RfqListContent(state: RfqListUiState, vm: RfqListViewModel, openPage: (String, String) -> Unit) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("rfq-list-scroll"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -237,9 +247,11 @@ private fun RfqListContent(state: RfqListUiState, vm: RfqListViewModel) {
                     detailLoading = state.detailLoading && state.expandedRfqId == row.id,
                     awardInFlightQuoteId = state.awardInFlightQuoteId,
                     converting = state.convertingRfqId != null && state.convertingRfqId == row.id,
+                    actionsAllowed = !state.offline && !state.offlineFromCache && !state.needsAuth && state.convertingRfqId == null && state.awardInFlightQuoteId == null,
                     onToggle = { vm.toggleExpand(row.id) },
                     onAward = vm::awardQuote,
-                    onConvert = vm::convertToOrder,
+                    onConvert = vm::prepareConversion,
+                    onViewOrder = { id -> openPage("order-detail", "orderId=" + Uri.encode(id)) },
                 )
             }
             if (state.page < state.totalPages) {
@@ -298,19 +310,19 @@ private fun RfqCard(
     detailLoading: Boolean,
     awardInFlightQuoteId: String?,
     converting: Boolean,
+    actionsAllowed: Boolean,
     onToggle: () -> Unit,
-    onAward: (quoteId: String, accept: Boolean) -> Unit,
+    onAward: (quote: RfqQuoteRow, accept: Boolean) -> Unit,
     onConvert: (rfqId: String) -> Unit,
+    onViewOrder: (String) -> Unit,
 ) {
-    // "accept" while the confirm dialog is up (null = closed).
-    var acceptQuoteId by remember(row.key) { mutableStateOf<String?>(null) }
-    var convertOpen by remember(row.key) { mutableStateOf(false) }
+    var decision by remember(row.key) { mutableStateOf<Pair<RfqQuoteRow, Boolean>?>(null) }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle),
+        modifier = Modifier.fillMaxWidth().testTag("rfq-row-" + row.id.orEmpty()).clickable(onClick = onToggle),
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -390,84 +402,38 @@ private fun RfqCard(
                     detailLoading = detailLoading,
                     awardInFlightQuoteId = awardInFlightQuoteId,
                     converting = converting,
-                    onAward = onAward,
+                    actionsAllowed = actionsAllowed,
+                    onAward = { quote, accept -> decision = quote to accept },
                     onConvert = onConvert,
+                    onViewOrder = onViewOrder,
                 )
             }
         }
     }
 
-    // Accept confirmation — the destructive-ish commitment (reject fires
-    // straight from its button; only Accept needs the explicit confirm).
-    acceptQuoteId?.let { quoteId ->
-        AlertDialog(
-            onDismissRequest = { acceptQuoteId = null },
-            title = {
-                Text("Accept this quote?", fontSize = 16.sp, fontWeight = FontWeight.Black)
-            },
-            text = {
-                Text(
-                    "Accepting awards the RFQ to this supplier — the other pending quotes stay pending and the RFQ can then be converted into an order.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    acceptQuoteId = null
-                    onAward(quoteId, true)
-                }) {
-                    Text(
-                        "Accept",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { acceptQuoteId = null }) {
-                    Text("Cancel", fontSize = 13.sp)
-                }
-            },
-        )
+    decision?.let { (quote, accept) ->
+        AlertDialog(onDismissRequest = { decision = null }, title = {
+            Text(if (accept) "Accept reviewed quote?" else "Reject reviewed quote?", fontSize = 16.sp, fontWeight = FontWeight.Black)
+        }, text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(quote.supplierLabel, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("Revision ${quote.revision} · ${quote.modeLabel.orEmpty()}", fontSize = 12.sp)
+                quote.reviewLines.forEach { line -> Text(rfqOfferDescription(line), fontSize = 12.sp, lineHeight = 17.sp) }
+                quote.totalLabel?.let { Text("Quoted goods / inquiry amount: $it", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                quote.message?.let { Text(it, fontSize = 12.sp) }
+                Text(if (!accept) "This declines the exact quote revision shown above."
+                    else if (quote.reviewLines.isEmpty()) "This accepts the inquiry-only quote. No orderable SKU or complete basket is agreed; it cannot be converted to an order. Other pending quotes are declined."
+                    else "This awards the exact reviewed quote to this supplier and declines the other pending quotes. No order or payment is created yet.",
+                    fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }, confirmButton = {
+            TextButton(enabled = actionsAllowed && (if (accept) quote.canAccept else quote.canReject),
+                onClick = { decision = null; onAward(quote, accept) }, modifier = Modifier.testTag("rfq-award-confirm")) {
+                Text(if (accept) "Accept quote" else "Reject quote", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }, dismissButton = { TextButton(onClick = { decision = null }) { Text("Cancel") } })
     }
 
-    // Convert-to-order confirmation — creates a REAL order from the accepted
-    // quote, so it gets the same explicit confirm as Accept.
-    if (convertOpen) {
-        AlertDialog(
-            onDismissRequest = { convertOpen = false },
-            title = {
-                Text("Convert to order?", fontSize = 16.sp, fontWeight = FontWeight.Black)
-            },
-            text = {
-                Text(
-                    "This creates a real order from the accepted quote using your default shipping address.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    convertOpen = false
-                    row.id?.let(onConvert)
-                }) {
-                    Text(
-                        "Convert",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { convertOpen = false }) {
-                    Text("Cancel", fontSize = 13.sp)
-                }
-            },
-        )
-    }
 }
 
 /** Status badge: open=brand, quoted=amber, awarded=green, closed/expired=neutral. */
@@ -524,8 +490,10 @@ private fun RfqDetailSection(
     detailLoading: Boolean,
     awardInFlightQuoteId: String?,
     converting: Boolean,
-    onAward: (quoteId: String, accept: Boolean) -> Unit,
+    actionsAllowed: Boolean,
+    onAward: (quote: RfqQuoteRow, accept: Boolean) -> Unit,
     onConvert: (rfqId: String) -> Unit,
+    onViewOrder: (String) -> Unit,
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -633,8 +601,9 @@ private fun RfqDetailSection(
                 QuoteRowCard(
                     quote = quote,
                     awardInFlight = quote.id != null && awardInFlightQuoteId == quote.id,
-                    onAccept = { quote.id?.let { qid -> onAward(qid, true) } },
-                    onReject = { quote.id?.let { qid -> onAward(qid, false) } },
+                    actionsAllowed = actionsAllowed && detail != null && !detailLoading && (detail.status == "open" || detail.status == "quoted"),
+                    onAccept = { onAward(quote, true) },
+                    onReject = { onAward(quote, false) },
                 )
             }
         }
@@ -642,18 +611,23 @@ private fun RfqDetailSection(
         // Convert CTA: awarded AND nothing converted yet (the detail is the
         // authority when loaded; the row's own markers otherwise).
         val converted = detail?.convertedOrderNumber ?: row.convertedOrderNumber
-        val convertible = detail?.convertible ?: row.convertible
+        val convertible = detail?.conversionTerms != null && !detailLoading
         if (converted != null) {
             ConvertedRow(orderNumber = converted)
+            detail?.convertedOrderId?.let { orderId ->
+                OutlinedButton(onClick = { onViewOrder(orderId) }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("rfq-open-linked-order")) {
+                    Text("View linked order", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         } else if (convertible && row.id != null) {
             OutlinedButton(
                 onClick = { onConvert(row.id) },
-                enabled = !converting,
+                enabled = actionsAllowed && !converting,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("rfq-convert-" + row.id),
             ) {
                 Text(
                     if (converting) "Creating order…" else "Convert to Order",
@@ -661,6 +635,9 @@ private fun RfqDetailSection(
                     fontWeight = FontWeight.Bold,
                 )
             }
+        } else if (detail?.conversionUnavailableReason != null) {
+            Text(detail.conversionUnavailableReason, fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("rfq-conversion-unavailable"))
         }
     }
 }
@@ -670,6 +647,7 @@ private fun RfqDetailSection(
 private fun QuoteRowCard(
     quote: RfqQuoteRow,
     awardInFlight: Boolean,
+    actionsAllowed: Boolean,
     onAccept: () -> Unit,
     onReject: () -> Unit,
 ) {
@@ -677,7 +655,7 @@ private fun QuoteRowCard(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("rfq-quote-" + quote.id.orEmpty()),
     ) {
         Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -720,13 +698,13 @@ private fun QuoteRowCard(
                     )
                 }
             }
+            quote.modeLabel?.let { mode -> Text(mode + (quote.revision?.let { " · revision $it" } ?: ""), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp)) }
+            quote.reviewLines.forEach { line -> Text(rfqOfferDescription(line), fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 5.dp)) }
             quote.message?.let {
                 Text(
                     it,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -737,31 +715,33 @@ private fun QuoteRowCard(
                         .padding(top = 6.dp),
                 )
             }
-            if (quote.pending && quote.id != null && !awardInFlight) {
+            if (quote.pending && quote.id != null && !awardInFlight && actionsAllowed && (quote.canAccept || quote.canReject)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(top = 6.dp),
                 ) {
                     Button(
                         onClick = onAccept,
+                        enabled = quote.canAccept,
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        modifier = Modifier.height(32.dp),
+                        modifier = Modifier.heightIn(min = 44.dp).testTag("rfq-accept-" + quote.id),
                     ) {
                         Text("Accept", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = onReject,
+                        enabled = quote.canReject,
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        modifier = Modifier.height(32.dp),
+                        modifier = Modifier.heightIn(min = 44.dp).testTag("rfq-reject-" + quote.id),
                     ) {
                         Text("Reject", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
@@ -770,6 +750,78 @@ private fun QuoteRowCard(
         }
     }
 }
+
+@Composable
+private fun RfqConversionDialog(review: RfqConversionState, vm: RfqListViewModel, onAddAddress: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { if (!review.submitting) vm.dismissConversion() },
+        title = { Text("Review accepted quote", fontSize = 18.sp, fontWeight = FontWeight.Black) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 430.dp).testTag("rfq-convert-scroll").verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (review.loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("Loading the actual accepted quote and your addresses…", fontSize = 12.sp)
+                }
+                review.error?.let { Text(it, fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("rfq-conversion-error")) }
+                review.terms?.let { terms ->
+                    Text(terms.title, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("${terms.supplierLabel} · revision ${terms.revision}", fontSize = 12.sp)
+                    terms.lines.forEach { line ->
+                        Text(rfqOfferDescription(line), fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.testTag("rfq-convert-line-" + (line.requestItemId ?: line.productId.orEmpty())))
+                    }
+                    Text("Goods subtotal (excludes delivery): ${rfqMoney(terms.totalAmount)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("rfq-convert-total"))
+                    Text("This creates one unpaid order from the accepted quote. Delivery costs are not included.", fontSize = 12.sp, lineHeight = 17.sp)
+                    if (!review.loading && !review.statusUnknown) {
+                        Text("Choose your delivery address", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        if (review.addresses.isEmpty()) {
+                            Text("No delivery address is available on your account.", fontSize = 12.sp)
+                            OutlinedButton(onClick = onAddAddress, enabled = !review.submitting,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("rfq-convert-add-address")) { Text("Add delivery address") }
+                        }
+                        review.addresses.forEach { address ->
+                            val id = address.id ?: return@forEach
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !review.submitting) { vm.selectConversionAddress(id) }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = review.selectedAddressId == id, onClick = { vm.selectConversionAddress(id) },
+                                    enabled = !review.submitting, modifier = Modifier.testTag("rfq-convert-address-" + id))
+                                Column(Modifier.weight(1f)) {
+                                    Text(address.label?.takeIf(String::isNotBlank) ?: "Address", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(rfqAddressDescription(address), fontSize = 12.sp, lineHeight = 17.sp)
+                                    if (address.isDefault) Text("Default", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = review.shippingAgreedSeparately, onCheckedChange = vm::acceptSeparateShipping,
+                                enabled = review.selectedAddressId != null && !review.submitting,
+                                modifier = Modifier.testTag("rfq-convert-shipping-consent"))
+                            Text("I agree to arrange and pay delivery costs separately with the supplier. This goods subtotal does not include shipping.",
+                                fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (review.statusUnknown || (!review.loading && review.terms == null)) {
+                    OutlinedButton(onClick = { vm.prepareConversion(review.rfqId) }, enabled = !review.submitting,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("rfq-convert-check-status")) {
+                        Text(if (review.statusUnknown) "Check actual order status" else "Refresh review")
+                    }
+                }
+                if (review.submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.convertToOrder(review.rfqId) }, enabled = review.canSubmit,
+                modifier = Modifier.heightIn(min = 44.dp).testTag("rfq-convert-confirm")) {
+                Text(if (review.submitting) "Creating order…" else "Create unpaid order", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = { TextButton(onClick = vm::dismissConversion, enabled = !review.submitting) { Text("Cancel") } },
+    )
+}
+
+private fun rfqAddressDescription(address: AddressDto): String = listOfNotNull(address.addressLine1, address.addressLine2,
+    address.city, address.district?.takeUnless { it == address.city }, address.postalCode, address.country)
+    .filter(String::isNotBlank).joinToString(", ").ifBlank { "Address details unavailable" }
 
 /** "Converted to order <number>" — the green confirmation row. */
 @Composable

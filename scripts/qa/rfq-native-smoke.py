@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""Exact native buyer RFQ award/conversion on a new, disposable marketplace.
+
+No real account, payment, external network, or release. The API preflight
+option independently checks the same synthetic fixture on a copied DB.
+"""
+import argparse, json, os, pathlib, re, shlex, struct, subprocess, sys, time
+from decimal import Decimal
+from urllib.error import HTTPError
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
+import xml.etree.ElementTree as ET
+
+args=argparse.ArgumentParser()
+args.add_argument("--api-preflight",action="store_true")
+opts=args.parse_args()
+BASE=os.environ.get("ZYLOD_RFQ_QA_BASE","http://127.0.0.1:3000")
+assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1"
+endpoint=urlsplit(BASE)
+assert endpoint.scheme=="http" and endpoint.hostname=="127.0.0.1" and not endpoint.path and not endpoint.query and not endpoint.username
+if not opts.api_preflight: assert BASE=="http://127.0.0.1:3000"
+PKG="com.zylod.wholesale.debug"
+ACTIVITY=PKG+"/com.zylod.wholesale.NativeMainActivity"
+OUT=pathlib.Path(os.environ.get("ZYLOD_RFQ_QA_OUT","rfq-evidence"))
+OUT.mkdir(parents=True,exist_ok=True)
+LAST_UI=b""
+VIEW_W,VIEW_H=1080,2400
+tokens=[]
+def record(s):
+    print(s,flush=True)
+    with (OUT/"verified.txt").open("a") as f:f.write(s+"\n")
+def api(path,token=None,body=None,method=None,status=200):
+    assert path.startswith("/api/")
+    headers={"Content-Type":"application/json"}
+    if token:headers["Authorization"]="Bearer "+token
+    req=Request(BASE+path,headers=headers,method=method,data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with urlopen(req,timeout=80) as r:actual=r.status;data=json.load(r)
+    except HTTPError as e:actual=e.code;data=json.load(e)
+    assert actual==status,(method or ("POST" if body is not None else "GET"),path,actual,status,data.get("error"))
+    if status<400: assert data.get("success"),(path,data.get("error"))
+    return data
+def login(email):
+    data=api("/api/auth/login",body={"email":email,"password":os.environ["ZYLOD_DEMO_PASSWORD"]})
+    assert data["token"] and data["user"]["id"]
+    tokens.append(data["token"])
+    if os.environ.get("GITHUB_ACTIONS")=="true":print("::add-mask::"+data["token"],flush=True)
+    return data
+def find_product(name):
+    products=api("/api/products?search="+quote(name)+"&limit=30")["data"]
+    product=next((p for p in products if p["name"]==name),None)
+    assert product,"Real seeded listing missing: "+name
+    return api("/api/products/"+quote(product["id"]))["data"]
+def detail(buyer,id):
+    return api("/api/rfq/"+id,buyer)["data"]
+def purchase_rows(buyer):
+    return api("/api/orders?limit=50",buyer)["data"]
+def order_ids(buyer):
+    return {r["id"] for r in purchase_rows(buyer)}
+def qpath(r):return "/api/supplier/rfqs/"+r["id"]+"/quote"
+def current_quote(buyer,r,qid):
+    return next(q for q in detail(buyer,r["id"])["quotes"] if q["id"]==qid)
+def d(x):return Decimal(str(x))
+def prepare():
+    buyer=login("buyer1@zylod.bd")
+    supplier=login("bengal.agro@zylod.bd")
+    b,s=buyer["token"],supplier["token"]
+    a=api("/api/addresses",b,{"label":"RFQ QA default","address_line1":"Disposable QA default address","city":"Dhaka","postal_code":"1207","country":"Bangladesh","is_default":True},status=201)["data"]
+    selected=api("/api/addresses",b,{"label":"RFQ QA selected destination","address_line1":"Disposable RFQ selected address","city":"Dhaka","postal_code":"1208","country":"Bangladesh","is_default":False},status=201)["data"]
+    assert a["id"]!=selected["id"]
+    addresses=api("/api/addresses",b)["data"]
+    assert any(x["id"]==selected["id"] and not x["isDefault"] for x in addresses)
+    variant_product=find_product("Native QA Fractional Rice")
+    variant=next(v for v in variant_product["variants"] if v["variantValue"]=="QA Standard")
+    pid,vid=variant_product["id"],variant["id"]
+    assert d(variant["stockQuantity"])>=Decimal(".25")
+    single=api("/api/rfq",b,{"title":"Native QA single exact variant","description":"Disposable exact fraction and variant review.","productId":pid,"variantId":vid,"quantity":.25,"unit":"kg"},status=201)["data"]
+    q=api(qpath(single),s,{"offeredProductId":pid,"offeredVariantId":vid,"pricePerUnit":112.20,"deliveryDays":4,"message":"First exact option quote."},status=201)["data"]
+    assert q["offerMode"]=="sku" and q["offer"]["variantId"]==vid and q["offer"]["quantity"]==.25 and d(q["totalPrice"])==Decimal("28.05")
+    p1=find_product("Premium Basmati Rice — 50kg Bag")
+    p2=find_product("Aromatic Kataribhog Rice — 25kg")
+    assert all(not p.get("variants") and p["unit"]=="pcs" for p in (p1,p2))
+    basket=api("/api/rfq",b,{"title":"Native QA complete two-line basket","description":"Same real supplier, each selected SKU and price.","basketLines":[{"productId":p1["id"],"quantity":10,"unit":"pcs"},{"productId":p2["id"],"quantity":20,"unit":"pcs"}]},status=201)["data"]
+    prices={p1["id"]:Decimal("3850.25"),p2["id"]:Decimal("2410.75")}
+    lines=[{"requestItemId":i["id"],"pricePerUnit":float(prices[i["requestedSku"]["productId"]])} for i in basket["items"]]
+    bq=api(qpath(basket),s,{"lines":lines,"deliveryDays":7,"message":"One complete two-line basket."},status=201)["data"]
+    assert bq["offerMode"]=="basket" and len(bq["lines"])==2 and d(bq["totalPrice"])==Decimal("86717.50")
+    inquiry=api("/api/rfq",b,{"title":"Native QA inquiry only","description":"No orderable SKU agreed; this is a non-binding sourcing inquiry.","quantity":5,"unit":"pcs"},status=201)["data"]
+    iq=api(qpath(inquiry),s,{"offeredProductId":None,"pricePerUnit":100,"deliveryDays":3,"message":"Inquiry only, no SKU selected."},status=201)["data"]
+    assert iq["offerMode"]=="inquiry" and iq["offer"] is None
+    # All actual GET wire projections (no tokens/private fields in this file).
+    projections={key:detail(b,rfq["id"]) for key,rfq in (("single",single),("basket",basket),("inquiry",inquiry))}
+    (OUT/"actual-rfq-fixture.json").write_text(json.dumps(projections,ensure_ascii=False))
+    record("PASS actual owned non-default selected address, exact variant / complete catalog basket / explicit inquiry-only quotes from real handlers")
+    return buyer,s,selected["id"],single,q,basket,bq,inquiry,iq,variant["sku"]
+def revise(s,single,q):
+    o=q["offer"]
+    updated=api(qpath(single),s,{"offeredProductId":o["productId"],"offeredVariantId":o["variantId"],"pricePerUnit":116.20,"deliveryDays":5,"message":"Revised exact option quote.","expectedRevision":q["revision"]},status=201)["data"]
+    assert updated["id"]==q["id"] and updated["revision"]==q["revision"]+1 and d(updated["totalPrice"])==Decimal("29.05")
+    return updated
+def check_order(b,rfq,expected,address_id,before):
+    actual=detail(b,rfq["id"])
+    order_id=actual["convertedOrderId"]
+    assert order_id and actual["convertedOrderNumber"]
+    assert order_ids(b)-before=={order_id}
+    order=api("/api/orders/"+order_id,b)["data"]
+    assert order["paymentStatus"]=="unpaid" and d(order["totalAmount"])==d(expected["totalPrice"])
+    assert order["shippingAddress"]["id"]==address_id and "Disposable RFQ selected address" in order["shippingAddress"]["addressLine1"]
+    assert len(order["subOrders"])==1
+    sub=order["subOrders"][0]
+    assert sub["shippingCost"] is None and d(sub["subtotal"])==d(expected["totalPrice"])
+    actual_lines={x["productId"]:(x["variant"]["id"] if x.get("variant") else None,d(x["quantity"]),d(x["unitPrice"]),d(x["totalPrice"])) for x in sub["items"]}
+    expected_lines={x["productId"]:(x["variantId"],d(x["quantity"]),d(x["pricePerUnit"]),d(x["totalPrice"])) for x in (expected.get("lines") or [expected["offer"]])}
+    assert len(sub["items"])==len(expected_lines) and actual_lines==expected_lines
+    source=order["procurement"]
+    assert source["evidence"]=="verified_at_conversion" and source["request"]["id"]==rfq["id"]
+    assert source["quote"]["id"]==expected["id"] and source["quote"]["revision"]==expected["revision"]
+    recorded={x["offer"]["productId"]:x["offer"] for x in source["lines"]}
+    assert recorded=={x["productId"]:x for x in (expected.get("lines") or [expected["offer"]])}
+    record("PASS "+rfq["title"]+": one actual unpaid order "+actual["convertedOrderNumber"]+", selected owned address, no quoted shipping charge, exact agreed lines and amount")
+    return actual
+def fixture_preflight(b,s,address,single,q,basket,bq,inquiry,iq):
+    before=order_ids(b)
+    updated=revise(s,single,q)
+    award_path="/api/rfq/"+single["id"]+"/quotes/"+q["id"]
+    api(award_path,b,{"action":"accept","expectedRevision":q["revision"]},method="PATCH",status=409)
+    assert current_quote(b,single,q["id"])["status"]=="pending" and order_ids(b)==before
+    api(award_path,b,{"action":"accept","expectedRevision":updated["revision"]},method="PATCH")
+    assert order_ids(b)==before
+    convert="/api/rfq/"+single["id"]+"/convert-order"
+    api(convert,b,{"shippingAddressId":address,"shippingAgreedSeparately":False},status=400)
+    assert order_ids(b)==before
+    api(convert,b,{"shippingAddressId":address,"shippingAgreedSeparately":True},status=201)
+    check_order(b,single,updated,address,before)
+    api(convert,b,{"shippingAddressId":address,"shippingAgreedSeparately":True},status=409)
+    before=order_ids(b)
+    api("/api/rfq/"+basket["id"]+"/quotes/"+bq["id"],b,{"action":"accept","expectedRevision":bq["revision"]},method="PATCH")
+    api("/api/rfq/"+basket["id"]+"/convert-order",b,{"shippingAddressId":address,"shippingAgreedSeparately":True},status=201)
+    check_order(b,basket,bq,address,before)
+    before=order_ids(b)
+    api("/api/rfq/"+inquiry["id"]+"/quotes/"+iq["id"],b,{"action":"accept","expectedRevision":iq["revision"]},method="PATCH")
+    api("/api/rfq/"+inquiry["id"]+"/convert-order",b,{"shippingAddressId":address,"shippingAgreedSeparately":True},status=409)
+    assert not detail(b,inquiry["id"])["convertedOrderId"] and order_ids(b)==before
+    record("PASS isolated current API stale revision, separate shipping, once-only conversion and inquiry-only nonconversion")
+
+# Same proven physical device and accessibility primitives as Home QA.
+VIEWPORT="tall"
+LAUNCHER_ANR_COUNT=0
+PIXEL_LAUNCHER="com.google.android.apps.nexuslauncher"
+def adb(*args,timeout=35):
+    return subprocess.check_output(["adb",*args],timeout=timeout,stderr=subprocess.DEVNULL)
+def visible(n):
+    bounds=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
+    return len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]
+def ui():
+    global LAST_UI,LAUNCHER_ANR_COUNT
+    for _ in range(3):
+        try:
+            adb("shell","rm","-f","/sdcard/zylod-home.xml")
+            adb("shell","uiautomator","dump","/sdcard/zylod-home.xml")
+            LAST_UI=adb("shell","cat","/sdcard/zylod-home.xml")
+            nodes=[n for n in ET.fromstring(LAST_UI).iter("node") if visible(n)]
+        except (subprocess.SubprocessError,ET.ParseError): return []
+        # The f03bee9 run proved BOTH emulators displayed a system ANR from
+        # Pixel Launcher over the responsive Zylod onboarding. Recover only
+        # that exact, unrelated launcher dialog on this disposable device.
+        # Never dismiss or mark a Zylod/system crash as a passed app test.
+        title=next((n.get("text") for n in nodes if n.get("package")=="android" and
+                    n.get("resource-id")=="android:id/alertTitle" and
+                    "isn't responding" in n.get("text","")),None)
+        if title is None: return nodes
+        if title!="Pixel Launcher isn't responding":
+            raise AssertionError("Unexpected Android ANR: "+title)
+        close=next((n for n in nodes if n.get("resource-id")=="android:id/aerr_close" and
+                    n.get("package")=="android" and n.get("clickable")=="true"),None)
+        assert close is not None, "Pixel Launcher ANR missing its system close action"
+        LAUNCHER_ANR_COUNT+=1
+        assert LAUNCHER_ANR_COUNT<=3, "Disposable emulator launcher repeatedly fails"
+        screenshot(f"harness-{VIEWPORT}-launcher-anr-{LAUNCHER_ANR_COUNT}")
+        tap(close)
+        adb("shell","am","force-stop",PIXEL_LAUNCHER)
+        time.sleep(3)
+        record("RECOVERED verified unrelated Pixel Launcher ANR; Zylod UI still requires real tests")
+    raise AssertionError("Unable to restore the native app after Pixel Launcher ANR")
+def tag(n): return n.get("resource-id","").split(":id/")[-1]
+def label(n): return n.get("text","")+" "+n.get("content-desc","")
+def home_marker(n): return tag(n) in {"zylod-home","home-search-input"} or n.get("text")=="Deliver to"
+def wait(pred, name, seconds=120):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        for n in ui():
+            if pred(n): return n
+        time.sleep(2)
+    raise AssertionError("UI missing: "+name)
+def tap(n):
+    bounds=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
+    assert len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]
+    adb("shell","input","tap",str((bounds[0]+bounds[2])//2),str((bounds[1]+bounds[3])//2))
+def by_tag(name,seconds=120): return wait(lambda n:tag(n)==name,name,seconds)
+def has_text(s,seconds=120):return wait(lambda n:s in label(n),s,seconds)
+def screenshot(name):
+    p=OUT/(name+".png")
+    data=adb("exec-out","screencap","-p")
+    assert data[:8]==b"\x89PNG\r\n\x1a\n"
+    p.write_bytes(data)
+    w,h=struct.unpack(">II",data[16:24])
+    record(f"Screenshot {name}: actual {w}x{h} PNG")
+    return w,h
+def open_app():
+    launch=adb("shell","am","start","-W","-n",ACTIVITY,timeout=90).decode(errors="replace")
+    assert "Error:" not in launch and "Exception" not in launch, "Native launch failed: "+launch
+    foreground=adb("shell","dumpsys","activity","activities").decode(errors="replace")
+    # On a fresh AVD the background launcher can still be rebuilding after
+    # first boot. Stop this known disposable emulator process only after
+    # the real native activity is resumed; never stop the app under test.
+    if any(PKG in line for line in foreground.splitlines() if
+           "mResumedActivity" in line or "topResumedActivity" in line):
+        adb("shell","am","force-stop",PIXEL_LAUNCHER)
+def home():
+    wait(home_marker,"native Home search or delivery header",240)
+    has_text("Trending Products")
+def swipe(direction, area=None):
+    # Real physical region. Cart has a fixed checkout summary below its
+    # scrollable list; swiping from 76% of the entire tall phone landed in
+    # that summary on 6345 despite a real correctly selected cart below.
+    left,top,right,bottom=area if area is not None else (0,0,VIEW_W,VIEW_H)
+    x=str((left+right)//2)
+    height=bottom-top
+    high,low=str(top+int(height*.76)),str(top+int(height*.31))
+    start,end=(high,low) if direction=="down" else (low,high)
+    adb("shell","input","swipe",x,start,x,end,"420"); time.sleep(1.2)
+def onboarding_button(text):
+    for _ in range(3):
+        nodes=ui()
+        exact=next((n for n in nodes if n.get("clickable")=="true" and
+                    (n.get("text")==text or n.get("content-desc")==text)),None)
+        if exact is not None: return exact
+        # The child text can be unmerged on older Compose/accessibility builds.
+        exact=next((n for n in nodes if n.get("text")==text),None)
+        if exact is not None: return exact
+        swipe("down")
+    return has_text(text,30)
+def first_run_home():
+    initial=wait(lambda n:home_marker(n) or "Source Global" in label(n) or
+                 n.get("text") in ("Next","Skip","Continue as guest"),"native Home or actual onboarding",240)
+    if home_marker(initial): return
+    has_text("Source Global")
+    screenshot("00a-onboarding-"+VIEWPORT+"-source")
+    tap(onboarding_button("Next"))
+    has_text("Trade Securely")
+    tap(onboarding_button("Next"))
+    has_text("Scale Faster")
+    for action in ("Get Started","Create buyer account","Sign in"):
+        onboarding_button(action)
+    # Both final actions use the real guest callback; the primary final CTA
+    # is present in the actual device hierarchy on both physical sizes.
+    # Do not depend on a localized/stale secondary label to enter Home.
+    wait(lambda n:tag(n)=="welcome-guest" or n.get("text") in
+         ("Continue as guest","Skip"),"real guest onboarding action",30)
+    screenshot("00b-onboarding-"+VIEWPORT+"-account-actions")
+    tap(onboarding_button("Get Started"))
+    record("PASS three actual onboarding stages and account/guest actions reachable on "+VIEWPORT+" viewport")
+def local_endpoint():
+    raw=adb("shell","run-as",PKG,"cat","shared_prefs/zylod_config.xml")
+    value=ET.fromstring(raw).find("./string[@name='native_base_url']")
+    assert value is not None and value.text.rstrip("/")=="http://10.0.2.2:3000", "Debug APK is not bound to disposable runner; no mutations permitted"
+def screen(w,h,d):
+    global VIEW_W,VIEW_H
+    def metrics():
+        sizes=adb("shell","wm","size").decode(errors="replace").strip()
+        densities=adb("shell","wm","density").decode(errors="replace").strip()
+        return sizes,densities,re.findall(r"(\d+)x(\d+)",sizes),re.findall(r"(?:Physical|Override) density: (\d+)",densities)
+    sizes,densities,actual,scales=metrics()
+    # Avoid forcing a live configuration change on the newly booted
+    # launcher when its preconfigured framebuffer/density is already right.
+    if not actual or tuple(map(int,actual[-1]))!=(w,h):
+        adb("shell","wm","size",f"{w}x{h}")
+    if not scales or int(scales[-1])!=d:
+        adb("shell","wm","density",str(d))
+    time.sleep(8)
+    sizes,densities,actual,scales=metrics()
+    assert actual and scales, "Emulator viewport unavailable"
+    VIEW_W,VIEW_H=map(int,actual[-1])
+    density=int(scales[-1])
+    assert (VIEW_W,VIEW_H,density)==(w,h,d), "Emulator did not accept requested logical viewport: "+sizes+" "+densities
+    record(f"Android logical viewport {VIEW_W}x{VIEW_H}, {density} dpi ({VIEW_W*160/density:.0f}x{VIEW_H*160/density:.0f} dp); "+sizes.replace("\n","; "))
+def wait_server(pred,name,seconds=45):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        if pred(): return
+        time.sleep(2)
+    raise AssertionError(name)
+
+def region_bounds(name):
+    n=next((n for n in ui() if tag(n)==name and n.get("scrollable")=="true"),None)
+    if n is None:
+        n=next((n for n in ui() if tag(n)==name),None)
+    assert n is not None,"Actual scrolling region missing: "+name
+    return tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
+def find_tag(name,region="rfq-list-scroll",attempts=8):
+    for direction in ("down","up"):
+        for _ in range(attempts):
+            found=next((n for n in ui() if tag(n)==name),None)
+            if found is not None:return found
+            swipe(direction,region_bounds(region))
+    return by_tag(name,20)
+def enabled(n):return n.get("enabled")=="true"
+def await_enabled_tag(name,region="rfq-list-scroll"):
+    found=find_tag(name,region)
+    if enabled(found):return found
+    return wait(lambda n:tag(n)==name and enabled(n),name+" enabled",60)
+def open_request(r):
+    row=find_tag("rfq-row-"+r["id"])
+    # A row can grow taller than the actual viewport after expansion. Tap
+    # its visible header, not the middle of a large expanded child list.
+    x1,y1,x2,y2=map(int,re.findall(r"\d+",row.get("bounds","")))
+    adb("shell","input","tap",str(x1+min(65,(x2-x1)//2)),str(y1+min(40,(y2-y1)//2)))
+    time.sleep(1)
+def open_review(r,quoted):
+    open_request(r)
+    tap(await_enabled_tag("rfq-accept-"+quoted["id"]))
+    by_tag("rfq-award-confirm")
+def award_from_open_review(b,r,quoted):
+    tap(by_tag("rfq-award-confirm"))
+    wait_server(lambda:current_quote(b,r,quoted["id"])["status"]=="accepted","Native exact quote was not awarded",60)
+    assert detail(b,r["id"])["status"]=="awarded"
+def review_and_convert(b,r,quoted,address,before,label_name):
+    tap(await_enabled_tag("rfq-convert-"+r["id"]))
+    has_text("Review accepted quote")
+    total=find_tag("rfq-convert-total","rfq-convert-scroll")
+    assert "excludes delivery" in label(total) and d(re.search(r"৳([0-9.]+)",label(total)).group(1))==d(quoted["totalPrice"])
+    assert not enabled(by_tag("rfq-convert-confirm"))
+    screenshot(label_name+"-actual-terms")
+    actual=find_tag("rfq-convert-address-"+address,"rfq-convert-scroll")
+    assert actual.get("checked")!="true" and actual.get("selected")!="true"
+    tap(actual)
+    wait(lambda n:tag(n)=="rfq-convert-address-"+address and (n.get("checked")=="true" or n.get("selected")=="true"),"owned address explicitly selected")
+    assert not enabled(by_tag("rfq-convert-confirm"))
+    consent=find_tag("rfq-convert-shipping-consent","rfq-convert-scroll")
+    assert consent.get("checked")=="false" and enabled(consent)
+    assert order_ids(b)==before
+    tap(consent)
+    wait(lambda n:tag(n)=="rfq-convert-shipping-consent" and n.get("checked")=="true","explicit separate delivery consent")
+    confirm=by_tag("rfq-convert-confirm")
+    assert enabled(confirm)
+    screenshot(label_name+"-actual-consent")
+    local_endpoint()
+    tap(confirm)
+    wait_server(lambda:bool(detail(b,r["id"])["convertedOrderId"]),"Native conversion did not create linked unpaid order",85)
+    receipt=check_order(b,r,quoted,address,before)
+    has_text(receipt["convertedOrderNumber"])
+    link=find_tag("rfq-open-linked-order")
+    screenshot(label_name+"-actual-linked-order")
+    return link,receipt
+def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku):
+    b=buyer["token"]
+    adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk",timeout=180)
+    screen(1080,2400,420)
+    open_app();first_run_home();home();local_endpoint()
+    # Actual disposable authenticated buyer, using the debug-only session
+    # receiver; this test does not claim password-entry UI coverage.
+    cmd="am broadcast -a com.zylod.wholesale.DEBUG_SET_SESSION -p "+PKG+" --es token "+shlex.quote(b)+" --es user_json "+shlex.quote(json.dumps(buyer["user"],separators=(",",":")))+" --es user_type buyer"
+    adb("shell",cmd)
+    adb("shell","am","force-stop",PKG);open_app();home();local_endpoint()
+    # Use the real documented native scheme / page router, not a fake view.
+    adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://rfq-list","-n",ACTIVITY,timeout=90)
+    has_text("My RFQs");by_tag("rfq-list-scroll");local_endpoint()
+    assert screenshot("01-real-native-rfq-list")== (1080,2400)
+    before=order_ids(b)
+    open_review(single,q)
+    has_text(sku);has_text("Revision "+str(q["revision"]))
+    screenshot("02-single-original-revision")
+    updated=revise(s,single,q)
+    tap(by_tag("rfq-award-confirm"))
+    has_text("The quote changed.",45)
+    assert current_quote(b,single,q["id"])["status"]=="pending" and order_ids(b)==before
+    has_text("Revised exact option quote.",45)
+    tap(await_enabled_tag("rfq-accept-"+q["id"]))
+    has_text("Revision "+str(updated["revision"]))
+    screenshot("03-single-revised-review")
+    award_from_open_review(b,single,updated)
+    assert order_ids(b)==before
+    record("PASS actual native stale reviewed revision did not award; current exact variant revision explicitly accepted")
+    link,receipt=review_and_convert(b,single,updated,address,before,"04-single")
+    tap(link);has_text(receipt["convertedOrderNumber"],120)
+    screenshot("05-real-order-detail")
+    adb("shell","input","keyevent","4");has_text("My RFQs")
+    before=order_ids(b)
+    open_review(basket,bq);has_text("Whole-basket quote")
+    screenshot("06-basket-award-review");award_from_open_review(b,basket,bq)
+    assert order_ids(b)==before
+    review_and_convert(b,basket,bq,address,before,"07-basket")
+    before=order_ids(b)
+    open_review(inquiry,iq);has_text("Inquiry only")
+    screenshot("08-inquiry-award-review")
+    award_from_open_review(b,inquiry,iq)
+    explanation=find_tag("rfq-conversion-unavailable")
+    assert "Inquiry-only" in label(explanation)
+    assert not any(tag(n)=="rfq-convert-"+inquiry["id"] for n in ui())
+    assert order_ids(b)==before and not detail(b,inquiry["id"])["convertedOrderId"]
+    screenshot("09-inquiry-awarded-no-conversion")
+    record("PASS actual native inquiry-only award truthfully has no conversion and creates no order")
+    record("PASS actual native RFQ buyer device flow, no payment or real order")
+
+try:
+    buyer,s,address,single,q,basket,bq,inquiry,iq,sku=prepare()
+    if opts.api_preflight:
+        fixture_preflight(buyer["token"],s,address,single,q,basket,bq,inquiry,iq)
+    else:
+        physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku)
+except Exception as e:
+    message=str(e)
+    for secret in tokens+[os.environ.get("ZYLOD_DEMO_PASSWORD","")]:
+        if secret:message=message.replace(secret,"[redacted]")
+    record("FAIL "+type(e).__name__+": "+message)
+    if not opts.api_preflight:
+        try:screenshot("failure-rfq")
+        except Exception:pass
+        if LAST_UI:
+            diagnostic=LAST_UI.decode(errors="replace")
+            for secret in tokens:
+                diagnostic=diagnostic.replace(secret,"[redacted]")
+            (OUT/"failure-ui.xml").write_text(diagnostic)
+    raise SystemExit(1)

@@ -6,6 +6,7 @@ import com.zylod.wholesale.data.api.RfqDetailQuoteDto
 import com.zylod.wholesale.data.api.RfqItemDto
 import com.zylod.wholesale.data.api.RfqQuoteDto
 import com.zylod.wholesale.data.api.RfqRowDto
+import com.zylod.wholesale.data.api.RfqOfferDto
 import com.zylod.wholesale.ui.wallet.formatBdt
 import com.zylod.wholesale.ui.wallet.formatRelativeDate
 import java.text.SimpleDateFormat
@@ -92,6 +93,11 @@ data class RfqQuoteRow(
     val pending: Boolean,
     /** status == accepted (the quote that wins the conversion). */
     val accepted: Boolean,
+    val revision: Int? = null,
+    val modeLabel: String? = null,
+    val reviewLines: List<RfqOfferDto> = emptyList(),
+    val canAccept: Boolean = false,
+    val canReject: Boolean = false,
 )
 
 /** The full detail payload behind an expanded card (GET api/rfq/{id}). */
@@ -114,6 +120,10 @@ data class RfqDetail(
     /** awarded && convertedOrder==null && convertedOrderId blank. */
     val convertible: Boolean,
     val createdLabel: String?,
+    val buyerId: String? = null,
+    val conversionTerms: RfqConversionTerms? = null,
+    val conversionUnavailableReason: String? = null,
+    val convertedOrderId: String? = null,
 )
 
 /** Buyer list page (GET api/rfq?role=buyer) — typed on ITS envelope type. */
@@ -133,7 +143,7 @@ fun RfqRowDto.toRfqRow() = RfqRow(
     title = title?.takeIf(String::isNotBlank) ?: "Untitled RFQ",
     status = status?.takeIf(String::isNotBlank),
     statusLabel = rfqStatusLabel(status),
-    summaryLabel = summaryLabelOf(quantity, unit, targetPrice),
+    summaryLabel = if (requestMode in setOf("basket", "sourcing-basket")) "${items.size} requested lines" else summaryLabelOf(quantity, unit, targetPrice),
     deliveryCity = deliveryCity?.takeIf(String::isNotBlank),
     deadlineLabel = deadlineLabelOf(deadline),
     quoteCount = quoteCount,
@@ -160,28 +170,33 @@ fun RfqDetailDto.toRfqDetail() = RfqDetail(
     categorySlug = categorySlug?.takeIf(String::isNotBlank),
     status = status?.takeIf(String::isNotBlank),
     statusLabel = rfqStatusLabel(status),
-    summaryLabel = summaryLabelOf(quantity, unit, targetPrice),
+    summaryLabel = if (requestMode in setOf("basket", "sourcing-basket")) "${items.size} requested lines" else summaryLabelOf(quantity, unit, targetPrice),
     buyerName = buyerName?.takeIf(String::isNotBlank),
     deliveryCity = deliveryCity?.takeIf(String::isNotBlank),
     deadlineLabel = deadlineLabelOf(deadline),
     items = items.map { it.toItemRow() },
-    quotes = quotes.map { it.toQuoteRow() },
+    quotes = quotes.map { it.toQuoteRow(this) },
     convertedOrderNumber = convertedOrder?.orderNumber?.takeIf(String::isNotBlank)
         ?: convertedOrderNumber?.takeIf(String::isNotBlank),
-    convertible = convertibleOf(
-        status = status,
-        convertedOrderId = convertedOrderId,
-        convertedOrderNumber = convertedOrder?.orderNumber,
-    ),
+    convertible = conversionTerms() != null,
     createdLabel = formatRelativeDate(createdAt).takeIf(String::isNotBlank),
+    buyerId = buyerId, conversionTerms = conversionTerms(),
+    conversionUnavailableReason = conversionUnavailableReason(),
+    convertedOrderId = convertedOrder?.id ?: convertedOrderId,
 )
 
 private fun RfqItemDto.toItemRow() = RfqItemRow(
     // RfqItemDto carries no stableKey — id with hash fallback.
     key = "ritem-" + (id?.takeIf(String::isNotBlank) ?: "item-${hashCode()}"),
-    name = productName?.takeIf(String::isNotBlank) ?: "Unnamed item",
-    specs = specifications?.takeIf(String::isNotBlank),
-    qtyLabel = quantityLabelOf(quantity, unit),
+    name = requestedSku?.productName?.takeIf(String::isNotBlank) ?: productName?.takeIf(String::isNotBlank) ?: "Unnamed item",
+    specs = listOfNotNull(specifications?.takeIf(String::isNotBlank), requestedSku?.productSku?.takeIf(String::isNotBlank)?.let { "SKU $it" },
+        requestedSku?.takeIf { !it.variantId.isNullOrBlank() }?.let { listOfNotNull(it.variantName, it.variantValue, it.variantSku?.let { code -> "SKU $code" }).joinToString(" · ") })
+        .filter(String::isNotBlank).joinToString("\n").takeIf(String::isNotBlank),
+    qtyLabel = quantityLabelOf(quantity, unit) + (if (unit == "bundle") {
+        val size = requestedSku?.bundleSize ?: requestedBundleSize
+        val base = requestedSku?.baseUnit ?: requestedBaseUnit
+        if (size != null && size.isFinite() && size > 1 && !base.isNullOrBlank()) " (pack of ${com.zylod.wholesale.data.api.exactQuantityText(size)} $base)" else " (pack details unavailable)"
+    } else ""),
     targetLabel = targetPrice?.takeIf { it > 0.0 }?.let { formatBdt(it) },
 )
 
@@ -199,19 +214,29 @@ private fun RfqQuoteDto.toQuoteRow() = RfqQuoteRow(
     accepted = status?.trim()?.lowercase(Locale.US) == "accepted",
 )
 
-private fun RfqDetailQuoteDto.toQuoteRow() = RfqQuoteRow(
+private fun RfqDetailQuoteDto.toQuoteRow(detail: RfqDetailDto): RfqQuoteRow {
+    val reviewed = detail.reviewedQuote(this)
+    val inquiry = detail.inquiryQuote(this)
+    val canDecide = id?.isNotBlank() == true && rfqId == detail.id && revision != null && revision >= 0 && status == "pending" && detail.status in setOf("open", "quoted")
+    return RfqQuoteRow(
     key = "rq-$stableKey",
     id = id?.takeIf(String::isNotBlank),
     supplierLabel = supplier?.displayName?.takeIf(String::isNotBlank) ?: "Supplier",
-    priceLabel = pricePerUnit?.takeIf { it > 0.0 }?.let { "${formatBdt(it)} / unit" },
-    totalLabel = totalPrice?.takeIf { it > 0.0 }?.let { formatBdt(it) },
+    priceLabel = pricePerUnit?.takeIf { it.isFinite() && it > 0.0 }?.let { rfqMoney(it) + (reviewed?.lines?.singleOrNull()?.unit?.let { u -> " / $u" } ?: "") },
+    totalLabel = totalPrice?.takeIf { it.isFinite() && it > 0.0 }?.let(::rfqMoney),
     deliveryLabel = deliveryDays?.takeIf { it > 0 }?.let { "${it}d delivery" },
     message = message?.takeIf(String::isNotBlank),
     status = status?.takeIf(String::isNotBlank),
     statusLabel = quoteStatusLabel(status),
     pending = status?.trim()?.lowercase(Locale.US) == "pending",
     accepted = status?.trim()?.lowercase(Locale.US) == "accepted",
-)
+    revision = revision,
+    modeLabel = when { reviewed?.basket == true -> "Whole-basket quote"; reviewed?.legacy == true -> "Verified legacy linked SKU"; reviewed != null -> "Exact catalog SKU"; inquiry -> "Inquiry only — not orderable"; else -> "Exact offer terms unavailable" },
+    reviewLines = reviewed?.lines.orEmpty(),
+    canAccept = canDecide && (reviewed != null || inquiry),
+    canReject = canDecide,
+    )
+}
 
 /* ─── label precomputes (pure JVM, main-thread like AdminModels) ─────────── */
 

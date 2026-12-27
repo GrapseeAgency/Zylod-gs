@@ -27,13 +27,12 @@ import retrofit2.http.Query
  *  - GET api/rfq/{id} — rfq/[id]/route.ts. Detail payload, NO pagination.
  *    404 for a missing OR non-owned id (same body: "RFQ request not found").
  *  - PATCH api/rfq/{id}/quotes/{quoteId} — rfq/[id]/quotes/[quoteId]/
- *    route.ts. Buyer award action: body EXACTLY { action: "accept"|"reject"
- *    } → { success, data: { quote, rfqStatus } }. 409s: "Cannot <action>
+ *    route.ts. Buyer award action: body EXACTLY { action: "accept"|"reject", expectedRevision } → { success, data: { quote, rfqStatus } }. 409s: "Cannot <action>
  *    quotes on an RFQ with status \"<status>\"" and "Quote already
  *    <status>" — surfaced verbatim by the VM.
  *  - POST api/rfq/{id}/convert-order — rfq/[id]/convert-order/route.ts.
- *    Converts an awarded RFQ into a real order; body { shippingAddressId? }
- *    (strict destructuring — an empty JSON object is valid) → 201
+ *    Converts an awarded RFQ into a real order; body { shippingAddressId,
+ *    shippingAgreedSeparately: true } (both required) → 201
  *    { success, data: { orderId, orderNumber, totalAmount, quantity,
  *    unitPrice } }. 409s include "Cannot convert an RFQ with status
  *    \"<status>\"", "No accepted quote on this RFQ" and "This RFQ has
@@ -78,10 +77,7 @@ interface RfqApi {
     suspend fun detail(@Path("id") id: String): Response<ApiEnvelope<RfqDetailDto>>
 
     /**
-     * Buyer award action on one supplier quote — body EXACTLY
-     * { action: "accept" | "reject" } (the handler destructures only
-     * `action`; anything else is ignored server-side, so the request DTO
-     * carries just that field).
+     * Buyer award action on one reviewed revision: action + expectedRevision.
      */
     @PATCH("api/rfq/{id}/quotes/{quoteId}")
     suspend fun awardQuote(
@@ -91,10 +87,7 @@ interface RfqApi {
     ): Response<ApiEnvelope<RfqAwardDataDto>>
 
     /**
-     * Convert an awarded RFQ into a real order. Body { shippingAddressId? }
-     * — optional, strict destructuring; the native flow sends an empty
-     * object (the VM posts [RfqConvertRequest] with a null address id,
-     * serialized as {} by the explicitNulls=false Json).
+     * Convert the accepted RFQ with a real address and explicit separate freight consent.
      */
     @POST("api/rfq/{id}/convert-order")
     suspend fun convertToOrder(
@@ -126,6 +119,9 @@ data class RfqRowDto(
     val deadline: String? = null,
     val status: String? = null,
     val productId: String? = null,
+    val requestMode: String? = null,
+    val requestedVariantId: String? = null,
+    val requestedSku: RfqOfferDto? = null,
     val convertedOrderId: String? = null,
     val convertedOrderNumber: String? = null,
     val items: List<RfqItemDto> = emptyList(),
@@ -150,6 +146,9 @@ data class RfqItemDto(
     val quantity: Double? = null,
     val unit: String? = null,
     val targetPrice: Double? = null,
+    val requestedSku: RfqOfferDto? = null,
+    val requestedBaseUnit: String? = null,
+    val requestedBundleSize: Double? = Double.NaN,
 )
 
 /**
@@ -162,6 +161,11 @@ data class RfqQuoteDto(
     val id: String? = null,
     val rfqId: String? = null,
     val supplierId: String? = null,
+    val revision: Int? = null,
+    val offerMode: String? = null,
+    val offer: RfqOfferDto? = null,
+    val lines: List<RfqOfferDto>? = null,
+    val legacyOffer: RfqOfferDto? = null,
     val pricePerUnit: Double? = null,
     val totalPrice: Double? = null,
     val deliveryDays: Int? = null,
@@ -196,6 +200,9 @@ data class RfqDetailDto(
     val deadline: String? = null,
     val status: String? = null,
     val productId: String? = null,
+    val requestMode: String? = null,
+    val requestedVariantId: String? = null,
+    val requestedSku: RfqOfferDto? = null,
     val convertedOrderId: String? = null,
     val convertedOrderNumber: String? = null,
     val buyerName: String? = null,
@@ -214,6 +221,11 @@ data class RfqDetailQuoteDto(
     val id: String? = null,
     val rfqId: String? = null,
     val supplierId: String? = null,
+    val revision: Int? = null,
+    val offerMode: String? = null,
+    val offer: RfqOfferDto? = null,
+    val lines: List<RfqOfferDto>? = null,
+    val legacyOffer: RfqOfferDto? = null,
     val pricePerUnit: Double? = null,
     val totalPrice: Double? = null,
     val deliveryDays: Int? = null,
@@ -243,11 +255,12 @@ data class RfqConvertedOrderDto(
 
 /* ─── PATCH api/rfq/{id}/quotes/{quoteId} (award) ────────────────────────── */
 
-/** Award request — the handler destructures EXACTLY { action }. */
+/** Award request binds the reviewed revision. */
 @Immutable
 @Serializable
 data class RfqAwardRequest(
     val action: String,
+    val expectedRevision: Int,
 )
 
 /** Award success data: the updated quote + the RFQ's new status. */
@@ -268,6 +281,11 @@ data class RfqAwardQuoteDto(
     val id: String? = null,
     val rfqId: String? = null,
     val supplierId: String? = null,
+    val revision: Int? = null,
+    val offerMode: String? = null,
+    val offer: RfqOfferDto? = null,
+    val lines: List<RfqOfferDto>? = null,
+    val legacyOffer: RfqOfferDto? = null,
     val pricePerUnit: Double? = null,
     val totalPrice: Double? = null,
     val deliveryDays: Int? = null,
@@ -278,11 +296,12 @@ data class RfqAwardQuoteDto(
 
 /* ─── POST api/rfq/{id}/convert-order ────────────────────────────────────── */
 
-/** Convert request — { shippingAddressId? }; null serializes as {} (strict). */
+/** Strict address and separate shipping consent. */
 @Immutable
 @Serializable
 data class RfqConvertRequest(
-    val shippingAddressId: String? = null,
+    val shippingAddressId: String,
+    val shippingAgreedSeparately: Boolean,
 )
 
 /**
@@ -297,4 +316,29 @@ data class RfqConvertDataDto(
     val totalAmount: Double? = null,
     val quantity: Double? = null,
     val unitPrice: Double? = null,
+    val productId: String? = null,
+    val variantId: String? = null,
+    val lines: List<RfqOfferDto>? = null,
+)
+
+/** Server-projected exact requested SKU or negotiated offer. Absent economics
+ * are valid only for requested SKU snapshots, never for an orderable offer. */
+@Immutable
+@Serializable
+data class RfqOfferDto(
+    val productId: String? = null,
+    val productName: String? = null,
+    val productSku: String? = null,
+    val supplierId: String? = null,
+    val variantId: String? = null,
+    val variantName: String? = null,
+    val variantValue: String? = null,
+    val variantSku: String? = null,
+    val unit: String? = null,
+    val baseUnit: String? = null,
+    val bundleSize: Double? = Double.NaN,
+    val quantity: Double? = null,
+    val pricePerUnit: Double? = null,
+    val totalPrice: Double? = null,
+    val requestItemId: String? = null,
 )
