@@ -14,6 +14,9 @@ import { Badge } from '@/components/ui/badge';
 
 interface EarningsData {
   grossGMV: number;
+  bookedGrossBDT:number;
+  bookedShipmentCount:number;
+  commissionStatus:string;
   netEarnings: number;
   platformCommission: number;
   availablePayout: number;
@@ -23,7 +26,7 @@ interface EarningsData {
   totalOrders: number;
   commissionRate: string;
   currency: string;
-  recentSales: { total: number; date: string }[];
+  recentSales: { total: number; date: string;shipmentId:string;orderNumber:string;status:string;paymentStatus:string }[];
 }
 
 interface CommissionRow {
@@ -33,6 +36,7 @@ interface CommissionRow {
   grossAmount: number;
   ratePercent: string;
   commissionAmount: number;
+  commissionStatus:string;
   netPayout: number;
   status: string;
   date: string;
@@ -41,6 +45,7 @@ interface CommissionRow {
 interface CommissionsData {
   totalGross: number;
   totalCommissions: number;
+  commissionStatus:string;totalOrderCount:number;totalShipmentCount:number;hasMore:boolean;nextCursor:string|null;
   items: CommissionRow[];
 }
 
@@ -48,12 +53,17 @@ const bdt = (n: number) =>
   `৳${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric',timeZone:'UTC' });
 
 function statusChip(status: string) {
   switch (status) {
     case 'settled':
       return <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">Settled</Badge>;
+    case 'released_to_wallet':return <Badge variant="outline">Released to wallet</Badge>;
+    case 'refund_status_recorded':return <Badge variant="outline">Refund status recorded</Badge>;
+    case 'returned_shipments':return <Badge variant="outline">Returned shipments</Badge>;
+    case 'awaiting_reconciliation':return <Badge variant="outline">Awaiting reconciliation</Badge>;
+    case 'awaiting_payment':return <Badge variant="outline">Awaiting payment</Badge>;
     case 'in_escrow':
       return <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">In escrow</Badge>;
     default:
@@ -202,19 +212,19 @@ export function RevenueReportsPagePage() {
                     <CardContent className="p-4">
                       <div className="flex items-center gap-2 text-primary">
                         <TrendingUp className="w-4 h-4" />
-                        <span className="text-xs font-medium">Gross GMV</span>
+                        <span className="text-xs font-medium">Booked shipment value</span>
                       </div>
                       <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
-                        {bdt(earnings.grossGMV)}
+                        {bdt(earnings.bookedGrossBDT)}
                       </p>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">{earnings.totalOrders} orders</p>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">{earnings.bookedShipmentCount} non-cancelled shipments (may be unpaid/returned)</p>
                     </CardContent>
                   </Card>
                   <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
                     <CardContent className="p-4">
                       <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
                         <Wallet className="w-4 h-4" />
-                        <span className="text-xs font-medium">Net Earnings</span>
+                        <span className="text-xs font-medium">Recorded wallet releases</span>
                       </div>
                       <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
                         {bdt(earnings.netEarnings)}
@@ -229,7 +239,7 @@ export function RevenueReportsPagePage() {
                         <span className="text-xs font-medium">Commission</span>
                       </div>
                       <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
-                        {bdt(earnings.platformCommission)}
+                        {earnings.commissionStatus==="not_recorded"?"Not recorded":bdt(earnings.platformCommission)}
                       </p>
                       <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">No commission charge separately recorded</p>
                     </CardContent>
@@ -260,7 +270,7 @@ export function RevenueReportsPagePage() {
                       <p className="font-bold text-gray-900 mt-1 dark:text-gray-100">{bdt(earnings.pendingEscrow)}</p>
                     </div>
                     <div>
-                      <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Total Paid Out</p>
+                      <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Recorded completed payouts</p>
                       <p className="font-bold text-gray-900 mt-1 dark:text-gray-100">{bdt(earnings.totalPaidOut)}</p>
                     </div>
                   </CardContent>
@@ -269,7 +279,7 @@ export function RevenueReportsPagePage() {
                 {/* Recent sales — real rows */}
                 <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
                   <CardHeader className="pb-2">
-                    <CardTitle className="text-base dark:text-gray-100">Recent Sales</CardTitle>
+                    <CardTitle className="text-base dark:text-gray-100">Recent booked shipments</CardTitle>
                     <CardDescription className="dark:text-gray-400 dark:text-gray-500">
                       Your most recent sub-order totals — server-computed
                     </CardDescription>
@@ -277,7 +287,7 @@ export function RevenueReportsPagePage() {
                   <CardContent>
                     {earnings.recentSales.length === 0 ? (
                       <p className="text-sm text-gray-400 py-4 text-center dark:text-gray-500 dark:text-gray-400">
-                        No sales yet — your recent sales totals will appear here.
+                        No booked shipments recorded yet.
                       </p>
                     ) : (
                       <div className="space-y-2">
@@ -286,7 +296,7 @@ export function RevenueReportsPagePage() {
                             key={i}
                             className="flex items-center justify-between border-b border-gray-100 pb-2 last:border-0 last:pb-0 dark:border-gray-800"
                           >
-                            <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{fmtDate(s.date)}</span>
+                            <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{s.orderNumber} · {fmtDate(s.date)}<br/>{s.status} · {s.paymentStatus}</span>
                             <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{bdt(s.total)}</span>
                           </div>
                         ))}
@@ -301,35 +311,35 @@ export function RevenueReportsPagePage() {
             {commissions && (
               <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base dark:text-gray-100">Commission History</CardTitle>
+                  <CardTitle className="text-base dark:text-gray-100">Recorded order statements</CardTitle>
                   <CardDescription className="dark:text-gray-400 dark:text-gray-500">
-                    Per-order commission at the standard {commissions.items[0]?.ratePercent || '3.0%'} B2B rate
+                    No separately approved commission ledger is recorded. Showing {commissions.items.length} of {commissions.totalOrderCount} booked orders (UTC dates).
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
                   {commissions.items.length === 0 ? (
                     <div className="py-8 text-center space-y-2">
                       <Inbox className="h-8 w-8 text-gray-300 mx-auto dark:text-gray-600 dark:text-gray-400 dark:text-gray-500" />
-                      <p className="text-sm font-medium text-gray-700 dark:text-gray-300 dark:text-gray-200">No commission rows yet</p>
+                      <p className="text-sm font-medium text-gray-700 dark:text-gray-300 dark:text-gray-200">No booked order statements yet</p>
                       <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 max-w-xs mx-auto">
-                        When buyers place orders on your products, the platform-fee breakdown per order will appear here.
+                        Recorded booked orders and wallet-release evidence appear here; fee policy is not assumed.
                       </p>
                     </div>
                   ) : (
                     <>
                       <div className="mb-3 grid grid-cols-2 gap-3 text-xs">
                         <div className="rounded-lg border border-gray-100 p-3 dark:border-gray-800">
-                          <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Total Gross</p>
+                          <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500">All booked value</p>
                           <p className="font-bold text-gray-900 mt-1 dark:text-gray-100">{bdt(commissions.totalGross)}</p>
                         </div>
                         <div className="rounded-lg border border-gray-100 p-3 dark:border-gray-800">
-                          <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Total Commissions</p>
-                          <p className="font-bold text-gray-900 mt-1 dark:text-gray-100">{bdt(commissions.totalCommissions)}</p>
+                          <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Commission evidence</p>
+                          <p className="font-bold text-gray-900 mt-1 dark:text-gray-100">{commissions.commissionStatus==="not_recorded"?"Not recorded":bdt(commissions.totalCommissions)}</p>
                         </div>
                       </div>
 
                       {/* Desktop table */}
-                      <div className="hidden md:block max-h-96 overflow-y-auto">
+                      <div className="hidden md:block max-h-96 overflow-auto">
                         <table className="w-full text-sm">
                           <thead className="sticky top-0 bg-white dark:bg-gray-900">
                             <tr className="text-left text-xs text-gray-500 border-b dark:text-gray-400 dark:text-gray-500 dark:border-gray-800">
@@ -339,7 +349,7 @@ export function RevenueReportsPagePage() {
                               <th className="py-2 pr-3 font-medium text-right">Gross</th>
                               <th className="py-2 pr-3 font-medium text-right">Rate</th>
                               <th className="py-2 pr-3 font-medium text-right">Commission</th>
-                              <th className="py-2 pr-3 font-medium text-right">Net Payout</th>
+                              <th className="py-2 pr-3 font-medium text-right">Released to wallet</th>
                               <th className="py-2 font-medium">Status</th>
                             </tr>
                           </thead>
@@ -351,7 +361,7 @@ export function RevenueReportsPagePage() {
                                 <td className="py-2.5 pr-3 font-mono text-xs">{r.subOrderNumber}</td>
                                 <td className="py-2.5 pr-3 text-right">{bdt(r.grossAmount)}</td>
                                 <td className="py-2.5 pr-3 text-right">{r.ratePercent}</td>
-                                <td className="py-2.5 pr-3 text-right">{bdt(r.commissionAmount)}</td>
+                                <td className="py-2.5 pr-3 text-right">{r.commissionStatus==="not_recorded"?"Not recorded":bdt(r.commissionAmount)}</td>
                                 <td className="py-2.5 pr-3 text-right font-semibold whitespace-nowrap">{bdt(r.netPayout)}</td>
                                 <td className="py-2.5">{statusChip(r.status)}</td>
                               </tr>
@@ -371,7 +381,7 @@ export function RevenueReportsPagePage() {
                               </div>
                               <div className="text-right shrink-0">
                                 <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{bdt(r.netPayout)}</p>
-                                <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">net payout</p>
+                                <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">released to wallet</p>
                               </div>
                             </div>
                             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 dark:text-gray-300">
@@ -380,7 +390,7 @@ export function RevenueReportsPagePage() {
                               <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Rate</span>
                               <span className="text-right">{r.ratePercent}</span>
                               <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Commission</span>
-                              <span className="text-right">{bdt(r.commissionAmount)}</span>
+                              <span className="text-right">{r.commissionStatus==="not_recorded"?"Not recorded":bdt(r.commissionAmount)}</span>
                             </div>
                             <div className="pt-1">{statusChip(r.status)}</div>
                           </div>
@@ -388,6 +398,7 @@ export function RevenueReportsPagePage() {
                       </div>
                     </>
                   )}
+                  {commissions.totalOrderCount>0&&<Button variant="outline" className="w-full min-h-11 mt-3" onClick={()=>navigate("commission-history")}>View full statement archive</Button>}
                 </CardContent>
               </Card>
             )}
@@ -397,9 +408,7 @@ export function RevenueReportsPagePage() {
               <CardContent className="p-4 flex items-start gap-3">
                 <ShieldCheck className="w-5 h-5 text-primary mt-0.5 shrink-0" />
                 <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed dark:text-gray-300">
-                  Earnings are settled by the finance team. Commission is the standard B2B wholesale
-                  rate applied to gross GMV. Money only leaves your wallet when a payout is
-                  <span className="font-semibold"> completed with a reference</span> — a request alone never moves funds.
+                  Booked amounts are not paid receipts, wallet credits or earnings. No commission rate is recorded. A payout request reserves funds; completed payouts require recorded operator evidence. This report is not independent bank clearance.
                 </p>
               </CardContent>
             </Card>

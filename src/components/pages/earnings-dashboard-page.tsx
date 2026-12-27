@@ -5,7 +5,7 @@ import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt} from '@/lib/settlement-display'
 import { AccountGate } from '@/components/shared/account-gate'
 import {
   ArrowLeft, DollarSign, TrendingUp, BarChart3,
@@ -15,6 +15,9 @@ import {
 
 interface EarningsData {
   grossGMV: number
+  bookedGrossBDT:number
+  bookedShipmentCount:number
+  commissionStatus:string
   netEarnings: number
   platformCommission: number
   availablePayout: number
@@ -22,13 +25,13 @@ interface EarningsData {
   totalPaidOut?: number
   totalOrders: number
   commissionRate: string
-  recentSales: Array<{ total: number; date: string }>
+  recentSales: Array<{ total: number; date: string;shipmentId:string;orderNumber:string;status:string;paymentStatus:string }>
 }
 
 export function EarningsDashboardPage() {
   const { goBack, navigate } = useNavigationStore()
   const { token, isAuthenticated, user } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
+  const formatPrice=formatSettlementBdt
 
   // t216 honesty fix: this is a SUPPLIER money page. Guests and buyer
   // accounts get an account gate — never a fabricated ৳0 revenue dashboard.
@@ -162,7 +165,7 @@ export function EarningsDashboardPage() {
           <div className="flex justify-between items-center text-rose-600 dark:text-rose-300">
             <span className="text-xs font-bold uppercase tracking-wider">Net Realized Revenue</span>
             <span className="text-xs font-black bg-rose-500/20 px-2 py-0.5 rounded-full border border-rose-500/30">
-              {data.totalOrders} Orders
+              {data.bookedShipmentCount} Orders
             </span>
           </div>
 
@@ -177,15 +180,15 @@ export function EarningsDashboardPage() {
 
           <div className="grid grid-cols-2 gap-2 pt-3 border-t border-black/10 dark:border-white/10">
             <div className="bg-black/5 dark:bg-gray-900/5 rounded-2xl p-3 border border-black/5 dark:border-white/5">
-              <span className="text-[10px] text-slate-500 dark:text-neutral-400 uppercase font-bold block">Gross GMV</span>
+              <span className="text-[10px] text-slate-500 dark:text-neutral-400 uppercase font-bold block">Booked shipment value</span>
               <span className="text-sm font-bold text-slate-800 dark:text-neutral-100 block font-mono mt-0.5">
-                {formatPrice(data.grossGMV)}
+                {formatPrice(data.bookedGrossBDT)}
               </span>
             </div>
             <div className="bg-black/5 dark:bg-gray-900/5 rounded-2xl p-3 border border-black/5 dark:border-white/5">
-              <span className="text-[10px] text-slate-500 dark:text-neutral-400 uppercase font-bold block">Total Orders</span>
+              <span className="text-[10px] text-slate-500 dark:text-neutral-400 uppercase font-bold block">Booked shipments</span>
               <span className="text-sm font-bold text-amber-600 dark:text-amber-300 block font-mono mt-0.5">
-                {data.totalOrders}
+                {data.bookedShipmentCount}
               </span>
             </div>
           </div>
@@ -213,17 +216,17 @@ export function EarningsDashboardPage() {
         {/* Financial Highlights Breakdown */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
           <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-            Revenue Analytics Breakdown
+            Recorded commercial and wallet amounts
           </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-slate-50 dark:bg-background md:rounded-xl md:border md:border-slate-100 dark:border-neutral-800 md:flex-col md:items-start md:gap-1">
-              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Gross Merchandise Value (GMV)</span>
-              <span className="font-bold text-slate-900 dark:text-neutral-100 font-mono">{formatPrice(data.grossGMV)}</span>
+              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Gross booked value (non-cancelled shipments)</span>
+              <span className="font-bold text-slate-900 dark:text-neutral-100 font-mono">{formatPrice(data.bookedGrossBDT)}</span>
             </div>
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-slate-50 dark:bg-background md:rounded-xl md:border md:border-slate-100 dark:border-neutral-800 md:flex-col md:items-start md:gap-1">
               <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Recorded platform commission</span>
-              <span className="font-bold text-rose-600 font-mono">-{formatPrice(data.platformCommission)}</span>
+              <span className="font-bold text-rose-600 font-mono">{data.commissionStatus==="not_recorded"?"Not recorded":formatPrice(data.platformCommission)}</span>
             </div>
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-slate-50 dark:bg-background md:rounded-xl md:border md:border-slate-100 dark:border-neutral-800 md:flex-col md:items-start md:gap-1">
               <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Available for Bank Payout</span>
@@ -232,16 +235,16 @@ export function EarningsDashboardPage() {
             {/* Task 73: these two were hidden zeros before the escrow + payout
                 ledgers existed — now they are the seller's real money state. */}
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-amber-50 md:rounded-xl md:border md:border-amber-100 md:flex-col md:items-start md:gap-1">
-              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Held in SafePay Escrow (in transit)</span>
+              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Recorded held escrow</span>
               <span className="font-bold text-amber-600 font-mono">{formatPrice(data.pendingEscrow)}</span>
             </div>
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-emerald-50 md:rounded-xl md:border md:border-emerald-100 md:flex-col md:items-start md:gap-1">
-              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Withdrawals actually recorded as settled</span>
+              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Recorded completed withdrawals</span>
               <span className="font-bold text-emerald-700 font-mono">{formatPrice(data.totalPaidOut ?? 0)}</span>
             </div>
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-slate-50 dark:bg-background md:rounded-xl md:border md:border-slate-100 dark:border-neutral-800 md:flex-col md:items-start md:gap-1">
-              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Total Orders Recorded</span>
-              <span className="font-bold text-amber-600 font-mono">{data.totalOrders}</span>
+              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Booked shipments recorded</span>
+              <span className="font-bold text-amber-600 font-mono">{data.bookedShipmentCount}</span>
             </div>
           </div>
         </div>
@@ -249,7 +252,7 @@ export function EarningsDashboardPage() {
         {/* Recent Wholesale Sales */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
           <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-            Recent Sales Activity
+            Recent booked shipments (not receipts)
           </h2>
           {data.recentSales.length > 0 ? (
             <div className="divide-y divide-slate-50 text-xs">
@@ -257,18 +260,18 @@ export function EarningsDashboardPage() {
                 <div key={i} className="py-2.5 flex justify-between items-center">
                   <div className="flex items-center gap-2">
                     <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />
-                    <span className="font-semibold text-slate-700 dark:text-neutral-300">Sub-Order Fulfillment</span>
+                    <span className="font-semibold text-slate-700 dark:text-neutral-300">{sale.orderNumber} · {sale.status} · {sale.paymentStatus}</span>
                   </div>
                   <div className="text-right">
                     <span className="font-bold font-mono text-slate-900 dark:text-neutral-100 block">{formatPrice(sale.total)}</span>
-                    <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">{new Date(sale.date).toLocaleDateString()}</span>
+                    <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">{new Date(sale.date).toLocaleDateString(undefined,{timeZone:"UTC"})}</span>
                   </div>
                 </div>
               ))}
             </div>
           ) : (
             <div className="py-6 text-center text-slate-400 dark:text-neutral-500 dark:text-neutral-400 text-xs">
-              No sales orders recorded yet.
+              No booked shipment records yet.
             </div>
           )}
         </div>

@@ -65,18 +65,20 @@ export async function GET(request: NextRequest) {
     const payoutAgg = await db.sellerPayouts.aggregate({ where:{supplierId,status:'completed'}, _sum:{amount:true} })
     const netEarnings = releasedAgg._sum.amount || 0
 
-    // Monthly breakdown (last 6 months calculation)
+    // Recent non-cancelled booked shipments, not receipts or fulfillment.
     const subOrders = await db.subOrders.findMany({
       where: { supplierId, status: { not: 'cancelled' } },
-      select: { subtotal: true, shippingCost: true, createdAt: true },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
+      select: { id:true,subtotal: true, shippingCost: true, createdAt: true,status:true,order:{select:{paymentStatus:true,orderNumber:true}} },
+      orderBy: [{ createdAt: 'desc' },{id:'desc'}],
+      take: 10,
     })
 
     return NextResponse.json({
       success: true,
       data: {
         grossGMV,
+        bookedGrossBDT:grossGMV,
+        bookedShipmentCount:totalOrders,
         netEarnings,
         platformCommission,
         availablePayout,
@@ -88,7 +90,9 @@ export async function GET(request: NextRequest) {
         commissionStatus: 'not_recorded',
         releasedToWallet: netEarnings,
         currency: 'BDT',
-        recentSales: subOrders.slice(0, 10).map((s) => ({
+        metricNotes:["Booked non-cancelled shipment goods and quoted freight, including unpaid and returned shipments; not receipts or net revenue.","Wallet releases and operator-recorded payout evidence are separate, no approved commission rate recorded."],
+        recentSales: subOrders.map((s) => ({
+          shipmentId:s.id,orderNumber:s.order.orderNumber,status:s.status,paymentStatus:s.order.paymentStatus,
           total: s.subtotal + (s.shippingCost || 0),
           date: s.createdAt.toISOString(),
         })),

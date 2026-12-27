@@ -1,22 +1,27 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect,useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt} from '@/lib/settlement-display'
 import { AccountGate } from '@/components/shared/account-gate'
 import { ArrowLeft, Percent, DollarSign, Receipt, CheckCircle2, Calendar, FileText, ShieldCheck, TrendingUp, AlertCircle } from 'lucide-react'
 import { PageLoader } from '@/components/ui/page-loader'
 export function CommissionHistoryPage() {
   const { goBack, navigate } = useNavigationStore()
   const { token, isAuthenticated, user } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
+  const formatPrice=formatSettlementBdt
 
   const [data, setData] = useState<{
     totalGross: number
     totalCommissions: number
+    commissionStatus:string
+    totalOrderCount:number
+    totalShipmentCount:number
+    hasMore:boolean
+    nextCursor:string|null
     items: Array<{
       id: string
       orderNumber: string
@@ -28,15 +33,13 @@ export function CommissionHistoryPage() {
       status: string
       date: string
     }>
-  }>({
-    totalGross: 0,
-    totalCommissions: 0,
-    items: [],
-  })
+  }|null>(null)
 
   const [loading, setLoading] = useState(true)
   const [sessionExpired, setSessionExpired] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [loadingMore,setLoadingMore]=useState(false),[moreError,setMoreError]=useState('')
+  const generation=useRef(0)
 
   // Deep links can mount before the boot session probe settles — keep loading briefly.
   useEffect(() => {
@@ -45,32 +48,37 @@ export function CommissionHistoryPage() {
     return () => clearTimeout(t)
   }, [isAuthenticated])
 
-  useEffect(() => {
-    async function load() {
-      if (!token) return
-      try {
-        const res = await fetch('/api/finance/commissions', {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (res.status === 401 || res.status === 403) {
-          setSessionExpired(true)
-          return
-        }
-        if (res.ok) {
-          const json = await res.json()
-          if (json.data) setData(json.data)
-          else setLoadError('No commission data was returned for your account.')
-        } else {
-          setLoadError(`Could not load your commission statements (HTTP ${res.status}).`)
-        }
-      } catch {
-        setLoadError('Network error while loading your commission statements. Check your connection and retry.')
-      } finally {
-        setLoading(false)
-      }
+  const isSupplier=isAuthenticated&&user?.userType==='supplier'
+  useEffect(()=>{
+    if(!isSupplier)return
+    const current=++generation.current,controller=new AbortController()
+    setLoading(true);setData(null);setLoadError('');setSessionExpired(false);setMoreError('');setLoadingMore(false)
+    async function load(){
+      try{
+        const res=await fetch('/api/finance/commissions',{credentials:'include',headers:token?{Authorization:'Bearer '+token}:{},signal:controller.signal})
+        if(current!==generation.current)return
+        if(res.status===401||res.status===403){setSessionExpired(true);return}
+        const json=await res.json()
+        if(!res.ok||!json.data)throw new Error(json.error||'Could not load your recorded order statements.')
+        setData(json.data)
+      }catch(e){if(current===generation.current&&!controller.signal.aborted)setLoadError(e instanceof Error?e.message:'Could not reach statements.')}
+      finally{if(current===generation.current)setLoading(false)}
     }
-    load()
-  }, [token])
+    load();return()=>{generation.current++;controller.abort()}
+  },[isSupplier,user?.id,token])
+  async function loadMore(){
+    if(!data?.nextCursor||loadingMore)return
+    const current=generation.current,cursor=data.nextCursor
+    setLoadingMore(true);setMoreError('')
+    try{
+      const res=await fetch('/api/finance/commissions?cursor='+encodeURIComponent(cursor),{credentials:'include',headers:token?{Authorization:'Bearer '+token}:{}})
+      if(current!==generation.current)return
+      const json=await res.json()
+      if(!res.ok||!json.data)throw new Error(json.error||'Could not load older statements.')
+      setData(previous=>previous?{...json.data,items:[...previous.items,...json.data.items.filter((row:{id:string})=>!previous.items.some(p=>p.id===row.id))]}:json.data)
+    }catch(e){if(current===generation.current)setMoreError(e instanceof Error?e.message:'Could not load older statements.')}
+    finally{if(current===generation.current)setLoadingMore(false)}
+  }
 
   if (sessionExpired) {
     return <AccountGate title="Session expired" message="Your session has ended. Sign in again to view your commission statements." />
@@ -79,7 +87,7 @@ export function CommissionHistoryPage() {
     return (
       <AccountGate
         title="Sign in to view your commission statements"
-        message="Commission statements show the real platform fees deducted from your fulfilled orders. Sign in to continue."
+        message="Recorded order statements show booked shipment values, wallet releases and whether commission evidence exists. Sign in to continue."
         showBecomeSupplier
       />
     )
@@ -119,14 +127,14 @@ export function CommissionHistoryPage() {
               <Percent className="h-5 w-5 text-rose-600 dark:text-rose-300" />
             </div>
             <div>
-              <span className="text-[10px] uppercase font-bold text-rose-600 dark:text-rose-300">Total Deductions</span>
+              <span className="text-[10px] uppercase font-bold text-rose-600 dark:text-rose-300">Recorded commission</span>
               <div className="text-2xl md:text-4xl font-black font-mono mt-0.5">
-                {formatPrice(data.totalCommissions)}
+                {loading?"Loading…":data?.commissionStatus==="not_recorded"?"Not recorded":data?formatPrice(data.totalCommissions):"Unavailable"}
               </div>
             </div>
           </div>
           <p className="text-xs text-slate-600 dark:text-neutral-300 pt-1">
-            Recorded seller order amounts and wallet releases. No separate marketplace commission charge is recorded.
+            Booked non-cancelled goods and quoted freight may include unpaid or returned shipments. Wallet release is recorded separately; no approved commission charge is recorded.
           </p>
         </div>
 
@@ -137,16 +145,17 @@ export function CommissionHistoryPage() {
           </div>
         )}
 
+        {data&&<section className="text-sm text-muted-foreground space-y-1"><p>All {data.totalOrderCount} booked orders ({data.totalShipmentCount} non-cancelled shipments): <strong>{formatPrice(data.totalGross)}</strong> gross booked value.</p><p>Showing {data.items.length} of {data.totalOrderCount} recorded orders, dates UTC.</p></section>}
         {/* Ledger */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
           <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center justify-between text-xs font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500 md:hidden">
             <span>Sub-Order / Date</span>
-            <span>Recorded fee / Net</span>
+            <span>Fee / Released to wallet</span>
           </div>
 
           {loading ? (
             <PageLoader label="Loading Commission Statements…" />
-          ) : data.items.length > 0 ? (
+          ) : loadError ? <div className="p-6 text-sm text-muted-foreground">Statement records could not be loaded.</div> : data&&data.items.length > 0 ? (
             <>
               {/* Mobile card list */}
               <div className="divide-y divide-slate-100 dark:divide-neutral-800 md:hidden">
@@ -155,13 +164,13 @@ export function CommissionHistoryPage() {
                     <div>
                       <span className="font-bold text-slate-900 dark:text-neutral-100 block">PO #{item.orderNumber}</span>
                       <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block mt-0.5">
-                        Gross: {formatPrice(item.grossAmount)} • {new Date(item.date).toLocaleDateString()}
+                        Gross: {formatPrice(item.grossAmount)} • {new Date(item.date).toLocaleDateString(undefined,{timeZone:"UTC"})}
                       </span>
                     </div>
 
                     <div className="text-right">
                       <span className="font-black font-mono text-rose-600 block">
-                        -{formatPrice(item.commissionAmount)}
+                        Not recorded
                       </span>
                       <span className="text-[10px] font-bold text-emerald-600 font-mono block">
                         Released: {formatPrice(item.netPayout)}
@@ -172,7 +181,7 @@ export function CommissionHistoryPage() {
               </div>
 
               {/* Desktop table */}
-              <div className="hidden md:block">
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-background text-left text-xs font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
@@ -187,10 +196,10 @@ export function CommissionHistoryPage() {
                     {data.items.map((item) => (
                       <tr key={item.id} className="hover:bg-slate-50 dark:bg-background dark:hover:bg-card">
                         <td className="py-3 px-5 font-bold text-slate-900 dark:text-neutral-100">PO #{item.orderNumber}</td>
-                        <td className="py-3 px-3 text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{new Date(item.date).toLocaleDateString()}</td>
+                        <td className="py-3 px-3 text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{new Date(item.date).toLocaleDateString(undefined,{timeZone:"UTC"})}</td>
                         <td className="py-3 px-3 text-right text-slate-700 dark:text-neutral-300">{formatPrice(item.grossAmount)}</td>
                         <td className="py-3 px-3 text-right font-black font-mono text-rose-600">
-                          -{formatPrice(item.commissionAmount)}
+                          Not recorded
                         </td>
                         <td className="py-3 px-5 text-right font-bold font-mono text-emerald-600">
                           {formatPrice(item.netPayout)}
@@ -204,10 +213,12 @@ export function CommissionHistoryPage() {
           ) : (
             <div className="py-12 text-center text-slate-400 dark:text-neutral-500 dark:text-neutral-400 space-y-1">
               <Percent className="h-8 w-8 mx-auto text-slate-400 dark:text-neutral-300 stroke-[1.5]" />
-              <span className="text-xs font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 block">No commission records</span>
+              <span className="text-xs font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 block">No booked order statements</span>
             </div>
           )}
         </div>
+        {data?.hasMore&&<Button className="w-full min-h-11" variant="outline" onClick={loadMore} disabled={loadingMore}>{loadingMore?'Loading…':'Load older statements'}</Button>}
+        {moreError&&<p role="alert" className="text-sm text-destructive">{moreError}</p>}
       </main>
     </div>
   )
