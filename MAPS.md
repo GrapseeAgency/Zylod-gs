@@ -38,7 +38,7 @@ NEXT_PUBLIC_MAP_GLYPHS_URL=https://tiles.openfreemap.org/fonts/{fontstack}/{rang
 NEXT_PUBLIC_MAP_ATTRIBUTION=© OpenStreetMap contributors · © OpenFreeMap
 
 # Routing (distance/ETA for live delivery)
-OSRM_BASE_URL=https://router.project-osrm.org   # ⚠ public DEMO — see below
+OSRM_BASE_URL=   # optional approved OSRM-compatible router; unset means no road route or ETA
 
 # Live delivery socket.io mini-service (mini-services/delivery-service)
 DELIVERY_SOCKET_URL=http://127.0.0.1:3006       # internal /broadcast endpoint
@@ -58,7 +58,7 @@ DELIVERY_ROOM_SECRET=<64-hex random string>
   Before launch: self-host OSRM (`docker osrm/osrm-backend` + a Bangladesh/India extract from
   Geofabrik — ~1 GB, one machine handles this load easily) or use a commercialDirections API
   that mirrors the contract. Set `OSRM_BASE_URL` accordingly.
-- When routing is down the API returns the **straight-line distance explicitly labeled** and
+- With no explicitly configured router, the app does not send shipment coordinates to a default public demo. For a fresh recorded driver position and actual order-time coordinates, unavailable routing returns the **straight-line distance explicitly labeled** and
   **no ETA** — never a made-up duration.
 
 ## Live delivery pipeline (how a customer sees the driver move)
@@ -74,7 +74,7 @@ customer (fallback) ──GET /api/delivery/orders/[orderId]/live every 20 s─�
 
 - Customer access: buyer owner, admin, or the assigned driver. Snapshot includes destination
   (only if the address has lat/lng), road route + ETA (only if the router answers), and honest
-  notes (stale ping > 5 min, un-geocoded address, routing outage).
+  notes (stale ping > 5 min, missing original order-time map coordinates, unconfigured or unavailable router). A stale position carries no route or ETA; an active assignment alone is not a fresh position.
 - `gps_ping` rows are filtered OUT of all customer-facing tracking-history endpoints
   (orders/[id], /track, /timeline) — they are positions, not status events.
 
@@ -107,7 +107,7 @@ for both services).
    One active driver per sub-order; assignment is what authorizes the driver's phone to push pings.
 3. Driver app pushes pings to `POST /api/delivery/suborders/[subOrderId]/location`
    `{lat, lng, accuracy?, speed?, heading?}` while the sub-order is being delivered.
-4. Customer opens **Track Order** → live map appears while any sub-order status is `shipped`.
+4. Customer opens **Track Order** → assigned-driver tracking state appears when a shipment is `shipped`; a map needs a recorded position or original destination. An assignment by itself does not imply real dispatch or current GPS.
 
 ### Production checklist (Railway)
 

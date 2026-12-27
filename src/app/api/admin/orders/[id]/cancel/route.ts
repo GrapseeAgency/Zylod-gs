@@ -129,6 +129,7 @@ export async function POST(
         data: { status:'cancelled' }
       })
       if(cancelled.count!==active.length) throw new ConcurrentCancelError()
+      await tx.deliveryAssignments.updateMany({where:{subOrderId:{in:active.map(so=>so.id)},status:'active'},data:{status:'cancelled',completedAt:new Date()}})
       const paymentsFailed=await tx.payments.updateMany({where:{orderId:current.id,status:'pending',transactionId:null},data:{status:'failed'}})
       // Successfully received historical receipts remain success records.
       // The separate attested outgoing ledger proves the reversal.

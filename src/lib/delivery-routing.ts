@@ -2,10 +2,9 @@
  * Road routing for live delivery tracking.
  *
  * Distance/ETA come from an OSRM-compatible HTTP routing service:
- *   OSRM_BASE_URL (default: the public demo router https://router.project-osrm.org)
+ *   OSRM_BASE_URL (explicitly configured; otherwise no external routing request)
  *
- * The public demo server is fine for development but is rate-limited and
- * NOT contracted for production traffic — see MAPS.md. For production set
+ * An unconfigured router is not an authorized service or an ETA. For real routing set
  * OSRM_BASE_URL to a self-hosted OSRM instance or a commercial equivalent
  * that speaks the same /route/v1/driving contract.
  *
@@ -14,7 +13,7 @@
  * and no ETA at all — never a fabricated duration.
  */
 
-const OSRM_BASE = process.env.OSRM_BASE_URL || 'https://router.project-osrm.org'
+const OSRM_BASE=process.env.OSRM_BASE_URL?.trim()||null
 
 export interface RouteResult {
   /** metres along the road network */
@@ -71,6 +70,7 @@ export async function routeDriverToDestination(
   destLng: number
 ): Promise<RoutingOutcome> {
   const straightLineM = haversineM(driverLat, driverLng, destLat, destLng)
+  if(!OSRM_BASE)return {route:null,straightLineM,routingNote:'Road routing is not configured — showing straight-line distance, no ETA.'}
 
   const key = `${driverLat.toFixed(4)},${driverLng.toFixed(4)}> ${destLat.toFixed(4)},${destLng.toFixed(4)}`
   const hit = cache.get(key)
@@ -102,7 +102,7 @@ export async function routeDriverToDestination(
         }>
       }
       const r = json.routes?.[0]
-      if (json.code !== 'Ok' || !r) {
+      if (json.code !== 'Ok' || !r || !Number.isFinite(r.distance)||r.distance<0||!Number.isFinite(r.duration)||r.duration<0||!Array.isArray(r.geometry?.coordinates)||r.geometry.coordinates.length<2||!r.geometry.coordinates.every(x=>Array.isArray(x)&&x.length===2&&x.every(Number.isFinite))) {
         outcome = {
           route: null,
           straightLineM,

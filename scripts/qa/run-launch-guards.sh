@@ -8,7 +8,7 @@ export ADMIN_BOOTSTRAP_SECRET="$(openssl rand -hex 32)"
 export DELIVERY_SOCKET_URL=http://127.0.0.1:3148
 export ZYLOD_EXPECTED_WEB_COMMIT="${GITHUB_SHA:-$(git rev-parse HEAD)}"
 expected_commit="$ZYLOD_EXPECTED_WEB_COMMIT"
-unset AUTH_EMAIL_URL AUTH_EMAIL_TOKEN AUTH_SMS_URL AUTH_SMS_TOKEN ZYLOD_AUTH_FIXTURE_MODE
+unset AUTH_EMAIL_URL AUTH_EMAIL_TOKEN AUTH_SMS_URL AUTH_SMS_TOKEN ZYLOD_AUTH_FIXTURE_MODE OSRM_BASE_URL
 server=""
 stop_server() { if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$server" || true; server=""; fi; }
 trap stop_server EXIT
@@ -54,7 +54,7 @@ node scripts/qa/wholesale-search-query-smoke.mjs
 node scripts/qa/explicit-wholesale-decimal-smoke.mjs
 node scripts/qa/shipping-admin-input-smoke.mjs
 node --experimental-transform-types scripts/qa/auth-transport-smoke.mjs
-for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer rfq-basket rfq-sourcing rfq-revision-request rfq-quote-history rfq-activity-notice rfq-decimal-stock bulk-cart-quantity reorder-cart quick-order-sku bulk-pricing-terms barcode-exact manual-delivery-agreement shipping-quote-notification admin-shipping-configuration shipping-book-concurrency shipment-weight-precision shipping-free-above-precision shipping-quote-consent ordinary-price-consent purchase-basis-consent variant-identity-consent commercial-dashboard commercial-finance-report merchandising-funding rewards-availability group-price-history live-showcase unavailable-offers kyc-private listing-create-intent seller-catalog-precision inventory-warehouse inventory-adjustment-intent warehouse-reconciliation seller-upload-intent-scale seller-product-edit backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
+for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer rfq-basket rfq-sourcing rfq-revision-request rfq-quote-history rfq-activity-notice rfq-decimal-stock bulk-cart-quantity reorder-cart quick-order-sku bulk-pricing-terms barcode-exact manual-delivery-agreement shipping-quote-notification admin-shipping-configuration shipping-book-concurrency shipment-weight-precision shipping-free-above-precision shipping-quote-consent ordinary-price-consent purchase-basis-consent variant-identity-consent commercial-dashboard commercial-finance-report delivery-tracking-lifecycle merchandising-funding rewards-availability group-price-history live-showcase unavailable-offers kyc-private listing-create-intent seller-catalog-precision inventory-warehouse inventory-adjustment-intent warehouse-reconciliation seller-upload-intent-scale seller-product-edit backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
 
 # An intentionally wrong but reachable SQLite schema cannot pass readiness.
 unset QA_EXPECT_BOOT_SENTINEL ZYLOD_DISPOSABLE_FINANCE_TEST PAYMENT_WEBHOOK_SECRET

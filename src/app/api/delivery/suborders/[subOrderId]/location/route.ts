@@ -4,6 +4,8 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { broadcastDeliveryPing } from '@/lib/delivery-broadcast'
+import {checkoutTransaction,isCheckoutBusy} from '@/lib/checkout-write'
+import {terminalDeliveryStatuses} from '@/lib/delivery-position'
 
 /**
  * POST /api/delivery/suborders/[subOrderId]/location — DRIVER ONLY
@@ -69,73 +71,21 @@ export async function POST(
   const { lat, lng, accuracy, speed } = parsed.data
 
   try {
-    const assignment = await db.deliveryAssignments.findFirst({
-      where: {
-        subOrderId,
-        driverId: auth.user.id,
-        status: 'active',
-      },
+    const result=await checkoutTransaction(false,async tx=>{
+      const assignment=await tx.deliveryAssignments.findFirst({where:{subOrderId,driverId:auth.user!.id,status:'active'}})
+      if(!assignment)return {error:'No active delivery assignment for this driver on this sub-order. Location was NOT recorded.',status:403} as const
+      const shipment=await tx.subOrders.findUnique({where:{id:subOrderId},select:{status:true,orderId:true}})
+      if(!shipment||terminalDeliveryStatuses.includes(shipment.status))return {error:'This shipment is closed. Location was NOT recorded.',status:409} as const
+      const recordedAt=new Date()
+      const ping=await tx.orderTracking.create({data:{subOrderId,status:'gps_ping',lat,lng,accuracy:accuracy??null,speed:speed??null,driverSessionId:assignment.id,trackedAt:recordedAt}})
+      return {ping,orderId:shipment.orderId} as const
     })
-    if (!assignment) {
-      return NextResponse.json(
-        {
-          error:
-            'No active delivery assignment for this driver on this sub-order. Location was NOT recorded.',
-        },
-        { status: 403 }
-      )
-    }
+    if('error' in result)return NextResponse.json({error:result.error},{status:result.status})
+    broadcastDeliveryPing({orderId:result.orderId,subOrderId,lat,lng,accuracy:accuracy??null,speed:speed??null,recordedAt:result.ping.trackedAt.toISOString()})
+    return NextResponse.json({ok:true,pingId:result.ping.id,recordedAt:result.ping.trackedAt.toISOString()})
 
-    // Task 123: terminal sub-orders refuse pings even if an assignment row
-    // somehow stayed active — GPS tracking ends when the shipment does.
-    const terminal = await db.subOrders.findUnique({
-      where: { id: subOrderId },
-      select: { status: true },
-    })
-    if (!terminal || ['delivered', 'cancelled', 'returned'].includes(terminal.status)) {
-      return NextResponse.json(
-        { error: `Sub-order is ${terminal?.status ?? 'gone'} — GPS tracking is closed. Location was NOT recorded.` },
-        { status: 409 }
-      )
-    }
-
-    const recordedAt = new Date()
-    const ping = await db.orderTracking.create({
-      data: {
-        subOrderId,
-        status: 'gps_ping',
-        lat,
-        lng,
-        accuracy: accuracy ?? null,
-        speed: speed ?? null,
-        driverSessionId: assignment.id,
-        trackedAt: recordedAt,
-      },
-    })
-
-    const parent = await db.subOrders.findUnique({
-      where: { id: subOrderId },
-      select: { orderId: true },
-    })
-
-    if (parent) {
-      broadcastDeliveryPing({
-        orderId: parent.orderId,
-        subOrderId,
-        lat,
-        lng,
-        accuracy: accuracy ?? null,
-        speed: speed ?? null,
-        recordedAt: recordedAt.toISOString(),
-      })
-    }
-
-    return NextResponse.json({
-      ok: true,
-      pingId: ping.id,
-      recordedAt: recordedAt.toISOString(),
-    })
   } catch (err) {
+    if(isCheckoutBusy(err))return NextResponse.json({error:'Location recording temporarily busy. Retry the driver update.'},{status:503})
     console.error('Driver location POST error:', err)
     return NextResponse.json(
       { error: 'Failed to record location' },

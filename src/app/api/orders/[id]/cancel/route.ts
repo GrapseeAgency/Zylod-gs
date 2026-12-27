@@ -175,6 +175,7 @@ export async function POST(
       if (cancelled.count !== selected.length) {
         throw new ConcurrentCancelError()
       }
+      await tx.deliveryAssignments.updateMany({where:{subOrderId:{in:selected.map(so=>so.id)},status:'active'},data:{status:'cancelled',completedAt:new Date()}})
 
       const totalBefore=current.totalAmount
       const totalAfter=isFullCancel?0:currentActive.filter(so=>!selected.some(s=>s.id===so.id)).reduce((n,so)=>n+cents(so.subtotal)+cents(so.shippingCost??0),0)/100
