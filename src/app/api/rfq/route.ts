@@ -1,4 +1,5 @@
-import { basketRequestSchema, createBasket, basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
+import { basketRequestSchema, createBasket, sourcingRequestSchema, createSourcingBasket, basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
+import { checkoutTransaction } from '@/lib/checkout-write'
 import { rfqErrorResponse } from '@/lib/rfq-write'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { rfqSku, parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
@@ -129,10 +130,18 @@ export async function POST(request: NextRequest) {
     const buyerId = auth.user.id
 
     const body = await request.json()
+    if(body && Object.hasOwn(body,'sourcingLines')){
+      const parsed=sourcingRequestSchema.safeParse(body)
+      if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid sourcing basket'},{status:400})
+      // The parent and all its items are one atomic Prisma nested write; no
+      // interactive transaction needs to time out around that single operation.
+      const rfq=await createSourcingBasket(db,buyerId,parsed.data)
+      return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)}},{status:201})
+    }
     if (body && Object.hasOwn(body,'basketLines')) {
       const parsed=basketRequestSchema.safeParse(body)
       if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid basket request'},{status:400})
-      const rfq=await db.$transaction(tx=>createBasket(tx,buyerId,parsed.data))
+      const rfq=await checkoutTransaction(false,tx=>createBasket(tx,buyerId,parsed.data))
       return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)}},{status:201})
     }
     const { title, description, categorySlug, quantity, unit, targetPrice, deliveryCity, deadline, items } = body

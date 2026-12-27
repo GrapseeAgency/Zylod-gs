@@ -1,6 +1,6 @@
 # Whole-basket RFQs: negotiated catalog orders
 
-**Supported award:** one buyer, one supplier, all requested catalog lines, one reviewed quote revision, one unpaid order and one supplier shipment. Request a separate basket from another supplier; split awards, partial quantities, substitutions and distributing a total over unknown goods are not supported. This does not certify the whole marketplace or a deployment.
+**Supported award:** one buyer, one supplier, all requested catalog lines, one reviewed quote revision, one unpaid order and one supplier shipment. For competing offers on an explicitly specified requirements list, use [competitive sourcing](rfq-sourcing-comparison.md). Create a separate exact-catalog basket for listings owned by a different supplier; split awards, partial quantities, substitutions and distributing a total over unknown goods are not supported. This does not certify the whole marketplace or a deployment.
 
 ## Request and negotiate
 

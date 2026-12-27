@@ -1,4 +1,4 @@
-import { basketPrices, parseBasketOffer, priceBasket } from '@/lib/rfq-basket'
+import { isBasketMode, basketPrices, parseBasketOffer, priceBasket } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireUserType } from '@/lib/auth'
@@ -53,11 +53,11 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       if(own && (own.offerMode || own.offerSnapshot || input.offeredProductId!==undefined) && input.expectedRevision===undefined)throw new RfqContractError('Review the latest quote revision before changing an explicit SKU offer.')
       // A legacy client may edit an inquiry-only quote. It cannot accidentally
       // remove a previously explicit offer by simply omitting its SKU fields.
-      if(rfq.requestMode!=='basket' && (own?.offerMode||own?.offerSnapshot) && input.offeredProductId===undefined)throw new RfqContractError('Select an offered SKU or explicitly choose inquiry only in the current quote editor.')
+      if(!isBasketMode(rfq.requestMode) && (own?.offerMode||own?.offerSnapshot) && input.offeredProductId===undefined)throw new RfqContractError('Select an offered SKU or explicitly choose inquiry only in the current quote editor.')
       let data:{pricePerUnit:number|null;totalPrice:number;deliveryDays:number|null;message:string|null;offeredProductId:string|null;offeredVariantId:string|null;offerSnapshot:string|null;offerMode:string|null}
-      if(rfq.requestMode==='basket'){
+      if(isBasketMode(rfq.requestMode)){
         if(!input.lines || input.pricePerUnit!==undefined || input.offeredProductId!==undefined || input.offeredVariantId!==undefined)throw new RfqContractError('Quote each basket item separately, without an overall unit price or substitute SKU.',400)
-        const result=await priceBasket(tx,rfq.items,profile.id,input.lines)
+        const result=await priceBasket(tx,rfq.items,profile.id,input.lines,rfq.requestMode)
         data={pricePerUnit:null,totalPrice:result.totalPrice,deliveryDays:input.deliveryDays??null,message:input.message??null,
           offeredProductId:null,offeredVariantId:null,offerMode:'basket',offerSnapshot:JSON.stringify(result.resolved.map(r=>r.offer))}
       }else{

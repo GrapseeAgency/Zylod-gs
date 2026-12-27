@@ -16,10 +16,20 @@ export const basketRequestSchema = z.object({
   deadline:z.string().datetime({offset:true}).nullable().optional(),
   basketLines:z.array(requestedLine).min(2).max(50),
 }).strict()
-export const basketPrices = z.array(z.object({requestItemId:id, pricePerUnit:decimal}).strict()).min(2).max(50)
+const sourcingLine=z.object({
+  productName:z.string().trim().min(1).max(250),specifications:z.string().trim().min(1).max(2000),
+  quantity:decimal,unit,baseUnit:unit.nullable().optional(),bundleSize:decimal.nullable().optional(),
+}).strict().superRefine((l,ctx)=>{
+  const valid=l.unit==='bundle' ? !!l.baseUnit&&l.baseUnit!=='bundle'&&l.bundleSize!=null&&l.bundleSize>1
+    : l.bundleSize==null&&(l.baseUnit==null||l.baseUnit===l.unit)
+  if(!valid)ctx.addIssue({code:'custom',message:'Specify the exact bundle size and base unit for a bundle, or the plain purchasing unit without a pack size.'})
+})
+export const sourcingRequestSchema=basketRequestSchema.omit({basketLines:true}).extend({sourcingLines:z.array(sourcingLine).min(2).max(50)}).strict()
+export const isBasketMode=(mode:string|null)=>mode==='basket'||mode==='sourcing-basket'
+export const basketPrices = z.array(z.object({requestItemId:id,pricePerUnit:decimal,offeredProductId:id.optional(),offeredVariantId:id.nullable().optional()}).strict()).min(2).max(50)
 const snapshotLines = z.array(offerSchema.extend({requestItemId:id}).strict()).min(2).max(50)
 type SnapshotLine = z.infer<typeof snapshotLines>[number]
-type Item = {id:string;requestedSkuSnapshot:string|null;quantity:number;unit:string}
+type Item = {id:string;requestedSkuSnapshot:string|null;quantity:number;unit:string;requestedBaseUnit:string|null;requestedBundleSize:number|null}
 
 export function parseBasketOffer(raw:string|null,mode:string|null): SnapshotLine[]|null {
   if(!raw || mode!=='basket')return null
@@ -59,23 +69,45 @@ export async function createBasket(tx:Prisma.TransactionClient,buyerId:string,in
     items:{create:items}},include:{items:true}})
 }
 
+export async function createSourcingBasket(tx:Prisma.TransactionClient,buyerId:string,input:z.infer<typeof sourcingRequestSchema>){
+  const seen=new Set<string>()
+  const items=input.sourcingLines.map(l=>{
+    const baseUnit=l.baseUnit??l.unit,bundleSize=l.bundleSize??null
+    const key=JSON.stringify([l.productName.toLowerCase(),l.specifications.toLowerCase(),l.unit,baseUnit,bundleSize])
+    if(seen.has(key))throw new RfqContractError('Combine duplicate sourcing requirements into one requested quantity.',400)
+    seen.add(key)
+    return {productName:l.productName,specifications:l.specifications,quantity:l.quantity,unit:l.unit,
+      requestedBaseUnit:baseUnit,requestedBundleSize:bundleSize}
+  })
+  return tx.rfqRequests.create({data:{buyerId,title:input.title,description:input.description,requestMode:'sourcing-basket',
+    quantity:null,unit:'per-line',categorySlug:input.categorySlug,deliveryCity:input.deliveryCity,deadline:input.deadline?new Date(input.deadline):null,
+    items:{create:items}},include:{items:true}})
+}
+
 /** Only dates/notes and each exact item's negotiated unit price can change.
  * Foreign, missing, duplicate and substituted lines never form an offer. */
-export async function priceBasket(tx:Prisma.TransactionClient,items:Item[],supplierId:string,prices:z.infer<typeof basketPrices>){
-  const byId=new Map(prices.map(p=>[p.requestItemId,p.pricePerUnit]))
+export async function priceBasket(tx:Prisma.TransactionClient,items:Item[],supplierId:string,prices:z.infer<typeof basketPrices>,mode:string|null){
+  const byId=new Map(prices.map(p=>[p.requestItemId,p]))
   if(items.length<2||items.length>50||byId.size!==prices.length||items.length!==byId.size||items.some(i=>!byId.has(i.id)))throw new RfqContractError('A whole-basket quote must price every requested item exactly once.')
   const requested=items.map(i=>parseRequestedSku(i.requestedSkuSnapshot))
-  if(requested.some(s=>!s||s.supplierId!==supplierId))throw new RfqContractError('Only the supplier who owns all requested SKUs can quote this basket.')
-  const products=await loadProducts(tx,requested.map(s=>s!.productId))
+  const sourcing=mode==='sourcing-basket'
+  if(!isBasketMode(mode))throw new RfqContractError('This RFQ does not have an explicit basket contract.')
+  if(sourcing ? prices.some(p=>!p.offeredProductId) : prices.some(p=>p.offeredProductId!==undefined||p.offeredVariantId!==undefined))throw new RfqContractError(sourcing?'Select your exact catalog listing and variant for every sourcing line.':'A catalog basket is already bound to the exact buyer-selected product and variant.',400)
+  if(!sourcing&&requested.some(s=>!s||s.supplierId!==supplierId))throw new RfqContractError('Only the supplier who owns all requested SKUs can quote this basket.')
+  const products=await loadProducts(tx,sourcing?prices.map(p=>p.offeredProductId!):requested.map(s=>s!.productId))
   const seen=new Set<string>(),demand=new Map<string,number>()
   let totalCents=0
   const resolved=items.map((item,idx)=>{
-    const wanted=requested[idx]!
-    const {sku,product,variant}=catalogLine(products.find(p=>p.id===wanted.productId),wanted.variantId)
+    const wanted=requested[idx],input=byId.get(item.id)!
+    const {sku,product,variant}=catalogLine(products.find(p=>p.id===(sourcing?input.offeredProductId:wanted!.productId)),sourcing?(input.offeredVariantId??null):wanted!.variantId)
     const key=JSON.stringify([sku.productId,sku.variantId])
-    if(seen.has(key)||!sameRfqSku(sku,wanted)||sku.supplierId!==supplierId||sku.unit!==item.unit)throw new RfqContractError('A requested SKU, owner or packaging changed. Make a new request for the current listing.')
+    if(seen.has(key))throw new RfqContractError('Each distinct request line needs a different explicit catalog SKU or variant.')
+    if(sku.supplierId!==supplierId)throw new RfqContractError('Only the owner of every offered listing can quote it.')
+    if(sourcing){
+      if(item.requestedSkuSnapshot||sku.unit!==item.unit||sku.baseUnit!==item.requestedBaseUnit||sku.bundleSize!==item.requestedBundleSize)throw new RfqContractError('The offered purchase unit and packaging must match this request line exactly.')
+    }else if(!sameRfqSku(sku,wanted!)||sku.unit!==item.unit)throw new RfqContractError('A requested SKU, owner or packaging changed. Make a new request for the current listing.')
     seen.add(key)
-    const qty100=Math.round(item.quantity*100),pricePerUnit=byId.get(item.id)!,unitCents=Math.round(pricePerUnit*100)
+    const qty100=Math.round(item.quantity*100),pricePerUnit=input.pricePerUnit,unitCents=Math.round(pricePerUnit*100)
     const product100=qty100*unitCents,lineCents=Math.round(product100/100)
     if(!decimal.safeParse(item.quantity).success||!decimal.safeParse(pricePerUnit).success||!Number.isSafeInteger(product100)||lineCents<=0||!Number.isSafeInteger(totalCents+lineCents))throw new RfqContractError('Each quoted line must have a positive representable total in BDT.',400)
     totalCents+=lineCents
@@ -89,8 +121,9 @@ export async function priceBasket(tx:Prisma.TransactionClient,items:Item[],suppl
 }
 export async function resolveAcceptedBasket(tx:Prisma.TransactionClient,rfq:{requestMode:string|null;items:Item[]},q:{offerMode:string|null;offerSnapshot:string|null;supplierId:string;pricePerUnit:number|null;totalPrice:number;offeredProductId:string|null;offeredVariantId:string|null}){
   const lines=parseBasketOffer(q.offerSnapshot,q.offerMode)
-  if(rfq.requestMode!=='basket'||!lines||q.pricePerUnit!==null||q.offeredProductId||q.offeredVariantId)throw new RfqContractError('The exact quoted basket could not be verified.')
-  const current=await priceBasket(tx,rfq.items,q.supplierId,lines.map(l=>({requestItemId:l.requestItemId,pricePerUnit:l.pricePerUnit})))
+  if(!isBasketMode(rfq.requestMode)||!lines||q.pricePerUnit!==null||q.offeredProductId||q.offeredVariantId)throw new RfqContractError('The exact quoted basket could not be verified.')
+  const current=await priceBasket(tx,rfq.items,q.supplierId,lines.map(l=>({requestItemId:l.requestItemId,pricePerUnit:l.pricePerUnit,
+    ...(rfq.requestMode==='sourcing-basket'?{offeredProductId:l.productId,offeredVariantId:l.variantId}:{})})),rfq.requestMode)
   const byId=new Map(lines.map(l=>[l.requestItemId,l]))
   if(q.totalPrice!==current.totalPrice||current.resolved.some(({offer})=>{
     const old=byId.get(offer.requestItemId)

@@ -1,4 +1,4 @@
-import { resolveAcceptedBasket, parseBasketOffer } from '@/lib/rfq-basket'
+import { isBasketMode, resolveAcceptedBasket, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { authenticateRequest } from '@/lib/auth'
@@ -32,7 +32,7 @@ export async function PATCH(request:NextRequest,{params}:{params:Promise<{id:str
       if(!quote)throw new RfqContractError('Quote not found',404)
       if(quote.status!=='pending')throw new RfqContractError(`Quote already ${quote.status}`)
       if((expectedRevision!==undefined&&expectedRevision!==quote.revision)||(expectedRevision===undefined&&(quote.revision>0||quote.offerMode||quote.offerSnapshot)))throw new RfqContractError('The quote revision must match the one you reviewed. Refresh the request and confirm its current terms.')
-      if(action==='accept' && (rfq.requestMode==='basket'||quote.offerMode==='basket'))await resolveAcceptedBasket(tx,rfq,quote)
+      if(action==='accept' && (isBasketMode(rfq.requestMode)||quote.offerMode==='basket'))await resolveAcceptedBasket(tx,rfq,quote)
       else if(action==='accept' && (quote.offerMode==='sku'||quote.offerSnapshot||quote.offeredProductId||quote.offeredVariantId))await resolveLiveRfqOffer(tx,rfq,quote)
       const status=action==='accept'?'accepted':'rejected'
       const changed=await tx.rfqQuotes.updateMany({where:{id:quote.id,rfqId:id,status:'pending',revision:quote.revision},data:{status}})

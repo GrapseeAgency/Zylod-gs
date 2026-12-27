@@ -115,7 +115,19 @@ export async function GET(
       updatedAt: rfq.updatedAt,
     }
 
-    return NextResponse.json({ success: true, data })
+    // Buyer compares actual named SKUs under each stated requirement. Matching
+    // a unit/pack is not a claim that a supplier's product satisfies the spec.
+    const lineComparison=rfq.requestMode==='sourcing-basket'?data.items.map(item=>({
+      requestItemId:item.id,
+      requested:{productName:item.productName,specifications:item.specifications,quantity:item.quantity,unit:item.unit,
+        baseUnit:item.requestedBaseUnit,bundleSize:item.requestedBundleSize},
+      offers:data.quotes.flatMap(q=>{
+        const offer=q.lines?.find(l=>l.requestItemId===item.id)
+        return offer?[{quoteId:q.id,revision:q.revision,status:q.status,supplierId:q.supplierId,supplierName:q.supplier.displayName,
+          quoteTotal:q.totalPrice,deliveryDays:q.deliveryDays,offer}]:[]
+      }),
+    })):undefined
+    return NextResponse.json({ success:true,data:{...data,...(lineComparison?{lineComparison}:{})} })
   } catch (error) {
     console.error('RFQ detail GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

@@ -1409,6 +1409,8 @@ model rfqRequests {
 }
 
 model rfqItems {
+  requestedBaseUnit    String? // explicit packaging requirement for a competitive sourcing line
+  requestedBundleSize  Float?
   requestedSkuSnapshot String? // Immutable buyer-selected catalog SKU and packaging for basket lines
   id             String  @id @default(cuid())
   rfqId          String

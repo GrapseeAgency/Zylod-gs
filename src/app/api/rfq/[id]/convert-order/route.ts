@@ -1,4 +1,4 @@
-import { resolveAcceptedBasket } from '@/lib/rfq-basket'
+import { isBasketMode, resolveAcceptedBasket } from '@/lib/rfq-basket'
 import { roundQty } from '@/lib/product-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -43,7 +43,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       const quotes=await tx.rfqQuotes.findMany({where:{rfqId:id,status:'accepted'},take:2})
       if(quotes.length!==1)throw new RfqContractError('This RFQ must have exactly one accepted quote before conversion.')
       const quote=quotes[0]
-      const isBasket=rfq.requestMode==='basket'||quote.offerMode==='basket'
+      const isBasket=isBasketMode(rfq.requestMode)||quote.offerMode==='basket'
       const lines=isBasket?(await resolveAcceptedBasket(tx,rfq,quote)).resolved:[await resolveLiveRfqOffer(tx,rfq,quote)]
       const totalAmount=quote.totalPrice
       const parents=new Map<string,{product:typeof lines[number]['product'];quantity:number;variantIds:string[]}>()
