@@ -231,7 +231,7 @@ private fun RfqDetailQuoteDto.toQuoteRow(detail: RfqDetailDto): RfqQuoteRow {
     pending = status?.trim()?.lowercase(Locale.US) == "pending",
     accepted = status?.trim()?.lowercase(Locale.US) == "accepted",
     revision = revision,
-    modeLabel = when { reviewed?.basket == true -> "Whole-basket quote"; reviewed?.legacy == true -> "Verified legacy linked SKU"; reviewed != null -> "Exact catalog SKU"; inquiry -> "Inquiry only — not orderable"; else -> "Exact offer terms unavailable" },
+    modeLabel = when { reviewed?.basket == true && detail.requestMode == "sourcing-basket" -> "Whole-basket quote · sourcing requirements"; reviewed?.basket == true -> "Whole-basket quote"; reviewed?.legacy == true -> "Verified legacy linked SKU"; reviewed != null -> "Exact catalog SKU"; inquiry -> "Inquiry only — not orderable"; else -> "Exact offer terms unavailable" },
     reviewLines = reviewed?.lines.orEmpty(),
     canAccept = canDecide && (reviewed != null || inquiry),
     canReject = canDecide,

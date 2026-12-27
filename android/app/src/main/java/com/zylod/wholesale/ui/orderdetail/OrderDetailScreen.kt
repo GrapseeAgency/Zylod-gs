@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +88,7 @@ import com.zylod.wholesale.data.api.OrderDetailReceipt
 import com.zylod.wholesale.util.breakableOrderToken
 import com.zylod.wholesale.data.api.OrderDetailSubOrder
 import com.zylod.wholesale.data.api.OrderDetailTracking
+import com.zylod.wholesale.data.api.RfqOfferDto
 import com.zylod.wholesale.data.api.apiQty
 import com.zylod.wholesale.data.session.SessionManager
 import com.zylod.wholesale.ui.logistics.formatTaka
@@ -148,8 +150,9 @@ fun OrderDetailScreen(
 
                 else -> {
                     val order = state.order ?: return@Box
+                    val procurement = remember(order) { order.readProcurement() }
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().testTag("order-detail-scroll"),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
@@ -172,8 +175,11 @@ fun OrderDetailScreen(
                         item(key = "status") {
                             OrderDetailStatusCard(order = order, vm = vm, openPage = openPage)
                         }
+                        procurement?.let { source ->
+                            item(key = "procurement-source") { OrderDetailProcurementCard(source) }
+                        }
                         item(key = "items") {
-                            OrderDetailShipmentsCard(order = order, vm = vm, state = state)
+                            OrderDetailShipmentsCard(order = order, vm = vm, state = state, verifiedOffers = procurement?.verifiedOffers.orEmpty())
                         }
                         item(key = "payment") {
                             OrderDetailPaymentCard(order = order, vm = vm, state = state, openPage = openPage)
@@ -514,10 +520,40 @@ private fun OrderDetailStepper(stepPacked: Boolean, stepShipped: Boolean, stepDe
 /* ─── items card — grouped by shipment (Task 58) ─────────────────────────── */
 
 @Composable
+private fun OrderDetailProcurementCard(read: OrderReadProcurement) {
+    val source = read.source
+    val request = source.request ?: return
+    OrderDetailCard {
+        Text(if (read.verified) "Negotiated order · verified at conversion" else "Linked sourcing request",
+            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.testTag(if (read.verified) "order-procurement-verified" else "order-procurement-link-only"))
+        Spacer(Modifier.height(5.dp))
+        Text(request.title?.takeIf(String::isNotBlank) ?: "RFQ ${request.id}",
+            fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+        if (read.verified) {
+            val quote = source.quote!!
+            Text("Accepted quote revision ${quote.revision} · ${recordedMoney(quote.totalPrice)} quoted goods",
+                fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("order-procurement-revision"))
+            quote.deliveryDays?.takeIf { it >= 0 }?.let { days ->
+                Text("Quoted delivery lead time: $days days", fontSize = 11.sp, lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("Original negotiated SKU, quantity and pricing verified below. This source is not evidence of payment.",
+                fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Text("The request is linked, but exact original accepted quote terms could not be verified.",
+                fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 private fun OrderDetailShipmentsCard(
     order: OrderDetailOrder,
     vm: OrderDetailViewModel,
     state: OrderDetailUiState,
+    verifiedOffers: Map<String, RfqOfferDto>,
 ) {
     val allItems = order.subOrders.flatMap { it.items }
     val cancellable = vm.canCancelOrder(order)
@@ -544,6 +580,7 @@ private fun OrderDetailShipmentsCard(
                     val soStatus = (so.status ?: "pending").lowercase(Locale.US)
                     OrderDetailShipmentBlock(
                         subOrder = so,
+                        verifiedOffers = verifiedOffers,
                         statusLabel = soStatus,
                         cancellable = cancellable && (soStatus == "pending" || soStatus == "confirmed") && order.subOrders.size > 1,
                         cancelling = state.cancelling,
@@ -558,6 +595,7 @@ private fun OrderDetailShipmentsCard(
 @Composable
 private fun OrderDetailShipmentBlock(
     subOrder: OrderDetailSubOrder,
+    verifiedOffers: Map<String, RfqOfferDto>,
     statusLabel: String,
     cancellable: Boolean,
     cancelling: Boolean,
@@ -598,8 +636,12 @@ private fun OrderDetailShipmentBlock(
                 }
             }
             Spacer(Modifier.height(6.dp))
+            Text(subOrder.freightLabel(), fontSize = 11.sp, lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("order-shipment-freight-" + subOrder.id))
+            Spacer(Modifier.height(6.dp))
             subOrder.items.forEach { item ->
-                OrderDetailItemRow(item = item)
+                OrderDetailItemRow(item = item, verifiedOffer = verifiedOffers[item.id])
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
             }
             if (subOrder.tracking.isNotEmpty()) {
@@ -611,7 +653,8 @@ private fun OrderDetailShipmentBlock(
 }
 
 @Composable
-private fun OrderDetailItemRow(item: OrderDetailItem) {
+private fun OrderDetailItemRow(item: OrderDetailItem, verifiedOffer: RfqOfferDto?) {
+    val terms = remember(item, verifiedOffer) { item.readLine(verifiedOffer) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(vertical = 8.dp),
@@ -643,46 +686,31 @@ private fun OrderDetailItemRow(item: OrderDetailItem) {
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                item.product?.name ?: "--",
+                terms.productLabel ?: "Product name unavailable",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(2.dp))
-            val variantLine = item.variant?.let { "${it.variantName}: ${it.variantValue}" }
-            val unitLine = item.product?.unit?.let { "Sold per $it" }
-            Text(
-                listOfNotNull(variantLine, unitLine).joinToString(" · ").ifEmpty { "--" },
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    formatTaka(item.totalPrice ?: 0.0),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    "(${formatTaka(item.unitPrice ?: 0.0)}/unit)",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.weight(1f))
+            terms.optionLabel?.let { option -> Text(option, fontSize = 11.sp, lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("order-option-" + item.id)) }
+            terms.skuLabel?.let { sku -> Text(sku, fontSize = 10.sp, lineHeight = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("order-sku-" + item.id)) }
+            Spacer(Modifier.height(3.dp))
+            Text(terms.basis?.description ?: "Original purchase unit unavailable",
+                fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("order-basis-" + item.id))
+            Text(terms.priceBasisLabel, fontSize = 10.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("order-unit-price-" + item.id))
+            Spacer(Modifier.height(5.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(recordedMoney(item.totalPrice), fontSize = 12.sp, fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                 Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Text(
-                        "Qty: ${item.quantity.apiQty()}",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                    Text("Qty: " + terms.quantityLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp).testTag("order-quantity-" + item.id))
                 }
             }
         }
@@ -846,8 +874,8 @@ private fun OrderDetailPaymentCard(
     val buyerJson = remember { SessionManager.userJson() }
     val buyerId = remember(buyerJson) { parseBuyerId(buyerJson) }
     val subtotal = order.subOrders.sumOf { it.subtotal }
-    val shipping = order.subOrders.sumOf { it.shippingCost }
-    val shippingMethodNames = order.subOrders
+    val freight = remember(order) { order.freightSummary() }
+    val shippingMethodNames = order.subOrders.filter { it.freightKind() in setOf(ShipmentFreightKind.QUOTED_ZERO, ShipmentFreightKind.QUOTED_AMOUNT) }
         .mapNotNull { it.shippingMethodName }
         .filter { it.isNotBlank() }
         .distinct()
@@ -869,7 +897,7 @@ private fun OrderDetailPaymentCard(
         OrderDetailMoneyRow("Subtotal", formatTaka(subtotal))
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Shipping", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Recorded shipping", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (shippingMethodNames.isNotEmpty()) {
                     Text(
                         shippingMethodNames.joinToString(" · "),
@@ -879,15 +907,17 @@ private fun OrderDetailPaymentCard(
                 }
             }
             Text(
-                if (shipping == 0.0) "With supplier" else formatTaka(shipping),
+                freight.amountLabel,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (shipping == 0.0) {
-                    androidx.compose.ui.graphics.Color(0xFF059669)
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
+                color = if (freight.zeroFullyRecorded) androidx.compose.ui.graphics.Color(0xFF059669)
+                    else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("order-freight-summary"),
             )
+        }
+        freight.notes.forEachIndexed { i, note ->
+            Text(note, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().testTag("order-freight-note-$i"))
         }
         if ((order.promotionDiscount ?: 0.0) > 0.0) {
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {

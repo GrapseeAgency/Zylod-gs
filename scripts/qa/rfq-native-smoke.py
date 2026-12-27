@@ -88,11 +88,26 @@ def prepare():
     inquiry=api("/api/rfq",b,{"title":"Native QA inquiry only","description":"No orderable SKU agreed; this is a non-binding sourcing inquiry.","quantity":5,"unit":"pcs"},status=201)["data"]
     iq=api(qpath(inquiry),s,{"offeredProductId":None,"pricePerUnit":100,"deliveryDays":3,"message":"Inquiry only, no SKU selected."},status=201)["data"]
     assert iq["offerMode"]=="inquiry" and iq["offer"] is None
-    # All actual GET wire projections (no tokens/private fields in this file).
-    projections={key:detail(b,rfq["id"]) for key,rfq in (("single",single),("basket",basket),("inquiry",inquiry))}
+    green=login("green.jute@zylod.bd")["token"]
+    pack=find_product("Native QA Bundle Lot")
+    plain=find_product("Heavy Duty Jute Gunny Bags")
+    assert pack["bundleSize"]>1 and pack["unit"]=="pcs" and not pack.get("variants")
+    assert plain["unit"]=="pcs" and not plain.get("variants")
+    sourcing=api("/api/rfq",b,{"title":"Native QA sourcing basket exact pack","description":"Two real offered catalog SKUs, one measured bundle.",
+        "sourcingLines":[{"productName":"Packaging lot","specifications":"Exact measured pack from supplier","quantity":2,"unit":"bundle","baseUnit":"pcs","bundleSize":pack["bundleSize"]},
+        {"productName":"Heavy duty jute sacks","specifications":"Actual same-supplier plain purchase unit","quantity":500,"unit":"pcs","baseUnit":"pcs","bundleSize":None}]},status=201)["data"]
+    sourcing_prices=[]
+    for i in sourcing["items"]:
+        offered=pack if i["unit"]=="bundle" else plain
+        sourcing_prices.append({"requestItemId":i["id"],"offeredProductId":offered["id"],"pricePerUnit":105.25 if i["unit"]=="bundle" else 60.50})
+    sq=api(qpath(sourcing),green,{"lines":sourcing_prices,"deliveryDays":6,"message":"Exact whole sourcing basket with measured pack."},status=201)["data"]
+    assert sq["offerMode"]=="basket" and len(sq["lines"])==2 and d(sq["totalPrice"])==Decimal("30460.50")
+    assert any(x["bundleSize"]==pack["bundleSize"] and x["unit"]=="bundle" for x in sq["lines"])
+    # Actual GET wire projections; nothing from a real account or production.
+    projections={key:detail(b,rfq["id"]) for key,rfq in (("single",single),("basket",basket),("inquiry",inquiry),("sourcing",sourcing))}
     (OUT/"actual-rfq-fixture.json").write_text(json.dumps(projections,ensure_ascii=False))
-    record("PASS actual owned non-default selected address, exact variant / complete catalog basket / explicit inquiry-only quotes from real handlers")
-    return buyer,s,selected["id"],single,q,basket,bq,inquiry,iq,variant["sku"]
+    record("PASS actual own non-default address; exact variant, catalog and sourcing baskets, measured pack, inquiry-only quotes from real handlers")
+    return buyer,s,selected["id"],single,q,basket,bq,inquiry,iq,variant["sku"],sourcing,sq
 def revise(s,single,q):
     o=q["offer"]
     updated=api(qpath(single),s,{"offeredProductId":o["productId"],"offeredVariantId":o["variantId"],"pricePerUnit":116.20,"deliveryDays":5,"message":"Revised exact option quote.","expectedRevision":q["revision"]},status=201)["data"]
@@ -119,7 +134,7 @@ def check_order(b,rfq,expected,address_id,before):
     assert recorded=={x["productId"]:x for x in (expected.get("lines") or [expected["offer"]])}
     record("PASS "+rfq["title"]+": one actual unpaid order "+actual["convertedOrderNumber"]+", selected owned address, no quoted shipping charge, exact agreed lines and amount")
     return actual
-def fixture_preflight(b,s,address,single,q,basket,bq,inquiry,iq):
+def fixture_preflight(b,s,address,single,q,basket,bq,inquiry,iq,sourcing,sq):
     before=order_ids(b)
     updated=revise(s,single,q)
     award_path="/api/rfq/"+single["id"]+"/quotes/"+q["id"]
@@ -141,7 +156,11 @@ def fixture_preflight(b,s,address,single,q,basket,bq,inquiry,iq):
     api("/api/rfq/"+inquiry["id"]+"/quotes/"+iq["id"],b,{"action":"accept","expectedRevision":iq["revision"]},method="PATCH")
     api("/api/rfq/"+inquiry["id"]+"/convert-order",b,{"shippingAddressId":address,"shippingAgreedSeparately":True},status=409)
     assert not detail(b,inquiry["id"])["convertedOrderId"] and order_ids(b)==before
-    record("PASS isolated current API stale revision, separate shipping, once-only conversion and inquiry-only nonconversion")
+    before=order_ids(b)
+    api("/api/rfq/"+sourcing["id"]+"/quotes/"+sq["id"],b,{"action":"accept","expectedRevision":sq["revision"]},method="PATCH")
+    api("/api/rfq/"+sourcing["id"]+"/convert-order",b,{"shippingAddressId":address,"shippingAgreedSeparately":True},status=201)
+    check_order(b,sourcing,sq,address,before)
+    record("PASS isolated current API stale revision, separate shipping, once-only conversion, exact catalog/sourcing baskets and inquiry-only nonconversion")
 
 # Same proven physical device and accessibility primitives as Home QA.
 VIEWPORT="tall"
@@ -352,7 +371,38 @@ def review_and_convert(b,r,quoted,address,before,label_name):
     link=find_tag("rfq-open-linked-order")
     screenshot(label_name+"-actual-linked-order")
     return link,receipt
-def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku):
+def native_linked_order(b,receipt,quoted,label_name):
+    has_text(receipt["convertedOrderNumber"],120)
+    local_endpoint()
+    order=api("/api/orders/"+receipt["convertedOrderId"],b)["data"]
+    assert find_tag("order-procurement-verified","order-detail-scroll")
+    revision=find_tag("order-procurement-revision","order-detail-scroll")
+    assert "revision "+str(quoted["revision"]) in label(revision)
+    screenshot(label_name+"-native-recorded-quote")
+    sub=order["subOrders"][0]
+    for row in sub["items"]:
+        oid=row["id"];basis=row["purchaseBasis"];offer=next(x for x in (quoted.get("lines") or [quoted["offer"]]) if x["productId"]==row["productId"])
+        assert basis=={k:offer[k] for k in ("unit","baseUnit","bundleSize")}
+        actual_basis=label(find_tag("order-basis-"+oid,"order-detail-scroll"))
+        if basis["bundleSize"] is None:
+            assert "Purchase unit: "+basis["unit"] in actual_basis
+        else:
+            assert "Pack of "+format(d(basis["bundleSize"]).normalize(),"f")+" "+basis["baseUnit"]+" per bundle" in actual_basis
+        qty=label(find_tag("order-quantity-"+oid,"order-detail-scroll"))
+        expected_qty=format(d(row["quantity"]).normalize(),"f")+" "+("bundles" if basis["unit"]=="bundle" and row["quantity"]!=1 else basis["unit"])
+        assert expected_qty in qty
+        price=label(find_tag("order-unit-price-"+oid,"order-detail-scroll"))
+        assert format(d(row["unitPrice"]).normalize(),"f")+" / "+basis["unit"] in price
+        if offer["variantSku"]:
+            assert offer["variantSku"] in label(find_tag("order-sku-"+oid,"order-detail-scroll"))
+    freight=label(find_tag("order-shipment-freight-"+sub["id"],"order-detail-scroll"))
+    assert "Separate delivery" in freight and "not included" in freight
+    summary=label(find_tag("order-freight-summary","order-detail-scroll"))
+    assert "Separate, not included" in summary
+    screenshot(label_name+"-native-separate-freight")
+    record("PASS native linked order displays verified original negotiated revision, exact per-line purchase basis and separate delivery")
+    adb("shell","input","keyevent","4");has_text("My RFQs")
+def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     b=buyer["token"]
     adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk",timeout=180)
     screen(1080,2400,420)
@@ -382,14 +432,13 @@ def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku):
     assert order_ids(b)==before
     record("PASS actual native stale reviewed revision did not award; current exact variant revision explicitly accepted")
     link,receipt=review_and_convert(b,single,updated,address,before,"04-single")
-    tap(link);has_text(receipt["convertedOrderNumber"],120)
-    screenshot("05-real-order-detail")
-    adb("shell","input","keyevent","4");has_text("My RFQs")
+    tap(link);native_linked_order(b,receipt,updated,"05-single")
     before=order_ids(b)
     open_review(basket,bq);has_text("Whole-basket quote")
     screenshot("06-basket-award-review");award_from_open_review(b,basket,bq)
     assert order_ids(b)==before
-    review_and_convert(b,basket,bq,address,before,"07-basket")
+    link,receipt=review_and_convert(b,basket,bq,address,before,"07-basket")
+    tap(link);native_linked_order(b,receipt,bq,"07-basket")
     before=order_ids(b)
     open_review(inquiry,iq);has_text("Inquiry only")
     screenshot("08-inquiry-award-review")
@@ -400,14 +449,21 @@ def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku):
     assert order_ids(b)==before and not detail(b,inquiry["id"])["convertedOrderId"]
     screenshot("09-inquiry-awarded-no-conversion")
     record("PASS actual native inquiry-only award truthfully has no conversion and creates no order")
+    before=order_ids(b)
+    open_review(sourcing,sq);has_text("Whole-basket quote")
+    has_text("Pack of")
+    screenshot("10-sourcing-pack-award");award_from_open_review(b,sourcing,sq)
+    assert order_ids(b)==before
+    link,receipt=review_and_convert(b,sourcing,sq,address,before,"11-sourcing-pack")
+    tap(link);native_linked_order(b,receipt,sq,"12-sourcing-pack")
     record("PASS actual native RFQ buyer device flow, no payment or real order")
 
 try:
-    buyer,s,address,single,q,basket,bq,inquiry,iq,sku=prepare()
+    buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq=prepare()
     if opts.api_preflight:
-        fixture_preflight(buyer["token"],s,address,single,q,basket,bq,inquiry,iq)
+        fixture_preflight(buyer["token"],s,address,single,q,basket,bq,inquiry,iq,sourcing,sq)
     else:
-        physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku)
+        physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq)
 except Exception as e:
     message=str(e)
     for secret in tokens+[os.environ.get("ZYLOD_DEMO_PASSWORD","")]:

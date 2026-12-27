@@ -90,6 +90,7 @@ data class OrderDetailOrder(
     val shippingAddress: OrderDetailAddress? = null,
     val payments: List<OrderDetailPayment> = emptyList(),
     val subOrders: List<OrderDetailSubOrder> = emptyList(),
+    val procurement: OrderDetailProcurement? = null,
 )
 
 /**
@@ -162,6 +163,55 @@ data class OrderDetailItem(
     val totalPrice: Double? = null,
     val product: OrderDetailProductBrief? = null,
     val variant: OrderDetailVariantBrief? = null,
+    val purchaseBasis: OrderDetailPurchaseBasis? = null,
+)
+
+/** Immutable order-time purchase basis from the financial snapshot. Explicit
+ * null pack is a plain buying unit; missing pack evidence stays unknown. */
+@Immutable
+@Serializable
+data class OrderDetailPurchaseBasis(
+    val unit: String? = null,
+    val baseUnit: String? = null,
+    val bundleSize: Double? = Double.NaN,
+)
+
+/** Buyer-authorized conversion-time evidence from the existing order GET.
+ * No current catalog price/name/variant is used to reconstruct this record. */
+@Immutable
+@Serializable
+data class OrderDetailProcurement(
+    val evidence: String? = null,
+    val request: OrderDetailProcurementRequest? = null,
+    val quote: OrderDetailProcurementQuote? = null,
+    val convertedAt: String? = null,
+    val lines: List<OrderDetailProcurementLine> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class OrderDetailProcurementRequest(
+    val id: String? = null,
+    val title: String? = null,
+    val mode: String? = null,
+)
+
+@Immutable
+@Serializable
+data class OrderDetailProcurementQuote(
+    val id: String? = null,
+    val revision: Int? = null,
+    val supplierId: String? = null,
+    val totalPrice: Double? = null,
+    val deliveryDays: Int? = null,
+)
+
+@Immutable
+@Serializable
+data class OrderDetailProcurementLine(
+    val orderItemId: String? = null,
+    val requestItemId: String? = null,
+    val offer: RfqOfferDto? = null,
 )
 
 /**
@@ -190,7 +240,9 @@ data class OrderDetailSubOrder(
     val supplierId: String? = null,
     val supplier: OrderDetailSupplierBrief? = null,
     val subtotal: Double = 0.0,
-    val shippingCost: Double = 0.0,
+    /** Explicit null = separate delivery; absent or invalid amount = unknown. Actual
+     * zero is a recorded zero fee, not a supplier-agreed delivery obligation. */
+    val shippingCost: Double? = Double.NaN,
     /** The courier the buyer picked (null when none — the field rides on newer wires only). */
     val shippingMethodName: String? = null,
     val status: String? = null,

@@ -690,6 +690,23 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     tap(has_text("Continue Shopping")); home(); tap(by_tag("tab-cart")); has_text("Your Cart")
     for id in remaining: scroll_to_tag("cart-select-"+id,attempts=12)
     screenshot("24-real-unselected-cart-preserved")
+    # Actual stored order detail, not a mock receipt: make the documented
+    # native order link display the original reviewed pack and both distinct
+    # freight obligations. No payment or new order is initiated here.
+    adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://orders/"+order["id"],"-n",ACTIVITY,timeout=90)
+    has_text(order["orderNumber"]);local_endpoint()
+    assert "Pack of 25 pcs per bundle" in label(scroll_to_tag("order-basis-"+packed_order_line["id"],attempts=12))
+    assert "2 bundles" in label(scroll_to_tag("order-quantity-"+packed_order_line["id"],attempts=12))
+    assert "Purchase unit: kg" in label(scroll_to_tag("order-basis-"+measured_order_line["id"],attempts=12))
+    assert "0.26 kg" in label(scroll_to_tag("order-quantity-"+measured_order_line["id"],attempts=12))
+    screenshot("25-real-recorded-order-pack")
+    assert "৳22.25" in label(scroll_to_tag("order-shipment-freight-"+measure["id"],attempts=12))
+    separate=label(scroll_to_tag("order-shipment-freight-"+unquoted["id"],attempts=12))
+    assert "Separate delivery" in separate and "not included" in separate
+    assert "৳22.25" in label(scroll_to_tag("order-freight-summary",attempts=12))
+    assert "arranged separately" in label(scroll_to_tag("order-freight-note-0",attempts=12))
+    screenshot("26-real-order-mixed-freight")
+    record("PASS actual native order detail preserves recorded 25-piece pack, measured kg line and mixed quoted/separate delivery obligation")
     record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, actual controlled legacy pack change 50→25 and selected option rename require explicit basis/option and renewed shipping without quantity conversion, one disposable unpaid keyed order, same-key exact basis receipt replay and unselected cart preserved")
 
 def barcode_manual(code):

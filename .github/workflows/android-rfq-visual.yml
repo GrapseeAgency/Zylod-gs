@@ -6,6 +6,9 @@ on:
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/rfq/**'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/RfqApi.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/data/api/OrderDetailApi.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/orderdetail/**'
+      - 'android/app/src/test/java/com/zylod/wholesale/ui/orderdetail/**'
       - 'android/app/src/test/java/com/zylod/wholesale/ui/rfq/**'
       - 'scripts/qa/rfq-native-smoke.py'
       - 'scripts/qa/seed-marketplace.mjs'

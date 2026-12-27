@@ -35,6 +35,7 @@ class RfqPurchaseContractTest {
         assertNull(d.copy(quotes=listOf(q.copy(lines=listOf(a,b.copy(bundleSize=25.0))))).toRfqDetail().conversionTerms)
         val sourcing=d.copy(requestMode="sourcing-basket",items=listOf(items[0].copy(requestedSku=null,requestedBaseUnit="kg",requestedBundleSize=null),items[1].copy(requestedSku=null,requestedBaseUnit="pcs",requestedBundleSize=50.0)))
         assertNotNull(sourcing.toRfqDetail().conversionTerms)
+        assertTrue(sourcing.toRfqDetail().quotes.single().modeLabel!!.contains("sourcing requirements"))
         assertNull(sourcing.copy(items=sourcing.items.map { it.copy(requestedBundleSize=2.0) }).toRfqDetail().conversionTerms)
     }
     @Test fun pendingAwardOnlyFromReviewedDetailAndInquiryHasNoConversion() {
