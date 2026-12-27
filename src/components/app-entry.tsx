@@ -1,5 +1,6 @@
 'use client'
 
+import { WebLocaleProvider, LocalePageContent } from '@/lib/web-locale'
 import React, { useState, useEffect, Suspense } from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -393,6 +394,7 @@ export function AppEntry() {
 
   return (
     <>
+      <WebLocaleProvider>
       <MandatoryUpdateGate>
         <AppShell>
           <Suspense fallback={
@@ -407,11 +409,12 @@ export function AppEntry() {
               </div>
             </div>
           }>
-            <PageRenderer pageId={currentPage} pageParams={pageParams} />
+            <LocalePageContent page={currentPage}><PageRenderer pageId={currentPage} pageParams={pageParams} /></LocalePageContent>
           </Suspense>
         </AppShell>
       </MandatoryUpdateGate>
       <SocialConsentModal />
+      </WebLocaleProvider>
     </>
   )
 }

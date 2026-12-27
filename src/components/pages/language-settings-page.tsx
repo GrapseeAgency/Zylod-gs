@@ -1,7 +1,7 @@
 'use client'
 
-import React, { useState, useEffect, useRef } from 'react'
-import { Button } from '@/components/ui/button'
+import React from 'react'
+import { useWebLocale } from '@/lib/web-locale'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
 import {
@@ -13,19 +13,15 @@ import { PageLoader } from '@/components/ui/page-loader'
 type LanguageId = 'bn' | 'en'
 
 /**
- * Real language settings, persisted on the userSettings row via
- * GET/PATCH /api/profile/language (cookies, credentials:'include').
+ * Shared web language selection. Signed-in choices persist via account API;
+ * guests use the existing browser-local preference.
  *
- * Only 'bn' (Bengali) and 'en' (English) have backend backing today — the
- * other previously-offered languages (es/fr/ar) were never persisted anywhere,
- * so they are shown honestly as not implemented instead of selectable fakes.
- * The old number-format / timezone controls never persisted either and are
- * removed. The currency picker is real device-local state (zustand persist)
- * and is kept, labelled truthfully.
- * No optimistic writes: the selection PATCHes first and applies on 2xx.
+ * Bangla is a clearly disclosed partial shopping-interface preview.
+ * Currency remains a separate device-local choice.
  */
 export function LanguageSettingsPage() {
-  const { goBack, navigate } = useNavigationStore()
+  const { language: selectedLang, account, configured, loading, saving, error: saveError, setLanguage: selectLanguage, t } = useWebLocale()
+  const { goBack } = useNavigationStore()
   const { currentCurrency, setCurrency } = useCurrencyStore()
 
   const languages: { id: LanguageId; name: string; nativeName: string; region: string }[] = [
@@ -41,84 +37,15 @@ export function LanguageSettingsPage() {
     { code: 'AED', symbol: 'د.إ', label: 'UAE Dirham (AED)' },
   ]
 
-  const [selectedLang, setSelectedLang] = useState<LanguageId>('bn')
-  const [configured, setConfigured] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState('')
-  const serverLangRef = useRef<LanguageId>('bn')
-
-  useEffect(() => {
-    async function loadLang() {
-      setLoading(true)
-      setLoadError('')
-      setNeedsAuth(false)
-      try {
-        const res = await fetch('/api/profile/language', { credentials: 'include' })
-        if (res.status === 401 || res.status === 403) {
-          setNeedsAuth(true)
-          return
-        }
-        const json = await res.json().catch(() => null)
-        if (!res.ok || !json?.success) {
-          setLoadError(json?.error || `Failed to load your saved language (HTTP ${res.status}).`)
-          return
-        }
-        const lang: LanguageId = json.data?.language === 'en' ? 'en' : 'bn'
-        serverLangRef.current = lang
-        setSelectedLang(lang)
-        setConfigured(Boolean(json.data?.configured))
-      } catch {
-        setLoadError('Network error while loading your saved language. Check your connection and retry.')
-      } finally {
-        setLoading(false)
-      }
-    }
-    loadLang()
-  }, [])
-
-  const selectLanguage = async (lang: LanguageId) => {
-    if (saving) return
-    setSaveError('')
-    setSaving(true)
-    try {
-      const res = await fetch('/api/profile/language', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ language: lang }),
-      })
-      const json = await res.json().catch(() => null)
-      if (res.status === 401 || res.status === 403) {
-        setNeedsAuth(true)
-        setSaveError(json?.error || 'Your session ended — sign in to save your language.')
-        return
-      }
-      if (!res.ok || !json?.success) {
-        setSaveError(json?.error || `Saving your language failed (HTTP ${res.status}).`)
-        return
-      }
-      const confirmed: LanguageId = json.data?.language === 'en' ? 'en' : 'bn'
-      serverLangRef.current = confirmed
-      setSelectedLang(confirmed)
-      setConfigured(true)
-    } catch {
-      setSaveError('Network error while saving your language. Check your connection and retry.')
-    } finally {
-      setSaving(false)
-    }
-  }
 
   return (
     <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-8">
       {/* Top Header */}
       <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
+        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title={t('Back')}>
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <span className="text-base font-black tracking-tight text-primary">Language &amp; Locale</span>
+        <span className="text-base font-black tracking-tight text-primary">{t('Language & Locale')}</span>
         <div className="w-8" />
       </header>
 
@@ -130,43 +57,27 @@ export function LanguageSettingsPage() {
               <Globe className="h-5 w-5 text-rose-600 dark:text-rose-300" />
             </div>
             <div>
-              <h1 className="text-base md:text-xl font-black">Language &amp; Currency</h1>
+              <h1 className="text-base md:text-xl font-black">{t('Language & Currency')}</h1>
               <p className="text-xs md:text-sm text-slate-600 dark:text-neutral-300">
-                Your interface language is saved to your account the moment you tap it.
+                {account ? (selectedLang === 'bn' ? 'নির্বাচিত ভাষা আপনার অ্যাকাউন্টে সংরক্ষিত হবে।' : 'Your language selection is saved to your account after confirmation.') : (selectedLang === 'bn' ? 'নির্বাচিত ভাষা এই ব্রাউজারে সংরক্ষিত হবে।' : 'Your language selection is saved on this browser.')}
               </p>
             </div>
           </div>
         </div>
 
-        {needsAuth ? (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center space-y-3">
-            <AlertCircle className="h-8 w-8 text-amber-500 mx-auto" />
-            <h2 className="text-sm font-black">Sign in to manage your saved language</h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Language preferences are stored on your account.</p>
-            <Button onClick={() => navigate('login')} className="h-11 px-6 rounded-xl text-xs font-bold">Sign In</Button>
-          </div>
-        ) : (
-          <>
-            {/* Real load error */}
-            {loadError && (
-              <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 flex items-start gap-2">
-                <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-                <p className="text-xs font-bold text-red-600">{loadError}</p>
-              </div>
-            )}
-
+        <>
             {/* Language Selection */}
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Interface Language</h2>
+                <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t('Interface Language')}</h2>
                 {!loading && (
                   <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                    {configured ? 'Customized for your account' : 'Platform default — not customized yet'}
+                    {t(account ? (configured ? 'Customized for your account' : 'Browser default — not customized for this account') : 'Saved on this browser')}
                   </span>
                 )}
               </div>
               {loading ? (
-                <PageLoader label="Loading your saved language…" />
+                <PageLoader label={t('Loading your saved language…')} />
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                   {languages.map((lang) => {
@@ -175,8 +86,9 @@ export function LanguageSettingsPage() {
                     return (
                       <button
                         key={lang.id}
-                        onClick={() => { if (!isSelected) selectLanguage(lang.id) }}
-                        disabled={saving}
+                        onClick={() => { if (!isSelected || (account && !configured)) void selectLanguage(lang.id) }}
+                        aria-pressed={isSelected}
+                        disabled={loading || saving}
                         className={`w-full p-3.5 rounded-2xl border flex items-center justify-between text-left transition-all disabled:opacity-70 ${
                           isSelected
                             ? 'border-primary bg-rose-50/60 ring-2 ring-primary/20 shadow-xs'
@@ -211,8 +123,7 @@ export function LanguageSettingsPage() {
                 </div>
               )}
               <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                Spanish, French, and Arabic were listed before but were never actually supported — they are
-                not implemented yet and require backend support before they can be selected.
+                {selectedLang === 'bn' ? 'বাংলা এখন হোম, নেভিগেশন, পণ্য খোঁজা, ক্যাটালগ, কার্ট ও চেকআউটের প্রধান নিয়ন্ত্রণে আংশিকভাবে উপলভ্য। অন্যান্য পৃষ্ঠা, বিক্রেতার পণ্যের বর্ণনা, নীতিমালা ও কিছু ফর্ম ইংরেজি বা মূল ভাষায় থাকবে।' : 'Bangla preview covers core Home, navigation, product search, catalog, cart and checkout controls. Other pages, seller content, policies and some fields still appear in English or the original language.'}
               </p>
             </div>
 
@@ -220,7 +131,7 @@ export function LanguageSettingsPage() {
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
               <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-center gap-1.5">
                 <DollarSign className="h-4 w-4 text-primary" />
-                Wholesale Catalog Currency
+                {t('Wholesale Catalog Currency')}
               </h2>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                 {currencies.map((c) => {
@@ -242,11 +153,10 @@ export function LanguageSettingsPage() {
                 })}
               </div>
               <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                Currency is stored on this device only (it is not part of your account settings).
+                {t('Currency is stored on this device only (it is not part of your account settings).')}
               </p>
             </div>
-          </>
-        )}
+        </>
       </main>
     </div>
   )

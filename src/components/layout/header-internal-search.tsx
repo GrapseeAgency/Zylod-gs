@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   Search,
@@ -286,6 +287,7 @@ const QUICK_SHORTCUTS = [
 ]
 
 export function HeaderInternalSearch() {
+  const { t } = useWebLocale()
   const { navigate } = useNavigationStore()
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
@@ -525,8 +527,8 @@ export function HeaderInternalSearch() {
                   setIsOpen(true)
                   inputRef.current?.focus()
                 }}
-                title="Clear"
-                aria-label="Clear"
+                title={t("Clear")}
+                aria-label={t("Clear")}
                 className="p-1 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
               >
                 <X className="h-3 w-3" />
@@ -536,8 +538,8 @@ export function HeaderInternalSearch() {
             <button
               type="button"
               onClick={() => navigate('image-search')}
-              title="Photo Scan"
-              aria-label="Photo Scan"
+              title={t("Photo Scan")}
+              aria-label={t("Photo Scan")}
               className="p-1 hover:text-[#E31C3D] transition-colors"
             >
               <Camera className="h-3.5 w-3.5" />
@@ -556,8 +558,8 @@ export function HeaderInternalSearch() {
             <button
               type="button"
               onClick={() => navigate('voice-search')}
-              title="Voice Search"
-              aria-label="Voice Search"
+              title={t("Voice Search")}
+              aria-label={t("Voice Search")}
               className="p-1 hover:text-[#E31C3D] transition-colors"
             >
               <Mic className="h-3.5 w-3.5" />
@@ -668,7 +670,7 @@ export function HeaderInternalSearch() {
                 onClick={() => setMobileModalOpen(false)}
                 className="h-10 px-3 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white shrink-0"
               >
-                Cancel
+                {t("Cancel")}
               </button>
             </div>
 
@@ -732,6 +734,7 @@ function SuggestionsContent({
   onExecuteSearch: (term: string) => void
   onClearRecent: (e: React.MouseEvent) => void
 }) {
+  const { t } = useWebLocale()
   return query.trim().length > 0 ? (
     <div className="p-2 space-y-2">
       {/* 1. Internal Destinations (Top Priority) */}
@@ -823,7 +826,7 @@ function SuggestionsContent({
                         </span>
                       ) : (
                         <span className="text-[9.5px] font-medium text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.2 rounded">
-                          Verified
+                          {t("Verified")}
                         </span>
                       )}
                     </div>
@@ -905,7 +908,7 @@ function SuggestionsContent({
               onClick={onClearRecent}
               className="text-[10.5px] text-gray-400 hover:text-red-500 transition-colors"
             >
-              Clear
+              {t("Clear")}
             </button>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">

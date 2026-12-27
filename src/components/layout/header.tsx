@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import { useState, useEffect, useSyncExternalStore, useCallback, Suspense, lazy } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -215,6 +216,7 @@ function DropdownOverlay({
 /*  Header Component                                                    */
 /* ------------------------------------------------------------------ */
 export function Header() {
+  const { t } = useWebLocale()
   const { currentPage, navigate } = useNavigationStore()
   const { currentCurrency, setCurrency, getCurrencyInfo, fetchLiveRates } = useCurrencyStore()
   const { notifications, unreadCount, markAsRead, markAllAsRead, fetchNotifications } = useNotificationStore()
@@ -293,7 +295,7 @@ export function Header() {
             <button
               onClick={() => navigate('home')}
               className="flex items-center gap-2 group transition-transform active:scale-95"
-              aria-label="Go to homepage"
+              aria-label={t("Go to homepage")}
             >
               <img
                 src="/zylod-logo.svg"
@@ -320,7 +322,7 @@ export function Header() {
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted'
                   )}
                 >
-                  <span>{item.label}</span>
+                  <span>{t(item.label)}</span>
                   {/* Active indicator — red underline per mockup */}
                   {active && (
                     <div className="absolute bottom-0 left-3 right-3 h-[2.5px] rounded-full bg-primary" />
@@ -340,7 +342,7 @@ export function Header() {
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted'
                   )}
                 >
-                  <span>More</span>
+                  <span>{t("More")}</span>
                   <ChevronDown className="h-3 w-3" />
                 </button>
               </DropdownMenuTrigger>
@@ -354,7 +356,7 @@ export function Header() {
                       isPageActive(item.page) && 'text-primary font-medium'
                     )}
                   >
-                    {item.label}
+                    {t(item.label)}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -390,7 +392,7 @@ export function Header() {
               variant="ghost"
               size="icon"
               className="h-9 w-9 relative"
-              aria-label="Notifications"
+              aria-label={t("Notifications")}
               onClick={notifOpen ? closeNotif : openNotif}
             >
               <Bell className="h-5 w-5 text-foreground" />
@@ -404,7 +406,7 @@ export function Header() {
             {/* Currency Selector — triggers portal overlay */}
             <button
               className="hidden sm:flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-semibold text-foreground hover:bg-muted transition-colors"
-              aria-label="Currency selector"
+              aria-label={t("Currency selector")}
               onClick={currencyOpen ? closeCurrency : openCurrency}
             >
               <span className="text-base">{getCurrencyInfo().symbol}</span>
@@ -418,7 +420,7 @@ export function Header() {
                 <DropdownMenuTrigger asChild>
                   <button
                     className="flex items-center gap-2 h-10 pl-1.5 pr-2 rounded-full hover:bg-muted transition-colors"
-                    aria-label="Account menu"
+                    aria-label={t("Account menu")}
                   >
                     <div className="h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground bg-primary">
                       {user.fullName?.charAt(0) || user.email?.charAt(0) || 'U'}
@@ -440,20 +442,21 @@ export function Header() {
                   </div>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => navigate('profile')} className="cursor-pointer">
-                    <User className="h-4 w-4 mr-2" /> Profile
+                    <User className="h-4 w-4 mr-2" />{" "}{t("Profile")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => navigate('my-orders')} className="cursor-pointer">
-                    <Clock className="h-4 w-4 mr-2" /> Orders
+                    <Clock className="h-4 w-4 mr-2" />{" "}{t("Orders")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => navigate('my-samples')} className="cursor-pointer">
-                    <PackageOpen className="h-4 w-4 mr-2" /> My Samples
+                    <PackageOpen className="h-4 w-4 mr-2" />{" "}{t("My Samples")}
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => navigate('language-settings')} className="cursor-pointer">{t('Language & Currency')}</DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() => { logout(); navigate('home') }}
                     className="text-destructive cursor-pointer"
                   >
-                    <LogOut className="h-4 w-4 mr-2" /> Logout
+                    <LogOut className="h-4 w-4 mr-2" />{" "}{t("Logout")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -462,34 +465,35 @@ export function Header() {
                 <DropdownMenuTrigger asChild>
                   <button
                     className="flex items-center gap-2 h-10 pl-1.5 pr-2 rounded-full hover:bg-muted transition-colors"
-                    aria-label="Account menu"
+                    aria-label={t("Account menu")}
                   >
                     <div className="h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold text-white shadow-sm" style={{ background: '#E31C3D' }}>
                       <User className="h-4 w-4" />
                     </div>
                     <span className="hidden md:flex lg:hidden 2xl:flex flex-col items-start leading-tight text-left">
                       <span className="text-[13px] font-semibold text-foreground">
-                        Account
+                        {t("Account")}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">Guest</span>
+                      <span className="text-[11px] text-muted-foreground">{t("Guest")}</span>
                     </span>
                     <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
                   <div className="px-3 py-2 border-b">
-                    <p className="font-semibold text-sm">Welcome to Zylod</p>
-                    <p className="text-xs text-muted-foreground">Sign in to your buyer or supplier account</p>
+                    <p className="font-semibold text-sm">{t("Welcome to Zylod")}</p>
+                    <p className="text-xs text-muted-foreground">{t("Sign in to your buyer or supplier account")}</p>
                   </div>
                   <DropdownMenuItem onClick={() => navigate('login')} className="cursor-pointer font-semibold text-primary">
-                    <User className="h-4 w-4 mr-2" /> Sign In / Switch Account
+                    <User className="h-4 w-4 mr-2" />{" "}{t("Sign In / Switch Account")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => navigate('register-buyer')} className="cursor-pointer">
-                    Register as Buyer
+                    {t("Register as Buyer")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => navigate('register-supplier')} className="cursor-pointer">
-                    Register as Supplier
+                    {t("Register as Supplier")}
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => navigate('language-settings')} className="cursor-pointer">{t('Language & Currency')}</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -524,7 +528,7 @@ export function Header() {
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b">
-          <h3 className="font-semibold text-sm">Notifications</h3>
+          <h3 className="font-semibold text-sm">{t("Notifications")}</h3>
           <div className="flex items-center gap-1">
             {unreadCount > 0 && (
               <Button variant="ghost" size="sm" className="text-xs h-7 text-primary px-2" onClick={markAllAsRead}>

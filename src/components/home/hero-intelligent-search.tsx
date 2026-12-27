@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   Search,
@@ -156,6 +157,7 @@ const POPULAR_SEARCHES = [
 ]
 
 export function HeroIntelligentSearch() {
+  const { t } = useWebLocale()
   const { navigate } = useNavigationStore()
   const { toast } = useToast()
   const [query, setQuery] = useState('')
@@ -377,8 +379,8 @@ export function HeroIntelligentSearch() {
             }}
             onFocus={() => setIsOpen(true)}
             onKeyDown={handleKeyDown}
-            placeholder="Search wholesale products"
-            aria-label="Search wholesale products"
+            placeholder={t("Search wholesale products")}
+            aria-label={t("Search wholesale products")}
             className="w-full h-full pl-9 sm:pl-11 pr-24 sm:pr-32 rounded-l-xl bg-transparent text-[12.5px] sm:text-[13.5px] text-gray-900 placeholder:text-gray-400 focus:outline-none"
           />
 
@@ -392,8 +394,8 @@ export function HeroIntelligentSearch() {
                   setIsOpen(true)
                   inputRef.current?.focus()
                 }}
-                title="Clear search"
-                aria-label="Clear search"
+                title={t("Clear search")}
+                aria-label={t("Clear search")}
                 className="p-1 rounded-full hover:text-gray-700 hover:bg-gray-100 transition-colors"
               >
                 <X className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
@@ -403,8 +405,8 @@ export function HeroIntelligentSearch() {
             <button
               type="button"
               onClick={() => navigate('image-search')}
-              title="Photo Scan"
-              aria-label="Photo Scan"
+              title={t("Photo Scan")}
+              aria-label={t("Photo Scan")}
               className="p-1 sm:p-1.5 rounded-lg hover:text-[#E31C3D] hover:bg-red-50 transition-colors"
             >
               <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -413,8 +415,8 @@ export function HeroIntelligentSearch() {
             <button
               type="button"
               onClick={() => navigate('barcode-scanner')}
-              title="Scan QR Code"
-              aria-label="Scan QR Code"
+              title={t("Scan QR Code")}
+              aria-label={t("Scan QR Code")}
               className="p-1 sm:p-1.5 rounded-lg hover:text-[#E31C3D] hover:bg-red-50 transition-colors"
             >
               <QrCode className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -423,8 +425,8 @@ export function HeroIntelligentSearch() {
             <button
               type="button"
               onClick={() => navigate('voice-search')}
-              title="Voice Search"
-              aria-label="Voice Search"
+              title={t("Voice Search")}
+              aria-label={t("Voice Search")}
               className="p-1 sm:p-1.5 rounded-lg hover:text-[#E31C3D] hover:bg-red-50 transition-colors"
             >
               <Mic className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -438,7 +440,7 @@ export function HeroIntelligentSearch() {
           className="h-full px-4 sm:px-7 lg:px-9 rounded-r-xl text-white text-xs sm:text-sm font-semibold hover:brightness-95 active:brightness-90 transition-all shrink-0 flex items-center justify-center gap-1.5"
           style={{ background: RED }}
         >
-          <span>Search</span>
+          <span>{t("Search")}</span>
         </button>
       </form>
 
@@ -447,7 +449,7 @@ export function HeroIntelligentSearch() {
         <div className="flex items-center gap-1.5 flex-wrap mt-1.5 px-1 animate-in fade-in slide-in-from-top-1 duration-200">
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-100">
             <Sparkles className="h-3 w-3" />
-            Smart Filter
+            {t("Smart Filter")}
           </span>
           {parsedQuery.badges.map((badge, idx) => (
             <span
@@ -475,12 +477,12 @@ export function HeroIntelligentSearch() {
               {/* Header with match count & smart filter indication */}
               <div className="flex items-center justify-between px-2.5 py-1.5 mb-1 border-b border-gray-100 dark:border-gray-800">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                  Wholesale Products {suggestions.length > 0 && `(${suggestions.length})`}
+                  {t("Wholesale Products")}{" "}{suggestions.length > 0 && `(${suggestions.length})`}
                 </span>
                 {isLoading && (
                   <span className="text-[11px] text-rose-500 font-medium flex items-center gap-1">
                     <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping" />
-                    Searching catalog...
+                    {t("Searching catalog...")}
                   </span>
                 )}
               </div>
@@ -531,7 +533,7 @@ export function HeroIntelligentSearch() {
                               <span className="text-[10px] text-gray-500 font-normal">/ {product.unit}</span>
                             </span>
                             <span className="text-[10px] font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 px-1.5 py-0.5 rounded">
-                              MOQ: {product.moq} {product.unit}
+                              {t("MOQ:")}{" "}{product.moq} {product.unit}
                             </span>
                             {product.ratingAvg && (
                               <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-amber-600">
@@ -542,7 +544,7 @@ export function HeroIntelligentSearch() {
                             {product.supplierVerified && (
                               <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600 font-medium">
                                 <ShieldCheck className="h-3 w-3" />
-                                Verified
+                                {t("Verified")}
                               </span>
                             )}
                           </div>
@@ -572,7 +574,7 @@ export function HeroIntelligentSearch() {
                   <span>Search all wholesale products for &quot;{parsedQuery.cleanQuery || query}&quot;</span>
                   <ArrowRight className="h-3 w-3" />
                 </button>
-                <span className="text-[10px] text-gray-400 hidden sm:inline">Press Enter ↵</span>
+                <span className="text-[10px] text-gray-400 hidden sm:inline">{t("Press Enter ↵")}</span>
               </div>
             </div>
           ) : (
@@ -584,14 +586,14 @@ export function HeroIntelligentSearch() {
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
                       <Clock className="h-3 w-3" />
-                      Recent Product Searches
+                      {t("Recent Product Searches")}
                     </span>
                     <button
                       type="button"
                       onClick={clearRecentSearches}
                       className="text-[11px] text-gray-400 hover:text-red-500 transition-colors"
                     >
-                      Clear All
+                      {t("Clear All")}
                     </button>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
@@ -622,7 +624,7 @@ export function HeroIntelligentSearch() {
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center gap-1.5 mb-1.5">
                   <TrendingUp className="h-3 w-3 text-rose-500" />
-                  Example searches
+                  {t("Example searches")}
                 </span>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {POPULAR_SEARCHES.map((item) => (
@@ -645,7 +647,7 @@ export function HeroIntelligentSearch() {
               <div className="pt-2 border-t border-gray-100 dark:border-gray-800">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-rose-600 flex items-center gap-1.5 mb-1.5">
                   <Sparkles className="h-3 w-3 text-rose-500" />
-                  Intelligent Natural Language Search (Try typing)
+                  {t("Intelligent Natural Language Search (Try typing)")}
                 </span>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {SMART_PROMPTS.map((prompt) => (

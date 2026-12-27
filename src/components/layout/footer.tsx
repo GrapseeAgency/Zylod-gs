@@ -83,7 +83,7 @@ export function Footer() {
   const currencyInfo = CURRENCIES[currentCurrency]
 
   return (
-    <footer className="mt-auto bg-muted">
+    <footer lang="en" className="mt-auto bg-muted">
       {/* ─── Newsletter Subscription Bar ─── */}
       <div className="bg-primary">
         <div className="container mx-auto px-4 py-6">

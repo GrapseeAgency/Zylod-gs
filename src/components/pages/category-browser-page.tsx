@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -41,6 +42,7 @@ function categoryIcon(slug: string) {
 }
 
 export function CategoryBrowserPage() {
+  const { t } = useWebLocale()
   const { navigate, goBack } = useNavigationStore()
   const [search, setSearch] = useState('')
   const [categories, setCategories] = useState<CategoryNode[]>([])
@@ -93,7 +95,7 @@ export function CategoryBrowserPage() {
         <button
           onClick={goBack}
           className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-          aria-label="Go back"
+          aria-label={t("Go back")}
         >
           <ArrowLeft className="h-5 w-5 text-primary" />
         </button>
@@ -101,7 +103,7 @@ export function CategoryBrowserPage() {
         <button
           onClick={() => navigate('help-center')}
           className="p-2 -mr-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-          aria-label="Help"
+          aria-label={t("Help")}
         >
           <HelpCircle className="h-5 w-5 text-[#6B7280] dark:text-gray-400" />
         </button>
@@ -111,7 +113,7 @@ export function CategoryBrowserPage() {
         {/* ─── Title & Subtitle ─── */}
         <div className="text-center">
           <h1 className="text-2xl font-black text-[#1A1A1A] dark:text-white tracking-tight">
-            Explore Categories
+            {t("Explore Categories")}
           </h1>
           <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">
             {categories.length > 0
@@ -125,7 +127,7 @@ export function CategoryBrowserPage() {
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
           <input
             type="text"
-            placeholder="Search wholesale categories..."
+            placeholder={t("Search wholesale categories...")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full h-10 pl-10 pr-4 bg-white dark:bg-gray-900 border border-[#E0E0E0] dark:border-gray-800 rounded-xl text-xs text-[#1A1A1A] dark:text-white placeholder:text-[#9CA3AF] dark:text-gray-500 focus:outline-none focus:ring-2 focus:ring-[#C8102E]/20 focus:border-primary shadow-sm"
@@ -134,7 +136,7 @@ export function CategoryBrowserPage() {
 
         {/* ─── Loading / Error / Empty States ─── */}
         {isLoading && (
-          <PageLoader label="Loading categories…" />
+          <PageLoader label={t("Loading categories…")} />
         )}
         {!isLoading && loadError && (
           <div className="flex flex-col items-center gap-3 py-14">

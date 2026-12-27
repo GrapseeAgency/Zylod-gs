@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Card, CardContent } from '@/components/ui/card'
@@ -170,6 +171,7 @@ interface FilterState {
 const CERTS = ['ISO 9001', 'CE Certified', 'RoHS Compliant', 'UL Listed']
 
 function FilterSheet({ open, onClose, onApply, initialFilters, products }: FilterSheetProps) {
+  const { t } = useWebLocale()
   const [priceMin, setPriceMin] = useState(initialFilters.priceMin)
   const [priceMax, setPriceMax] = useState(initialFilters.priceMax)
   const [certifications, setCertifications] = useState<string[]>(initialFilters.certifications)
@@ -234,22 +236,22 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
 
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
-              <h3 className="text-base font-bold">Filters</h3>
+              <h3 className="text-base font-bold">{t("Filters")}</h3>
               <button
                 onClick={handleReset}
                 className="text-sm font-semibold text-primary"
               >
-                Reset
+                {t("Reset")}
               </button>
             </div>
 
             <div className="px-4 py-4 space-y-6 pb-28">
               {/* Price Range */}
               <div>
-                <h4 className="text-sm font-bold mb-3">Price Range (USD)</h4>
+                <h4 className="text-sm font-bold mb-3">{t("Price Range (USD)")}</h4>
                 <div className="flex items-center gap-3 mb-3">
                   <div className="flex-1">
-                    <label className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-1 block">Min</label>
+                    <label className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-1 block">{t("Min")}</label>
                     <input
                       type="number"
                       value={priceMin}
@@ -259,7 +261,7 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
                   </div>
                   <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400 mt-4">–</span>
                   <div className="flex-1">
-                    <label className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-1 block">Max</label>
+                    <label className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-1 block">{t("Max")}</label>
                     <input
                       type="number"
                       value={priceMax}
@@ -280,7 +282,7 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
 
               {/* Recorded certifications */}
               <div>
-                <h4 className="text-sm font-bold mb-3">Recorded certifications</h4><p className="text-xs text-muted-foreground mb-2">Supplier-listed certificates; confirm their validity before buying.</p>
+                <h4 className="text-sm font-bold mb-3">{t("Recorded certifications")}</h4><p className="text-xs text-muted-foreground mb-2">{t("Supplier-listed certificates; confirm their validity before buying.")}</p>
                 <div className="flex flex-wrap gap-2">
                   {CERTS.map((cert) => (
                     <button
@@ -300,9 +302,9 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
 
               {/* Max MOQ */}
               <div>
-                <h4 className="text-sm font-bold mb-3">Max Minimum Order Quantity</h4>
+                <h4 className="text-sm font-bold mb-3">{t("Max Minimum Order Quantity")}</h4>
                 <div className="flex items-center gap-4">
-                  <input type="number" min="0" step="0.01" aria-label="Maximum MOQ" value={maxMoq}
+                  <input type="number" min="0" step="0.01" aria-label={t("Maximum MOQ")} value={maxMoq}
                     onChange={e=>setMaxMoq(Number(e.target.value))} className="w-full border border-border px-3 py-2 rounded-lg"/>
                 </div>
               </div>
@@ -314,7 +316,7 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
                 onClick={handleApply}
                 className="w-full bg-primary text-white font-bold h-12 rounded-xl text-sm"
               >
-                Apply filters to catalog
+                {t("Apply filters to catalog")}
               </Button>
             </div>
           </motion.div>
@@ -326,6 +328,7 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
 
 /* ═══ Page Component ─────────────────────────────────────────────── */
 export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
+  const { t } = useWebLocale()
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
   const { addItem } = useCartStore()
@@ -543,9 +546,9 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
           <div className="flex-1 min-w-0">
             {/* Breadcrumb */}
             <div className="flex items-center gap-1 text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
-              <span>Home</span>
+              <span>{t("Home")}</span>
               <ChevronRight className="h-3 w-3" />
-              <span>Categories</span>
+              <span>{t("Categories")}</span>
               <ChevronRight className="h-3 w-3" />
               <span className="text-gray-600 dark:text-gray-400 dark:text-gray-500 font-medium truncate">{categoryName}</span>
             </div>
@@ -595,7 +598,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
           <div className="mb-4 rounded-2xl overflow-hidden border border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm md:flex">
             <div className="relative md:w-1/2">
               <Badge className="absolute top-3 left-3 bg-amber-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-md z-10">
-                ★ Featured
+                {t("★ Featured")}
               </Badge>
               <div className="h-44 md:h-full bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center">
                 {featuredProduct.images[0]?.url ? (
@@ -624,11 +627,11 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
               <div className="grid grid-cols-2 gap-2 mb-3 text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500">
                 <div className="flex items-center gap-1.5">
                   <Package className="h-3.5 w-3.5 text-orange-500" />
-                  <span>MOQ: {featuredProduct.moq} {featuredProduct.unit}</span>
+                  <span>{t("MOQ:")}{" "}{featuredProduct.moq} {featuredProduct.unit}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 text-primary/80" />
-                  <span>Delivery quoted at checkout</span>
+                  <span>{t("Delivery quoted at checkout")}</span>
                 </div>
               </div>
               <Button
@@ -642,7 +645,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
                 className="w-full bg-primary text-white font-bold h-11 rounded-xl text-sm"
               >
                 <MessageSquare className="h-4 w-4 mr-2" />
-                Request Quote
+                {t("Request Quote")}
               </Button>
             </div>
           </div>
@@ -654,10 +657,10 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
         {/* Sort bar */}
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-            All Products
+            {t("All Products")}
             {!loading && (
               <span className="ml-2 text-gray-400 dark:text-gray-500 dark:text-gray-400 font-normal text-xs">
-                Sort by: Popular ↓
+                {t("Sort by: Popular ↓")}
               </span>
             )}
           </h3>
@@ -666,11 +669,11 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
             onChange={(e) => setSortBy(e.target.value)}
             className="text-xs border border-gray-200 dark:border-gray-800 rounded-lg px-2 py-1 bg-white dark:bg-gray-900"
           >
-            <option value="popular">Popular</option>
-            <option value="price_low">Price: Low–High</option>
-            <option value="price_high">Price: High–Low</option>
-            <option value="rating">Top Rated</option>
-            <option value="newest">Newest</option>
+            <option value="popular">{t("Popular")}</option>
+            <option value="price_low">{t("Price: Low–High")}</option>
+            <option value="price_high">{t("Price: High–Low")}</option>
+            <option value="rating">{t("Top Rated")}</option>
+            <option value="newest">{t("Newest")}</option>
           </select>
         </div>
 
@@ -678,12 +681,12 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
         {loading ? (
           <PageLoader />
         ) : loadError ? (
-          <div role="alert" className="py-12 text-center space-y-4"><p>{loadError}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Retry</Button></div>
+          <div role="alert" className="py-12 text-center space-y-4"><p>{loadError}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("Retry")}</Button></div>
         ) : categoryProducts.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
             <Package className="h-12 w-12 text-gray-300 mb-3" />
-            <h3 className="text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">No products found</h3>
-            <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 mb-4">Try adjusting your filters or search term</p>
+            <h3 className="text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">{t("No products found")}</h3>
+            <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 mb-4">{t("Try adjusting your filters or search term")}</p>
             <Button
               variant="outline"
               size="sm"
@@ -694,7 +697,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
                 setFilters({ priceMin: 0, priceMax: 9999999, certifications: [], maxMoq: 9999999 })
               }}
             >
-              Clear Filters
+              {t("Clear Filters")}
             </Button>
           </div>
         ) : (
@@ -734,7 +737,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
                         {product.name}
                       </h3>
                       <p className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400 mb-1">
-                        MOQ: {product.moq} {product.unit}
+                        {t("MOQ:")}{" "}{product.moq} {product.unit}
                       </p>
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-bold text-primary">
@@ -757,9 +760,9 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
                         }}
                         className="mt-2 w-full text-center text-xs font-semibold text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-800 rounded-lg py-1.5 hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 transition-colors flex items-center justify-center gap-1"
                       >
-                        MOQ
+                        {t("MOQ")}
                         <span className="text-primary font-bold">{product.moq}</span>
-                        <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">View</span>
+                        <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">{t("View")}</span>
                       </button>
                     </div>
                   </CardContent>
@@ -795,7 +798,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
             className="flex items-center gap-2 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 font-semibold text-sm px-5 py-2.5 rounded-full shadow-lg border border-gray-200 dark:border-gray-800"
           >
             <SlidersHorizontal className="h-4 w-4" />
-            Filters
+            {t("Filters")}
             {(filters.certifications.length > 0 || filters.maxMoq < 9999999 || filters.priceMin > 0) && (
               <span className="bg-primary text-white text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
                 !

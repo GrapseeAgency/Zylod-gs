@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useMemo, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -23,6 +24,7 @@ import {
      tier-priced totals (item.totalPrice), not naive qty × unit
    ══════════════════════════════════════════════════════════════ */
 export function CartPage() {
+  const { language, t } = useWebLocale()
   const { navigate, goBack } = useNavigationStore()
   const { items, removeItem, updateQuantity, syncing, isSynced, syncError } = useCartStore()
   const { formatPrice } = useCurrencyStore()
@@ -127,32 +129,32 @@ export function CartPage() {
     return (
       <div className="min-h-screen bg-background text-foreground">
         <header className="sticky top-0 z-30 bg-card border-b border-border px-4 py-3 flex items-center gap-3 md:hidden">
-          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title="Back">
+          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title={t("Back")}>
             <ArrowLeft className="h-6 w-6" />
           </button>
-          <span className="text-lg font-black tracking-tight text-primary">Your Cart</span>
+          <span className="text-lg font-black tracking-tight text-primary">{t("Your Cart")}</span>
         </header>
         <main className="max-w-lg mx-auto px-4 py-16 md:py-24 text-center">
           <div className="w-20 h-20 mx-auto rounded-full bg-muted flex items-center justify-center mb-4">
             <ShoppingBag className="h-9 w-9 text-muted-foreground" />
           </div>
-          <h2 className="text-base font-black">Sign in to use your cart</h2>
+          <h2 className="text-base font-black">{t("Sign in to use your cart")}</h2>
           <p className="text-xs text-muted-foreground mt-1 mb-6 max-w-xs mx-auto">
-            Your cart, addresses and checkout live in your Zylod account — sign in or create one to continue.
+            {t("Your cart, addresses and checkout live in your Zylod account — sign in or create one to continue.")}
           </p>
           <div className="flex flex-col gap-2 max-w-xs mx-auto">
             <Button
               onClick={() => navigate('login')}
               className="w-full h-12 rounded-2xl bg-primary hover:bg-primary/90 text-white font-bold text-sm"
             >
-              Sign In
+              {t("Sign In")}
             </Button>
             <Button
               onClick={() => navigate('register-buyer')}
               variant="outline"
               className="w-full h-11 rounded-2xl font-bold text-sm"
             >
-              Create Account
+              {t("Create Account")}
             </Button>
           </div>
         </main>
@@ -162,9 +164,9 @@ export function CartPage() {
 
   if (!isSynced) {
     return <div className="mx-auto max-w-lg p-8 text-center space-y-4" aria-live="polite">
-      <h1 className="text-lg font-bold">Your cart</h1>
+      <h1 className="text-lg font-bold">{t("Your cart")}</h1>
       <p>{syncing ? 'Loading your latest cart…' : syncError || 'Your cart needs to be refreshed.'}</p>
-      {!syncing && <Button onClick={() => { const id = useAuthStore.getState().user?.id; if (id) void useCartStore.getState().syncWithApi(id) }}>Refresh cart</Button>}
+      {!syncing && <Button onClick={() => { const id = useAuthStore.getState().user?.id; if (id) void useCartStore.getState().syncWithApi(id) }}>{t("Refresh cart")}</Button>}
     </div>
   }
 
@@ -173,22 +175,22 @@ export function CartPage() {
     return (
       <div className="min-h-screen bg-background text-foreground">
         <header className="sticky top-0 z-30 bg-card border-b border-border px-4 py-3 flex items-center gap-3 md:hidden">
-          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title="Back">
+          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title={t("Back")}>
             <ArrowLeft className="h-6 w-6" />
           </button>
-          <span className="text-lg font-black tracking-tight text-primary">Your Cart</span>
+          <span className="text-lg font-black tracking-tight text-primary">{t("Your Cart")}</span>
         </header>
         <main className="max-w-lg mx-auto px-4 py-16 md:py-24 text-center">
           <div className="w-20 h-20 mx-auto rounded-full bg-muted flex items-center justify-center mb-4">
             <ShoppingBag className="h-9 w-9 text-muted-foreground" />
           </div>
-          <h2 className="text-base font-black">Your cart is empty</h2>
-          <p className="text-xs text-muted-foreground mt-1 mb-6">Browse wholesale deals and add products to get started.</p>
+          <h2 className="text-base font-black">{t("Your cart is empty")}</h2>
+          <p className="text-xs text-muted-foreground mt-1 mb-6">{t("Browse wholesale deals and add products to get started.")}</p>
           <Button
             onClick={() => navigate('home')}
             className="w-full max-w-xs h-12 rounded-2xl bg-primary hover:bg-primary/90 text-white font-bold text-sm"
           >
-            Start Shopping
+            {t("Start Shopping")}
           </Button>
         </main>
       </div>
@@ -200,17 +202,17 @@ export function CartPage() {
       {/* Header */}
       <header className="sticky top-0 z-30 bg-card border-b border-border px-4 py-3 md:hidden">
         <div className="flex items-center justify-between max-w-lg mx-auto">
-          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title="Back">
+          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title={t("Back")}>
             <ArrowLeft className="h-6 w-6" />
           </button>
-          <span className="text-lg font-black tracking-tight text-primary">Your Cart</span>
+          <span className="text-lg font-black tracking-tight text-primary">{t("Your Cart")}</span>
           {/* Select all */}
           <button
             onClick={toggleAll}
             className="flex items-center gap-1.5 text-[11px] font-bold text-primary active:scale-95 transition-transform"
           >
             {allSelected ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
-            {allSelected ? 'All' : 'All'}
+            {t('All')}
           </button>
         </div>
       </header>
@@ -220,14 +222,14 @@ export function CartPage() {
         {/* Title row */}
         <div className="flex items-baseline justify-between">
           <p className="text-xs md:text-sm text-muted-foreground">
-            {items.length} product{items.length !== 1 ? 's' : ''} · {selectedItems.length} selected
+            {items.length}{" "}{t("product")}{language === 'en' && items.length !== 1 ? 's' : ''} · {selectedItems.length}{" "}{t("selected")}
           </p>
           {selectedIds !== null && selectedItems.length < items.length && (
             <button
               onClick={() => setSelectedIds(null)}
               className="text-[11px] font-semibold text-primary"
             >
-              Select all for checkout
+              {t("Select all for checkout")}
             </button>
           )}
         </div>
@@ -280,7 +282,7 @@ export function CartPage() {
                         <div className="min-w-0 flex-1">
                           <h3 className="text-xs font-bold line-clamp-2 leading-snug">{item.productName}</h3>
                           <p className="text-[10px] text-muted-foreground mt-0.5 truncate">
-                            {item.supplierName} · MOQ {item.moq} {item.unit || 'units'}
+                            {item.supplierName}{" "}{t("· MOQ")}{" "}{item.moq} {item.unit || 'units'}
                           </p>
                           <div className="mt-1.5 flex items-baseline gap-1.5">
                             <span className="text-sm font-black text-primary">{formatPrice(item.unitPrice)}</span>
@@ -297,7 +299,7 @@ export function CartPage() {
                             disabled={syncing || item.quantity <= item.moq}
                             onClick={() => handleQtyChange(item, -1)}
                             className="w-7 h-7 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
-                            aria-label="Decrease quantity"
+                            aria-label={t("Decrease quantity")}
                           >
                             <Minus className="h-3 w-3" />
                           </button>
@@ -309,13 +311,13 @@ export function CartPage() {
                             onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }}
                             inputMode="decimal"
                             className="w-12 text-center text-xs font-bold tabular-nums bg-transparent outline-none"
-                            aria-label="Quantity"
+                            aria-label={t("Quantity")}
                           />
                           <button
                             disabled={syncing || (item.maxOrderQty != null && item.quantity >= item.maxOrderQty)}
                             onClick={() => handleQtyChange(item, 1)}
                             className="w-7 h-7 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
-                            aria-label="Increase quantity"
+                            aria-label={t("Increase quantity")}
                           >
                             <Plus className="h-3 w-3" />
                           </button>
@@ -335,14 +337,14 @@ export function CartPage() {
                           className="flex items-center gap-1 h-8 px-3 rounded-lg border border-destructive/30 text-destructive text-[11px] font-bold hover:bg-destructive/10 transition-colors active:scale-95"
                         >
                           <Trash2 className="h-3 w-3" />
-                          Cancel
+                          {t("Cancel")}
                         </button>
                         <button
                           onClick={() => buyThisOnly(item)}
                           className="flex-1 flex items-center justify-center gap-1 h-8 rounded-lg border border-primary/40 text-primary text-[11px] font-bold hover:bg-primary/5 transition-colors active:scale-95"
                         >
                           <Zap className="h-3 w-3" />
-                          Buy This Only
+                          {t("Buy This Only")}
                         </button>
                       </div>
                     </div>
@@ -357,26 +359,26 @@ export function CartPage() {
         {/* ─── Desktop Order Summary (selected items only) ─── */}
         <aside className="hidden lg:block lg:sticky lg:top-24 lg:self-start">
           <div className="bg-card rounded-2xl border border-border p-5 space-y-3">
-            <h2 className="text-sm font-bold">Order Summary</h2>
+            <h2 className="text-sm font-bold">{t("Order Summary")}</h2>
             <div className="space-y-1 text-xs">
               <div className="flex justify-between text-muted-foreground">
-                <span>Subtotal ({selectedItems.length} product{selectedItems.length !== 1 ? 's' : ''}, {totalUnits} units)</span>
+                <span>{t("Subtotal (")}{selectedItems.length}{" "}{t("product")}{language === 'en' && selectedItems.length !== 1 ? 's' : ''}, {totalUnits}{" "}{t("units)")}</span>
                 <span className="font-semibold text-foreground">{formatPrice(subtotal)}</span>
               </div>
               {items.length !== selectedItems.length && (
                 <div className="flex justify-between text-[10px] text-muted-foreground">
-                  <span>{items.length - selectedItems.length} unselected item(s) stay in your cart</span>
+                  <span>{items.length - selectedItems.length}{" "}{t("unselected item(s) stay in your cart")}</span>
                   <span />
                 </div>
               )}
               <div className="flex justify-between text-muted-foreground">
-                <span>Shipping</span>
-                <span>Calculated at checkout</span>
+                <span>{t("Shipping")}</span>
+                <span>{t("Calculated at checkout")}</span>
               </div>
             </div>
             <div className="pt-2 border-t border-border flex items-center gap-3">
               <div className="min-w-0">
-                <div className="text-[10px] text-muted-foreground font-medium">Total</div>
+                <div className="text-[10px] text-muted-foreground font-medium">{t("Total")}</div>
                 <div className="text-lg font-black text-primary leading-none">{formatPrice(subtotal)}</div>
               </div>
               <Button
@@ -385,7 +387,7 @@ export function CartPage() {
                 className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs flex items-center justify-center gap-2"
               >
                 <Lock className="h-4 w-4" />
-                Proceed to Checkout ({selectedItems.length})
+                {t("Proceed to Checkout (")}{selectedItems.length})
               </Button>
             </div>
           </div>
@@ -401,25 +403,25 @@ export function CartPage() {
           {/* Summary lines */}
           <div className="space-y-1 text-xs">
             <div className="flex justify-between text-muted-foreground">
-              <span>Subtotal ({selectedItems.length} product{selectedItems.length !== 1 ? 's' : ''}, {totalUnits} units)</span>
+              <span>{t("Subtotal (")}{selectedItems.length}{" "}{t("product")}{language === 'en' && selectedItems.length !== 1 ? 's' : ''}, {totalUnits}{" "}{t("units)")}</span>
               <span className="font-semibold text-foreground">{formatPrice(subtotal)}</span>
             </div>
             {items.length !== selectedItems.length && (
               <div className="flex justify-between text-[10px] text-muted-foreground">
-                <span>{items.length - selectedItems.length} unselected item(s) stay in your cart</span>
+                <span>{items.length - selectedItems.length}{" "}{t("unselected item(s) stay in your cart")}</span>
                 <span />
               </div>
             )}
             <div className="flex justify-between text-muted-foreground">
-              <span>Shipping</span>
-              <span>Calculated at checkout</span>
+              <span>{t("Shipping")}</span>
+              <span>{t("Calculated at checkout")}</span>
             </div>
           </div>
 
           {/* Total + CTA */}
           <div className="flex items-center gap-3 pt-1">
             <div className="min-w-0">
-              <div className="text-[10px] text-muted-foreground font-medium">Total</div>
+              <div className="text-[10px] text-muted-foreground font-medium">{t("Total")}</div>
               <div className="text-lg font-black text-primary leading-none">{formatPrice(subtotal)}</div>
             </div>
             <Button
@@ -428,7 +430,7 @@ export function CartPage() {
               className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-md"
             >
               <Lock className="h-4 w-4" />
-              Proceed to Checkout ({selectedItems.length})
+              {t("Proceed to Checkout (")}{selectedItems.length})
             </Button>
           </div>
         </div>

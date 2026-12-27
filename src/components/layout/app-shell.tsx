@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import { Header } from '@/components/layout/header'
 import { Footer } from '@/components/layout/footer'
 import { VerificationBanner } from '@/components/layout/verification-banner'
@@ -34,6 +35,7 @@ function isCustomHeaderPage(page: string): boolean {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const { t } = useWebLocale()
   const isMobile = useIsMobile()
   const currentPage = useNavigationStore((s) => s.currentPage)
   const { goBack } = useNavigationStore()
@@ -123,7 +125,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 onClick={goBack}
                 className="p-1.5 rounded-lg active:scale-95 transition-transform"
-                aria-label="Go back"
+                aria-label={t("Go back")}
               >
                 <ArrowLeft className="w-5 h-5 text-foreground" />
               </button>

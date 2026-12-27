@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import { Home, Grid3X3, Search, Zap, ShoppingCart, User } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -25,6 +26,7 @@ const NAV_ITEMS: NavItem[] = [
 ]
 
 export function MobileBottomNav() {
+  const { t } = useWebLocale()
   const { currentPage, navigate } = useNavigationStore()
   const { isAuthenticated } = useAuthStore()
   const cartItems = useCartStore((s) => s.items)
@@ -98,7 +100,7 @@ export function MobileBottomNav() {
                 )}
               </div>
               <span className={`text-[10px] mt-0.5 ${isActive ? 'font-semibold' : 'font-medium'}`}>
-                {item.label}
+                {t(item.label)}
               </span>
             </button>
           )

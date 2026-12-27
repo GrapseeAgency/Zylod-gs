@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
@@ -79,6 +80,7 @@ interface CategoryChip {
 }
 
 export function SearchResultsPage() {
+  const { t } = useWebLocale()
   const { navigate, pageParams: storeParams } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
   const { addItem, syncWithApi } = useCartStore()
@@ -356,8 +358,8 @@ export function SearchResultsPage() {
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search products, categories..."
-            aria-label="Search wholesale products"
+            placeholder={t("Search products, categories...")}
+            aria-label={t("Search wholesale products")}
             className="pl-10 pr-4 h-11 bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 rounded-xl text-sm font-medium focus-visible:ring-primary"
           />
         </form>
@@ -367,7 +369,7 @@ export function SearchResultsPage() {
       {categories.length > 0 && (
         <section className="px-4 py-4 md:px-6 md:max-w-5xl mx-auto">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-neutral-300 mb-3">
-            Browse Categories
+            {t("Browse Categories")}
           </h3>
           <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
             {categories.slice(0, 8).map((c, i) => (
@@ -380,7 +382,7 @@ export function SearchResultsPage() {
                   {c.name}
                 </span>
                 <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                  {c.productCount.toLocaleString()} products
+                  {c.productCount.toLocaleString()}{" "}{t("products")}
                 </span>
               </button>
             ))}
@@ -393,7 +395,7 @@ export function SearchResultsPage() {
         {hasQuery && !loading && !loadError && (
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100 tracking-tight">
-              Products ({products.length})
+              {t("Products (")}{products.length})
             </h2>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
               for &ldquo;<span className="font-semibold text-slate-800 dark:text-neutral-200">{activeSearch}</span>&rdquo;
@@ -405,9 +407,9 @@ export function SearchResultsPage() {
         {!hasQuery && !loading ? (
           <div className="text-center py-16 px-4 bg-white dark:bg-gray-900 rounded-2xl border border-slate-100 dark:border-neutral-800">
             <Search className="h-12 w-12 mx-auto text-slate-300 mb-3" />
-            <h3 className="text-base font-bold text-slate-800 dark:text-neutral-200">Search wholesale products</h3>
+            <h3 className="text-base font-bold text-slate-800 dark:text-neutral-200">{t("Search wholesale products")}</h3>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 max-w-xs mx-auto">
-              Type a product, brand, or SKU above. Every result shows unit, MOQ, and volume-tier savings.
+              {t("Type a product, brand, or SKU above. Every result shows unit, MOQ, and volume-tier savings.")}
             </p>
           </div>
         ) : loading ? (
@@ -436,13 +438,13 @@ export function SearchResultsPage() {
               className="mt-4 min-h-11 text-xs font-semibold text-primary border-primary"
               onClick={() => setRetryToken((t) => t + 1)}
             >
-              <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Retry
+              <RotateCcw className="h-3.5 w-3.5 mr-1.5" />{" "}{t("Retry")}
             </Button>
           </div>
         ) : products.length === 0 ? (
           <div className="text-center py-16 px-4 bg-white dark:bg-gray-900 rounded-2xl border border-slate-100 dark:border-neutral-800">
             <Package className="h-12 w-12 mx-auto text-slate-300 mb-3" />
-            <h3 className="text-base font-bold text-slate-800 dark:text-neutral-200">No results found</h3>
+            <h3 className="text-base font-bold text-slate-800 dark:text-neutral-200">{t("No results found")}</h3>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 max-w-xs mx-auto">
               We couldn&apos;t find any products matching &ldquo;{activeSearch}&rdquo;. Try another term or browse categories.
             </p>
@@ -452,7 +454,7 @@ export function SearchResultsPage() {
               className="mt-4 min-h-11 text-xs font-semibold text-primary border-primary"
               onClick={() => navigate('category-browser')}
             >
-              Browse All Categories
+              {t("Browse All Categories")}
             </Button>
           </div>
         ) : (
@@ -492,7 +494,7 @@ export function SearchResultsPage() {
                     )}
                     {outOfStock && (
                       <div className="absolute inset-x-0 bottom-0 bg-neutral-900/80 text-white text-[9px] font-black uppercase tracking-wider text-center py-0.5">
-                        Out of stock
+                        {t("Out of stock")}
                       </div>
                     )}
                   </div>
@@ -503,7 +505,7 @@ export function SearchResultsPage() {
                       {product.name}
                     </h4>
                     {product.sku ? (
-                      <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">SKU: {product.sku}</p>
+                      <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">{t("SKU:")}{" "}{product.sku}</p>
                     ) : null}
                     {product.supplierName ? (
                       <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 line-clamp-1">
@@ -520,17 +522,17 @@ export function SearchResultsPage() {
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 mt-1">
                         <span className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium bg-slate-100 dark:bg-card rounded-md px-1.5 py-0.5">
-                          MOQ {product.moq.toLocaleString()} {product.unit}
+                          {t("MOQ")}{" "}{product.moq.toLocaleString()} {product.unit}
                         </span>
                         {bestTier && savingsPercent > 0 && (
                           <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 rounded-md px-1.5 py-0.5">
                             <Tag className="h-2.5 w-2.5" />
-                            Save {savingsPercent}% at {bestTier.minQty.toLocaleString()}+ {product.unit}
+                            {t("Save")}{" "}{savingsPercent}% at {bestTier.minQty.toLocaleString()}+ {product.unit}
                           </span>
                         )}
                         {product.soldCount > 0 && (
                           <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                            {product.soldCount.toLocaleString()} sold
+                            {product.soldCount.toLocaleString()}{" "}{t("sold")}
                           </span>
                         )}
                       </div>

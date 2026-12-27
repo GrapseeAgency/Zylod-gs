@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -89,6 +90,7 @@ function mapProductRows(rows: ApiProduct[]): HomeProduct[] {
 }
 
 export function FeaturedSection() {
+  const { t } = useWebLocale()
   const { navigate } = useNavigationStore()
   const [products, setProducts] = useState<HomeProduct[] | null>(null) // null = loading
   const [loadFailed, setLoadFailed] = useState(false)
@@ -229,7 +231,7 @@ export function FeaturedSection() {
         <div className="flex items-center gap-2.5">
           <span className="h-5 w-1 rounded-full" style={{ background: '#E31C3D' }} aria-hidden />
           <h2 id="featured-products-heading" className="text-xl font-bold text-gray-900 dark:text-gray-100">
-            Featured products
+            {t("Featured products")}
           </h2>
         </div>
         <button
@@ -237,7 +239,7 @@ export function FeaturedSection() {
           className="group inline-flex items-center gap-1 text-sm font-semibold hover:gap-2 transition-all"
           style={{ color: '#E31C3D' }}
         >
-          View All <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+          {t("View All")}{" "}<ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
         </button>
       </div>
 
@@ -259,7 +261,7 @@ export function FeaturedSection() {
       {products !== null && !loadFailed && (
         products.length === 0 ? (
           <p className="text-sm text-muted-foreground py-8 text-center">
-            No products are live in the marketplace yet — check back soon.
+            {t("No products are live in the marketplace yet — check back soon.")}
           </p>
         ) : (
           <>
@@ -273,7 +275,7 @@ export function FeaturedSection() {
             {hasMore && (
               <div ref={sentinelRef} aria-hidden className="py-3 text-center">
                 {loadingMore && (
-                  <p className="text-xs text-muted-foreground">Loading more products…</p>
+                  <p className="text-xs text-muted-foreground">{t("Loading more products…")}</p>
                 )}
               </div>
             )}
@@ -285,17 +287,18 @@ export function FeaturedSection() {
 }
 
 function FeaturedLoadError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useWebLocale()
   return (
     <div role="status" className="py-10 text-center space-y-2">
       <p className="text-sm text-muted-foreground">
-        Featured products couldn&apos;t load right now.
+        {t("Featured products couldn't load right now.")}
       </p>
       <button
         onClick={onRetry}
         className="inline-flex items-center gap-1.5 text-sm font-semibold rounded-lg border border-border px-4 py-2 hover:bg-muted/50 transition-colors"
         style={{ color: '#E31C3D' }}
       >
-        Try again
+        {t("Try again")}
       </button>
     </div>
   )

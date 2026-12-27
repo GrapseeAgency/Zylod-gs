@@ -27,6 +27,7 @@
      currently open
    ══════════════════════════════════════════════════════════════════════ */
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useEffect, useState } from 'react'
 import { History, Trash2, X, ArrowRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -102,6 +103,7 @@ export function RecentlyViewedRail({
   hideIfEmpty = true,
   maxItems = 8,
 }: RecentlyViewedRailProps) {
+  const { t } = useWebLocale()
   const { isAuthenticated } = useAuthStore()
   const navigate = useNavigationStore((s) => s.navigate)
   const { toast } = useToast()
@@ -183,7 +185,7 @@ export function RecentlyViewedRail({
 
   return (
     <section
-      aria-label="Recently viewed products"
+      aria-label={t("Recently viewed products")}
       className={cn('w-full', className)}
     >
       {/* ── Header ── */}
@@ -192,7 +194,7 @@ export function RecentlyViewedRail({
           <History className="h-4 w-4 text-gray-600 dark:text-muted-foreground" aria-hidden="true" />
         </div>
         <h2 className="text-[15px] font-bold text-gray-900 dark:text-foreground">
-          Recently Viewed
+          {t("Recently Viewed")}
         </h2>
         <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-500 dark:bg-muted dark:text-muted-foreground">
           {visible.length}
@@ -203,7 +205,7 @@ export function RecentlyViewedRail({
             onClick={() => navigate('recently-viewed')}
             className="ml-auto flex h-8 items-center gap-1 px-2 text-[12px] font-semibold text-gray-600 hover:text-gray-900 dark:text-muted-foreground dark:hover:text-foreground"
           >
-            View all
+            {t("View all")}
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         )}
@@ -215,10 +217,10 @@ export function RecentlyViewedRail({
             'h-8 gap-1.5 px-2 text-[12px] font-medium text-gray-500 hover:text-gray-900 dark:text-muted-foreground dark:hover:text-foreground',
             isAuthenticated ? '' : 'ml-auto'
           )}
-          aria-label="Clear recently viewed history"
+          aria-label={t("Clear recently viewed history")}
         >
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          Clear
+          {t("Clear")}
         </Button>
       </div>
 
@@ -248,7 +250,7 @@ export function RecentlyViewedRail({
             {/* recency caption — filled pill hugging the card's base */}
             <p className="-mt-0.5 inline-flex items-center gap-1 rounded-md bg-gray-100 px-1.5 py-[3px] text-[10.5px] font-semibold text-gray-500 dark:bg-muted dark:text-muted-foreground">
               <History className="h-3 w-3 shrink-0" aria-hidden="true" />
-              Viewed {viewedAgo(item.viewedAt)}
+              {t("Viewed")}{" "}{viewedAgo(item.viewedAt)}
             </p>
           </div>
         ))}

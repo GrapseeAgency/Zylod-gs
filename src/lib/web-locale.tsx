@@ -1,0 +1,104 @@
+'use client'
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useAuthStore } from '@/store/auth-store'
+import { useDevicePrefs } from '@/hooks/use-device-prefs'
+import { bnMessages } from './web-locale-bn'
+
+export type WebLanguage = 'en' | 'bn'
+export const LOCALIZED_SHOPPING_PAGES = new Set(['home', 'search-results', 'category-browser', 'category-products', 'product-detail', 'cart', 'checkout', 'language-settings', 'app-language-settings'])
+function languageOf(value: unknown): WebLanguage { return value === 'bn' ? 'bn' : 'en' }
+
+type LocaleContextValue = {
+  language: WebLanguage
+  account: boolean
+  configured: boolean
+  loading: boolean
+  saving: boolean
+  error: string
+  setLanguage: (language: WebLanguage) => Promise<void>
+  t: (english: string) => string
+}
+const LocaleContext = createContext<LocaleContextValue>({ language: 'en', account: false, configured: false, loading: false, saving: false, error: '', setLanguage: async () => {}, t: (s) => s })
+
+/** Explicit account choice outranks the browser's pre-existing guest preference.
+ * A missing account record is not an explicit Bengali choice: keep the web's
+ * existing English/device default. Do not change the shared native API default.
+ * Confirm server writes before applying; discard late reads after a write or
+ * account change so a newly authenticated user cannot inherit another's choice. */
+export function WebLocaleProvider({ children }: { children: ReactNode }) {
+  const accountId = useAuthStore(s => s.isAuthenticated ? s.user?.id : undefined)
+  const { prefs, update } = useDevicePrefs()
+  const [saved, setSaved] = useState<{ owner: string; language: WebLanguage; configured: boolean } | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const operation = useRef(0)
+  const currentOwner = useRef(accountId)
+  currentOwner.current = accountId
+
+  useEffect(() => {
+    const seq = ++operation.current
+    setSaved(null)
+    setError('')
+    setSaving(false)
+    if (!accountId) { setLoading(false); return }
+    const controller = new AbortController()
+    setLoading(true)
+    fetch('/api/profile/language', { credentials: 'include', signal: controller.signal })
+      .then(async response => {
+        const json = await response.json().catch(() => null)
+        if (seq !== operation.current || controller.signal.aborted) return
+        if (!response.ok || !json?.success) throw new Error('Could not load your saved language. Try choosing it again.')
+        setSaved({ owner: accountId, language: languageOf(json.data?.language), configured: Boolean(json.data?.configured) })
+      })
+      .catch(e => { if (!controller.signal.aborted && seq === operation.current) setError(e instanceof Error ? e.message : 'Could not load language preference.') })
+      .finally(() => { if (!controller.signal.aborted && seq === operation.current) setLoading(false) })
+    return () => controller.abort()
+  }, [accountId])
+
+  const configured = !!accountId && saved?.owner === accountId && saved.configured
+  const language = configured ? saved!.language : languageOf(prefs.language)
+  useEffect(() => { document.documentElement.lang = language }, [language])
+
+  const setLanguage = useCallback(async (next: WebLanguage) => {
+    if (saving) return
+    setError('')
+    if (!accountId) {
+      if (!update('language', next)) setError('Could not save your language on this browser. Check browser storage settings.')
+      return
+    }
+    const seq = ++operation.current
+    setLoading(false)
+    setSaving(true)
+    try {
+      const response = await fetch('/api/profile/language', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: next }) })
+      const json = await response.json().catch(() => null)
+      if (seq !== operation.current || currentOwner.current !== accountId) return
+      if (!response.ok || !json?.success || json.data?.language !== next) throw new Error(response.status === 401 ? 'Your session ended. Sign in again to save your language.' : 'Could not save your language. Please try again.')
+      setSaved({ owner: accountId, language: next, configured: true })
+    } catch (e) {
+      if (seq === operation.current && currentOwner.current === accountId) setError(e instanceof Error ? e.message : 'Could not save your language.')
+    } finally {
+      if (seq === operation.current && currentOwner.current === accountId) setSaving(false)
+    }
+  }, [accountId, saving, update])
+
+  const value = useMemo(() => ({ language, account: !!accountId, configured, loading, saving, error, setLanguage, t: (english: string) => language === 'bn' && Object.prototype.hasOwnProperty.call(bnMessages, english) ? bnMessages[english] : english }), [language, accountId, configured, loading, saving, error, setLanguage])
+  return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>
+}
+export const useWebLocale = () => useContext(LocaleContext)
+
+/** Until the rest of the site and provider/seller content are translated, keep
+ * the scope visible (and let assistive technology pronounce English pages). */
+export function LocalePageContent({ page, children }: { page: string; children: ReactNode }) {
+  const { language } = useWebLocale()
+  const core = LOCALIZED_SHOPPING_PAGES.has(page)
+  return <>
+    {language === 'bn' && <div lang="bn" className="px-3 py-1.5 text-xs leading-relaxed bg-muted/50 text-muted-foreground border-b border-border" data-zylod-locale-scope>
+      {core ? 'বাংলা (আংশিক) · পণ্যের তথ্য, কিছু লেবেল ও সেবার তথ্য মূল ভাষায় থাকতে পারে।' : 'এই পৃষ্ঠার বাংলা অনুবাদ এখনো সম্পূর্ণ হয়নি। নিচের বিষয়বস্তু ইংরেজিতে দেখানো হচ্ছে।'}
+    </div>}
+    {/* Keep the page mounted when the preference resolves or changes. */}
+    <div lang={language === 'bn' && !core ? 'en' : language} className="contents">{children}</div>
+  </>
+}

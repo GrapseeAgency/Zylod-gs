@@ -67,7 +67,7 @@ export function MobileSiteLinks() {
   const [open, setOpen] = useState(false)
 
   return (
-    <section
+    <section lang="en"
       aria-label="Site links and legal"
       className="border-t border-border/60 bg-muted/40"
     >

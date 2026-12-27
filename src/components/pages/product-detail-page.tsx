@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -88,6 +89,7 @@ interface ProductVideo {
  * truth: what failed, plus a way out (open the source in a new tab).
  */
 function VideoPlayer({ video, productName }: { video: ProductVideo; productName: string }) {
+  const { t } = useWebLocale()
   const [failed, setFailed] = useState(false)
   if (failed) {
     return (
@@ -245,6 +247,7 @@ export function ProductDetailPage() {
 
 /* ─── Desktop Product Detail Page (original) ─── */
 function DesktopProductDetailPage() {
+  const { t } = useWebLocale()
   const { navigate, pageParams } = useNavigationStore()
   const { addItem } = useCartStore()
   const { formatPrice, getCurrencyInfo } = useCurrencyStore()
@@ -680,9 +683,9 @@ function DesktopProductDetailPage() {
     return (
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="text-center py-12">
         <Package className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-        <p className="text-lg font-medium">Product not found</p>
-        <p className="text-muted-foreground mb-4">The product you&apos;re looking for doesn&apos;t exist or has been removed.</p>
-        <Button onClick={() => navigate('home')}>Back to Home</Button>
+        <p className="text-lg font-medium">{t("Product not found")}</p>
+        <p className="text-muted-foreground mb-4">{t("The product you're looking for doesn't exist or has been removed.")}</p>
+        <Button onClick={() => navigate('home')}>{t("Back to Home")}</Button>
       </motion.div>
     )
   }
@@ -708,7 +711,7 @@ function DesktopProductDetailPage() {
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
           {/* Back Button */}
           <Button variant="ghost" size="sm" onClick={() => navigate('category-products')} className="hover:bg-red-50">
-            <ChevronLeft className="h-4 w-4 mr-1" /> Back to Products
+            <ChevronLeft className="h-4 w-4 mr-1" />{" "}{t("Back to Products")}
           </Button>
 
       {/* Main Product Grid */}
@@ -767,7 +770,7 @@ function DesktopProductDetailPage() {
           {/* ─── Product Videos (only when the supplier uploaded real ones) ─── */}
           {product?.videos && product.videos.length > 0 && (
             <div className="pt-2 space-y-2">
-              <h3 className="text-sm font-semibold">Product Videos</h3>
+              <h3 className="text-sm font-semibold">{t("Product Videos")}</h3>
               <div className={`grid gap-3 ${product.videos.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                 {product.videos.map((video) => (
                   <VideoPlayer key={video.id} video={video} productName={productName} />
@@ -834,7 +837,7 @@ function DesktopProductDetailPage() {
               </div>
             ) : (
               <div className="flex items-center gap-1 text-sm">
-                <span className="text-muted-foreground">No reviews yet</span>
+                <span className="text-muted-foreground">{t("No reviews yet")}</span>
               </div>
             )}
           </div>
@@ -853,13 +856,13 @@ function DesktopProductDetailPage() {
                   {liveConnected && liveStockAt === null && (
                     <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-xs">
                       <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                      Live
+                      {t("Live")}
                     </Badge>
                   )}
                   {liveStockAt !== null && (
                     <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-xs">
                       <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                      Live • stock updated
+                      {t("Live • stock updated")}
                     </Badge>
                   )}
                   {stockStatus.urgency && (
@@ -880,7 +883,7 @@ function DesktopProductDetailPage() {
                 <span>{maxStock > 0 ? `${Math.round((currentVariantStock / maxStock) * 100)}% available` : '0% available'}</span>
                 <div className="flex items-center gap-1">
                   <Truck className="h-3 w-3" />
-                  <span>Delivery quote at checkout</span>
+                  <span>{t("Delivery quote at checkout")}</span>
                 </div>
               </div>
             </CardContent>
@@ -894,7 +897,7 @@ function DesktopProductDetailPage() {
           {/* ─── Product Variants ─── */}
           {product?.variants && product.variants.length > 0 && (
             <div className="space-y-2">
-              <Label className="text-sm font-medium">Select Variant</Label>
+              <Label className="text-sm font-medium">{t("Select Variant")}</Label>
               <div className="flex flex-wrap gap-2">
                 {product.variants.map((variant) => (
                   <Button
@@ -914,7 +917,7 @@ function DesktopProductDetailPage() {
                         is how the buyer reaches the per-variant restock watch. Ordering
                         it stays impossible: Add to Cart / Buy Now independently disable
                         on the selected variant's stock. */}
-                    {variant.stockQuantity === 0 && <span className="ml-1 text-[10px] text-red-600 dark:text-red-400">(Out of stock)</span>}
+                    {variant.stockQuantity === 0 && <span className="ml-1 text-[10px] text-red-600 dark:text-red-400">{t("(Out of stock)")}</span>}
                     {variant.stockQuantity > 0 && variant.stockQuantity <= stockAlertThreshold && (
                       <span className="ml-1 text-[10px] text-amber-600 dark:text-amber-400">(Only {formatQty(variant.stockQuantity)} left)</span>
                     )}
@@ -929,9 +932,9 @@ function DesktopProductDetailPage() {
             <Card className="border-0 shadow-sm">
               <CardHeader className="pb-2 px-4 pt-4">
                 <CardTitle className="text-sm font-semibold">
-                  Price Tiers (per {priceUnitLabel})
+                  {t("Price Tiers (per")}{" "}{priceUnitLabel})
                 </CardTitle>
-                <CardDescription className="text-xs">Buy more, save more — wholesale pricing</CardDescription>
+                <CardDescription className="text-xs">{t("Buy more, save more — wholesale pricing")}</CardDescription>
               </CardHeader>
               <CardContent className="px-4 pb-4">
                 <div className="space-y-1.5">
@@ -959,12 +962,12 @@ function DesktopProductDetailPage() {
           <div className="p-4 rounded-xl bg-gradient-to-r from-[primary]/5 to-[primary]/10 border border-[primary]/20">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-muted-foreground mb-1">Your price per {priceUnitLabel}</p>
+                <p className="text-xs text-muted-foreground mb-1">{t("Your price per")}{" "}{priceUnitLabel}</p>
                 <div className="flex items-baseline gap-2">
                   <span className="text-3xl font-bold text-[primary]">{formatPrice(applicablePrice)}</span>
                   {savingsPercent > 0 && (
                     <Badge className="bg-green-100 text-green-700 text-xs">
-                      <TrendingDown className="h-3 w-3 mr-0.5" /> Save {savingsPercent}%
+                      <TrendingDown className="h-3 w-3 mr-0.5" />{" "}{t("Save")}{" "}{savingsPercent}%
                     </Badge>
                   )}
                 </div>
@@ -1009,8 +1012,8 @@ function DesktopProductDetailPage() {
           {/* ─── Quantity Selector ─── */}
           <div className="space-y-2">
             <div className="flex items-center gap-3 flex-wrap">
-              <Label className="text-sm font-semibold shrink-0">Quantity ({unit})</Label>
-              <Badge variant="secondary" className="text-xs">MOQ: {moq} {unit}</Badge>
+              <Label className="text-sm font-semibold shrink-0">{t("Quantity (")}{unit})</Label>
+              <Badge variant="secondary" className="text-xs">{t("MOQ:")}{" "}{moq} {unit}</Badge>
               {/* Task 129: real size reference for garment/textile buys — lazy dialog from the live endpoint */}
               <SizeGuideButton productId={product.id} className="ml-auto h-8" />
             </div>
@@ -1066,7 +1069,7 @@ function DesktopProductDetailPage() {
             {quantityError && (
               <p className="text-xs text-red-500 flex items-center gap-1">
                 <AlertCircle className="h-3 w-3" />
-                Minimum order quantity is {moq} {unit}
+                {t("Minimum order quantity is")}{" "}{moq} {unit}
               </p>
             )}
           </div>
@@ -1082,7 +1085,7 @@ function DesktopProductDetailPage() {
                 style={{ backgroundColor: RED }}
               >
                 <ShoppingCart className="h-5 w-5 mr-2" />
-                {addedToCart ? 'Added to Cart ✓' : 'Add to Cart'}
+                {t(addedToCart ? 'Added to Cart ✓' : 'Add to Cart')}
               </Button>
               <Button
                 className="flex-1 h-14 text-base font-semibold text-white"
@@ -1092,7 +1095,7 @@ function DesktopProductDetailPage() {
                 style={{ backgroundColor: GREEN }}
               >
                 <Zap className="h-5 w-5 mr-2" />
-                Buy Now
+                {t("Buy Now")}
               </Button>
             </div>
             {/* Task 61: out-of-stock restock watch — renders only when the
@@ -1109,7 +1112,7 @@ function DesktopProductDetailPage() {
               onClick={() => setSampleOpen(true)}
             >
               <PackageOpen className="h-4 w-4 mr-2 text-primary" />
-              Order a sample first
+              {t("Order a sample first")}
             </Button>
             <BackInStockButton
               productId={product.id}
@@ -1152,7 +1155,7 @@ function DesktopProductDetailPage() {
                   navigate('quote-request', { productId: product?.id || '' })
                 }}
               >
-                <MessageSquare className="h-5 w-5 mr-2" /> Request Quote
+                <MessageSquare className="h-5 w-5 mr-2" />{" "}{t("Request Quote")}
               </Button>
             </div>
           </div>
@@ -1169,7 +1172,7 @@ function DesktopProductDetailPage() {
                     <h3 className="font-semibold">{productSupplier?.companyName || product?.supplier?.companyName || 'Supplier'}</h3>
                     {productSupplier?.verificationStatus === 'approved' && (
                       <Badge className="bg-primary/5 text-primary border-primary/30 text-[10px] px-1.5 py-0">
-                        <span className="material-symbols-outlined mr-0.5" style={{ fontSize: 12, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>verified</span> Verified
+                        <span className="material-symbols-outlined mr-0.5" style={{ fontSize: 12, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>verified</span>{" "}{t("Verified")}
                       </Badge>
                     )}
                     {(productSupplier?.id || product?.supplierId) && (
@@ -1201,7 +1204,7 @@ function DesktopProductDetailPage() {
                     ) : (
                       <MessageSquare className="h-4 w-4 mr-1" />
                     )}
-                    Chat
+                    {t("Chat")}
                   </Button>
                   <Button
                     variant="ghost"
@@ -1211,7 +1214,7 @@ function DesktopProductDetailPage() {
                       navigate('seller-storefront', { supplierId: productSupplier?.id || product?.supplierId || '' })
                     }}
                   >
-                    <Store className="h-3.5 w-3.5 mr-1" /> Visit store
+                    <Store className="h-3.5 w-3.5 mr-1" />{" "}{t("Visit store")}
                   </Button>
                   <Button
                     variant="ghost"
@@ -1225,7 +1228,7 @@ function DesktopProductDetailPage() {
                       })
                     }}
                   >
-                    <ShieldAlert className="h-3.5 w-3.5 mr-1 text-red-500" /> Report
+                    <ShieldAlert className="h-3.5 w-3.5 mr-1 text-red-500" />{" "}{t("Report")}
                   </Button>
                 </div>
               </div>
@@ -1239,17 +1242,17 @@ function DesktopProductDetailPage() {
                 <ShieldCheck className="w-4 h-4" />
               </div>
               <div>
-                <p className="font-bold text-gray-900 dark:text-gray-100 text-[11px]">Order stays UNPAID until payment is verified</p>
-                <p className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500">Pay only via the bank transfer or bKash/Nagad details shown for your order — the supplier ships once Zylod verifies the payment.</p>
+                <p className="font-bold text-gray-900 dark:text-gray-100 text-[11px]">{t("Order stays UNPAID until payment is verified")}</p>
+                <p className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500">{t("Pay only via the bank transfer or bKash/Nagad details shown for your order — the supplier ships once Zylod verifies the payment.")}</p>
               </div>
             </div>
             <div className="flex items-center gap-2 text-[11px] font-semibold text-red-600">
               <button onClick={() => navigate('escrow-protection-guide')} className="hover:underline">
-                Payment Rules
+                {t("Payment Rules")}
               </button>
               <span>•</span>
               <button onClick={() => navigate('buyer-protection-policy')} className="hover:underline">
-                Return Policy
+                {t("Return Policy")}
               </button>
             </div>
           </div>
@@ -1259,12 +1262,12 @@ function DesktopProductDetailPage() {
       {/* ─── Product Details & Specs Tabs ─── */}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="w-full justify-start">
-          <TabsTrigger value="details">Product Details</TabsTrigger>
-          <TabsTrigger value="specifications">Specifications</TabsTrigger>
-          <TabsTrigger value="certifications">Certifications{certCount !== null ? ` (${certCount})` : ''}</TabsTrigger>
-          <TabsTrigger value="qa">Q&amp;A{qaCount !== null ? ` (${qaCount})` : ''}</TabsTrigger>
-          <TabsTrigger value="reviews">Reviews ({productReviewCount})</TabsTrigger>
-          <TabsTrigger value="shipping">Shipping & Delivery</TabsTrigger>
+          <TabsTrigger value="details">{t("Product Details")}</TabsTrigger>
+          <TabsTrigger value="specifications">{t("Specifications")}</TabsTrigger>
+          <TabsTrigger value="certifications">{t("Certifications")}{certCount !== null ? ` (${certCount})` : ''}</TabsTrigger>
+          <TabsTrigger value="qa">{t("Q&A")}{qaCount !== null ? ` (${qaCount})` : ''}</TabsTrigger>
+          <TabsTrigger value="reviews">{t("Reviews (")}{productReviewCount})</TabsTrigger>
+          <TabsTrigger value="shipping">{t("Shipping & Delivery")}</TabsTrigger>
         </TabsList>
 
         {/* ─── Details Tab ─── */}
@@ -1275,37 +1278,37 @@ function DesktopProductDetailPage() {
               <Separator className="my-4" />
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                 <div>
-                  <span className="text-muted-foreground">Unit Type</span>
+                  <span className="text-muted-foreground">{t("Unit Type")}</span>
                   <p className="font-medium">{unit}</p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Stock</span>
+                  <span className="text-muted-foreground">{t("Stock")}</span>
                   <p className={`font-medium ${currentVariantStock === 0 ? 'text-red-600' : ''}`}>{formatQty(currentVariantStock)} {unit}</p>
                 </div>
                 {productBrand && (
                   <div>
-                    <span className="text-muted-foreground">Brand</span>
+                    <span className="text-muted-foreground">{t("Brand")}</span>
                     <p className="font-medium">{productBrand}</p>
                   </div>
                 )}
                 <div>
-                  <span className="text-muted-foreground">Category</span>
+                  <span className="text-muted-foreground">{t("Category")}</span>
                   <p className="font-medium">{productCategory}</p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">MOQ</span>
+                  <span className="text-muted-foreground">{t("MOQ")}</span>
                   <p className="font-medium">{moq} {unit}</p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Max Order</span>
+                  <span className="text-muted-foreground">{t("Max Order")}</span>
                   <p className="font-medium">{product?.maxOrderQty?.toLocaleString() || 'N/A'} {unit}</p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Supplier</span>
+                  <span className="text-muted-foreground">{t("Supplier")}</span>
                   <p className="font-medium">{productSupplier?.companyName || product?.supplier?.companyName || 'N/A'}</p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Rating</span>
+                  <span className="text-muted-foreground">{t("Rating")}</span>
                   <p className="font-medium flex items-center gap-1">
                     <Star className="h-4 w-4 fill-[primary] text-[primary]" />
                     {productRating.toFixed(1)}
@@ -1339,7 +1342,7 @@ function DesktopProductDetailPage() {
               ) : (
                 <div className="text-center py-6">
                   <Info className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-                  <p className="text-muted-foreground">No detailed specifications available for this product.</p>
+                  <p className="text-muted-foreground">{t("No detailed specifications available for this product.")}</p>
                 </div>
               )}
             </CardContent>
@@ -1404,9 +1407,9 @@ function DesktopProductDetailPage() {
               <Separator className="mb-4" />
 
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-semibold">Customer Reviews</h3>
+                <h3 className="font-semibold">{t("Customer Reviews")}</h3>
                 <Button size="sm" variant="outline" onClick={() => navigate('write-review', { productId })}>
-                  <Edit className="mr-1.5 h-3.5 w-3.5" /> Write a Review
+                  <Edit className="mr-1.5 h-3.5 w-3.5" />{" "}{t("Write a Review")}
                 </Button>
               </div>
 
@@ -1430,7 +1433,7 @@ function DesktopProductDetailPage() {
               ) : (
                 <div className="text-center py-6">
                   <Star className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-                  <p className="text-muted-foreground">No reviews yet. Be the first to review this product!</p>
+                  <p className="text-muted-foreground">{t("No reviews yet. Be the first to review this product!")}</p>
                 </div>
               )}
             </CardContent>
@@ -1475,7 +1478,7 @@ function DesktopProductDetailPage() {
                 {/* Shipping & Packaging Info */}
                 <div className="space-y-4">
                   <h3 className="font-semibold flex items-center gap-2">
-                    <Package className="h-5 w-5 text-[primary]" /> Shipping & Packaging
+                    <Package className="h-5 w-5 text-[primary]" />{" "}{t("Shipping & Packaging")}
                   </h3>
                   <div className="space-y-2">
                     <div className="text-center py-6">
@@ -1707,14 +1710,14 @@ function DesktopProductDetailPage() {
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">
           <span className="material-symbols-outlined text-[primary] shrink-0" style={{ fontSize: 20, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>verified</span>
           <div>
-            <p className="font-medium text-xs">Verified Supplier</p>
+            <p className="font-medium text-xs">{t("Verified Supplier")}</p>
             <p className="text-muted-foreground text-[10px]">Quality guaranteed</p>
           </div>
         </div>
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">
           <Package className="h-5 w-5 text-[primary] shrink-0" />
           <div>
-            <p className="font-medium text-xs">MOQ: {moq}</p>
+            <p className="font-medium text-xs">{t("MOQ:")}{" "}{moq}</p>
             <p className="text-muted-foreground text-[10px]">Min order quantity</p>
           </div>
         </div>
@@ -1748,7 +1751,7 @@ function DesktopProductDetailPage() {
                 variant="outline"
                 size="lg"
                 className="h-12 w-12 p-0 shrink-0"
-                title="Message supplier"
+                title={t("Message supplier")}
                 onClick={handleChatWithSupplier}
                 disabled={chatLoading}
               >
@@ -1762,7 +1765,7 @@ function DesktopProductDetailPage() {
                 style={{ backgroundColor: GREEN }}
               >
                 <Zap className="h-5 w-5 mr-2" />
-                Buy Now
+                {t("Buy Now")}
               </Button>
             </div>
           </div>

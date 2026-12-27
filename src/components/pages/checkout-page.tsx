@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -71,6 +72,7 @@ interface SupplierGroup {
 }
 
 export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
+  const { language, t } = useWebLocale()
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const params = _pageParams || storeParams || {}
   const { formatPrice } = useCurrencyStore()
@@ -502,7 +504,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         <div className="w-16 h-16 md:w-20 md:h-20 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mb-4">
           <CheckCircle2 className="h-10 w-10 md:h-12 w-12" />
         </div>
-        <h1 className="text-xl md:text-2xl font-black text-slate-900 dark:text-neutral-100">Order {placedOrder.orderNumber} Created</h1>
+        <h1 className="text-xl md:text-2xl font-black text-slate-900 dark:text-neutral-100">{t("Order")}{" "}{placedOrder.orderNumber}{" "}{t("Created")}</h1>
         <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs leading-relaxed">
           {placedPromotion && (
             <span className="block text-emerald-600 font-bold mb-1">
@@ -511,27 +513,27 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           )}
           {placedCoupon && (
             <span className="block text-emerald-600 font-bold mb-1">
-              Coupon {placedCoupon.code} saved you {formatPrice(placedCoupon.discount)}.
+              {t("Coupon")}{" "}{placedCoupon.code} saved you {formatPrice(placedCoupon.discount)}.
             </span>
           )}
           {placedReceipt && placedReceipt.shippingFee > 0 && (
             <span className="block text-slate-600 dark:text-neutral-400 dark:text-neutral-500 font-bold mb-1">
-              Goods {formatPrice(placedReceipt.totalAmount - placedReceipt.shippingFee)} + Shipping {formatPrice(placedReceipt.shippingFee)} = {formatPrice(placedReceipt.totalAmount)}
+              {t("Goods")}{" "}{formatPrice(placedReceipt.totalAmount - placedReceipt.shippingFee)}{" "}{t("+ Shipping")}{" "}{formatPrice(placedReceipt.shippingFee)} = {formatPrice(placedReceipt.totalAmount)}
             </span>
           )}
           {placedOrder.paymentStatus === 'paid' ? (
             <>
-              Status: <span className="font-bold text-emerald-600 uppercase">PAID</span> — settled from your wallet
+              {t("Status:")}{" "}<span className="font-bold text-emerald-600 uppercase">{t("PAID")}</span> — settled from your wallet
               balance. The supplier can confirm and start packing right away.
             </>
           ) : placedOrder.paymentMethod === 'cod' ? (
             <>
-              Status: <span className="font-bold text-amber-600 uppercase">Cash on Delivery</span>.
+              {t("Status:")}{" "}<span className="font-bold text-amber-600 uppercase">{t("Cash on Delivery")}</span>.
               The supplier collects the cash when the goods arrive.
             </>
           ) : (
             <>
-              Status: <span className="font-bold text-amber-600 uppercase">{placedOrder.paymentStatus}</span>.
+              {t("Status:")}{" "}<span className="font-bold text-amber-600 uppercase">{placedOrder.paymentStatus}</span>.
               The order is NOT confirmed until payment is verified — submit your payment reference from My Orders.
             </>
           )}
@@ -541,14 +543,14 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
             onClick={() => navigate('orders')}
             className="w-full bg-primary hover:bg-primary/90 text-white font-bold text-xs h-12 rounded-2xl shadow-md"
           >
-            View My Orders
+            {t("View My Orders")}
           </Button>
           <Button
             variant="outline"
             onClick={() => navigate('home')}
             className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold text-xs h-11 rounded-2xl"
           >
-            Continue Shopping
+            {t("Continue Shopping")}
           </Button>
         </div>
       </div>
@@ -565,7 +567,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100">
         <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs md:hidden">
           <div className="flex items-center justify-between">
-            <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
+            <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title={t("Back")}>
               <ArrowLeft className="h-5 w-5" />
             </button>
             <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
@@ -576,22 +578,22 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           <div className="w-16 h-16 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center mb-4">
             <LogIn className="h-8 w-8 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
           </div>
-          <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">Sign in required</h1>
+          <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">{t("Sign in required")}</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 max-w-xs">
-            You need a buyer account to check out — your cart, addresses and payment methods live in your account.
+            {t("You need a buyer account to check out — your cart, addresses and payment methods live in your account.")}
           </p>
           <Button
             onClick={() => navigate('login')}
             className="mt-5 bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 rounded-2xl"
           >
-            Sign In
+            {t("Sign In")}
           </Button>
           <Button
             variant="outline"
             onClick={() => navigate('home')}
             className="mt-2 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold text-xs h-10 rounded-2xl"
           >
-            Browse Products
+            {t("Browse Products")}
           </Button>
         </div>
       </div>
@@ -600,20 +602,20 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
 
   if (pendingIntent) {
     return <main className="max-w-lg mx-auto p-6 space-y-4 text-center" aria-live="polite">
-      <h1 className="text-xl font-bold">Confirm your last checkout attempt</h1>
-      <p>The exact order request is saved in this browser. Retry it to recover the original receipt or finish that same order, without placing it twice.</p>
+      <h1 className="text-xl font-bold">{t("Confirm your last checkout attempt")}</h1>
+      <p>{t("The exact order request is saved in this browser. Retry it to recover the original receipt or finish that same order, without placing it twice.")}</p>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       <Button disabled={submitting} onClick={handlePlaceOrder}>{submitting ? 'Checking order…' : 'Retry same order'}</Button>
-      <Button variant="outline" onClick={() => navigate('orders')}>View my orders</Button>
+      <Button variant="outline" onClick={() => navigate('orders')}>{t("View my orders")}</Button>
     </main>
   }
   if (!isSynced || syncing) {
     return <main className="max-w-lg mx-auto p-6 text-center space-y-4"><p>{syncError || 'Checking your selected cart lines…'}</p>
-      <Button disabled={syncing} onClick={() => user?.id && void useCartStore.getState().syncWithApi(user.id)}>Refresh selection</Button>
-      <Button variant="outline" onClick={() => navigate('cart')}>Back to cart</Button></main>
+      <Button disabled={syncing} onClick={() => user?.id && void useCartStore.getState().syncWithApi(user.id)}>{t("Refresh selection")}</Button>
+      <Button variant="outline" onClick={() => navigate('cart')}>{t("Back to cart")}</Button></main>
   }
   if (!selectionValid || !attempt) {
-    return <main className="max-w-lg mx-auto p-6 text-center space-y-4"><h1 className="text-xl font-bold">Choose the items to order</h1><p>Your selection is missing or changed. Review the latest cart before checking out.</p><Button onClick={() => navigate('cart')}>Back to cart</Button></main>
+    return <main className="max-w-lg mx-auto p-6 text-center space-y-4"><h1 className="text-xl font-bold">{t("Choose the items to order")}</h1><p>{t("Your selection is missing or changed. Review the latest cart before checking out.")}</p><Button onClick={() => navigate('cart')}>{t("Back to cart")}</Button></main>
   }
 
   // ─── Empty cart — honest state, no fake product ───
@@ -622,7 +624,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100">
         <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs md:hidden">
           <div className="flex items-center justify-between">
-            <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
+            <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title={t("Back")}>
               <ArrowLeft className="h-5 w-5" />
             </button>
             <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
@@ -633,15 +635,15 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           <div className="w-16 h-16 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center mb-4">
             <Package className="h-8 w-8 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
           </div>
-          <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">Your cart is empty</h1>
+          <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">{t("Your cart is empty")}</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 max-w-xs">
-            Nothing to check out. Browse the catalog and add products first.
+            {t("Nothing to check out. Browse the catalog and add products first.")}
           </p>
           <Button
             onClick={() => navigate('home')}
             className="mt-5 bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 rounded-2xl"
           >
-            Browse Products
+            {t("Browse Products")}
           </Button>
         </div>
       </div>
@@ -653,7 +655,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       {/* Top Header */}
       <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs md:hidden">
         <div className="flex items-center justify-between">
-          <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
+          <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title={t("Back")}>
             <ArrowLeft className="h-5 w-5" />
           </button>
           <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
@@ -665,7 +667,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         <div className="space-y-4 lg:col-span-2">
         {/* Page Title */}
         <h1 className="text-xl md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">
-          Review Order ({items.length} item{items.length > 1 ? 's' : ''})
+          {t("Review Order (")}{items.length}{" "}{t("item")}{language === 'en' && items.length > 1 ? 's' : ''})
         </h1>
 
         {/* Error banner — real backend errors shown verbatim */}
@@ -679,7 +681,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   onClick={() => navigate('login')}
                   className="mt-2 h-9 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl"
                 >
-                  Sign In
+                  {t("Sign In")}
                 </Button>
               )}
             </div>
@@ -691,27 +693,27 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <MapPin className="h-4 w-4 text-primary" />
-              <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Shipping Address</h2>
+              <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Shipping Address")}</h2>
             </div>
             <button
               onClick={() => navigate('shipping-address')}
               className="text-xs font-bold text-primary hover:underline"
             >
-              Edit
+              {t("Edit")}
             </button>
           </div>
 
           <div className="text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 space-y-0.5 pt-1 pl-6">
             {addressesLoading ? (
               <p className="flex items-center gap-2 text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                <Loader2 className="h-3 w-3 animate-spin" /> Loading your addresses…
+                <Loader2 className="h-3 w-3 animate-spin" />{" "}{t("Loading your addresses…")}
               </p>
             ) : selectedAddress ? (
               <>
                 <p className="font-bold text-slate-900 dark:text-neutral-100">
                   {selectedAddress.label}
                   {(selectedAddress.isDefault || selectedAddress.is_default) && (
-                    <span className="ml-2 text-[10px] font-black text-primary uppercase">Default</span>
+                    <span className="ml-2 text-[10px] font-black text-primary uppercase">{t("Default")}</span>
                   )}
                 </p>
                 {selectedAddress.contactName && <p>{selectedAddress.contactName}</p>}
@@ -720,12 +722,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
               </>
             ) : (
               <div className="space-y-2">
-                <p className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{addressesError || 'No shipping address on file.'}</p>
+                <p className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{addressesError ? t(addressesError) : t('No shipping address on file.')}</p>
                 <Button
                   onClick={() => navigate('add-address')}
                   className="h-9 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-xl"
                 >
-                  <Plus className="h-3.5 w-3.5 mr-1" /> Add Address
+                  <Plus className="h-3.5 w-3.5 mr-1" />{" "}{t("Add Address")}
                 </Button>
               </div>
             )}
@@ -734,7 +736,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
 
         {/* Card 2: Items (real cart contents) */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
-          <h2 className="text-xs md:text-sm font-bold text-slate-900 dark:text-neutral-100">Items</h2>
+          <h2 className="text-xs md:text-sm font-bold text-slate-900 dark:text-neutral-100">{t("Items")}</h2>
           {items.map((item) => (
             <div key={item.id} className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -748,7 +750,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                 <div className="min-w-0">
                   <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100 line-clamp-1">{item.productName}</h3>
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                    Qty: {item.quantity} · {item.supplierName}
+                    {t("Qty:")}{" "}{item.quantity} · {item.supplierName}
                     {item.variantName ? ` · ${item.variantName}: ${item.variantValue}` : ''}
                   </p>
                 </div>
@@ -765,10 +767,10 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Truck className="h-4 w-4 text-primary" />
-              <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Shipping</h2>
+              <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Shipping")}</h2>
             </div>
             {selectedAddress && (
-              <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">to {selectedAddress.district}</span>
+              <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">{t("to")}{" "}{selectedAddress.district}</span>
             )}
           </div>
 
@@ -786,11 +788,11 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
 
                 {g.weightKg === null ? (
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                    A product in this shipment has no weight on file — shipping settles directly with the supplier.
+                    {t("A product in this shipment has no weight on file — shipping settles directly with the supplier.")}
                   </p>
                 ) : !q || q.loading ? (
                   <p className="flex items-center gap-2 text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                    <Loader2 className="h-3 w-3 animate-spin" /> Quoting couriers for {selectedAddress?.district ?? 'your district'}…
+                    <Loader2 className="h-3 w-3 animate-spin" />{" "}{t("Quoting couriers for")}{" "}{selectedAddress?.district ?? 'your district'}…
                   </p>
                 ) : q.error ? (
                   <div className="space-y-1.5">
@@ -800,7 +802,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                       onClick={() => setQuoteTick((t) => t + 1)}
                       className="text-[10px] font-bold text-primary hover:underline"
                     >
-                      Retry quote
+                      {t("Retry quote")}
                     </button>
                   </div>
                 ) : q.options.length === 0 ? (
@@ -837,7 +839,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                             <span className="flex items-center gap-2">
                               <span className="text-xs font-bold text-slate-900 dark:text-neutral-100 truncate">{opt.methodName}</span>
                               {opt.freeShipping && (
-                                <span className="text-[9px] font-black text-emerald-600 uppercase bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5">Free</span>
+                                <span className="text-[9px] font-black text-emerald-600 uppercase bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5">{t("Free")}</span>
                               )}
                             </span>
                             <span className="block text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
@@ -865,7 +867,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                         }
                         className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 hover:text-slate-600 dark:text-neutral-400 underline"
                       >
-                        No shipping method — settle with the supplier
+                        {t("No shipping method — settle with the supplier")}
                       </button>
                     )}
                   </div>
@@ -875,8 +877,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           })}
 
           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-            Quotes are re-computed server-side from the live rate book when the order is placed — what you see is
-            what the couriers charge today, not a stored estimate.
+            {t("Quotes are re-computed server-side from the live rate book when the order is placed — what you see is what the couriers charge today, not a stored estimate.")}
           </p>
         </div>
 
@@ -885,10 +886,10 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-2">
           <div className="flex items-center gap-2">
             <CreditCard className="h-4 w-4 text-primary" />
-            <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Payment</h2>
+            <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Payment")}</h2>
           </div>
 
-          <div className="space-y-1.5" role="radiogroup" aria-label="Payment method">
+          <div className="space-y-1.5" role="radiogroup" aria-label={t("Payment method")}>
             {/* Wallet option — only when the balance is known; honest states. */}
             {walletBalance !== null && (
               <label
@@ -923,14 +924,14 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                       {/* Task 131: the wallet label quotes the SAME payable the summary
                           shows (orderTotal − validated coupon discount) — never a
                           different number on one screen. */}
-                      <span className="font-bold text-slate-900 dark:text-neutral-100">Pay {formatPrice(payableTotal)} from wallet balance</span>
+                      <span className="font-bold text-slate-900 dark:text-neutral-100">{t("Pay")}{" "}{formatPrice(payableTotal)}{" "}{t("from wallet balance")}</span>
                       <span className="block text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                        Balance {formatPrice(walletBalance)} — the order is marked PAID instantly, no verification wait.
+                        {t("Balance")}{" "}{formatPrice(walletBalance)} — the order is marked PAID instantly, no verification wait.
                       </span>
                     </>
                   ) : (
                     <>
-                      <span className="font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Wallet balance {formatPrice(walletBalance)}</span>
+                      <span className="font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Wallet balance")}{" "}{formatPrice(walletBalance)}</span>
                       <span className="block text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
                         Not enough for this order ({formatPrice(payableTotal)}) — top up from the wallet page.
                       </span>
@@ -952,8 +953,8 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
               </span>
               <Landmark className={`h-4 w-4 shrink-0 ${paymentMethod === 'bank_transfer' ? 'text-primary' : 'text-slate-400 dark:text-neutral-500'}`} />
               <span className="text-xs">
-                <span className="font-bold text-slate-900 dark:text-neutral-100">Bank Transfer</span>
-                <span className="block text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Transfer the total, then submit the payment reference for verification.</span>
+                <span className="font-bold text-slate-900 dark:text-neutral-100">{t("Bank Transfer")}</span>
+                <span className="block text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Transfer the total, then submit the payment reference for verification.")}</span>
               </span>
             </label>
 
@@ -969,8 +970,8 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
               </span>
               <Smartphone className={`h-4 w-4 shrink-0 ${paymentMethod === 'mobile_banking' ? 'text-primary' : 'text-slate-400 dark:text-neutral-500'}`} />
               <span className="text-xs">
-                <span className="font-bold text-slate-900 dark:text-neutral-100">Mobile Banking</span>
-                <span className="block text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">bKash / Nagad — submit the transaction ID after sending.</span>
+                <span className="font-bold text-slate-900 dark:text-neutral-100">{t("Mobile Banking")}</span>
+                <span className="block text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("bKash / Nagad — submit the transaction ID after sending.")}</span>
               </span>
             </label>
 
@@ -998,7 +999,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
               </span>
               <Banknote className={`h-4 w-4 shrink-0 ${paymentMethod === 'cod' ? 'text-primary' : 'text-slate-400 dark:text-neutral-500'}`} />
               <span className="text-xs flex-1 min-w-0">
-                <span className="font-bold text-slate-900 dark:text-neutral-100">Cash on Delivery</span>
+                <span className="font-bold text-slate-900 dark:text-neutral-100">{t("Cash on Delivery")}</span>
                 <span className="block text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
                   {codLocked ? 'Locked — verify your email or phone in your profile first' : 'Pay the supplier in cash when the goods arrive.'}
                 </span>
@@ -1009,7 +1010,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
 
           {!paymentMethod && (
             <p className="text-[10px] font-bold text-amber-600" role="note">
-              Select a payment method to enable the order button.
+              {t("Select a payment method to enable the order button.")}
             </p>
           )}
 
@@ -1018,19 +1019,15 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
             <p>
               {paymentMethod === 'wallet' && walletCanCover ? (
                 <>
-                  The total is re-verified server-side from live catalog prices and debited from your wallet in the
-                  same transaction that reserves the stock.
+                  {t("The total is re-verified server-side from live catalog prices and debited from your wallet in the same transaction that reserves the stock.")}
                 </>
               ) : paymentMethod === 'cod' ? (
                 <>
-                  The order is created as cash-on-delivery — the supplier collects the cash on arrival. The total is
-                  re-verified server-side from live catalog prices.
+                  {t("The order is created as cash-on-delivery — the supplier collects the cash on arrival. The total is re-verified server-side from live catalog prices.")}
                 </>
               ) : (
                 <>
-                  The order is created with status <span className="font-bold">UNPAID</span> and a pending payment —
-                  submit your payment reference from My Orders; the supplier confirms only after the payment is
-                  verified. The total is re-verified server-side from live catalog prices.
+                  {t('The order is created with status UNPAID and a pending payment — submit your payment reference from My Orders; the supplier confirms only after the payment is verified. The total is re-verified server-side from live catalog prices.')}
                 </>
               )}
             </p>
@@ -1042,33 +1039,33 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         {/* Card 4: Order Summary (sticky sidebar on desktop) */}
         <aside className="lg:sticky lg:top-24 lg:self-start">
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
-          <h2 className="text-xs md:text-sm font-bold text-slate-900 dark:text-neutral-100">Order Summary</h2>
+          <h2 className="text-xs md:text-sm font-bold text-slate-900 dark:text-neutral-100">{t("Order Summary")}</h2>
 
           <div className="space-y-1.5 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 pt-1">
             <div className="flex justify-between">
-              <span>Items ({items.length})</span>
+              <span>{t("Items (")}{items.length})</span>
               <span className="font-semibold text-slate-800 dark:text-neutral-200">{formatPrice(subtotal)}</span>
             </div>
             {/* Task 95: the honest shipping line — real quoted fee, or the
                 truthful "settles with the supplier" when nothing is picked. */}
             <div className="flex justify-between">
-              <span>Shipping</span>
+              <span>{t("Shipping")}</span>
               <span className={`font-semibold ${hasShippingChoice && shippingFee === 0 ? 'text-emerald-600' : 'text-slate-800 dark:text-neutral-200'}`}>
-                {hasOpenShipping ? (hasShippingChoice ? formatPrice(shippingFee) + ' + separate shipping' : 'To arrange separately') : (shippingFee === 0 ? 'Free' : formatPrice(shippingFee))}
+                {hasOpenShipping ? (hasShippingChoice ? formatPrice(shippingFee) + t(' + separate shipping') : t('To arrange separately')) : (shippingFee === 0 ? t('Free') : formatPrice(shippingFee))}
               </span>
             </div>
           </div>
 
           <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 space-y-1.5">
             <div className="flex justify-between items-baseline">
-              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">{hasOpenShipping ? 'Total excluding separate shipping' : 'Total (goods + shipping)'}</span>
+              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">{t(hasOpenShipping ? 'Total excluding separate shipping' : 'Total (goods + shipping)')}</span>
               <div className="text-xl md:text-2xl font-black text-primary">
                 {formatPrice(payableTotal)}
               </div>
             </div>
             {couponApplied && couponApplied.discount > 0 && (
               <div className="flex justify-between text-[10px] font-bold text-emerald-600">
-                <span>Coupon {couponApplied.code}</span>
+                <span>{t("Coupon")}{" "}{couponApplied.code}</span>
                 <span>− {formatPrice(couponApplied.discount)}</span>
               </div>
             )}
@@ -1078,12 +1075,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           <div className="pt-2 space-y-1.5">
             {/* Task 100: platform promotions are automatic — stated, never precomputed. */}
             <p className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-1.5 leading-relaxed">
-              Platform promotions on your items apply automatically — before any coupon code. The receipt shows the exact ৳ each discount saved you.
+              {t("Platform promotions on your items apply automatically — before any coupon code. The receipt shows the exact ৳ each discount saved you.")}
             </p>
             {couponApplied ? (
               <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
                 <span className="text-xs font-bold text-emerald-700 truncate">
-                  Coupon {couponApplied.code}
+                  {t("Coupon")}{" "}{couponApplied.code}
                   <span className="block text-[10px] font-medium text-emerald-600 normal-case">
                     {couponApplied.discount > 0
                       ? `Validated — ${formatPrice(couponApplied.discount)} off this cart. The server re-confirms the exact ৳ on the receipt.`
@@ -1094,7 +1091,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   type="button"
                   onClick={() => { setCouponApplied(null); setCouponInput(''); setCouponError('') }}
                   className="text-emerald-600 hover:text-emerald-800 text-xs font-black px-1"
-                  aria-label="Remove coupon"
+                  aria-label={t("Remove coupon")}
                 >
                   ✕
                 </button>
@@ -1105,10 +1102,10 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   value={couponInput}
                   onChange={(e) => { setCouponInput(e.target.value); setCouponError('') }}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void applyCoupon() } }}
-                  placeholder="Coupon code"
-                  aria-label="Coupon code"
+                  placeholder={t("Coupon code")}
+                  aria-label={t("Coupon code")}
                   maxLength={24}
-                  className="flex-1 h-9 rounded-xl border border-slate-200 dark:border-neutral-800 px-3 text-xs uppercase tracking-wide placeholder:normal-case placeholder:text-slate-400 dark:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  className="min-w-0 flex-1 h-9 rounded-xl border border-slate-200 dark:border-neutral-800 px-3 text-xs uppercase tracking-wide placeholder:normal-case placeholder:text-slate-400 dark:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-primary/30"
                 />
                 <Button
                   type="button"
@@ -1117,7 +1114,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   disabled={couponChecking}
                   className="h-9 px-4 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-800 text-slate-700 dark:text-neutral-300 hover:bg-slate-50 dark:bg-background dark:hover:bg-card"
                 >
-                  {couponChecking ? 'Checking…' : 'Apply'}
+                  {t(couponChecking ? 'Checking…' : 'Apply')}
                 </Button>
               </div>
             )}
@@ -1128,12 +1125,11 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           {hasOpenShipping && (
             <label className="flex gap-3 items-start text-sm leading-relaxed py-2 border-t border-border">
               <input type="checkbox" className="h-5 w-5 mt-0.5 accent-primary shrink-0" checked={separateShippingAccepted} onChange={e => setSeparateShippingAccepted(e.target.checked)} />
-              I understand the total excludes some shipping charges. I agree to arrange and pay those shipping charges separately with the relevant suppliers.
+              {t("I understand the total excludes some shipping charges. I agree to arrange and pay those shipping charges separately with the relevant suppliers.")}
             </label>
           )}
           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-            Prices are recalculated from the live database when the order is placed. Stock and MOQ
-            are enforced server-side.
+            {t("Prices are recalculated from the live database when the order is placed. Stock and MOQ are enforced server-side.")}
           </p>
         </div>
         </aside>
@@ -1147,10 +1143,10 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         >
           {submitting ? (
             <span className="flex items-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" /> Placing Order…
+              <Loader2 className="h-4 w-4 animate-spin" />{" "}{t("Placing Order…")}
             </span>
           ) : (
-            'Place Order'
+            t('Place Order')
           )}
         </Button>
         </div>

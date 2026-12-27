@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import Image from 'next/image'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -92,6 +93,7 @@ const VARIANT_SCROLL_THRESHOLD = 6
 /* ─── Component ─── */
 
 export function MobileProductDetailPage() {
+  const { t } = useWebLocale()
   const { pageParams, goBack, navigate } = useNavigationStore()
   const { addItem, getItemCount } = useCartStore()
   const { formatPrice, getCurrencyInfo } = useCurrencyStore()
@@ -427,7 +429,7 @@ export function MobileProductDetailPage() {
       <div className="min-h-screen flex items-center justify-center bg-white dark:bg-gray-900">
         <div className="text-center space-y-2">
           <Package className="h-12 w-12 mx-auto text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Product not found</p>
+          <p className="text-sm text-muted-foreground">{t("Product not found")}</p>
           <Button size="sm" variant="outline" onClick={() => navigate('home')}>Go Home</Button>
         </div>
       </div>
@@ -451,10 +453,10 @@ export function MobileProductDetailPage() {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950 pb-4">
       {/* ─── 1. Fixed Header ─── */}
       <header className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-3 h-12 bg-white dark:bg-gray-900 shadow-[0_1px_4px_rgba(0,0,0,0.08)]">
-        <button onClick={goBack} className="flex items-center justify-center w-9 h-9 rounded-full active:bg-gray-100 dark:bg-gray-900 transition-colors" aria-label="Go back">
+        <button onClick={goBack} className="flex items-center justify-center w-9 h-9 rounded-full active:bg-gray-100 dark:bg-gray-900 transition-colors" aria-label={t("Go back")}>
           <ChevronLeft className="w-5 h-5 text-foreground" />
         </button>
-        <h1 className="text-sm font-semibold text-foreground">Product Details</h1>
+        <h1 className="text-sm font-semibold text-foreground">{t("Product Details")}</h1>
         <div className="flex items-center gap-0.5">
           <button
             onClick={async () => {
@@ -478,7 +480,7 @@ export function MobileProductDetailPage() {
           >
             <QrCode className="w-[17px] h-[17px] text-foreground" />
           </button>
-          <button onClick={() => navigate('cart')} className="relative flex items-center justify-center w-8 h-8 rounded-full active:bg-gray-100 dark:bg-gray-900 transition-colors" aria-label="Cart">
+          <button onClick={() => navigate('cart')} className="relative flex items-center justify-center w-8 h-8 rounded-full active:bg-gray-100 dark:bg-gray-900 transition-colors" aria-label={t("Cart")}>
             <ShoppingCart className="w-[17px] h-[17px] text-foreground" />
             {cartItemCount > 0 && (
               <span className="absolute top-0.5 right-0.5 min-w-[14px] h-3.5 bg-primary text-white text-[8px] font-bold rounded-full flex items-center justify-center px-0.5">
@@ -554,7 +556,7 @@ export function MobileProductDetailPage() {
           </div>
           <span className="text-xs text-muted-foreground">{product.ratingAvg} ({product.reviewCount} reviews)</span>
           <span className="text-xs text-muted-foreground">•</span>
-          <span className="text-xs text-muted-foreground">{product.soldCount >= 1000 ? `${(product.soldCount / 1000).toFixed(1)}k` : product.soldCount} sold</span>
+          <span className="text-xs text-muted-foreground">{product.soldCount >= 1000 ? `${(product.soldCount / 1000).toFixed(1)}k` : product.soldCount}{" "}{t("sold")}</span>
         </div>
 
         {/* Task 55-c: main price + bundle semantics (the mobile page previously had no main price row) */}
@@ -586,7 +588,7 @@ export function MobileProductDetailPage() {
           {liveConnected && liveStockAt === null && (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
               <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-              Live
+              {t("Live")}
             </span>
           )}
           {liveStockAt !== null && (
@@ -620,7 +622,7 @@ export function MobileProductDetailPage() {
         {product.variants && product.variants.length > 0 && (
           <div className="mt-4">
             <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
-              Select Variant
+              {t("Select Variant")}
               {product.variants.length > VARIANT_SCROLL_THRESHOLD && (
                 <span className="ml-2 normal-case font-normal text-[10px] text-muted-foreground">swipe for more →</span>
               )}
@@ -655,7 +657,7 @@ export function MobileProductDetailPage() {
                         <span className="ml-1">({formatPrice(variant.priceOverride)})</span>
                       )}
                       {variant.stockQuantity === 0 && (
-                        <span className={`ml-1 text-[10px] ${isSelected ? 'text-white/90' : 'text-red-600'}`}>(Out of stock)</span>
+                        <span className={`ml-1 text-[10px] ${isSelected ? 'text-white/90' : 'text-red-600'}`}>{t("(Out of stock)")}</span>
                       )}
                       {variant.stockQuantity > 0 && variant.stockQuantity <= stockAlertThreshold && (
                         <span className={`ml-1 text-[10px] ${isSelected ? 'text-white/90' : 'text-amber-600'}`}>(Only {formatQty(variant.stockQuantity)} left)</span>
@@ -687,7 +689,7 @@ export function MobileProductDetailPage() {
                         <span className="ml-1">({formatPrice(variant.priceOverride)})</span>
                       )}
                       {variant.stockQuantity === 0 && (
-                        <span className={`ml-1 text-[10px] ${isSelected ? 'text-white/90' : 'text-red-600'}`}>(Out of stock)</span>
+                        <span className={`ml-1 text-[10px] ${isSelected ? 'text-white/90' : 'text-red-600'}`}>{t("(Out of stock)")}</span>
                       )}
                       {variant.stockQuantity > 0 && variant.stockQuantity <= stockAlertThreshold && (
                         <span className={`ml-1 text-[10px] ${isSelected ? 'text-white/90' : 'text-amber-600'}`}>(Only {formatQty(variant.stockQuantity)} left)</span>
@@ -730,7 +732,7 @@ export function MobileProductDetailPage() {
           onClick={() => setSampleOpen(true)}
         >
           <PackageOpen className="w-4 h-4 mr-1.5 text-primary" />
-          Order a sample first
+          {t("Order a sample first")}
         </Button>
 
         {/* Tiered Pricing */}
@@ -741,7 +743,7 @@ export function MobileProductDetailPage() {
               <table className="w-full text-xs">
                 <thead>
                   <tr className="bg-gray-50 dark:bg-gray-950 text-muted-foreground">
-                    <th className="text-left px-3 py-2 font-medium">Quantity</th>
+                    <th className="text-left px-3 py-2 font-medium">{t("Quantity")}</th>
                     <th className="text-right px-3 py-2 font-medium">Price / {priceUnitLabel}</th>
                   </tr>
                 </thead>
@@ -797,7 +799,7 @@ export function MobileProductDetailPage() {
         {/* ─── Product Videos (only when the supplier uploaded real ones) ─── */}
         {product.videos && product.videos.length > 0 && (
           <div className="mt-4">
-            <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Product Videos</h3>
+            <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{t("Product Videos")}</h3>
             <div className="space-y-3">
               {product.videos.map((video) => (
                 <div key={video.id}>
@@ -869,7 +871,7 @@ export function MobileProductDetailPage() {
               {justAdded ? (
                 <><CheckCircle2 className="w-4 h-4 mr-1.5" />In Cart ✓</>
               ) : (
-                <><ShoppingCart className="w-4 h-4 mr-1.5" />Add to Cart</>
+                <><ShoppingCart className="w-4 h-4 mr-1.5" />{t("Add to Cart")}</>
               )}
             </Button>
             <Button
@@ -877,7 +879,7 @@ export function MobileProductDetailPage() {
               onClick={handleBuyNow}
               disabled={currentVariantStock === 0 || quantity < product.moq}
             >
-              Buy Now
+              {t("Buy Now")}
             </Button>
           </div>
         </div>
@@ -1026,7 +1028,7 @@ export function MobileProductDetailPage() {
                   ) : (
                     <div className="text-center py-6">
                       <Star className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-                      <p className="text-xs text-muted-foreground">No reviews yet. Be the first to review this product!</p>
+                      <p className="text-xs text-muted-foreground">{t("No reviews yet. Be the first to review this product!")}</p>
                     </div>
                   )}
                 </div>
@@ -1066,7 +1068,7 @@ export function MobileProductDetailPage() {
         <div className="mt-3 grid grid-cols-3 gap-2">
           <div className="bg-gray-50 dark:bg-gray-950 rounded-lg p-2 text-center">
             <p className="text-xs font-bold text-foreground">{product.supplier.ratingAvg}</p>
-            <p className="text-[10px] text-muted-foreground">Rating</p>
+            <p className="text-[10px] text-muted-foreground">{t("Rating")}</p>
           </div>
           <div className="bg-gray-50 dark:bg-gray-950 rounded-lg p-2 text-center">
             <p className="text-xs font-bold text-foreground">{product.supplier.ratingCount}</p>
@@ -1074,7 +1076,7 @@ export function MobileProductDetailPage() {
           </div>
           <div className="bg-gray-50 dark:bg-gray-950 rounded-lg p-2 text-center">
             <p className="text-xs font-bold text-foreground">{product.reviewCount}</p>
-            <p className="text-[10px] text-muted-foreground">Products</p>
+            <p className="text-[10px] text-muted-foreground">{t("Products")}</p>
           </div>
         </div>
       </div>

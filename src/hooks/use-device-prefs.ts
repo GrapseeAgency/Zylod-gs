@@ -34,9 +34,7 @@ export type DevicePrefs = {
   // Cache settings (Task 171)
   swPrecache: boolean
   memoryQueryCache: boolean
-  // Language (Task 176-c) — client-side UI language preference. The web
-  // client renders the same strings today; this is persisted so a future
-  // Bengali-translation pass can read it without re-asking the user.
+  // Guest/local web language; an explicit signed-in account choice overrides this.
   language: 'en' | 'bn'
 }
 
@@ -107,13 +105,15 @@ export function useDevicePrefs() {
   const prefs = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 
   const update = useCallback(<K extends keyof DevicePrefs>(key: K, value: DevicePrefs[K]) => {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined') return false
     const next = { ...readRaw(), [key]: value }
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
       broadcast()
+      return true
     } catch {
-      // Quota exceeded or disabled storage — fail silently (honest: no fake success).
+      // Quota exceeded or disabled storage: caller can disclose failure.
+      return false
     }
   }, [])
 
