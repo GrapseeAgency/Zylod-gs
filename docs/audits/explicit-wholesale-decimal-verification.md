@@ -1,0 +1,10 @@
+# Exact operator-entered decimal controls
+
+Warehouse reconciliation and separate manual freight proposals now accept explicitly entered Latin or Bengali digits, with valid grouping, and no more than two fractional places. They share the existing catalog numeric normalization while refusing a partial value, malformed grouping, exponent, sign, third fractional digit, or amount above the existing control cap. Blank never becomes zero; a written zero remains valid. Counts sum in integer hundredths. The freight proposal sends exactly the entered BDT minor amount; acceptance still requires the buyer's exact revision and separate-payment acknowledgment. No stock reservation, billing, or provider contract changed.
+
+## Verification
+
+- `node scripts/qa/explicit-wholesale-decimal-smoke.mjs`: 36 deterministic exact-input cases and integer conservation passed. Scoped TypeScript passed.
+- Actual React components and real application CSS in local UTF-8 Chromium, cookie-only synthetic seller and buyer, actual application HTTP handlers against one disposable SQLite database. A real synthetic direct order consumed 1 of 100 kg; the remaining 99 kg was explicitly reconciled. Malformed grouping and a third decimal refused submission. Bengali input ২.২৫, ১.২৫, ৯৫.৫০ saved through the actual PATCH; read-only database checks showed exactly 2.25 kg and 1.25 kg in two recorded locations plus 95.50 kg unallocated, aggregate 99 and the matching inventory revision.
+- Separate freight proposal ২১.২৫১ was refused by the form; ২১.২৫ produced HTTP 201 at exactly BDT 21.25. Buyer acknowledgment then actual PATCH 200 persisted accepted revision 1 at 2,125 minor units. Goods remained BDT 100, unpaid; the ordinary pending payment record remained BDT 100 and no successful payment was created. All four tested widths (320, 360, 768, 1440 CSS pixels) fit the document without horizontal overflow.
+- Targeted component browser fixture, not a full application, native, financial settlement or physical freight certification. No external services, real inventory, real payment or dispatch used. This change does not complete the physical warehousing or freight gates.

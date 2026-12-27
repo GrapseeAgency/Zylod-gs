@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useState } from 'react'
+import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
 import { Truck, RefreshCw, AlertTriangle } from 'lucide-react'
 import { useAuthStore } from '@/store/auth-store'
 
@@ -19,9 +20,8 @@ const money = (quote: Quote) => `৳${quote.amount.toLocaleString('en-BD', { min
 const date = (d: string | null) => d ? new Date(d).toLocaleString() : null
 const statuses: Record<string,string> = { proposed:'Awaiting buyer decision', accepted:'Buyer accepted', declined:'Buyer declined', withdrawn:'Supplier withdrew', superseded:'Superseded by new proposal', expired:'Expired before acceptance', closed_unaccepted:'Shipment closed before acceptance' }
 const amountValue = (raw: string) => {
-  if (!/^\d+(?:\.\d{1,2})?$/.test(raw.trim())) return null
-  const n=Number(raw)
-  return Number.isFinite(n)&&n>=0&&n<=10_000_000?n:null
+  const minor = explicitWholesaleHundredths(raw, 10_000_000)
+  return minor === null ? null : minor / 100
 }
 export function ManualDeliveryAgreement({ orderId, shipmentId }: { orderId:string; shipmentId:string }) {
   const token=useAuthStore(s=>s.token)
@@ -110,7 +110,8 @@ export function ManualDeliveryAgreement({ orderId, shipmentId }: { orderId:strin
       {agreement.canPropose&&proposing&&<form onSubmit={propose} className="bg-white dark:bg-neutral-950 rounded-lg border p-3 space-y-3">
         <p className="text-xs text-muted-foreground">Enter the actual seller-arranged delivery price and terms. A new revision replaces any pending proposal, but only the buyer can accept it. Do not include payment credentials or customer private data.</p>
         <label className="block text-sm">Separate delivery fee (BDT)
-          <input required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} disabled={saving} placeholder="e.g. 50.00 or 0.00" className="w-full min-h-11 mt-1 px-3 rounded-lg border bg-transparent text-sm"/>
+          <span className="block text-xs text-muted-foreground">Enter an exact BDT amount with up to two decimal places, using Bangla or English digits.</span>
+          <input required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} disabled={saving} placeholder="e.g. 50.00 or ০.০০" className="w-full min-h-11 mt-1 px-3 rounded-lg border bg-transparent text-sm"/>
         </label>
         <label className="block text-sm">Actual delivery arrangement and terms
           <textarea required minLength={10} maxLength={1000} rows={3} value={terms} onChange={e=>setTerms(e.target.value)} disabled={saving} className="w-full mt-1 p-2 rounded-lg border bg-transparent text-sm" placeholder="What this fee covers, how the separate delivery will be arranged, and any agreed limitations"/>

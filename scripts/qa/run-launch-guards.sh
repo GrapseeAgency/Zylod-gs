@@ -47,6 +47,7 @@ run() {
 node scripts/qa/registry-doctor.mjs
 node scripts/qa/order-overall-status-smoke.mjs
 node scripts/qa/wholesale-search-query-smoke.mjs
+node scripts/qa/explicit-wholesale-decimal-smoke.mjs
 node --experimental-transform-types scripts/qa/auth-transport-smoke.mjs
 for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer rfq-basket rfq-sourcing manual-delivery-agreement merchandising-funding rewards-availability group-price-history live-showcase unavailable-offers kyc-private inventory-warehouse warehouse-reconciliation backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
 

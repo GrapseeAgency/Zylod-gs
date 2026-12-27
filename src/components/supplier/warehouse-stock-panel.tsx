@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useState } from 'react'
+import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
 import { AlertTriangle, CheckCircle2, RefreshCw, Search, ChevronLeft, ChevronRight } from 'lucide-react'
 
 type Warehouse = { id: string; name: string; isActive: boolean }
@@ -22,11 +23,7 @@ const color = { current: 'text-emerald-700 bg-emerald-50 dark:text-emerald-200 d
   needs_reconciliation: 'text-amber-800 bg-amber-50 dark:text-amber-200 dark:bg-amber-950/30',
   aggregate_mismatch: 'text-red-700 bg-red-50 dark:text-red-200 dark:bg-red-950/30' }
 const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 })
-const qty = (value: string) => {
-  if (value.trim() === '' || !/^\d+(?:\.\d{0,2})?$/.test(value.trim())) return null
-  const n = Number(value)
-  return Number.isFinite(n) && n >= 0 && n <= 1_000_000_000 ? Math.round(n * 100) : null
-}
+const qty = (value: string) => explicitWholesaleHundredths(value, 1_000_000_000)
 
 export function WarehouseStockPanel({ token }: { token: string | null }) {
   const [page, setPage] = useState<Page | null>(null)
@@ -172,7 +169,7 @@ export function WarehouseStockPanel({ token }: { token: string | null }) {
           <span className="text-xs text-gray-500 block">Stock not assigned to one of these locations. {selected.lastRecordedUnallocated != null ? 'Last recorded: ' + fmt(selected.lastRecordedUnallocated) : ''}</span>
         </label>
       </div>
-      <p aria-live="polite" className={'text-sm ' + (exact ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-200')}>Entered {fmt(enteredTicks / 100)} of {fmt(requiredTicks / 100)}. {exact ? 'Counts balance.' : complete ? 'Counts must match exactly.' : 'Enter a two-decimal-or-less count in every field.'}</p>
+      <p aria-live="polite" className={'text-sm ' + (exact ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-200')}>Entered {fmt(enteredTicks / 100)} of {fmt(requiredTicks / 100)}. {exact ? 'Counts balance.' : complete ? 'Counts must match exactly.' : 'Enter an exact count in every field, up to two decimal places. Bangla or English digits are accepted.'}</p>
       <label className="block text-sm">Reconciliation reason
         <textarea required minLength={5} maxLength={500} rows={2} value={reason} disabled={saving} onChange={e => setReason(e.target.value)} className="w-full mt-1 rounded-lg border dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2" placeholder="e.g. counted after today's stock movement" />
       </label>
