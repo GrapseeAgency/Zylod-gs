@@ -1,5 +1,7 @@
 'use client'
 
+import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
+import {reviewMediaKind} from '@/components/reviews/review-draft'
 import React, { useState, useMemo, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -316,8 +318,8 @@ export function ProductReviewsPage({ pageParams: _pageParams }: { pageParams?: R
                 {rev.photos && rev.photos.length > 0 && (
                   <div className="flex gap-2 overflow-x-auto pt-1">
                     {rev.photos.map((photo, pIdx) => (
-                      <div key={pIdx} className="w-20 h-20 rounded-xl overflow-hidden bg-slate-100 dark:bg-card shrink-0 border border-slate-100 dark:border-neutral-800">
-                        <img src={photo} alt="Customer upload" className="w-full h-full object-cover" />
+                      <div key={pIdx} className={'rounded-xl overflow-hidden bg-slate-100 dark:bg-card shrink-0 border border-slate-100 dark:border-neutral-800 '+(reviewMediaKind(photo)==='video'?'w-40 h-28':'w-20 h-20')}>
+                        <ReviewMediaPreview url={photo} className="w-full h-full" />
                       </div>
                     ))}
                   </div>

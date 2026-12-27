@@ -5,6 +5,8 @@ import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import {purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity} from '@/lib/purchase-display'
 import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
 import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
+import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
+import {reviewMediaKind} from '@/components/reviews/review-draft'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import Image from 'next/image'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -1019,10 +1021,10 @@ export function MobileProductDetailPage() {
                           </div>
                         </div>
                         {review.images && review.images.length > 0 && (
-                          <div className="flex gap-1 mt-2">
+                          <div className="flex gap-2 mt-2 overflow-x-auto">
                             {review.images.map((img, i) => (
                                
-                              <img key={i} src={img} alt="review" className="h-14 w-14 object-cover rounded-lg" />
+                              <ReviewMediaPreview key={i} url={img} className={'rounded-lg shrink-0 '+(reviewMediaKind(img)==='video'?'h-28 w-40':'h-24 w-24')} />
                             ))}
                           </div>
                         )}

@@ -5,6 +5,8 @@ import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import {purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity} from '@/lib/purchase-display'
 import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
 import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
+import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
+import {reviewMediaKind} from '@/components/reviews/review-draft'
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -132,6 +134,8 @@ function VideoPlayer({ video, productName }: { video: ProductVideo; productName:
 }
 
 interface ReviewData {
+  images?: string[]
+  verifiedPurchase?: boolean
   id: string
   rating: number
   comment: string
@@ -1363,6 +1367,11 @@ function DesktopProductDetailPage() {
                         <span className="text-xs text-muted-foreground">{new Date(review.createdAt).toLocaleDateString()}</span>
                       </div>
                       <p className="text-sm text-muted-foreground">{review.comment}</p>
+                      {review.verifiedPurchase&&<p className="text-xs text-green-800 dark:text-green-300 mt-1">{t('Verified purchase')}</p>}
+                      {!!review.images?.length&&<div className="flex gap-2 mt-2 overflow-x-auto">
+                        {review.images.map((url,i)=><ReviewMediaPreview key={i} url={url} className={'rounded-lg shrink-0 '+(reviewMediaKind(url)==='video'?'h-28 w-40':'h-24 w-24')}/>)}
+                      </div>}
+
                     </div>
                   ))}
                 </div>

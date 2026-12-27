@@ -1,214 +1,107 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import {
-  ArrowLeft, Star, UploadCloud, CheckCircle2,
-  Package, Camera, AlertCircle
-} from 'lucide-react'
+import React,{useRef,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {Input} from '@/components/ui/input'
+import {Textarea} from '@/components/ui/textarea'
+import {PageLoader} from '@/components/ui/page-loader'
+import {AccountGate} from '@/components/shared/account-gate'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {RatingPicker} from '@/components/reviews/rating-picker'
+import {useReviewDraft,REVIEW_MEDIA_LIMIT,type ReviewDraft} from '@/components/reviews/review-draft'
+import {useReviewListing} from '@/components/reviews/use-review-listing'
+import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
+import {ArrowLeft,Camera,CheckCircle2,Package,X} from 'lucide-react'
 
-export function WriteReviewPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { isAuthenticated } = useAuthStore()
-  const pageParams = _pageParams || storeParams || {}
-  const productId = pageParams.productId || pageParams.id || ''
-
-  const [rating, setRating] = useState(5)
-  const [hoverRating, setHoverRating] = useState(0)
-  const [title, setTitle] = useState('')
-  const [comment, setComment] = useState('')
-  const [durability, setDurability] = useState<'high' | 'medium' | 'low'>('high')
-  const [submitted, setSubmitted] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState('')
-  // Real media uploaded via /api/uploads/review-media (carried from the upload page)
-  const [media, setMedia] = useState<{ type: string; url: string }[]>([])
-
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem('zylod-review-media')
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) setMedia(parsed.filter((m: any) => m && typeof m.url === 'string' && m.url.startsWith('/uploads/')))
-      }
-    } catch {
-      // no media carried over — nothing is faked
-    }
-  }, [])
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!title.trim() || !comment.trim()) {
-      setError('Please provide a title and review description.')
-      return
-    }
-
-    setSubmitting(true)
-    setError('')
-
-    try {
-      if (!productId) {
-        setError('No product selected — you can only review a real product page.')
-        setSubmitting(false)
-        return
-      }
-      const res = await fetch('/api/reviews', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          productId,
-          rating,
-          title,
-          comment,
-          durability,
-          images: media.map((m) => m.url),
-        }),
+export function WriteReviewPage({pageParams:props}:{pageParams?:Record<string,string>}){
+  const {navigate,goBack,pageParams:storeParams}=useNavigationStore()
+  const {isAuthenticated,user}=useAuthStore()
+  const {t}=useWebLocale()
+  const params=props??storeParams??{},productId=params.productId||params.id||''
+  const {listing,loading,error:listingError,retry}=useReviewListing(productId)
+  const draftState=useReviewDraft(isAuthenticated&&user?.userType==='buyer'?user.id:null,productId)
+  const {draft,update,ready,storageError}=draftState
+  const [submitting,setSubmitting]=useState(false),[error,setError]=useState('')
+  const [receipt,setReceipt]=useState<{key:string;id:string;verifiedPurchase:boolean|null;existing:boolean}|null>(null)
+  const busy=useRef(false)
+  const card='rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-3'
+  const action='min-h-11 whitespace-normal text-sm font-semibold rounded-xl'
+  const canSubmit=ready&&!!listing&&draft.rating>=1&&Boolean(draft.title.trim()||draft.comment.trim())&&!submitting
+  async function submit(e:React.FormEvent){
+    e.preventDefault();if(!canSubmit||busy.current||!draftState.key)return
+    const key=draftState.key
+    busy.current=true;setSubmitting(true);setError('')
+    try{
+      const response=await fetch('/api/reviews',{
+        method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({productId,rating:draft.rating,title:draft.title.trim(),comment:draft.comment.trim(),...(draft.durability?{durability:draft.durability}:{}),images:draft.media.map(m=>m.url)}),
       })
-
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.success) {
-        setSubmitted(true)
-      } else if (res.status === 401) {
-        setError('You must be signed in as a buyer to submit a review.')
-      } else {
-        // REAL backend error — shown verbatim, never masked as success
-        setError(data?.error || `Review failed (HTTP ${res.status}). Please try again.`)
-      }
-    } catch {
-      setError('Network error while submitting your review. Check your connection and retry.')
-    } finally {
-      setSubmitting(false)
-    }
+      const json=await response.json().catch(()=>null)
+      if(!draftState.isCurrent())return
+      if(response.ok&&json?.success&&json.data?.id){
+        setReceipt({key,id:json.data.id,verifiedPurchase:typeof json.data.verifiedPurchase==='boolean'?json.data.verifiedPurchase:null,existing:false});draftState.clear()
+      }else if(response.status===409&&json?.existingReviewId){
+        // The existing ID does not prove this draft was published or establish
+        // its verified-purchase flag. Keep the draft for the buyer's records.
+        setReceipt({key,id:json.existingReviewId,verifiedPurchase:null,existing:true})
+      }else setError(json?.error||'Could not verify the review response. Check the product reviews before submitting again.')
+    }catch{if(draftState.isCurrent())setError('Could not verify the review response. Check the product reviews before submitting again.')}
+    finally{busy.current=false;setSubmitting(false)}
   }
-
-  if (submitted) {
-    return (
-      <div className="min-h-screen bg-white dark:bg-gray-900 flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mb-4">
-          <CheckCircle2 className="h-10 w-10" />
-        </div>
-        <h2 className="text-xl font-bold text-slate-900 dark:text-neutral-100">Review Submitted!</h2>
-        <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs">
-          Thank you for sharing your experience. Your feedback helps other enterprise buyers source with confidence.
-        </p>
-        <Button
-          onClick={() => navigate('product-reviews', { productId })}
-          className="mt-6 bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 px-8 rounded-xl"
-        >
-          View All Reviews
-        </Button>
-      </div>
-    )
-  }
-
-  return (
-    <div className="min-h-screen bg-background pb-24 md:pb-10 text-slate-900 dark:text-neutral-100">
-      {/* Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100">
-            <ArrowLeft className="h-5 w-5" />
-          </button>
-          <h1 className="text-base font-bold text-slate-900 dark:text-neutral-100">Write a Review</h1>
-        </div>
-      </header>
-      <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100">Write a Review</h1>
-
-      <main className="px-4 py-4 max-w-lg mx-auto">
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Star Rating Section */}
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-100 dark:border-neutral-800 shadow-2xs text-center">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mb-2">
-              Overall Quality Rating
-            </h3>
-            <div className="flex items-center justify-center gap-2 py-2">
-              {[1, 2, 3, 4, 5].map((star) => (
-                <button
-                  type="button"
-                  key={star}
-                  onClick={() => setRating(star)}
-                  onMouseEnter={() => setHoverRating(star)}
-                  onMouseLeave={() => setHoverRating(0)}
-                  className="p-1 text-amber-400 hover:scale-110 transition-transform"
-                >
-                  <Star
-                    className={`h-8 w-8 ${
-                      star <= (hoverRating || rating)
-                        ? 'fill-amber-400 text-amber-400'
-                        : 'text-slate-200'
-                    }`}
-                  />
-                </button>
-              ))}
-            </div>
-            <p className="text-xs font-bold text-slate-700 dark:text-neutral-300 mt-1">
-              {rating === 5 ? 'Exceptional Quality' : rating === 4 ? 'Very Good' : rating === 3 ? 'Average' : 'Below Expectation'}
-            </p>
-          </div>
-
-          {/* Review Title & Content */}
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-100 dark:border-neutral-800 shadow-2xs space-y-4">
-            <div>
-              <label className="text-xs font-bold text-slate-800 dark:text-neutral-200 block mb-1.5">
-                Review Headline
-              </label>
-              <Input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., Exceptional build quality and fast lead time"
-                className="h-11 rounded-xl text-xs font-medium bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs font-bold text-slate-800 dark:text-neutral-200 block mb-1.5">
-                Detailed Feedback
-              </label>
-              <Textarea
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="Share specific details regarding durability, packaging, shipment handling, or tolerances..."
-                rows={4}
-                className="rounded-xl text-xs font-medium bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 resize-none"
-              />
-            </div>
-
-            {/* Quick Upload Media Tile CTA */}
-            <div
-              onClick={() => navigate('upload-review-photos', { productId })}
-              className="border-2 border-dashed border-slate-200 dark:border-neutral-800 hover:border-primary/50 bg-slate-50/50 dark:bg-background/50 rounded-2xl p-4 text-center cursor-pointer transition-colors"
-            >
-              <Camera className="h-6 w-6 mx-auto text-primary mb-1.5" />
-              <p className="text-xs font-bold text-slate-800 dark:text-neutral-200">Add Photos or Video</p>
-              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">Showcase real warehouse usage and tolerances</p>
-            </div>
-          </div>
-
-          {error && (
-            <div className="p-3 bg-rose-50 border border-rose-100 rounded-xl flex items-center gap-2 text-xs text-rose-600 font-medium">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {/* Submit Action */}
-          <Button
-            type="submit"
-            disabled={submitting}
-            className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-sm shadow-md"
-          >
-            {submitting ? 'Publishing Review...' : 'Submit Review'}
-          </Button>
-        </form>
-      </main>
+  if(!isAuthenticated||user?.userType!=='buyer')return <AccountGate title="Sign in as a buyer to write a review" message="Product reviews belong to the buyer account that submits them."/>
+  if(!productId||listingError)return <main className="max-w-xl mx-auto p-4 sm:p-8 min-h-[60vh] flex flex-col justify-center"><section className={card}>
+    <h1 className="font-bold text-lg">{t(productId?'Could not verify this product listing.':'Open this from a product')}</h1>
+    <p className="text-sm text-muted-foreground break-words">{listingError||t('Choose an actual product before writing a review.')}</p>
+    {listingError&&<Button onClick={()=>void retry()} className={'w-full '+action}>{t('Retry')}</Button>}
+    <Button variant="outline" className={'w-full '+action} onClick={()=>navigate('home')}>{t('Browse Products')}</Button>
+  </section></main>
+  if(loading||!listing||!ready)return <PageLoader className="min-h-[50vh]"/>
+  const result=receipt?.key===draftState.key?receipt:null
+  return <main className="w-full max-w-2xl mx-auto px-4 py-5 pb-24 sm:px-6 md:py-8 space-y-4 text-foreground">
+    <div className="flex gap-3 items-start">
+      <Button variant="outline" size="icon" onClick={goBack} aria-label={t('Back')} className="min-w-11 min-h-11 rounded-xl shrink-0"><ArrowLeft aria-hidden="true" className="w-5 h-5"/></Button>
+      <div><h1 className="text-xl sm:text-2xl font-black">{t('Write a product review')}</h1><p className="text-sm text-muted-foreground">{t('Share an honest experience with this exact listing.')}</p></div>
     </div>
-  )
+    <section className={card+' flex gap-3 items-start'}>
+      <div className="w-14 h-14 shrink-0 rounded-xl bg-muted flex items-center justify-center overflow-hidden">{listing.thumbnailUrl?<img src={listing.thumbnailUrl} alt="" className="w-full h-full object-cover"/>:<Package aria-hidden="true" className="w-5 h-5 text-muted-foreground"/>}</div>
+      <div className="min-w-0 break-words"><h2 className="font-bold">{listing.name}</h2>{listing.supplier?.companyName&&<p className="text-sm text-muted-foreground">{listing.supplier.companyName}</p>}{listing.sku&&<p className="text-xs text-muted-foreground">SKU: {listing.sku}</p>}</div>
+    </section>
+    {result?<section className={card} role="status">
+      <h2 className="font-bold flex gap-2 items-center">{!result.existing&&<CheckCircle2 aria-hidden="true" className="w-5 h-5 text-emerald-600"/>}{t(result.existing?'Existing product review found':'Review recorded')}</h2>
+      <p className="text-sm text-muted-foreground">{result.existing?t('An earlier review is recorded for this product. This response does not establish that the current draft was published.'):t(result.verifiedPurchase===true?'Verified purchase':result.verifiedPurchase===false?'Purchase not verified':'Purchase evidence not returned')}</p>
+      <p className="text-xs font-mono break-all">{t('Review reference')}: {result.id}</p>
+      <Button className={'w-full '+action} onClick={()=>navigate('product-reviews',{productId})}>{t('View product reviews')}</Button>
+      {result.existing&&<Button variant="outline" className={'w-full '+action} onClick={()=>setReceipt(null)}>{t('Return to draft')}</Button>}
+    </section>:<form className="space-y-4" onSubmit={submit}>
+      <section className={card}>
+        <RatingPicker name="review-rating" label={t('Overall product rating')} value={draft.rating} disabled={submitting} onChange={rating=>update({rating})}/>
+        <p className="text-xs text-muted-foreground">{t('Choose a rating before submitting. Purchase verification is determined by the recorded order history, not by this form.')}</p>
+      </section>
+      <section className={card}>
+        <div className="space-y-1.5"><label htmlFor="review-headline" className="text-sm font-semibold">{t('Review headline (optional)')}</label><Input id="review-headline" value={draft.title} onChange={e=>update({title:e.target.value})} disabled={submitting} className="min-h-11 text-base rounded-xl"/></div>
+        <div className="space-y-1.5"><label htmlFor="review-comment" className="text-sm font-semibold">{t('Review details (optional if headline provided)')}</label><Textarea id="review-comment" value={draft.comment} onChange={e=>update({comment:e.target.value})} disabled={submitting} rows={4} className="text-base rounded-xl"/></div>
+        <div className="space-y-1.5"><label htmlFor="review-durability" className="text-sm font-semibold">{t('Durability (optional)')}</label>
+          <select id="review-durability" value={draft.durability} onChange={e=>update({durability:e.target.value as ReviewDraft['durability']})} disabled={submitting} className="w-full min-h-11 rounded-xl border border-input bg-background px-3 text-sm">
+            <option value="">{t('Not specified')}</option><option value="high">{t('High')}</option><option value="medium">{t('Medium')}</option><option value="low">{t('Low')}</option>
+          </select>
+        </div>
+      </section>
+      <section className={card}>
+        <h2 className="font-bold">{t('Review attachments')} ({draft.media.length}/{REVIEW_MEDIA_LIMIT})</h2>
+        {draft.media.length>0&&<div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">{draft.media.map(m=><div key={m.url} className="rounded-xl border border-border overflow-hidden min-w-0">
+          <ReviewMediaPreview url={m.url} kind={m.kind} className="w-full aspect-square max-h-40"/>
+          <Button type="button" variant="ghost" disabled={submitting} className={'w-full '+action} onClick={()=>update(old=>({...old,media:old.media.filter(x=>x.url!==m.url)}))}><X aria-hidden="true" className="w-4 h-4 mr-1"/>{t('Remove from draft')}</Button>
+        </div>)}</div>}
+        <Button type="button" variant="outline" disabled={submitting||storageError||draft.media.length>=REVIEW_MEDIA_LIMIT} className={'w-full '+action} onClick={()=>navigate('upload-review-photos',{productId})}><Camera aria-hidden="true" className="w-4 h-4 mr-1"/>{t('Add photos or video')}</Button>
+        <p className="text-xs text-muted-foreground">{t('Uploaded files are attachments to your draft, not published reviews.')}</p>
+      </section>
+      {storageError&&<div role="alert" className="rounded-xl p-3 bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200 text-sm space-y-2"><p>{t('Draft storage is unavailable. Keep this page open to avoid losing changes.')}</p><Button type="button" variant="outline" className={action} onClick={()=>update(old=>old)}>{t('Retry saving draft')}</Button></div>}
+      {error&&<p role="alert" className="rounded-xl p-3 bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-200 text-sm break-words" >{t(error)}</p>}
+      <Button type="submit" disabled={!canSubmit} className={'w-full '+action}>{t(submitting?'Submitting…':'Publish product review')}</Button>
+      <p className="text-xs text-muted-foreground">{t('Provide a rating and a headline or written details. Your draft is kept on this browser for this product until a review is confirmed.')}</p>
+    </form>}
+  </main>
 }
-
 export default WriteReviewPage
