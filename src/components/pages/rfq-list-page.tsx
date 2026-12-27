@@ -1,6 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import {BasketOfferDetails,BasketRequestLineDetails,BasketSkuDetails,hasWholeBasket,isBasketRequest,bdt,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -31,7 +32,7 @@ import { PageLoader } from '@/components/ui/page-loader'
 
 /* ── Real API types (GET /api/rfq · GET /api/rfq/[id] · PATCH /api/rfq/[id]/quotes/[quoteId]) ── */
 
-interface RfqItem {
+interface RfqItem extends BasketRequestedItem {
   id: string
   productName: string
   specifications: string | null
@@ -59,6 +60,7 @@ interface RfqListItem {
   quoteCount?: number
   productId?: string | null
   requestedSku?:RfqSku|null
+  requestMode?:string|null
   convertedOrderId?: string | null
   convertedOrderNumber?: string | null
   createdAt: string
@@ -74,7 +76,9 @@ interface RfqQuote {
   revision:number
   offer?:RfqOffer|null
   legacyOffer?:RfqOffer|null
-  pricePerUnit: number
+  pricePerUnit: number|null
+  offerMode?:string|null
+  lines?:BasketOfferLine[]|null
   totalPrice: number
   deliveryDays: number | null
   message: string | null
@@ -86,6 +90,7 @@ interface RfqQuote {
 interface RfqDetail extends RfqListItem {
   quotes: RfqQuote[]
   buyerName?: string | null
+  lineComparison?: {requestItemId:string;requested:{productName:string;specifications:string|null;quantity:number;unit:string;baseUnit:string;bundleSize:number|null};offers:{quoteId:string;revision:number;status:string;supplierId:string;supplierName:string|null;quoteTotal:number;deliveryDays:number|null;offer:BasketOfferLine}[]}[]
 }
 
 /** Real rfqRequests.status values (prisma/schema.prisma: open | quoted | awarded | closed | expired). */
@@ -106,9 +111,7 @@ const QUOTE_STATUS_META: Record<string, { color: string; bg: string }> = {
 
 type AwardAction = 'accept' | 'reject'
 
-function formatBDT(value: number): string {
-  return `৳${value.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
-}
+function formatBDT(value: number|null|undefined): string { return bdt(value) }
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return '—'
@@ -141,9 +144,11 @@ export function RfqListPage() {
   const [convertTarget, setConvertTarget] = useState<{
     rfqId: string
     quote: RfqQuote
-    offer:RfqOffer
-    quantity: number
-    unit: string
+    offer:RfqOffer|null
+    basket:boolean
+    items:BasketRequestedItem[]
+    quantity: number|null
+    unit: string|null
   } | null>(null)
   const [convertError, setConvertError] = useState<string | null>(null)
   const [convertAvailable, setConvertAvailable] = useState<number | null>(null)
@@ -281,12 +286,13 @@ export function RfqListPage() {
    * quantity mirrors the server's formula exactly (rfq.quantity ?? Σ items
    * ?? 1, 2-dp normalized) so the dialog can never promise different math
    * than the order that will be written. */
-  const openConvertDialog = (rfqId:string, quote:RfqQuote) => {
-    const offer=quote.offer??quote.legacyOffer
-    if(!offer)return
+  const openConvertDialog = (rfqId:string, quote:RfqQuote, items:BasketRequestedItem[]) => {
+    const offer=quote.offer??quote.legacyOffer??null
+    const basket=hasWholeBasket(quote,items)
+    if(!offer&&!basket)return
     setConvertError(null)
     setConvertAvailable(null)
-    setConvertTarget({rfqId,quote,offer,quantity:offer.quantity,unit:offerUnitLabel(offer)})
+    setConvertTarget({rfqId,quote,offer,basket,items,quantity:offer?.quantity??null,unit:offer?offerUnitLabel(offer):null})
     setDeliveryAddressId('')
     setShippingConsent(false)
     setAddresses([])
@@ -316,7 +322,7 @@ export function RfqListPage() {
       if (res.status === 201 && json?.success && json.data) {
         // Real success only — the server's real order number and total.
         toast.success(`Order ${json.data.orderNumber} placed`, {
-          description: `${json.data.quantity} ${convertTarget.unit} × ${formatBDT(json.data.unitPrice)} — total ${formatBDT(json.data.totalAmount)}.`,
+          description: convertTarget.basket ? t("Goods subtotal (excludes delivery)")+": "+formatBDT(json.data.totalAmount) : `${json.data.quantity} ${convertTarget.unit} × ${formatBDT(json.data.unitPrice)} — total ${formatBDT(json.data.totalAmount)}.`,
         })
         setConvertTarget(null)
         // Refetch list (conversion state) + detail (honest view).
@@ -549,7 +555,7 @@ export function RfqListPage() {
 
                   <div className="flex items-center justify-between text-xs text-[#6B7280] dark:text-gray-400 mt-2 pt-2 border-t border-gray-100 dark:border-gray-800">
                     <span>
-                      {typeof rfq.quantity === 'number'
+                      {isBasketRequest(rfq.requestMode) ? (rfq.items?.length??0)+' '+t('requested lines') : typeof rfq.quantity === 'number'
                         ? `${rfq.quantity.toLocaleString()} ${rfq.unit || 'units'}`
                         : 'Custom quantity'}
                       {typeof rfq.targetPrice === 'number' ? ` · target ${formatBDT(rfq.targetPrice)}` : ''}
@@ -604,13 +610,13 @@ export function RfqListPage() {
                                 className="flex items-start justify-between gap-3 text-xs bg-[#F8F9FA] dark:bg-gray-950 rounded-lg px-3 py-2"
                               >
                                 <div className="min-w-0">
-                                  <p className="font-semibold text-[#1A1A1A] dark:text-white truncate">{item.productName}</p>
-                                  {item.specifications && (
+                                  {isBasketRequest(rfq.requestMode)?<BasketRequestLineDetails item={item}/>:<p className="font-semibold text-[#1A1A1A] dark:text-white break-words">{item.productName}</p>}
+                                  {!isBasketRequest(rfq.requestMode)&&item.specifications && (
                                     <p className="text-[11px] text-[#6B7280] dark:text-gray-400 mt-0.5 whitespace-pre-line">{item.specifications}</p>
                                   )}
                                 </div>
                                 <div className="shrink-0 text-right text-[#4B5563] dark:text-gray-300">
-                                  <p>{item.quantity.toLocaleString()} {item.unit}</p>
+                                  {!isBasketRequest(rfq.requestMode)&&<p>{item.quantity.toLocaleString()} {item.unit}</p>}
                                   {typeof item.targetPrice === 'number' && (
                                     <p className="text-[11px] text-[#6B7280] dark:text-gray-400">{t("target")}{" "}{formatBDT(item.targetPrice)}</p>
                                   )}
@@ -620,6 +626,20 @@ export function RfqListPage() {
                           </div>
                         )}
 
+                        {detail?.requestMode==='sourcing-basket'&&Array.isArray(detail.lineComparison)&&detail.lineComparison.length>0&&<section className="rounded-xl border p-3 space-y-3" data-testid="rfq-sourcing-comparison">
+                          <h3 className="font-bold text-sm">{t('Compare exact offers by requested line')}</h3>
+                          <p className="text-xs text-muted-foreground">{t('Compare suppliers here, then review and accept one entire quote below. Individual lines cannot be awarded separately.')}</p>
+                          {detail.lineComparison.map((row,i)=><div className="space-y-2 border-b pb-3" key={row.requestItemId}>
+                            <p className="font-semibold text-sm">{t('Requested line')} {i+1}: {row.requested.productName}</p>
+                            {row.requested.specifications&&<p className="text-xs text-muted-foreground break-words whitespace-pre-wrap">{row.requested.specifications}</p>}
+                            <p className="text-xs">{row.requested.quantity} {row.requested.unit==='bundle'&&row.requested.bundleSize?`bundle (${row.requested.bundleSize} ${row.requested.baseUnit})`:row.requested.unit}</p>
+                            {!row.offers.length&&<p className="text-xs text-muted-foreground">{t('No complete quotes yet')}</p>}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">{row.offers.map(o=><article key={o.quoteId} className="rounded-lg border bg-muted/30 p-2 space-y-1 min-w-0"><p className="text-xs font-bold break-words">{o.supplierName||t('Supplier')} · {t('revision')} {o.revision} · {t(o.status)}</p>
+                              <BasketSkuDetails sku={o.offer}/><p className="text-xs">{formatBDT(o.offer.pricePerUnit)} / {offerUnitLabel(o.offer)} · {t('Line subtotal')}: {formatBDT(o.offer.totalPrice)}</p>
+                              <p className="text-xs text-muted-foreground">{t('Complete quote subtotal')}: {formatBDT(o.quoteTotal)}</p>
+                            </article>)}</div>
+                          </div>)}
+                        </section>}
                         {/* ─── Quote rail ─── */}
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
@@ -663,6 +683,8 @@ export function RfqListPage() {
                                 const isActing = actingQuoteId === quote.id
                                 const isArmed = armed?.quoteId === quote.id && armed.revision===quote.revision
                                 const skuOffer=quote.offer??quote.legacyOffer
+                                const basketMode=isBasketRequest(detail.requestMode)
+                                const basketReady=basketMode&&hasWholeBasket(quote,detail.items??[])
                                 return (
                                   <div
                                     key={quote.id}
@@ -681,10 +703,11 @@ export function RfqListPage() {
                                     </div>
 
                                     <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-[#4B5563] dark:text-gray-300">
+                                      {basketMode ? <span className="font-semibold">{basketReady ? t('Complete quote subtotal')+': '+formatBDT(quote.totalPrice) : t('Exact basket terms unavailable')}</span>:<>
                                       <span className="font-semibold text-[#1A1A1A] dark:text-white">
                                         {formatBDT(quote.pricePerUnit)} <span className="font-normal text-[#6B7280] dark:text-gray-400">/ {skuOffer?offerUnitLabel(skuOffer):rfq.unit||'unit'}</span>
                                       </span>
-                                      {skuOffer?<span>{formatBDT(skuOffer.totalPrice)} <span className="text-[#6B7280] dark:text-gray-400">{t("Goods subtotal (excludes delivery)")}</span></span>:<span>{t("Inquiry-only price; no orderable total")}</span>}
+                                      {skuOffer?<span>{formatBDT(skuOffer.totalPrice)} <span className="text-[#6B7280] dark:text-gray-400">{t("Goods subtotal (excludes delivery)")}</span></span>:<span>{t("Inquiry-only price; no orderable total")}</span>}</>}
                                       <span className="inline-flex items-center gap-1">
                                         <Truck className="h-3 w-3 text-[#9CA3AF] dark:text-gray-500" />
                                         {typeof quote.deliveryDays === 'number' ? `${quote.deliveryDays} day${quote.deliveryDays === 1 ? '' : 's'}` : 'Delivery time not given'}
@@ -692,7 +715,7 @@ export function RfqListPage() {
                                       <span>{formatDate(quote.createdAt)}</span>
                                     </div>
 
-                                    {skuOffer ? <div className="space-y-1 rounded-lg border bg-muted/40 p-2.5 text-xs" data-testid="rfq-agreed-sku">
+                                    {basketMode ? basketReady ? <BasketOfferDetails lines={quote.lines!} items={detail.items??[]} revision={quote.revision} total={quote.totalPrice}/> : <p role="alert" className="text-xs text-destructive">{t("Exact basket terms unavailable")}</p> : skuOffer ? <div className="space-y-1 rounded-lg border bg-muted/40 p-2.5 text-xs" data-testid="rfq-agreed-sku">
                                       <p className="font-bold">{t(quote.offer?'Specific marketplace SKU offer':'Linked listing quote')}{" "}{t("· revision")}{" "}{quote.revision}</p>
                                       <p className="break-words font-semibold">{skuOffer.productName}{skuOffer.productSku?` · ${skuOffer.productSku}`:''}</p>
                                       {skuOffer.variantId&&<p>{skuOffer.variantName}: {skuOffer.variantValue}{skuOffer.variantSku?` · ${skuOffer.variantSku}`:''}</p>}
@@ -716,7 +739,7 @@ export function RfqListPage() {
                                               ? void executeAction(quote.id, 'accept', armed.revision)
                                               : setArmed({ quoteId: quote.id, action: 'accept', revision:quote.revision })
                                           }
-                                          disabled={isActing}
+                                          disabled={isActing||(basketMode&&!basketReady)}
                                           className={`flex-1 min-h-11 rounded-lg text-xs font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                                             isArmed && armed?.action === 'accept'
                                               ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
@@ -727,9 +750,9 @@ export function RfqListPage() {
                                           {isActing ? (
                                             <Loader2 className="h-4 w-4 animate-spin mx-auto" />
                                           ) : isArmed && armed?.action === 'accept' ? (
-                                            t('Confirm accept')
+                                            t(basketMode?'Confirm whole basket':'Confirm accept')
                                           ) : (
-                                            t('Accept')
+                                            t(basketMode?'Accept whole basket':'Accept')
                                           )}
                                         </button>
                                         <button
@@ -776,9 +799,9 @@ export function RfqListPage() {
                                 </p>
                               </div>
                             </div>
-                          ) : acceptedQuote && (acceptedQuote.offer || acceptedQuote.legacyOffer) ? (
+                          ) : acceptedQuote && (isBasketRequest(detail.requestMode)?hasWholeBasket(acceptedQuote,detail.items??[]):acceptedQuote.offer||acceptedQuote.legacyOffer) ? (
                             <button
-                              onClick={() => openConvertDialog(rfq.id, acceptedQuote)}
+                              onClick={() => openConvertDialog(rfq.id, acceptedQuote, detail.items??[])}
                               className="w-full inline-flex items-center justify-center gap-1.5 min-h-11 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-lg transition-colors"
                               aria-label={t("Convert accepted quote to order")}
                             >
@@ -787,7 +810,7 @@ export function RfqListPage() {
                             </button>
                           ) : acceptedQuote ? (
                             <p className="text-[11px] text-[#6B7280] dark:text-gray-400 bg-[#F8F9FA] dark:bg-gray-950 rounded-lg px-3 py-2">
-                              {t('This accepted inquiry does not contain an agreed orderable SKU/variant. To place an order, ask for a new explicit SKU-linked quote; no product or stock will be guessed.')}
+                              {isBasketRequest(detail.requestMode)?t('Exact basket terms unavailable'):t('This accepted inquiry does not contain an agreed orderable SKU/variant. To place an order, ask for a new explicit SKU-linked quote; no product or stock will be guessed.')}
                             </p>
                           ) : null
                         )}
@@ -827,6 +850,7 @@ export function RfqListPage() {
             {convertTarget && (
               <div className="space-y-2 text-xs">
                 <div className="bg-[#F8F9FA] dark:bg-gray-950 rounded-xl px-3 py-2.5 space-y-1.5">
+                  <>{convertTarget.basket ? <BasketOfferDetails lines={convertTarget.quote.lines!} items={convertTarget.items} revision={convertTarget.quote.revision} total={convertTarget.quote.totalPrice}/> : convertTarget.offer&&<>
                   <div className="space-y-1 border-b pb-2">
                     <p className="font-bold break-words">{convertTarget.offer.productName}{convertTarget.offer.productSku?` · ${convertTarget.offer.productSku}`:''}</p>
                     {convertTarget.offer.variantId&&<p>{convertTarget.offer.variantName}: {convertTarget.offer.variantValue}{convertTarget.offer.variantSku?` · ${convertTarget.offer.variantSku}`:''}</p>}
@@ -835,7 +859,7 @@ export function RfqListPage() {
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[#6B7280] dark:text-gray-400">{t("Quantity")}</span>
                     <span className="font-bold text-[#1A1A1A] dark:text-white">
-                      {convertTarget.quantity.toLocaleString()} {convertTarget.unit}
+                      {convertTarget.quantity?.toLocaleString()} {convertTarget.unit}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-3">
@@ -850,8 +874,9 @@ export function RfqListPage() {
                       {formatBDT(convertTarget.offer.totalPrice)}
                     </span>
                   </div>
+                  </>}</>
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[#6B7280] dark:text-gray-400">Delivery</span>
+                    <span className="text-[#6B7280] dark:text-gray-400">{t('Delivery')}</span>
                     <span className="inline-flex items-center gap-1 font-semibold text-[#1A1A1A] dark:text-white">
                       <Truck className="h-3 w-3 text-[#9CA3AF] dark:text-gray-500" />
                       {typeof convertTarget.quote.deliveryDays === 'number'

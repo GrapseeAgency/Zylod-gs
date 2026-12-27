@@ -19,6 +19,7 @@
  */
 
 import { useWebLocale } from '@/lib/web-locale'
+import { CatalogBasketRequest,SourcingBasketRequest } from '@/components/rfq/whole-basket'
 import React, { useState, useMemo, useCallback, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
@@ -98,6 +99,7 @@ export function QuoteRequestPage() {
   const { goBack, navigate, pageParams } = useNavigationStore()
   const { token } = useAuthStore()
   const { formatPrice } = useCurrencyStore()
+  const [basketMode,setBasketMode]=useState<'basket'|'sourcing-basket'|null>(pageParams?.mode==='basket'?'basket':pageParams?.mode==='sourcing-basket'?'sourcing-basket':null)
 
   // product-detail-page navigates here with { productId: product?.id || '' }
   const productId = typeof pageParams?.productId === 'string' ? pageParams.productId : (typeof pageParams?.id === 'string' ? pageParams.id : '')
@@ -380,6 +382,8 @@ export function QuoteRequestPage() {
     }
   }, [submitting, attachedProductBlocked, variantBlocked, validate, form, product, selectedVariantId, token])
 
+  if(basketMode)return basketMode==='basket'?<CatalogBasketRequest onBack={()=>setBasketMode(null)}/>:<SourcingBasketRequest onBack={()=>setBasketMode(null)}/>
+
   /* ─── Success state — real id, real navigation ─── */
   if (created) {
     return (
@@ -427,7 +431,8 @@ export function QuoteRequestPage() {
         </div>
       </header>
 
-      <main className="px-4 py-4 space-y-4 max-w-lg mx-auto md:max-w-2xl md:px-6 md:py-6">
+      <div className="px-4 py-4 space-y-4 max-w-lg mx-auto md:max-w-2xl md:px-6 md:py-6">
+        {!activeProductId&&<section className="rounded-xl border bg-card p-4 flex flex-wrap gap-3 items-center justify-between"><div><p className="font-semibold text-sm">{t('Need multiple catalog SKUs?')}</p><p className="text-xs text-muted-foreground">{t('Request one complete negotiated basket from one supplier.')}</p></div><Button variant="outline" onClick={()=>setBasketMode("basket")} className="min-h-11">{t('Request basket quote')}</Button><div className="w-full border-t pt-3 flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold text-sm">{t('Need competing supplier offers?')}</p><p className="text-xs text-muted-foreground">{t('Describe each requirement and compare matched listings.')}</p></div><Button variant="outline" onClick={()=>setBasketMode('sourcing-basket')} className="min-h-11">{t('Request sourcing basket')}</Button></div></section>}
         {/* ─── Product context ─── */}
         {activeProductId || product ? (
           (productLoading || (!product && !productError)) ? (
@@ -757,7 +762,7 @@ export function QuoteRequestPage() {
             Suppliers respond with per-unit quotes — you accept only if the price works for your shop.
           </p>
         </form>
-      </main>
+      </div>
     </div>
   )
 }

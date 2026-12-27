@@ -35,6 +35,7 @@
  */
 
 import { useWebLocale } from '@/lib/web-locale'
+import {BasketOfferDetails,BasketRequestLineDetails,BasketQuoteEditor,basketQuotePayload,hasWholeBasket,isBasketRequest,bdt,type BasketDraftPrices,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { offerUnitLabel, orderableRequestQuantity, type RfqOffer, type RfqSku } from '@/lib/rfq-offer'
 import { Button } from '@/components/ui/button'
@@ -57,7 +58,7 @@ import { PageLoader } from '@/components/ui/page-loader'
 
 /* ─── Real API types (GET /api/supplier/rfqs + [id]) ───────────────────── */
 
-interface ApiRfqItem {
+interface ApiRfqItem extends BasketRequestedItem {
   id: string
   productName: string
   specifications: string | null
@@ -72,7 +73,9 @@ interface ApiMyQuote {
   supplierId: string
   revision:number
   offer?:RfqOffer|null
-  pricePerUnit: number
+  pricePerUnit: number|null
+  offerMode?:string|null
+  lines?:BasketOfferLine[]|null
   totalPrice: number
   deliveryDays: number | null
   message: string | null
@@ -88,6 +91,7 @@ interface ApiRfq {
   productId?:string|null
   requestedVariantId?:string|null
   requestedSku?:RfqSku|null
+  requestMode?:string|null
   quantity: number | null
   unit: string
   targetPrice: number | null
@@ -287,6 +291,7 @@ export function CustomerRfqInboxPage() {
   /* ── Respond dialog state (Task 52-a) ──────────────────────────────── */
   const [respondRfq, setRespondRfq] = useState<ApiRfq | null>(null)
   const [pricePerUnit, setPricePerUnit] = useState('')
+  const [basketDraft,setBasketDraft]=useState<BasketDraftPrices>({})
   const [deliveryDays, setDeliveryDays] = useState('')
   const [message, setMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -297,7 +302,9 @@ export function CustomerRfqInboxPage() {
   const [offerQuery,setOfferQuery]=useState('')
   const [offerLoading,setOfferLoading]=useState(false)
   const [offerError,setOfferError]=useState('')
-  const offerQuantity=respondRfq?orderableRequestQuantity(respondRfq):null
+  const basketMode=respondRfq&&isBasketRequest(respondRfq.requestMode)?respondRfq.requestMode:null
+  const basketPayload=basketMode&&respondRfq?basketQuotePayload(basketMode,respondRfq.items,basketDraft):null
+  const offerQuantity=respondRfq&&!basketMode?orderableRequestQuantity(respondRfq):null
   const offerProduct=offerProducts.find(p=>p.id===offerProductId)
   const offerVariant=offerProduct?.variants.find(v=>v.id===offerVariantId)
   const offerBlocked=!!offerProductId && (offerLoading || !offerProduct || offerQuantity===null || effectiveUnit(offerProduct)!==respondRfq?.unit || (offerProduct.variants.length>0&&!offerVariant) || offerQuantity>Math.min(offerProduct.stockQuantity,offerVariant?.stockQuantity??offerProduct.stockQuantity))
@@ -329,10 +336,11 @@ export function CustomerRfqInboxPage() {
   const openRespond = (rfq: ApiRfq) => {
     const my = rfq.myQuote ?? null
     setRespondRfq(rfq)
-    setPricePerUnit(my ? String(my.pricePerUnit) : '')
+    setPricePerUnit(my?.pricePerUnit!=null ? String(my.pricePerUnit) : '')
+    setBasketDraft(Object.fromEntries(rfq.items.map(item=>{const l=my?.lines?.find(l=>l.requestItemId===item.id);return [item.id,{price:l?String(l.pricePerUnit):'',productId:l?.productId??'',variantId:l?.variantId??'',ready:false}]})))
     setDeliveryDays(my && my.deliveryDays != null ? String(my.deliveryDays) : '')
     setMessage(my?.message ?? '')
-    const eligible=orderableRequestQuantity(rfq)!==null
+    const eligible=!isBasketRequest(rfq.requestMode)&&orderableRequestQuantity(rfq)!==null
     setOfferProducts([]);setOfferQuery('');setOfferError('');setOfferLoading(false)
     setOfferProductId(eligible?(my?.offer?.productId??(my?'':rfq.productId??'')):'')
     setOfferVariantId(eligible?(my?.offer?.variantId??rfq.requestedVariantId??''):'')
@@ -348,10 +356,11 @@ export function CustomerRfqInboxPage() {
   const submitQuote = async () => {
     if (!respondRfq || submitting) return
     setFormError('')
-    if(offerBlocked){setFormError('Choose an eligible owned listing and its exact available variant, or send an inquiry-only quote.');return}
+    if(basketMode&&!basketPayload){setFormError(t('Price every exact requested line before sending.'));return}
+    if(!basketMode&&offerBlocked){setFormError('Choose an eligible owned listing and its exact available variant, or send an inquiry-only quote.');return}
 
     const price = Number(pricePerUnit)
-    if (!pricePerUnit.trim() || !Number.isFinite(price) || price <= 0) {
+    if (!basketMode&&(!pricePerUnit.trim() || !Number.isFinite(price) || price <= 0)) {
       setFormError('Enter a price per unit greater than 0.')
       return
     }
@@ -376,9 +385,7 @@ export function CustomerRfqInboxPage() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          pricePerUnit: price,
-          offeredProductId:offerProductId||null,
-          offeredVariantId:offerProductId?(offerVariantId||null):null,
+          ...(basketMode?{lines:basketPayload!.lines}:{pricePerUnit:price,offeredProductId:offerProductId||null,offeredVariantId:offerProductId?(offerVariantId||null):null}),
           ...(respondRfq.myQuote?{expectedRevision:respondRfq.myQuote.revision}:{}),
           ...(days !== undefined ? { deliveryDays: days } : {}),
           ...(note ? { message: note } : {}),
@@ -527,11 +534,13 @@ export function CustomerRfqInboxPage() {
       </div>
 
       {/* Status tabs (REAL rfqRequests.status values) + title search */}
+      <p className="text-xs text-muted-foreground">{t("Open and Quoted requests can receive offers until awarded. Check Quoted for sourcing requests with competing supplier offers.")}</p>
       <div className="flex flex-wrap items-center gap-2">
         {RFQ_STATUS_TABS.map((tab) => (
           <button
             key={tab.key}
             onClick={() => switchTab(tab.key)}
+            aria-pressed={statusTab===tab.key}
             className={`min-h-11 px-4 rounded-xl text-xs font-bold transition ${statusTab === tab.key ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300'}`}
           >
             {t(tab.label)}
@@ -628,7 +637,7 @@ export function CustomerRfqInboxPage() {
                       {shown.itemCount}{" "}{t("item")}{shown.itemCount === 1 ? '' : 's'}
                     </span>
                     <span className="text-[10px] font-bold bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-lg px-2 py-1 text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                      {qtyLabel || `${totalUnitsFromItems(items).toLocaleString()} ${shown.unit} in items`}
+                      {isBasketRequest(shown.requestMode)||items.length>1?items.length+' '+t("requested lines"):qtyLabel || (items.length===1?items[0].quantity+' '+items[0].unit:t("Custom quantity"))}
                     </span>
                     {typeof shown.targetPrice === 'number' && (
                       <span className="text-[10px] font-bold bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-900 rounded-lg px-2 py-1 text-amber-700 dark:text-amber-400">
@@ -690,11 +699,9 @@ export function CustomerRfqInboxPage() {
                             <div className="space-y-1.5">
                               {items.map((it) => (
                                 <div key={it.id} className="bg-white dark:bg-gray-900 border border-slate-100 dark:border-neutral-800 rounded-xl px-3 py-2 flex flex-wrap items-center gap-2">
-                                  <span className="text-xs font-bold text-slate-800 dark:text-neutral-200 flex-1 min-w-[140px]">{it.productName}</span>
-                                  {it.specifications && <span className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 flex-1 min-w-[140px] break-words">{it.specifications}</span>}
-                                  <span className="text-[10px] font-bold bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-lg px-2 py-1 text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                                    {it.quantity.toLocaleString()} {it.unit}
-                                  </span>
+                                  {isBasketRequest(shown.requestMode)?<div className="w-full min-w-0"><BasketRequestLineDetails item={it}/></div>:<span className="text-xs font-bold text-slate-800 dark:text-neutral-200 flex-1 min-w-[140px]">{it.productName}</span>}
+                                  {!isBasketRequest(shown.requestMode)&&it.specifications && <span className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 flex-1 min-w-[140px] break-words">{it.specifications}</span>}
+                                  {!isBasketRequest(shown.requestMode)&&<span className="text-xs font-bold bg-muted rounded-lg px-2 py-1 text-muted-foreground">{it.quantity.toLocaleString()} {it.unit}</span>}
                                   {typeof it.targetPrice === 'number' && (
                                     <span className="text-[10px] font-bold bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-900 rounded-lg px-2 py-1 text-amber-700 dark:text-amber-400">
                                       {t("target")}{" "}{formatPrice(it.targetPrice)}
@@ -713,9 +720,10 @@ export function CustomerRfqInboxPage() {
                               <Quote className="h-3 w-3" />{" "}{t("Your quote")}
                             </p>
                             <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                              <span className="font-bold text-slate-800 dark:text-neutral-200">{formatPrice(myQuote.pricePerUnit)} / {shown.unit}</span>
+                              {isBasketRequest(shown.requestMode)?<span className="font-bold">{hasWholeBasket(myQuote,items)?t('Complete quote subtotal')+': '+bdt(myQuote.totalPrice):t('Exact basket terms unavailable')}</span>:<>
+                              <span className="font-bold text-slate-800 dark:text-neutral-200">{myQuote.pricePerUnit===null?'—':formatPrice(myQuote.pricePerUnit)} / {shown.unit}</span>
                               <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400">·</span>
-                              <span className="font-bold text-slate-800 dark:text-neutral-200">{myQuote.offer?<>{t("Goods subtotal (excludes delivery)")}{" "}{formatPrice(myQuote.offer.totalPrice)}</>:t("Inquiry-only price; no orderable total")}</span>
+                              <span className="font-bold text-slate-800 dark:text-neutral-200">{myQuote.offer?<>{t("Goods subtotal (excludes delivery)")}{" "}{formatPrice(myQuote.offer.totalPrice)}</>:t("Inquiry-only price; no orderable total")}</span></>}
                               {myQuote.deliveryDays != null && (
                                 <>
                                   <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400">·</span>
@@ -726,6 +734,7 @@ export function CustomerRfqInboxPage() {
                                 {t(myQuote.status)}
                               </span>
                             </div>
+                            {isBasketRequest(shown.requestMode)&&hasWholeBasket(myQuote,items)&&<BasketOfferDetails lines={myQuote.lines!} items={items} revision={myQuote.revision} total={myQuote.totalPrice}/>}
                             {myQuote.message && (
                               <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-words">{myQuote.message}</p>
                             )}
@@ -797,6 +806,7 @@ export function CustomerRfqInboxPage() {
           </DialogHeader>
 
           <div className="space-y-3.5">
+            {basketMode&&respondRfq?<BasketQuoteEditor mode={basketMode} items={respondRfq.items} draft={basketDraft} onDraft={setBasketDraft} disabled={submitting}/>:<>
             <div className="rounded-xl border p-3 space-y-2">
               <Label htmlFor="quote-offer-product" className="text-xs font-bold">{t("Specific marketplace SKU (optional)")}</Label>
               {offerQuantity===null ? <p className="text-xs text-muted-foreground">{t("This request has no one unambiguous quantity and unit. You can send an inquiry-only quote; it cannot be converted to a marketplace order.")}</p> : <>
@@ -833,6 +843,7 @@ export function CustomerRfqInboxPage() {
                 aria-required="true"
               />
             </div>
+            </>}
             <div className="space-y-1.5">
               <Label htmlFor="quote-days" className="text-[11px] font-bold">{t("Delivery days (optional)")}</Label>
               <Input
@@ -865,7 +876,7 @@ export function CustomerRfqInboxPage() {
 
             {respondRfq?.myQuote && (
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                {t("Current quote:")}{" "}{formatPrice(respondRfq.myQuote.pricePerUnit)} / {respondRfq.unit}{" "}{respondRfq.myQuote.offer?<>{t("· total")}{" "}{formatPrice(respondRfq.myQuote.offer.totalPrice)}</>:t("Inquiry-only price; no orderable total")}{t(". Submitting replaces it.")}
+                {t("Current quote:")}{" "}{basketMode?t('Complete quote subtotal')+': '+bdt(respondRfq.myQuote.totalPrice):<>{respondRfq.myQuote.pricePerUnit===null?'—':formatPrice(respondRfq.myQuote.pricePerUnit)} / {respondRfq.unit}{" "}{respondRfq.myQuote.offer?<>{t("· total")}{" "}{formatPrice(respondRfq.myQuote.offer.totalPrice)}</>:t("Inquiry-only price; no orderable total")}</>}{t(". Submitting replaces it.")}
               </p>
             )}
 
@@ -878,7 +889,7 @@ export function CustomerRfqInboxPage() {
             <Button variant="outline" onClick={closeRespond} disabled={submitting} className="min-h-11 px-5 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-800 dark:border-neutral-700">
               {t("Cancel")}
             </Button>
-            <Button onClick={() => void submitQuote()} disabled={submitting || offerBlocked} className="min-h-11 px-5 rounded-xl text-xs font-bold gap-1.5">
+            <Button onClick={() => void submitQuote()} disabled={submitting || (basketMode?!basketPayload:offerBlocked)} className="min-h-11 px-5 rounded-xl text-xs font-bold gap-1.5">
               {submitting ? t('Submitting…') : <><SendHorizonal className="h-3.5 w-3.5" /> {t(respondRfq?.myQuote ? 'Update quote' : 'Send quote')}</>}
             </Button>
           </DialogFooter>
