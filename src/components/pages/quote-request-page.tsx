@@ -14,12 +14,8 @@
  *   - product context: GET /api/products/[id]
  *   - product picker:  GET /api/products?search=&limit=  (public list/search)
  *
- * Task 55-b: an attached product's REAL id is now sent as `productId` — the
- * RFQ becomes linked to a live marketplace product, which is exactly what
- * lets an accepted quote later be converted into a real order (convert-order
- * route). Freeform RFQs (no product) stay fully supported — they honestly
- * cannot be converted later. When no product is attached the flow is byte-
- * identical to before.
+ * An attached product and exact variant identify the requested SKU. A freeform
+ * request can receive a seller's explicit one-SKU offer or stay inquiry-only.
  */
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react'
@@ -45,6 +41,8 @@ interface PickerProduct {
   name: string
   unit: string
   moq: number
+  bundleSize: number | null
+  variants: { id:string;variantName:string;variantValue:string;sku:string|null;stockQuantity:number }[]
   basePrice: number
   supplierName: string
   imageUrl: string | null
@@ -59,14 +57,15 @@ interface CategoryOption {
 }
 
 /** Unit values the rfqRequests.unit comment allows: pcs | dozen | kg | carton | box | set */
-const RFQ_UNITS = PRODUCT_UNITS
-const isRfqUnit = (u: string): u is ProductUnit => (RFQ_UNITS as readonly string[]).includes(u)
+// Older approved catalog listings actually use meter/liter/bag. Keep these
+// inquiry units and the exact linked listing unit without changing catalog creation.
+const RFQ_UNITS:readonly string[]=[...PRODUCT_UNITS,'meter','liter','bag']
 
 interface FormState {
   title: string
   description: string
   quantity: string
-  unit: ProductUnit
+  unit: string
   targetPrice: string
   deliveryCity: string
   deadline: string
@@ -102,6 +101,9 @@ export function QuoteRequestPage() {
   const productId = typeof pageParams?.productId === 'string' ? pageParams.productId : (typeof pageParams?.id === 'string' ? pageParams.id : '')
 
   /* ─── Product context (from param or picker) ─── */
+  const [pickedProductId, setPickedProductId] = useState('')
+  const activeProductId = productId || pickedProductId
+  const [selectedVariantId,setSelectedVariantId] = useState(typeof pageParams?.variantId==='string'?pageParams.variantId:'')
   const [product, setProduct] = useState<PickerProduct | null>(null)
   const [productLoading, setProductLoading] = useState(false)
   const [productError, setProductError] = useState<string | null>(null)
@@ -109,7 +111,8 @@ export function QuoteRequestPage() {
   const [productRetry, setProductRetry] = useState(0)
   // A linked route is a buyer's explicit product choice. Never silently turn
   // it into a general RFQ while the catalog request is pending or failed.
-  const attachedProductBlocked = !!productId && (productLoading || !!productError || product?.id !== productId)
+  const attachedProductBlocked = !!activeProductId && (productLoading || !!productError || product?.id !== activeProductId)
+  const variantBlocked=!!product?.variants.length && !product.variants.some(v=>v.id===selectedVariantId)
 
   /* ─── Picker state (only when navigated without a productId) ─── */
   const [pickerQuery, setPickerQuery] = useState('')
@@ -119,7 +122,7 @@ export function QuoteRequestPage() {
   const [pickerOpen, setPickerOpen] = useState(false)
 
   const [categories, setCategories] = useState<CategoryOption[]>([])
-  const [form, setForm] = useState<FormState>(EMPTY_FORM)
+  const [form, setForm] = useState<FormState>({...EMPTY_FORM,quantity:typeof pageParams?.quantity==='string'&&Number(pageParams.quantity)>0?pageParams.quantity:''})
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -134,8 +137,10 @@ export function QuoteRequestPage() {
     return {
       id: (raw.id as string) ?? '',
       name: (raw.name as string) ?? '',
-      unit: (raw.unit as string) ?? 'pcs',
+      unit: typeof raw.unit==='string'?raw.unit:'',
       moq: (raw.moq as number) ?? 1,
+      bundleSize: typeof raw.bundleSize==='number' && raw.bundleSize>1 ? raw.bundleSize:null,
+      variants:Array.isArray(raw.variants)?raw.variants.filter(v=>v && typeof v.id==='string'):[],
       basePrice: (raw.basePrice as number) ?? 0,
       supplierName: supplier?.companyName ?? '',
       imageUrl: (raw.thumbnailUrl as string | null) ?? (images?.[0]?.imageUrl as string | undefined) ?? null,
@@ -149,23 +154,26 @@ export function QuoteRequestPage() {
   }, [])
 
   // Load the product when the page was opened from a product (PDP → Request Quote).
-  const loadProduct = useCallback(async (id: string) => {
+  const loadProduct = useCallback(async (id: string, signal:AbortSignal) => {
     setProductLoading(true)
     setProductError(null)
     setProductStatus(null)
     try {
-      const res = await fetch(`/api/products/${encodeURIComponent(id)}`)
+      const res = await fetch(`/api/products/${encodeURIComponent(id)}`,{signal})
+      if(signal.aborted)return
       if (res.ok) {
         const data = await res.json()
         const p = normalizePickerProduct(data?.data ?? {})
-        if (p.id) {
+        if (p.id===id && p.unit.trim() && Array.isArray(data?.data?.variants)) {
+          if(signal.aborted)return
           setProduct(p)
+          setSelectedVariantId(prev=>p.variants.some(v=>v.id===prev)?prev:'')
           // Prefill from REAL product data — the buyer can edit everything.
           setForm((prev) => ({
             ...prev,
             title: prev.title || `Bulk quote: ${p.name}`,
             quantity: prev.quantity || String(p.moq),
-            unit: isRfqUnit(p.unit) ? p.unit : 'pcs',
+            unit: p.bundleSize ? 'bundle' : p.unit,
             categorySlug: prev.categorySlug || p.categorySlug || '',
           }))
         } else {
@@ -180,17 +188,18 @@ export function QuoteRequestPage() {
         setProductStatus(res.status)
       }
     } catch {
-      setProductError('Could not reach the product service. Check your connection and try again.')
+      if(!signal.aborted)setProductError('Could not reach the product service. Check your connection and try again.')
     } finally {
-      setProductLoading(false)
+      if(!signal.aborted)setProductLoading(false)
     }
   }, [normalizePickerProduct])
 
   useEffect(() => {
-    if (productId) {
-      loadProduct(productId)
-    }
-  }, [productId, productRetry, loadProduct])
+    if(!activeProductId)return
+    const controller=new AbortController()
+    void loadProduct(activeProductId,controller.signal)
+    return ()=>controller.abort()
+  }, [activeProductId, productRetry, loadProduct])
 
   useEffect(() => {
     let mounted = true
@@ -246,21 +255,10 @@ export function QuoteRequestPage() {
   }, [runPickerSearch])
 
   const attachProduct = useCallback((p: PickerProduct) => {
-    setProduct(p)
-    setPickerOpen(false)
-    setProductError(null)
-    setForm((prev) => ({
-      ...prev,
-      title: prev.title || `Bulk quote: ${p.name}`,
-      quantity: prev.quantity || String(p.moq),
-      unit: isRfqUnit(p.unit) ? p.unit : 'pcs',
-      categorySlug: prev.categorySlug || p.categorySlug || '',
-    }))
+    setProduct(null);setSelectedVariantId('');setPickedProductId(p.id);setPickerOpen(false);setProductError(null)
   }, [])
-
   const detachProduct = useCallback(() => {
-    setProduct(null)
-    setProductError(null)
+    setPickedProductId('');setProduct(null);setSelectedVariantId('');setProductLoading(false);setProductError(null)
   }, [])
 
   /* ─── Validation mirroring the REAL API rules ───
@@ -271,6 +269,7 @@ export function QuoteRequestPage() {
     const errors: FieldErrors = {}
     if (!form.title.trim()) errors.title = 'Title is required.'
     if (!form.description.trim()) errors.description = 'Describe what you need — suppliers quote from this.'
+    if(product && !form.quantity.trim())errors.quantity='Enter the quantity of the attached SKU.'
     if (form.quantity.trim()) {
       const q = Number(form.quantity)
       // Unit-bearing decimal: a 12.5 kg RFQ is perfectly valid.
@@ -285,7 +284,7 @@ export function QuoteRequestPage() {
       if (Number.isNaN(d.getTime())) errors.deadline = 'Deadline must be a valid date.'
     }
     return errors
-  }, [form])
+  }, [form,product])
 
   const today = useMemo(() => new Date().toISOString().slice(0, 10), [])
 
@@ -298,8 +297,8 @@ export function QuoteRequestPage() {
     if (submitting) return
     setSubmitError(null)
     setSubmitStatus(null)
-    if (attachedProductBlocked) {
-      setSubmitError('Wait for the attached product to load, or retry its catalog lookup before submitting.')
+    if (attachedProductBlocked || variantBlocked) {
+      setSubmitError(variantBlocked?'Choose a specific product variant before submitting.':'Wait for the attached product to load, or retry its catalog lookup before submitting.')
       return
     }
 
@@ -313,7 +312,7 @@ export function QuoteRequestPage() {
     // Exact POST /api/rfq contract — nothing invented, nothing missing.
     const quantityNum = form.quantity.trim() ? Number(form.quantity) : null
     const targetPriceNum = form.targetPrice.trim() ? Number(form.targetPrice) : null
-    const unitValue = isRfqUnit(form.unit) ? form.unit : 'pcs'
+    const unitValue = form.unit
 
     const body: Record<string, unknown> = {
       title: form.title.trim(),
@@ -330,10 +329,12 @@ export function QuoteRequestPage() {
       // an accepted quote convertible into a real order later. The id is the
       // real catalog id (param or picker), never invented.
       body.productId = product.id
+      if(selectedVariantId)body.variantId=selectedVariantId
       // Product context also stays a real line item (existing behaviour kept).
       body.items = [
         {
           productName: product.name,
+          ...(selectedVariantId?{specifications: product.variants.filter(v=>v.id===selectedVariantId).map(v=>`${v.variantName}: ${v.variantValue}`).join('')}:{}),
           quantity: quantityNum ?? product.moq,
           unit: unitValue,
           ...(targetPriceNum != null ? { targetPrice: targetPriceNum } : {}),
@@ -375,7 +376,7 @@ export function QuoteRequestPage() {
     } finally {
       setSubmitting(false)
     }
-  }, [submitting, attachedProductBlocked, validate, form, product, token])
+  }, [submitting, attachedProductBlocked, variantBlocked, validate, form, product, selectedVariantId, token])
 
   /* ─── Success state — real id, real navigation ─── */
   if (created) {
@@ -426,7 +427,7 @@ export function QuoteRequestPage() {
 
       <main className="px-4 py-4 space-y-4 max-w-lg mx-auto md:max-w-2xl md:px-6 md:py-6">
         {/* ─── Product context ─── */}
-        {productId || product ? (
+        {activeProductId || product ? (
           (productLoading || (!product && !productError)) ? (
             <div className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 shadow-2xs p-4 flex gap-3">
               <Skeleton className="w-14 h-14 rounded-xl shrink-0" />
@@ -489,6 +490,7 @@ export function QuoteRequestPage() {
                 <Button variant="outline" size="sm" className="min-h-11 text-xs font-semibold text-primary border-primary" onClick={() => setProductRetry((t) => t + 1)}>
                   <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Retry
                 </Button>
+                {!productId && <Button variant="outline" size="sm" onClick={detachProduct}>Remove attachment</Button>}
                 <Button variant="outline" size="sm" className="min-h-11 text-xs font-semibold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 border-slate-200 dark:border-neutral-800" onClick={() => navigate('category-browser')}>
                   Browse Products
                 </Button>
@@ -502,8 +504,7 @@ export function QuoteRequestPage() {
               <p className="text-xs font-bold text-slate-800 dark:text-neutral-200">Link a marketplace product (optional)</p>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-              Pick something from the catalog to quote against — a linked product lets you convert an
-              accepted quote straight into a real order. Or skip it and describe what you need below.
+              Request an exact catalog SKU, or describe a single sourcing need. A seller can attach their own orderable SKU to a freeform quote; quotes without a SKU remain inquiries.
             </p>
             {!pickerOpen ? (
               <Button variant="outline" className="w-full min-h-11 text-xs font-bold rounded-xl border-slate-200 dark:border-neutral-800" onClick={openPicker}>
@@ -607,10 +608,18 @@ export function QuoteRequestPage() {
             {fieldErrors.description ? <p className="text-[11px] font-bold text-primary">{fieldErrors.description}</p> : null}
           </div>
 
+          {!!product?.variants.length && <div className="space-y-1.5">
+            <Label htmlFor="rfq-variant" className="text-xs font-bold">Specific product variant *</Label>
+            <select id="rfq-variant" value={selectedVariantId} onChange={e=>setSelectedVariantId(e.target.value)} className="w-full min-h-11 rounded-xl border bg-background px-3 text-sm">
+              <option value="">Choose the exact SKU variant</option>
+              {product.variants.map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?` · ${v.sku}`:''} ({v.stockQuantity} available)</option>)}
+            </select>
+            <p className="text-xs text-muted-foreground">The supplier must quote this exact variant; a quote never reserves stock until an order is placed.</p>
+          </div>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="rfq-quantity" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
-                Quantity {product ? `· MOQ ${product.moq.toLocaleString()} ${product.unit}` : ''}
+                Quantity {product ? `· listing MOQ ${product.moq.toLocaleString()} ${product.bundleSize?'bundles':product.unit}` : ''}
               </Label>
               <Input
                 id="rfq-quantity"
@@ -631,13 +640,16 @@ export function QuoteRequestPage() {
               <select
                 id="rfq-unit"
                 value={form.unit}
-                onChange={(e) => setField({ unit: e.target.value as ProductUnit })}
+                disabled={!!activeProductId}
+                onChange={(e) => setField({ unit: e.target.value })}
                 className="w-full h-11 rounded-xl border border-slate-200 dark:border-neutral-800 bg-slate-50 dark:bg-background px-3 text-sm font-medium text-slate-700 dark:text-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary"
               >
                 {RFQ_UNITS.map((u) => (
-                  <option key={u} value={u}>{PRODUCT_UNIT_LABELS[u]}</option>
+                  <option key={u} value={u}>{PRODUCT_UNIT_LABELS[u as ProductUnit]??u}</option>
                 ))}
+                {!RFQ_UNITS.includes(form.unit)&&<option value={form.unit}>{form.unit} (exact listing purchase unit)</option>}
               </select>
+              {product?.bundleSize && <p className="text-xs text-muted-foreground">One purchased bundle contains {product.bundleSize} {product.unit}. Quantity and price are per bundle.</p>}
             </div>
           </div>
 
@@ -726,13 +738,15 @@ export function QuoteRequestPage() {
             </div>
           )}
 
-          <Button type="submit" disabled={submitting || attachedProductBlocked} className="w-full min-h-11 text-xs font-bold rounded-2xl shadow-md">
+          <Button type="submit" disabled={submitting || attachedProductBlocked || variantBlocked} className="w-full min-h-11 text-xs font-bold rounded-2xl shadow-md">
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> Submitting request…
               </>
             ) : attachedProductBlocked ? (
               productError ? 'Retry the attached product first' : 'Loading attached product…'
+            ) : variantBlocked ? (
+              'Choose a specific variant first'
             ) : (
               'Submit Quote Request'
             )}

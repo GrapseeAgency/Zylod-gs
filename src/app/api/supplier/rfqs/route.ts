@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -108,6 +109,9 @@ export async function GET(request: NextRequest) {
       title: r.title,
       description: r.description,
       categorySlug: r.categorySlug,
+      productId:r.productId,
+      requestedVariantId:r.requestedVariantId,
+      requestedSku:parseRequestedSku(r.requestedSkuSnapshot),
       quantity: r.quantity,
       unit: r.unit,
       targetPrice: r.targetPrice,

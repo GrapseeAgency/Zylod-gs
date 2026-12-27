@@ -735,6 +735,10 @@ export function MobileProductDetailPage() {
           {t("Order a sample first")}
         </Button>
 
+        <Button variant="outline" className="w-full min-h-11 mt-2 text-sm" onClick={()=>navigate('quote-request',{productId:product.id,quantity:String(quantity),...(selectedVariantId?{variantId:selectedVariantId}:{})})}>
+          <MessageCircle className="w-4 h-4 mr-1.5 text-primary" />{t("Request Quote")}
+        </Button>
+
         {/* Tiered Pricing */}
         {product.priceTiers && product.priceTiers.length > 0 && (
           <div className="mt-4">

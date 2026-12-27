@@ -1343,6 +1343,9 @@ model rfqRequests {
   // Optional product link: set when the RFQ is filed about a specific
   // marketplace product — required for accepted-quote → order conversion.
   productId            String?
+  // Historical requested SKU identity survives listing/variant changes.
+  requestedVariantId   String?
+  requestedSkuSnapshot String?
   quantity             Float?
   // unit: pcs | dozen | kg | carton | box | set
   unit                 String    @default("pcs")
@@ -1390,6 +1393,13 @@ model rfqQuotes {
   id           String   @id @default(cuid())
   rfqId        String
   supplierId   String
+  // Explicit orderable one-SKU offer, never inferred from freeform text.
+  // Scalar historical IDs deliberately survive catalog deletion/replacement.
+  offeredProductId String?
+  offeredVariantId String?
+  offerSnapshot    String?
+  offerMode        String? // null = legacy, sku = explicit offer, inquiry = explicit non-orderable quote
+  revision         Int @default(0)
   pricePerUnit Float
   totalPrice   Float
   deliveryDays Int?

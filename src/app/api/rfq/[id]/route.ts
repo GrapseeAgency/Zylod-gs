@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { legacyLinkedOffer, parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -46,6 +47,7 @@ export async function GET(
       where: { id },
       include: {
         items: true,
+        product: {include:{variants:{take:1,select:{id:true}}}},
         quotes: {
           orderBy: { createdAt: 'desc' },
           include: {
@@ -72,6 +74,9 @@ export async function GET(
       title: rfq.title,
       description: rfq.description,
       categorySlug: rfq.categorySlug,
+      productId: rfq.productId,
+      requestedVariantId:rfq.requestedVariantId,
+      requestedSku:parseRequestedSku(rfq.requestedSkuSnapshot),
       quantity: rfq.quantity,
       unit: rfq.unit,
       targetPrice: rfq.targetPrice,
@@ -83,6 +88,10 @@ export async function GET(
         id: q.id,
         rfqId: q.rfqId,
         supplierId: q.supplierId,
+        revision:q.revision,
+        offerMode:q.offerMode,
+        offer:parseRfqOffer(q.offerSnapshot),
+        legacyOffer:legacyLinkedOffer(rfq,q,rfq.product),
         pricePerUnit: q.pricePerUnit,
         totalPrice: q.totalPrice,
         deliveryDays: q.deliveryDays,
@@ -92,6 +101,8 @@ export async function GET(
         supplier: { displayName: q.supplier?.companyName ?? null },
       })),
       quoteCount: rfq.quotes.length,
+      convertedOrderId:rfq.convertedOrderId,
+      convertedOrderNumber:rfq.convertedOrderNumber,
       buyerName: rfq.buyer?.buyerProfile?.fullName ?? null,
       // Task 82: the buyer learns their RFQ became a real order — the
       // denormalized order number rides the row itself (id + payment status

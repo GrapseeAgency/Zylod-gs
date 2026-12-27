@@ -1152,7 +1152,7 @@ function DesktopProductDetailPage() {
                 className="h-12 flex-1 hover:border-[primary] hover:text-[primary]"
                 onClick={() => {
                   toast({ title: 'Navigating to Quote Request', description: `Requesting quote for ${productName}` })
-                  navigate('quote-request', { productId: product?.id || '' })
+                  navigate('quote-request', { productId: product?.id || '', quantity:String(quantity), ...(selectedVariantId?{variantId:selectedVariantId}:{}) })
                 }}
               >
                 <MessageSquare className="h-5 w-5 mr-2" />{" "}{t("Request Quote")}

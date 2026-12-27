@@ -1,4 +1,5 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { rfqSku, parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -78,10 +79,12 @@ export async function GET(request: NextRequest) {
       // Task 55-b (additive): product link + conversion state so the buyer UI
       // can show the 'Order placed' chip and gate 'Convert to order'.
       productId: r.productId,
+      requestedVariantId: r.requestedVariantId,
+      requestedSku: parseRequestedSku(r.requestedSkuSnapshot),
       convertedOrderId: r.convertedOrderId,
       convertedOrderNumber: r.convertedOrderNumber,
       items: r.items,
-      quotes: r.quotes,
+      quotes: r.quotes.map(q => ({ ...q, offer:parseRfqOffer(q.offerSnapshot) })),
       quoteCount: r._count.quotes,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
@@ -136,7 +139,11 @@ export async function POST(request: NextRequest) {
     if (!parsedProductId.success) {
       return NextResponse.json({ error: 'productId must be a non-empty string' }, { status: 400 })
     }
+    const parsedVariantId = productIdSchema.safeParse(body.variantId)
+    if (!parsedVariantId.success || (parsedVariantId.data && !parsedProductId.data)) return NextResponse.json({error:'Choose a valid variant of the linked product'},{status:400})
     let safeProductId: string | null = null
+    let requestedVariantId: string | null = null
+    let requestedSkuSnapshot: string | null = null
     if (parsedProductId.data) {
       const linked = await db.products.findUnique({ where: { id: parsedProductId.data } })
       if (!linked) {
@@ -148,23 +155,30 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         )
       }
+      const variant = parsedVariantId.data ? await db.productVariants.findFirst({where:{id:parsedVariantId.data,productId:linked.id}}) : null
+      if (parsedVariantId.data && !variant) return NextResponse.json({error:'The variant does not belong to the linked product'},{status:400})
+      const snapshot = rfqSku(linked,variant)
+      if (!snapshot) return NextResponse.json({error:'The linked product has no valid purchase unit'},{status:400})
+      // Old clients may still create product-level sourcing inquiries without
+      // a variant; only an explicit SKU offer may make those orderable later.
+      if (variant && unit!==snapshot.unit) return NextResponse.json({error:'Use the linked variant’s actual purchase unit'},{status:400})
       safeProductId = linked.id
+      requestedVariantId = variant?.id ?? null
+      requestedSkuSnapshot = JSON.stringify(snapshot)
     }
 
-    // Unit-bearing decimals (kg: 12.5 kg inquiry is valid) — 2 dp normalization.
-    const safeQuantity =
-      quantity != null && Number.isFinite(Number(quantity)) && Number(quantity) > 0
-        ? roundQty(Number(quantity))
-        : null
-    const safeItems = Array.isArray(items)
-      ? items.map((item: { productName: string; specifications?: string; quantity: number; unit?: string; targetPrice?: number }) => ({
-          ...item,
-          quantity:
-            item.quantity != null && Number.isFinite(Number(item.quantity)) && Number(item.quantity) > 0
-              ? roundQty(Number(item.quantity))
-              : 1,
-        }))
-      : undefined
+    // Do not normalize a missing/invalid line quantity into an invented unit.
+    // New single-line requests may derive the request total from that one
+    // explicitly supplied line; mixed requests remain inquiry-only.
+    const normalizeQty=(value:unknown)=>typeof value==='number'||typeof value==='string' ? (Number.isFinite(Number(value))&&roundQty(Number(value))>0?roundQty(Number(value)):null):null
+    if(quantity!=null && normalizeQty(quantity)===null)return NextResponse.json({error:'Enter a positive request quantity'},{status:400})
+    if(items!=null&&!Array.isArray(items))return NextResponse.json({error:'RFQ items must be an array'},{status:400})
+    const allowedUnit=(u:unknown)=>typeof u==='string'&&u.length<=100&&!!u.trim()
+    if(unit!=null&&!allowedUnit(unit))return NextResponse.json({error:'Choose a supported purchase unit'},{status:400})
+    if(Array.isArray(items)&&items.some(i=>!i||typeof i.productName!=='string'||!i.productName.trim()||normalizeQty(i.quantity)===null||(i.unit!=null&&!allowedUnit(i.unit))))return NextResponse.json({error:'Each RFQ line needs a real product description, positive quantity and supported unit'},{status:400})
+    const safeItems=Array.isArray(items)?items.map((item:{productName:string;specifications?:string;quantity:number;unit?:string;targetPrice?:number})=>({...item,quantity:normalizeQty(item.quantity)!,unit:item.unit||unit||'pcs'})):undefined
+    const safeQuantity=normalizeQty(quantity)??(safeItems?.length===1?safeItems[0].quantity:null)
+    const safeUnit=unit||(safeItems?.length===1?safeItems[0].unit:'pcs')
 
     const rfq = await db.rfqRequests.create({
       data: {
@@ -173,8 +187,10 @@ export async function POST(request: NextRequest) {
         description,
         categorySlug: categorySlug || null,
         productId: safeProductId,
+        requestedVariantId,
+        requestedSkuSnapshot,
         quantity: safeQuantity,
-        unit: unit || 'pcs',
+        unit: safeUnit,
         targetPrice: targetPrice || null,
         deliveryCity: deliveryCity || null,
         deadline: deadline ? new Date(deadline) : null,

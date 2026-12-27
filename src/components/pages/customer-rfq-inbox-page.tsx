@@ -35,6 +35,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { offerUnitLabel, orderableRequestQuantity, type RfqOffer, type RfqSku } from '@/lib/rfq-offer'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -68,6 +69,8 @@ interface ApiMyQuote {
   id: string
   rfqId: string
   supplierId: string
+  revision:number
+  offer?:RfqOffer|null
   pricePerUnit: number
   totalPrice: number
   deliveryDays: number | null
@@ -81,6 +84,9 @@ interface ApiRfq {
   title: string
   description: string
   categorySlug: string | null
+  productId?:string|null
+  requestedVariantId?:string|null
+  requestedSku?:RfqSku|null
   quantity: number | null
   unit: string
   targetPrice: number | null
@@ -95,6 +101,12 @@ interface ApiRfq {
   createdAt: string
   updatedAt: string
 }
+
+interface OfferProduct {
+  id:string;name:string;sku:string|null;unit:string;bundleSize:number|null;stockQuantity:number;isActive:boolean;isApproved:boolean
+  variants:{id:string;variantName:string;variantValue:string;sku:string|null;stockQuantity:number}[]
+}
+const effectiveUnit=(p:OfferProduct)=>p.bundleSize&&p.bundleSize>1?'bundle':p.unit
 
 /** REAL rfqRequests.status values (prisma/schema.prisma) — no invented states. */
 const RFQ_STATUS_TABS: { key: string; label: string }[] = [
@@ -276,6 +288,40 @@ export function CustomerRfqInboxPage() {
   const [message, setMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
+  const [offerProducts,setOfferProducts]=useState<OfferProduct[]>([])
+  const [offerProductId,setOfferProductId]=useState('')
+  const [offerVariantId,setOfferVariantId]=useState('')
+  const [offerQuery,setOfferQuery]=useState('')
+  const [offerLoading,setOfferLoading]=useState(false)
+  const [offerError,setOfferError]=useState('')
+  const offerQuantity=respondRfq?orderableRequestQuantity(respondRfq):null
+  const offerProduct=offerProducts.find(p=>p.id===offerProductId)
+  const offerVariant=offerProduct?.variants.find(v=>v.id===offerVariantId)
+  const offerBlocked=!!offerProductId && (offerLoading || !offerProduct || offerQuantity===null || effectiveUnit(offerProduct)!==respondRfq?.unit || (offerProduct.variants.length>0&&!offerVariant) || offerQuantity>Math.min(offerProduct.stockQuantity,offerVariant?.stockQuantity??offerProduct.stockQuantity))
+
+  useEffect(()=>{
+    if(!respondRfq||offerQuantity===null)return
+    const controller=new AbortController()
+    const pinned=respondRfq.productId||respondRfq.myQuote?.offer?.productId||''
+    const search=new URLSearchParams({status:'approved',limit:'30',page:'1',...(offerQuery.trim()?{search:offerQuery.trim()}:{})})
+    setOfferLoading(true);setOfferError('')
+    const timer=setTimeout(async()=>{
+      try{
+        const res=await fetch(respondRfq.productId?`/api/supplier/products/${encodeURIComponent(respondRfq.productId)}`:`/api/supplier/products?${search}`,{credentials:'include',signal:controller.signal})
+        const json=await res.json().catch(()=>null)
+        if(!res.ok||!json?.success)throw new Error(json?.error||'Could not load your approved catalog.')
+        let list:OfferProduct[]=respondRfq.productId?[json.data]:(json.data?.items??[])
+        if(pinned&&!list.some(p=>p.id===pinned)){
+          const one=await fetch(`/api/supplier/products/${encodeURIComponent(pinned)}`,{credentials:'include',signal:controller.signal});const data=await one.json().catch(()=>null)
+          if(one.ok&&data?.data)list=[data.data,...list]
+        }
+        if(controller.signal.aborted)return
+        setOfferProducts(prev=>{const actual=list.filter(p=>p?.isActive&&p?.isApproved&&Array.isArray(p.variants));const chosen=prev.find(p=>p.id===offerProductId);return chosen&&!actual.some(p=>p.id===chosen.id)?[chosen,...actual]:actual})
+      }catch(e){if(!controller.signal.aborted)setOfferError(e instanceof Error?e.message:'Could not load your approved catalog.')}
+      finally{if(!controller.signal.aborted)setOfferLoading(false)}
+    },200)
+    return()=>{clearTimeout(timer);controller.abort()}
+  },[respondRfq,offerQuery,offerQuantity])
 
   const openRespond = (rfq: ApiRfq) => {
     const my = rfq.myQuote ?? null
@@ -283,6 +329,10 @@ export function CustomerRfqInboxPage() {
     setPricePerUnit(my ? String(my.pricePerUnit) : '')
     setDeliveryDays(my && my.deliveryDays != null ? String(my.deliveryDays) : '')
     setMessage(my?.message ?? '')
+    const eligible=orderableRequestQuantity(rfq)!==null
+    setOfferProducts([]);setOfferQuery('');setOfferError('');setOfferLoading(false)
+    setOfferProductId(eligible?(my?.offer?.productId??(my?'':rfq.productId??'')):'')
+    setOfferVariantId(eligible?(my?.offer?.variantId??rfq.requestedVariantId??''):'')
     setFormError('')
   }
 
@@ -295,6 +345,7 @@ export function CustomerRfqInboxPage() {
   const submitQuote = async () => {
     if (!respondRfq || submitting) return
     setFormError('')
+    if(offerBlocked){setFormError('Choose an eligible owned listing and its exact available variant, or send an inquiry-only quote.');return}
 
     const price = Number(pricePerUnit)
     if (!pricePerUnit.trim() || !Number.isFinite(price) || price <= 0) {
@@ -323,6 +374,9 @@ export function CustomerRfqInboxPage() {
         credentials: 'include',
         body: JSON.stringify({
           pricePerUnit: price,
+          offeredProductId:offerProductId||null,
+          offeredVariantId:offerProductId?(offerVariantId||null):null,
+          ...(respondRfq.myQuote?{expectedRevision:respondRfq.myQuote.revision}:{}),
           ...(days !== undefined ? { deliveryDays: days } : {}),
           ...(note ? { message: note } : {}),
         }),
@@ -740,6 +794,26 @@ export function CustomerRfqInboxPage() {
           </DialogHeader>
 
           <div className="space-y-3.5">
+            <div className="rounded-xl border p-3 space-y-2">
+              <Label htmlFor="quote-offer-product" className="text-xs font-bold">Specific marketplace SKU (optional)</Label>
+              {offerQuantity===null ? <p className="text-xs text-muted-foreground">This request has no one unambiguous quantity and unit. You can send an inquiry-only quote; it cannot be converted to a marketplace order.</p> : <>
+                {!respondRfq?.productId && <Input value={offerQuery} onChange={e=>setOfferQuery(e.target.value)} placeholder="Search your approved listings" className="h-11 text-xs" aria-label="Search your approved listings" />}
+                <select id="quote-offer-product" value={offerProductId} onChange={e=>{setOfferProductId(e.target.value);setOfferVariantId(respondRfq?.requestedVariantId??'')}} disabled={submitting} className="w-full min-h-11 rounded-lg border bg-background p-2 text-xs">
+                  <option value="">Inquiry only — no orderable SKU</option>
+                  {offerProducts.filter(p=>!respondRfq?.productId||p.id===respondRfq.productId).filter(p=>effectiveUnit(p)===respondRfq?.unit || p.id===offerProductId).map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?` · ${p.sku}`:''} · {p.bundleSize&&p.bundleSize>1?`bundle of ${p.bundleSize} ${p.unit}`:p.unit}</option>)}
+                </select>
+                {offerLoading&&<p className="text-xs text-muted-foreground">Loading your approved listings…</p>}
+                {offerError&&<p className="text-xs text-destructive" role="alert">{offerError}</p>}
+                {!!offerProduct?.variants.length&&<>
+                  <Label htmlFor="quote-offer-variant" className="text-xs font-bold">Exact offered variant *</Label>
+                  <select id="quote-offer-variant" value={offerVariantId} onChange={e=>setOfferVariantId(e.target.value)} className="w-full min-h-11 rounded-lg border bg-background p-2 text-xs" disabled={submitting}>
+                    <option value="">Choose the exact SKU</option>
+                    {offerProduct.variants.filter(v=>!respondRfq?.requestedVariantId||v.id===respondRfq.requestedVariantId).map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?` · ${v.sku}`:''} ({v.stockQuantity} available)</option>)}
+                  </select>
+                </>}
+                {offerProductId ? <p className="text-xs text-muted-foreground">Offer {offerQuantity} {offerProduct?.bundleSize&&offerProduct.bundleSize>1?`bundles (${offerProduct.bundleSize} ${offerProduct.unit} each)`:respondRfq?.unit} at your negotiated unit price. The buyer reviews this exact product and variant before accepting. Stock is checked again at order placement.</p> : <p className="text-xs text-muted-foreground">An inquiry-only quote can be accepted, but it does not authorize an order for an unspecified SKU.</p>}
+              </>}
+            </div>
             <div className="space-y-1.5">
               <Label htmlFor="quote-price" className="text-[11px] font-bold">Price per unit ({respondRfq?.unit || 'pcs'}) *</Label>
               <Input
@@ -801,7 +875,7 @@ export function CustomerRfqInboxPage() {
             <Button variant="outline" onClick={closeRespond} disabled={submitting} className="min-h-11 px-5 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-800 dark:border-neutral-700">
               Cancel
             </Button>
-            <Button onClick={() => void submitQuote()} disabled={submitting} className="min-h-11 px-5 rounded-xl text-xs font-bold gap-1.5">
+            <Button onClick={() => void submitQuote()} disabled={submitting || offerBlocked} className="min-h-11 px-5 rounded-xl text-xs font-bold gap-1.5">
               {submitting ? 'Submitting…' : <><SendHorizonal className="h-3.5 w-3.5" /> {respondRfq?.myQuote ? 'Update quote' : 'Send quote'}</>}
             </Button>
           </DialogFooter>

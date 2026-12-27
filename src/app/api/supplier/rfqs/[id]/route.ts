@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -82,6 +83,9 @@ export async function GET(
           id: own.id,
           rfqId: own.rfqId,
           supplierId: own.supplierId,
+          revision:own.revision,
+          offerMode:own.offerMode,
+          offer:parseRfqOffer(own.offerSnapshot),
           pricePerUnit: own.pricePerUnit,
           totalPrice: own.totalPrice,
           deliveryDays: own.deliveryDays,
@@ -97,6 +101,9 @@ export async function GET(
       title: rfq.title,
       description: rfq.description,
       categorySlug: rfq.categorySlug,
+      productId:rfq.productId,
+      requestedVariantId:rfq.requestedVariantId,
+      requestedSku:parseRequestedSku(rfq.requestedSkuSnapshot),
       quantity: rfq.quantity,
       unit: rfq.unit,
       targetPrice: rfq.targetPrice,

@@ -33,5 +33,5 @@ run() {
 }
 node scripts/qa/registry-doctor.mjs
 node --experimental-transform-types scripts/qa/auth-transport-smoke.mjs
-for test in launch-health auth-delivery auth-security rfq-conversion unavailable-offers kyc-private inventory-warehouse backend-finance backend-concurrency; do run "$test"; done
+for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer unavailable-offers kyc-private inventory-warehouse backend-finance backend-concurrency; do run "$test"; done
 node scripts/qa/restore-validation.mjs "$root/rfq-conversion.db" "$root/inventory-warehouse-media"

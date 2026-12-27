@@ -6,7 +6,7 @@ import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { useRealtimeRoom } from '@/hooks/use-realtime-room'
 import { toast } from 'sonner'
-import { roundQty } from '@/lib/product-contract'
+import { offerUnitLabel, type RfqOffer, type RfqSku } from '@/lib/rfq-offer'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   ArrowLeft,
@@ -57,6 +57,7 @@ interface RfqListItem {
   deadline?: string | null
   quoteCount?: number
   productId?: string | null
+  requestedSku?:RfqSku|null
   convertedOrderId?: string | null
   convertedOrderNumber?: string | null
   createdAt: string
@@ -69,6 +70,9 @@ interface RfqQuote {
   id: string
   rfqId?: string
   supplierId?: string
+  revision:number
+  offer?:RfqOffer|null
+  legacyOffer?:RfqOffer|null
   pricePerUnit: number
   totalPrice: number
   deliveryDays: number | null
@@ -127,7 +131,7 @@ export function RfqListPage() {
   const [detailError, setDetailError] = useState<string | null>(null)
 
   // Award rail: arm-to-confirm (first tap arms, second tap within 4s executes).
-  const [armed, setArmed] = useState<{ quoteId: string; action: AwardAction } | null>(null)
+  const [armed, setArmed] = useState<{ quoteId: string; action: AwardAction; revision:number } | null>(null)
   const [actingQuoteId, setActingQuoteId] = useState<string | null>(null)
 
   // Convert rail (Task 55-b): the confirm dialog carries the accepted quote
@@ -135,6 +139,7 @@ export function RfqListPage() {
   const [convertTarget, setConvertTarget] = useState<{
     rfqId: string
     quote: RfqQuote
+    offer:RfqOffer
     quantity: number
     unit: string
   } | null>(null)
@@ -225,7 +230,7 @@ export function RfqListPage() {
   }
 
   /* ── Award rail action — PATCH, confirm-on-second-tap, verbatim errors ── */
-  const executeAction = async (quoteId: string, action: AwardAction) => {
+  const executeAction = async (quoteId: string, action: AwardAction, revision:number) => {
     if (!expandedId) return
     setActingQuoteId(quoteId)
     setArmed(null)
@@ -234,7 +239,7 @@ export function RfqListPage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, expectedRevision:revision }),
       })
       const json = await res.json().catch(() => null)
       if (res.ok && json?.success && json.data) {
@@ -253,6 +258,7 @@ export function RfqListPage() {
             ? json.error
             : `Could not ${action} the quote (HTTP ${res.status}).`
         )
+        if(res.status===409)await Promise.all([loadList(),loadDetail(expandedId)])
       }
     } catch {
       toast.error('Network error. Please try again.')
@@ -273,13 +279,12 @@ export function RfqListPage() {
    * quantity mirrors the server's formula exactly (rfq.quantity ?? Σ items
    * ?? 1, 2-dp normalized) so the dialog can never promise different math
    * than the order that will be written. */
-  const openConvertDialog = (rfqId: string, quote: RfqQuote, rfq: RfqListItem) => {
-    const quantity = roundQty(
-      rfq.quantity ?? (rfq.items && rfq.items.length > 0 ? rfq.items.reduce((s, it) => s + it.quantity, 0) : 1) ?? 1
-    )
+  const openConvertDialog = (rfqId:string, quote:RfqQuote) => {
+    const offer=quote.offer??quote.legacyOffer
+    if(!offer)return
     setConvertError(null)
     setConvertAvailable(null)
-    setConvertTarget({ rfqId, quote, quantity, unit: rfq.unit || 'units' })
+    setConvertTarget({rfqId,quote,offer,quantity:offer.quantity,unit:offerUnitLabel(offer)})
     setDeliveryAddressId('')
     setShippingConsent(false)
     setAddresses([])
@@ -654,7 +659,8 @@ export function RfqListPage() {
                                 const qMeta = QUOTE_STATUS_META[quote.status] || QUOTE_STATUS_META.pending
                                 const blockReason = awardBlockReason(detail.status, quote.status)
                                 const isActing = actingQuoteId === quote.id
-                                const isArmed = armed?.quoteId === quote.id
+                                const isArmed = armed?.quoteId === quote.id && armed.revision===quote.revision
+                                const skuOffer=quote.offer??quote.legacyOffer
                                 return (
                                   <div
                                     key={quote.id}
@@ -674,7 +680,7 @@ export function RfqListPage() {
 
                                     <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-[#4B5563] dark:text-gray-300">
                                       <span className="font-semibold text-[#1A1A1A] dark:text-white">
-                                        {formatBDT(quote.pricePerUnit)} <span className="font-normal text-[#6B7280] dark:text-gray-400">/ unit</span>
+                                        {formatBDT(quote.pricePerUnit)} <span className="font-normal text-[#6B7280] dark:text-gray-400">/ {skuOffer?offerUnitLabel(skuOffer):rfq.unit||'unit'}</span>
                                       </span>
                                       <span>
                                         {formatBDT(quote.totalPrice)} <span className="text-[#6B7280] dark:text-gray-400">total</span>
@@ -685,6 +691,14 @@ export function RfqListPage() {
                                       </span>
                                       <span>{formatDate(quote.createdAt)}</span>
                                     </div>
+
+                                    {skuOffer ? <div className="space-y-1 rounded-lg border bg-muted/40 p-2.5 text-xs" data-testid="rfq-agreed-sku">
+                                      <p className="font-bold">{quote.offer?'Specific marketplace SKU offer':'Linked listing quote'} · revision {quote.revision}</p>
+                                      <p className="break-words font-semibold">{skuOffer.productName}{skuOffer.productSku?` · ${skuOffer.productSku}`:''}</p>
+                                      {skuOffer.variantId&&<p>{skuOffer.variantName}: {skuOffer.variantValue}{skuOffer.variantSku?` · ${skuOffer.variantSku}`:''}</p>}
+                                      <p>{skuOffer.quantity} {offerUnitLabel(skuOffer)} · {formatBDT(skuOffer.pricePerUnit)} per {offerUnitLabel(skuOffer)} · goods {formatBDT(skuOffer.totalPrice)}</p>
+                                      <p className="text-muted-foreground">Delivery is arranged separately. Accept only these exact product and price terms.</p>
+                                    </div> : <p className="rounded-lg bg-muted p-2 text-xs text-muted-foreground">Inquiry only · This quote does not include an agreed orderable marketplace SKU. Acceptance cannot create a marketplace order.</p>}
 
                                     {quote.message && (
                                       <div className="flex gap-1.5 text-[11px] text-[#4B5563] dark:text-gray-300 bg-[#F8F9FA] dark:bg-gray-950 rounded-lg px-2.5 py-1.5">
@@ -699,8 +713,8 @@ export function RfqListPage() {
                                         <button
                                           onClick={() =>
                                             isArmed && armed?.action === 'accept'
-                                              ? void executeAction(quote.id, 'accept')
-                                              : setArmed({ quoteId: quote.id, action: 'accept' })
+                                              ? void executeAction(quote.id, 'accept', armed.revision)
+                                              : setArmed({ quoteId: quote.id, action: 'accept', revision:quote.revision })
                                           }
                                           disabled={isActing}
                                           className={`flex-1 min-h-11 rounded-lg text-xs font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
@@ -721,8 +735,8 @@ export function RfqListPage() {
                                         <button
                                           onClick={() =>
                                             isArmed && armed?.action === 'reject'
-                                              ? void executeAction(quote.id, 'reject')
-                                              : setArmed({ quoteId: quote.id, action: 'reject' })
+                                              ? void executeAction(quote.id, 'reject', armed.revision)
+                                              : setArmed({ quoteId: quote.id, action: 'reject', revision:quote.revision })
                                           }
                                           disabled={isActing}
                                           className={`flex-1 min-h-11 rounded-lg text-xs font-bold border transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
@@ -762,9 +776,9 @@ export function RfqListPage() {
                                 </p>
                               </div>
                             </div>
-                          ) : acceptedQuote && rfq.productId ? (
+                          ) : acceptedQuote && (acceptedQuote.offer || acceptedQuote.legacyOffer) ? (
                             <button
-                              onClick={() => openConvertDialog(rfq.id, acceptedQuote, rfq)}
+                              onClick={() => openConvertDialog(rfq.id, acceptedQuote)}
                               className="w-full inline-flex items-center justify-center gap-1.5 min-h-11 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-lg transition-colors"
                               aria-label="Convert accepted quote to order"
                             >
@@ -773,7 +787,7 @@ export function RfqListPage() {
                             </button>
                           ) : acceptedQuote ? (
                             <p className="text-[11px] text-[#6B7280] dark:text-gray-400 bg-[#F8F9FA] dark:bg-gray-950 rounded-lg px-3 py-2">
-                              This request is not linked to a marketplace product, so its accepted quote cannot be converted into an order.
+                              This accepted inquiry does not contain an agreed orderable SKU/variant. To place an order, ask for a new explicit SKU-linked quote; no product or stock will be guessed.
                             </p>
                           ) : null
                         )}
@@ -813,6 +827,11 @@ export function RfqListPage() {
             {convertTarget && (
               <div className="space-y-2 text-xs">
                 <div className="bg-[#F8F9FA] dark:bg-gray-950 rounded-xl px-3 py-2.5 space-y-1.5">
+                  <div className="space-y-1 border-b pb-2">
+                    <p className="font-bold break-words">{convertTarget.offer.productName}{convertTarget.offer.productSku?` · ${convertTarget.offer.productSku}`:''}</p>
+                    {convertTarget.offer.variantId&&<p>{convertTarget.offer.variantName}: {convertTarget.offer.variantValue}{convertTarget.offer.variantSku?` · ${convertTarget.offer.variantSku}`:''}</p>}
+                    <p className="text-muted-foreground">Accepted quote revision {convertTarget.quote.revision}</p>
+                  </div>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[#6B7280] dark:text-gray-400">Quantity</span>
                     <span className="font-bold text-[#1A1A1A] dark:text-white">
@@ -828,7 +847,7 @@ export function RfqListPage() {
                   <div className="flex items-center justify-between gap-3 border-t border-gray-200 dark:border-gray-800 pt-1.5">
                     <span className="text-[#6B7280] dark:text-gray-400">Goods subtotal (excludes delivery)</span>
                     <span className="font-black text-primary">
-                      {formatBDT(roundQty(convertTarget.quantity * convertTarget.quote.pricePerUnit))}
+                      {formatBDT(convertTarget.offer.totalPrice)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-3">
