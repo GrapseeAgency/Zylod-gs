@@ -1,0 +1,19 @@
+# Repeating an order means reviewing today's cart terms
+
+A buyer may repeat verified lines from their own ordinary, direct, or negotiated order. This is **not** another award, purchase order, charge, reservation, shipment, or repeat of a historical price. The addition only records cart quantities. Checkout still calculates its own final prices, incentives and freight.
+
+## Endpoint: /api/orders/{orderId}/reorder
+
+* GET: read-only default preview at the original quantities; does not create a cart.
+* POST `{"action":"preview","items":[{"orderItemId":"…","quantity":3}]}`: read-only buyer-selected subset/quantities. One to 50 distinct original lines; each positive quantity has up to two decimal places and cannot exceed 10,000. The default may display larger historical orders but the buyer must choose no more than 50 lines per confirmation.
+* POST `{"action":"add","items":[{"orderItemId":"…","quantity":3}],"reviewKey":"<from preview>","operationKey":"<new UUID>"}`: add the entire reviewed selection atomically; never auto-skip a bad line or add a substitute. Generate one operation key per conscious confirmation, reuse it for retries. Do not bypass a 409 with a new key: refresh the preview and ask for confirmation.
+
+A preview's `data` has `orderId,orderNumber,cartId,ready,reviewKey,lines,selectionLimit,currency,pricingBasis`. A blocked preview returns 200 with `ready:false,reviewKey:null`. Historical facts are read from the saved v2 shipment line and checked against actual order items; unverifiable legacy rows get no guessed pack. Each line includes:
+
+* `orderItemId,productId,variantId,selectedQuantity,historical,current,issue`. Historical includes product name, SKU/variant label/SKU, selling unit, base unit, bundle size, quantity, unit price and total. Current adds exact original product/variant and supplier identity, MOQ, max, currency and availability. Either side may be null.
+* `cartQuantity,mergedQuantity,unitPrice,priceSource,previousCartLineTotal,mergedCartLineTotal,cartGoodsDelta`. The reviewed unit price is the canonical live tier (both ends of finite tiers respected), variant override, or base price at the **merged exact cart line quantity**. The delta reflects repricing of existing units too and can differ from added units times new unit price. If the existing line's price cannot be verified, its old subtotal/delta is null. These are BDT merchandise amounts before promotions or shipping, not totals due.
+* `issue` is null or one of: `original_pack_not_verified`, `listing_unavailable`, `supplier_changed`, `sku_or_variant_changed`, `purchase_pack_changed`, `unsupported_currency`, `duplicate_selected_sku`, `ambiguous_cart_line`, `invalid_quantity`, `below_current_moq`, `above_current_maximum`, `insufficient_current_stock`, `pricing_unavailable`. Do not auto-adjust a below-MOQ RFQ line. For duplicate historical lines representing one SKU, explicitly select one and specify the desired quantity. A buyer can leave out an unavailable line then review the new selection.
+
+After revalidation a first successful add returns 201 and `{success:true,replayed:false,data:{orderId,cartId,items:[{orderItemId,cartItemId,addedQuantity,cartQuantity,reviewedUnitPrice}]}}`. An identical confirmed operation replay returns 200 with its original receipt and `replayed:true`, even after the cart or catalog changes. A receipt is **not** a current cart summary. A reused key with a different selection or stale/changed terms returns 409 without partial additions. Temporary contention returns 503; retry the same operation. Bad request shape/foreign line selections return 400, an unavailable owner-scoped order returns 404.
+
+The additive SQLite/Prisma schema adds only a receipt table, a unique buyer/operation key and order index; no historical cart, order, quotation or stock data needs conversion. Launch guards run `scripts/qa/reorder-cart-smoke.mjs` on a disposable loopback marketplace.

@@ -503,7 +503,22 @@ model cartItems {
   @@index([productId])
 }
 
+model cartReorderReceipts {
+  id           String   @id @default(cuid())
+  orderId      String
+  buyerId      String
+  operationKey String
+  reviewKey    String
+  selection    String
+  result       String
+  createdAt    DateTime @default(now())
+  order        orders   @relation(fields:[orderId],references:[id],onDelete:Cascade)
+  @@unique([buyerId,operationKey])
+  @@index([orderId])
+}
+
 model orders {
+  cartReorders cartReorderReceipts[]
   id                      String   @id @default(cuid())
   buyerId                 String
   orderNumber             String   @unique
