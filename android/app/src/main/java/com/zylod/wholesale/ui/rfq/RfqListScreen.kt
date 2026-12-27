@@ -55,10 +55,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -302,6 +305,7 @@ private fun FilterChipRow(
  * [RfqDetail] when it matches this row, falling back to the row's own list
  * projection until the fetch lands.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun RfqCard(
     row: RfqRow,
@@ -412,14 +416,18 @@ private fun RfqCard(
     }
 
     decision?.let { (quote, accept) ->
-        AlertDialog(onDismissRequest = { decision = null }, title = {
+        AlertDialog(onDismissRequest = { decision = null },
+            // Dialog has a separate Android window; inherit real accessibility
+            // tags explicitly (same proven pattern as the exact Cart dialog).
+            modifier = Modifier.semantics { testTagsAsResourceId = true }, title = {
             Text(if (accept) "Accept reviewed quote?" else "Reject reviewed quote?", fontSize = 16.sp, fontWeight = FontWeight.Black)
         }, text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(quote.supplierLabel, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Text("Revision ${quote.revision} · ${quote.modeLabel.orEmpty()}", fontSize = 12.sp)
                 quote.reviewLines.forEach { line -> Text(rfqOfferDescription(line), fontSize = 12.sp, lineHeight = 17.sp) }
-                quote.totalLabel?.let { Text("Quoted goods / inquiry amount: $it", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                quote.totalLabel?.let { Text((if (quote.reviewLines.isEmpty()) "Inquiry quote amount: " else "Quoted goods total: ") + it,
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                 quote.message?.let { Text(it, fontSize = 12.sp) }
                 Text(if (!accept) "This declines the exact quote revision shown above."
                     else if (quote.reviewLines.isEmpty()) "This accepts the inquiry-only quote. No orderable SKU or complete basket is agreed; it cannot be converted to an order. Other pending quotes are declined."
@@ -751,10 +759,12 @@ private fun QuoteRowCard(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun RfqConversionDialog(review: RfqConversionState, vm: RfqListViewModel, onAddAddress: () -> Unit) {
     AlertDialog(
         onDismissRequest = { if (!review.submitting) vm.dismissConversion() },
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
         title = { Text("Review accepted quote", fontSize = 18.sp, fontWeight = FontWeight.Black) },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 430.dp).testTag("rfq-convert-scroll").verticalScroll(rememberScrollState()),
