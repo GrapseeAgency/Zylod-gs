@@ -324,10 +324,54 @@ def find_tag(name,region="rfq-list-scroll",attempts=8):
             swipe(direction,region_bounds(region))
     return by_tag(name,20)
 def enabled(n):return n.get("enabled")=="true"
+def action_enabled(n):return enabled(n) and n.get("clickable")=="true"
+def node_bounds(n):return tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
 def await_enabled_tag(name,region="rfq-list-scroll"):
-    found=find_tag(name,region)
-    if enabled(found):return found
-    return wait(lambda n:tag(n)==name and enabled(n),name+" enabled",60)
+    # Actual 9bdf device evidence: after award, Convert to Order was at
+    # [74,2141][1006,2253], while the real list ended at y=2248. Its
+    # partially visible accessibility node appeared during list/detail
+    # refresh, so a quick coordinate tap did not open the review. Scroll
+    # the actual region until the entire enabled control is inside it and
+    # observe stable geometry twice. No coordinate/label fallback or
+    # mutation retry is used for a confirmation that could place an order.
+    for _ in range(10):
+        found=find_tag(name,region)
+        if not action_enabled(found):
+            found=wait(lambda n:tag(n)==name and action_enabled(n),name+" enabled",60)
+        area=region_bounds(region)
+        x1,y1,x2,y2=node_bounds(found)
+        if y2>area[3]-14 or y1<area[1]+14:
+            swipe("down" if y2>area[3]-14 else "up",area)
+            continue
+        # The full target (not a clipped transient near the nav bar) must
+        # have stable clickable geometry. Validate again after redraw.
+        time.sleep(.5)
+        current=next((n for n in ui() if tag(n)==name and action_enabled(n)),None)
+        if current is None:continue
+        now=node_bounds(current)
+        if max(abs(a-b) for a,b in zip(now,(x1,y1,x2,y2)))>3:continue
+        if not (area[1]+14<=now[1]<now[3]<=area[3]-14):continue
+        return current
+    raise AssertionError("Unable to scroll and stabilize actual enabled action: "+name)
+def open_actual_dialog(action,title):
+    # Opening a review has NO write. If a redraw consumed the first tap,
+    # re-observe the same real action and retry once, but never tap an award
+    # or create-order confirmation twice.
+    for _ in range(2):
+        tap(await_enabled_tag(action))
+        try:return has_text(title,12)
+        except AssertionError:
+            if not any(tag(n)==action and action_enabled(n) for n in ui()):raise
+    raise AssertionError("Actual review did not open from "+action)
+def wait_feedback_clear(text):
+    # The actual short snackbar can overlap the bottom RFQ action while
+    # an award refreshes. Wait for its genuine dismissal, not a fixed
+    # coordinate tap through an overlay.
+    end=time.monotonic()+25
+    while time.monotonic()<end:
+        if not any(text in label(n) for n in ui()):return
+        time.sleep(1)
+    raise AssertionError("Actual transient feedback did not clear: "+text)
 def open_request(r):
     row=find_tag("rfq-row-"+r["id"])
     # A row can grow taller than the actual viewport after expansion. Tap
@@ -337,25 +381,25 @@ def open_request(r):
     time.sleep(1)
 def open_review(r,quoted):
     open_request(r)
-    tap(await_enabled_tag("rfq-accept-"+quoted["id"]))
+    open_actual_dialog("rfq-accept-"+quoted["id"],"Accept reviewed quote?")
     by_tag("rfq-award-confirm")
 def award_from_open_review(b,r,quoted):
     tap(by_tag("rfq-award-confirm"))
     wait_server(lambda:current_quote(b,r,quoted["id"])["status"]=="accepted","Native exact quote was not awarded",60)
     assert detail(b,r["id"])["status"]=="awarded"
+    wait_feedback_clear("Quote accepted — request awarded")
 def review_and_convert(b,r,quoted,address,before,label_name):
-    tap(await_enabled_tag("rfq-convert-"+r["id"]))
-    has_text("Review accepted quote")
+    open_actual_dialog("rfq-convert-"+r["id"],"Review accepted quote")
     total=find_tag("rfq-convert-total","rfq-convert-scroll")
     assert "excludes delivery" in label(total) and d(re.search(r"৳([0-9.]+)",label(total)).group(1))==d(quoted["totalPrice"])
     assert not enabled(by_tag("rfq-convert-confirm"))
     screenshot(label_name+"-actual-terms")
-    actual=find_tag("rfq-convert-address-"+address,"rfq-convert-scroll")
+    actual=await_enabled_tag("rfq-convert-address-"+address,"rfq-convert-scroll")
     assert actual.get("checked")!="true" and actual.get("selected")!="true"
     tap(actual)
     wait(lambda n:tag(n)=="rfq-convert-address-"+address and (n.get("checked")=="true" or n.get("selected")=="true"),"owned address explicitly selected")
     assert not enabled(by_tag("rfq-convert-confirm"))
-    consent=find_tag("rfq-convert-shipping-consent","rfq-convert-scroll")
+    consent=await_enabled_tag("rfq-convert-shipping-consent","rfq-convert-scroll")
     assert consent.get("checked")=="false" and enabled(consent)
     assert order_ids(b)==before
     tap(consent)
@@ -368,7 +412,8 @@ def review_and_convert(b,r,quoted,address,before,label_name):
     wait_server(lambda:bool(detail(b,r["id"])["convertedOrderId"]),"Native conversion did not create linked unpaid order",85)
     receipt=check_order(b,r,quoted,address,before)
     has_text(receipt["convertedOrderNumber"])
-    link=find_tag("rfq-open-linked-order")
+    wait_feedback_clear("created — goods")
+    link=await_enabled_tag("rfq-open-linked-order")
     screenshot(label_name+"-actual-linked-order")
     return link,receipt
 def native_linked_order(b,receipt,quoted,label_name):
@@ -425,7 +470,8 @@ def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     has_text("The quote changed.",45)
     assert current_quote(b,single,q["id"])["status"]=="pending" and order_ids(b)==before
     has_text("Revised exact option quote.",45)
-    tap(await_enabled_tag("rfq-accept-"+q["id"]))
+    wait_feedback_clear("The quote changed.")
+    open_actual_dialog("rfq-accept-"+q["id"],"Accept reviewed quote?")
     has_text("Revision "+str(updated["revision"]))
     screenshot("03-single-revised-review")
     award_from_open_review(b,single,updated)

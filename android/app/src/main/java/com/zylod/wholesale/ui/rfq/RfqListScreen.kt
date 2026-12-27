@@ -263,7 +263,7 @@ private fun RfqListContent(state: RfqListUiState, vm: RfqListViewModel, openPage
                 }
             }
         }
-        item(key = "rfq-spacer", contentType = "spacer") { Spacer(Modifier.height(4.dp)) }
+        item(key = "rfq-spacer", contentType = "spacer") { Spacer(Modifier.height(24.dp)) }
     }
 }
 
@@ -817,6 +817,9 @@ private fun RfqConversionDialog(review: RfqConversionState, vm: RfqListViewModel
                     }
                 }
                 if (review.submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
+                // Keep the last consent control fully scrollable inside the
+                // dialog on compact and tall phone windows.
+                Spacer(Modifier.height(16.dp))
             }
         },
         confirmButton = {
