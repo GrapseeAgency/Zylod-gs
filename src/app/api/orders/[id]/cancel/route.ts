@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
+import { inventoryChange, InventoryGridError } from '@/lib/inventory-quantity-grid'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
@@ -192,36 +193,34 @@ export async function POST(
       // completes only the watches pinned to THAT variant.
       const variantFeed = new Map<string, string>() // variantId → productId
       for (const item of items) {
+        if (!Number.isFinite(item.quantity) || item.quantity <= 0) throw new CancelGuardError('The recorded order quantity must be reconciled before cancellation.')
+        const product = await tx.products.findUnique({
+          where: { id: item.productId },
+          select: { stockQuantity: true, soldCount: true, inventoryRevision: true, unit: true, bundleSize: true },
+        })
+        if (!product) throw new CancelGuardError('The original inventory record must be reconciled before cancellation.')
+        const stock = inventoryChange(product.stockQuantity, item.quantity)
+        const sold = inventoryChange(product.soldCount, -item.quantity)
         if (item.variantId) {
-          await tx.productVariants.update({
-            where: { id: item.variantId },
-            data: { stockQuantity: { increment: item.quantity } },
+          const variant = await tx.productVariants.findFirst({
+            where: { id: item.variantId, productId: item.productId }, select: { stockQuantity: true },
           })
+          if (!variant) throw new CancelGuardError('The original inventory option must be reconciled before cancellation.')
+          const restored = inventoryChange(variant.stockQuantity, item.quantity)
+          const updated = await tx.productVariants.updateMany({
+            where: { id: item.variantId, productId: item.productId, stockQuantity: restored.matches },
+            data: { stockQuantity: restored.next },
+          })
+          if (updated.count !== 1) throw new ConcurrentCancelError()
           variantFeed.set(item.variantId, item.productId)
         }
-        const owner=await tx.products.findUnique({where:{id:item.productId},select:{soldCount:true}})
-        if(!owner||owner.soldCount+1e-8<item.quantity) throw new CancelGuardError('Stock counters are inconsistent; reconcile inventory before cancellation.')
-        const restoredProduct = await tx.products.update({
-          where: { id: item.productId },
-          data: {
-            stockQuantity: { increment: item.quantity },
-            soldCount: { decrement: item.quantity },
-            inventoryRevision:{increment:1},
-          },
-          select: {
-            stockQuantity: true,
-            soldCount: true,
-            unit: true,
-            bundleSize: true,
-          },
+        const updated = await tx.products.updateMany({
+          where: { id: item.productId, inventoryRevision: product.inventoryRevision, stockQuantity: stock.matches, soldCount: sold.matches },
+          data: { stockQuantity: stock.next, soldCount: sold.next, inventoryRevision: { increment: 1 } },
         })
-        // Sequential writes — the last write per product is the final truth.
-        stockFeed.set(item.productId, {
-          stockQuantity: restoredProduct.stockQuantity,
-          unit: restoredProduct.unit,
-          bundleSize: restoredProduct.bundleSize,
-          soldCount: restoredProduct.soldCount,
-        })
+        if (updated.count !== 1) throw new ConcurrentCancelError()
+        // A multi-line order may restore multiple exact variants of this product.
+        stockFeed.set(item.productId, { stockQuantity: stock.next, unit: product.unit, bundleSize: product.bundleSize, soldCount: sold.next })
       }
 
       await tx.auditLogs.create({
@@ -320,6 +319,7 @@ export async function POST(
       },
     })
   } catch (error) {
+    if (error instanceof InventoryGridError) return NextResponse.json({ error: 'Stock counters are inconsistent; reconcile inventory before cancellation.' }, { status: 409 })
     if(error instanceof CancelGuardError) return NextResponse.json({error:error.message},{status:409})
     if (error instanceof ConcurrentCancelError) {
       return NextResponse.json(
