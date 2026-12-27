@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import {readRfqOutcome,type RfqOutcome} from '@/lib/rfq-notification-route'
 
 /* ─── Types ─── */
 
@@ -19,6 +20,7 @@ export interface Notification {
   relatedShipmentId?: string | null
   /** Task 68-c: exact payments row for payment deep-links (optional passthrough). */
   relatedPaymentId?: string | null
+  rfqOutcome?:RfqOutcome|null
   priority: 'low' | 'medium' | 'high'
 }
 
@@ -102,6 +104,7 @@ export const useNotificationStore = create<NotificationState>()(
                 relatedShipmentId: n.relatedShipmentId ?? null,
                 relatedPaymentId: n.relatedPaymentId ?? null,
                 actionUrl: n.actionUrl,
+                rfqOutcome:readRfqOutcome(n.rfqOutcome),
                 actionLabel: n.actionLabel,
                 priority: n.priority || 'medium',
               }))

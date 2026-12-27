@@ -1,6 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import {SubmittedQuoteHistory} from '@/components/rfq/submitted-quote-history'
 import {BuyerRevisionRequest,type RevisionRequest} from '@/components/rfq/revision-request'
 import {BasketOfferDetails,BasketRequestLineDetails,BasketSkuDetails,hasWholeBasket,isBasketRequest,bdt,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -62,6 +63,7 @@ interface RfqListItem {
   productId?: string | null
   requestedSku?:RfqSku|null
   requestMode?:string|null
+  submissionWindow?:string|null
   convertedOrderId?: string | null
   convertedOrderNumber?: string | null
   createdAt: string
@@ -595,6 +597,7 @@ export function RfqListPage() {
                           </p>
                         )}
 
+                        {((detail?.submissionWindow??rfq.submissionWindow)==='deadline_passed')&&<p className="text-xs rounded-lg bg-muted p-2 text-muted-foreground">{t('Submission deadline passed. New supplier quotes are closed; an existing valid offer can still be reviewed and accepted.')}</p>}
                         {/* Meta */}
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#6B7280] dark:text-gray-400">
                           {rfq.deliveryCity && <span>{t("Deliver to:")}{" "}{rfq.deliveryCity}</span>}
@@ -732,7 +735,8 @@ export function RfqListPage() {
                                       </div>
                                     )}
 
-                                    {basketMode&&<BuyerRevisionRequest key={quote.id+':'+quote.revision} rfqId={rfq.id} quote={quote} canRequest={basketReady&&!blockReason&&(!detail.deadline||Date.parse(detail.deadline)>=Date.now())} onRefresh={async()=>{await Promise.all([loadList(),loadDetail(rfq.id)])}}/>}
+                                    {basketMode&&<BuyerRevisionRequest key={quote.id+':'+quote.revision} rfqId={rfq.id} quote={quote} canRequest={basketReady&&!blockReason&&(detail.submissionWindow?detail.submissionWindow==='open':!detail.deadline||Date.parse(detail.deadline)>=Date.now())} onRefresh={async()=>{await Promise.all([loadList(),loadDetail(rfq.id)])}}/>}
+                                    <SubmittedQuoteHistory rfqId={rfq.id} quoteId={quote.id}/>
                                     {/* Award rail — Accept/Reject ONLY while pending AND rfq open|quoted */}
                                     {!blockReason ? (
                                       <div className="flex items-center gap-2 pt-1">

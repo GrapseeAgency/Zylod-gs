@@ -51,6 +51,7 @@ import {
 } from 'lucide-react'
 import { HeaderInternalSearch } from './header-internal-search'
 import { cn } from '@/lib/utils'
+import {rfqOutcomeLink} from '@/lib/rfq-notification-route'
 
 /* ─── Lazy-loaded heavy sub-components ─── */
 const MobileMenu = lazy(() =>
@@ -566,14 +567,17 @@ export function Header() {
           ) : (
             <div>
               {notifications.slice(0, 10).map((notif) => (
-                <div
+                <button type="button"
                   key={notif.id}
                   className={cn(
-                    'flex items-start gap-3 px-4 py-3 cursor-pointer hover:bg-muted/50 transition-colors',
+                    'w-full text-left min-h-11 flex items-start gap-3 px-4 py-3 hover:bg-muted/50 transition-colors focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[-2px]',
                     !notif.isRead && 'bg-primary/5'
                   )}
                   onClick={() => {
                     markAsRead(notif.id)
+                    const outcome=rfqOutcomeLink(notif.rfqOutcome,useAuthStore.getState().user?.userType)
+                    if(outcome){closeNotif();navigate(outcome.page,outcome.params);return}
+                    if(notif.rfqOutcome){closeNotif();navigate('notification-detail',{id:notif.id});return}
                     if (notif.actionUrl) {
                       closeNotif()
                       if (notif.actionUrl.includes('/orders/')) navigate('order-detail', { orderId: notif.relatedId || '' })
@@ -583,7 +587,7 @@ export function Header() {
                       else if (notif.actionUrl.includes('/daily-deals')) navigate('daily-deals')
                       else if (notif.actionUrl.includes('/suppliers/')) navigate('suppliers')
                       else navigate('notifications')
-                    }
+                    }else{closeNotif();navigate('notification-detail',{id:notif.id})}
                   }}
                 >
                   {/* Icon */}
@@ -603,7 +607,7 @@ export function Header() {
                     <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{notif.message}</p>
                     <span className="text-[11px] text-muted-foreground/70 mt-1 block">{timeAgo(notif.timestamp)}</span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}

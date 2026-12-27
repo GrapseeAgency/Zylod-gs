@@ -19,6 +19,7 @@
  */
 
 import { useWebLocale } from '@/lib/web-locale'
+import {exactRfqPurchaseQuantity} from '@/lib/rfq-purchase-quantity'
 import { CatalogBasketRequest,SourcingBasketRequest } from '@/components/rfq/whole-basket'
 import React, { useState, useMemo, useCallback, useEffect } from 'react'
 import { motion } from 'framer-motion'
@@ -126,7 +127,7 @@ export function QuoteRequestPage() {
   const [pickerOpen, setPickerOpen] = useState(false)
 
   const [categories, setCategories] = useState<CategoryOption[]>([])
-  const [form, setForm] = useState<FormState>({...EMPTY_FORM,quantity:typeof pageParams?.quantity==='string'&&Number(pageParams.quantity)>0?pageParams.quantity:''})
+  const [form, setForm] = useState<FormState>({...EMPTY_FORM,quantity:typeof pageParams?.quantity==='string'?pageParams.quantity:''})
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -275,9 +276,7 @@ export function QuoteRequestPage() {
     if (!form.description.trim()) errors.description = 'Describe what you need — suppliers quote from this.'
     if(product && !form.quantity.trim())errors.quantity='Enter the quantity of the attached SKU.'
     if (form.quantity.trim()) {
-      const q = Number(form.quantity)
-      // Unit-bearing decimal: a 12.5 kg RFQ is perfectly valid.
-      if (!Number.isFinite(q) || q <= 0) errors.quantity = 'Quantity must be a positive number.'
+      if(exactRfqPurchaseQuantity(form.quantity)===null) errors.quantity='Enter a positive exact quantity without rounding to hundredths.'
     }
     if (form.targetPrice.trim()) {
       const p = Number(form.targetPrice)
@@ -314,7 +313,7 @@ export function QuoteRequestPage() {
     }
 
     // Exact POST /api/rfq contract — nothing invented, nothing missing.
-    const quantityNum = form.quantity.trim() ? Number(form.quantity) : null
+    const quantityText=form.quantity.trim()||null
     const targetPriceNum = form.targetPrice.trim() ? Number(form.targetPrice) : null
     const unitValue = form.unit
 
@@ -323,7 +322,7 @@ export function QuoteRequestPage() {
       description: form.description.trim(),
     }
     if (form.categorySlug) body.categorySlug = form.categorySlug
-    if (quantityNum != null) body.quantity = quantityNum
+    if (quantityText!==null) body.quantity=quantityText
     body.unit = unitValue
     if (targetPriceNum != null) body.targetPrice = targetPriceNum
     if (form.deliveryCity.trim()) body.deliveryCity = form.deliveryCity.trim()
@@ -339,7 +338,7 @@ export function QuoteRequestPage() {
         {
           productName: product.name,
           ...(selectedVariantId?{specifications: product.variants.filter(v=>v.id===selectedVariantId).map(v=>`${v.variantName}: ${v.variantValue}`).join('')}:{}),
-          quantity: quantityNum ?? product.moq,
+          quantity: quantityText??String(product.moq),
           unit: unitValue,
           ...(targetPriceNum != null ? { targetPrice: targetPriceNum } : {}),
         },
@@ -630,16 +629,15 @@ export function QuoteRequestPage() {
               </Label>
               <Input
                 id="rfq-quantity"
-                type="number"
+                type="text"
                 inputMode="decimal"
-                min={0.1}
-                step="any"
+                aria-invalid={!!fieldErrors.quantity}
                 value={form.quantity}
                 onChange={(e) => setField({ quantity: e.target.value })}
                 placeholder={form.unit === 'kg' ? 'e.g., 12.5 kg' : 'How many units'}
                 className="h-11 bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 rounded-xl text-sm font-bold"
               />
-              {fieldErrors.quantity ? <p className="text-[11px] font-bold text-primary">{fieldErrors.quantity}</p> : null}
+              {fieldErrors.quantity ? <p className="text-[11px] font-bold text-primary">{t(fieldErrors.quantity)}</p> : null}
             </div>
 
             <div className="space-y-1.5">

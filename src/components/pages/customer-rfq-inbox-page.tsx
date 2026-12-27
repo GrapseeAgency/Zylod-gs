@@ -35,6 +35,7 @@
  */
 
 import { useWebLocale } from '@/lib/web-locale'
+import {SubmittedQuoteHistory} from '@/components/rfq/submitted-quote-history'
 import {SellerRevisionRequest,RevisionSummary,type RevisionRequest} from '@/components/rfq/revision-request'
 import {BasketOfferDetails,BasketRequestLineDetails,BasketQuoteEditor,basketQuotePayload,hasWholeBasket,isBasketRequest,bdt,type BasketDraftPrices,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -94,6 +95,7 @@ interface ApiRfq {
   requestedVariantId?:string|null
   requestedSku?:RfqSku|null
   requestMode?:string|null
+  submissionWindow?:string|null
   quantity: number | null
   unit: string
   targetPrice: number | null
@@ -117,6 +119,7 @@ const effectiveUnit=(p:OfferProduct)=>p.bundleSize&&p.bundleSize>1?'bundle':p.un
 
 /** REAL rfqRequests.status values (prisma/schema.prisma) — no invented states. */
 const RFQ_STATUS_TABS: { key: string; label: string }[] = [
+  {key:'accepting',label:'Accepting offers'},
   { key: 'open', label: 'Open' },
   { key: 'quoted', label: 'Quoted' },
   { key: 'awarded', label: 'Awarded' },
@@ -166,7 +169,8 @@ const PAGE_SIZE = 20
 
 export function CustomerRfqInboxPage() {
   const {t,language}=useWebLocale()
-  const { navigate } = useNavigationStore()
+  const { navigate,pageParams } = useNavigationStore()
+  const directRfqId=pageParams?.rfqId??'',directQuoteId=pageParams?.quoteId??'',directQuoteRevision=pageParams?.quoteRevision??''
   const { user } = useAuthStore()
   const { formatPrice } = useCurrencyStore()
   const isAdmin = user?.userType === 'admin'
@@ -176,7 +180,7 @@ export function CustomerRfqInboxPage() {
   const [needsAuth, setNeedsAuth] = useState(false)
   const [accessDenied, setAccessDenied] = useState('')
   const [rfqs, setRfqs] = useState<ApiRfq[]>([])
-  const [statusTab, setStatusTab] = useState('open')
+  const [statusTab, setStatusTab] = useState(isAdmin?'open':'accepting')
   const [q, setQ] = useState('')
   const [appliedQ, setAppliedQ] = useState('')
   const [page, setPage] = useState(1)
@@ -203,6 +207,15 @@ export function CustomerRfqInboxPage() {
     setNeedsAuth(false)
     setAccessDenied('')
     try {
+      if(directRfqId){
+        const res=await fetch('/api/supplier/rfqs/'+encodeURIComponent(directRfqId),{credentials:'include',cache:'no-store'}),j=await res.json().catch(()=>null)
+        if(seq!==seqRef.current)return
+        if(res.status===401){setNeedsAuth(true);setRfqs([]);return}
+        if(res.status===403){setAccessDenied(j?.error||'Access denied');setRfqs([]);return}
+        if(!res.ok||!j?.success||j.data?.id!==directRfqId){setError(j?.error||'Quote request unavailable');setRfqs([]);return}
+        if(directQuoteId&&j.data.myQuote?.id!==directQuoteId){setError('This recorded quote reference is no longer available.');setRfqs([]);return}
+        setRfqs([j.data]);setDetail(j.data);expandedIdRef.current=directRfqId;setExpandedId(directRfqId);setTotal(1);setTotalPages(1);return
+      }
       const params = new URLSearchParams({
         page: String(usePage),
         limit: String(PAGE_SIZE),
@@ -213,7 +226,7 @@ export function CustomerRfqInboxPage() {
         if (isAdmin) params.set('all', 'true')
         else params.set('status', 'all')
       } else {
-        params.set('status', useStatus)
+        params.set('status', isAdmin&&useStatus==='accepting'?'open':useStatus)
       }
       if (useQ) params.set('q', useQ)
       const res = await fetch(`/api/supplier/rfqs?${params.toString()}`, { credentials: 'include' })
@@ -241,9 +254,10 @@ export function CustomerRfqInboxPage() {
     } finally {
       if (seq === seqRef.current) setLoading(false)
     }
-  }, [statusTab, appliedQ, page, isAdmin])
+  }, [statusTab, appliedQ, page, isAdmin,directRfqId,directQuoteId])
 
   useEffect(() => { loadRfqs() }, [loadRfqs])
+  useEffect(()=>{if(isAdmin&&statusTab==='accepting')setStatusTab('open')},[isAdmin,statusTab])
 
   /** Quietly re-fetch the expanded RFQ's detail (keeps expansion state). */
   const refreshDetail = useCallback(async (rfqId: string) => {
@@ -538,9 +552,10 @@ export function CustomerRfqInboxPage() {
       </div>
 
       {/* Status tabs (REAL rfqRequests.status values) + title search */}
-      <p className="text-xs text-muted-foreground">{t("Open and Quoted requests can receive offers until awarded. Check Quoted for sourcing requests with competing supplier offers.")}</p>
+      {directRfqId?<div className="rounded-xl border bg-card p-3 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{t('RFQ linked from your notification')}</p>{directQuoteRevision&&<p className="text-xs text-muted-foreground">{t('Notification quote revision')}: {directQuoteRevision}</p>}</div><Button variant="outline" className="min-h-11" onClick={()=>navigate('customer-rfq-inbox',{})}>{t('View all RFQ opportunities')}</Button></div>:<>
+      <p className="text-xs text-muted-foreground">{t("Accepting offers shows live opportunities for you, including sourcing requests with another supplier’s quote. Open and Quoted are stored request statuses.")}</p>
       <div className="flex flex-wrap items-center gap-2">
-        {RFQ_STATUS_TABS.filter(tab=>!isAdmin||tab.key!=='needs-revision').map((tab) => (
+        {RFQ_STATUS_TABS.filter(tab=>!isAdmin||!['needs-revision','accepting'].includes(tab.key)).map((tab) => (
           <button
             key={tab.key}
             onClick={() => switchTab(tab.key)}
@@ -573,6 +588,7 @@ export function CustomerRfqInboxPage() {
       </div>
 
       {/* States */}
+      </>}
       {loading ? (
         <PageLoader className="min-h-0 py-10" />
       ) : error ? (
@@ -595,11 +611,9 @@ export function CustomerRfqInboxPage() {
           ) : statusTab !== 'all' ? (
             <>
               <Inbox className="h-10 w-10 text-slate-300 mx-auto" />
-              <h2 className="text-sm font-black">{statusTab === 'open' ? 'No open quote requests right now' : `No ${statusTab} requests`}</h2>
+              <h2 className="text-sm font-black">{statusTab==='accepting'?t('No accepting opportunities right now'):statusTab === 'open' ? 'No open quote requests right now' : `No ${statusTab} requests`}</h2>
               <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">
-                {statusTab === 'open'
-                  ? 'When buyers post new sourcing requests they appear here for every seller — nothing is open at this moment. Check the other tabs for requests already quoted or closed.'
-                  : `No request currently sits in the "${statusTab}" state. Move between the tabs to see the real distribution.`}
+                {t(statusTab==='accepting'?'No live opportunities match your seller account right now.':statusTab==='needs-revision'?'There are no outstanding buyer revision requests.':'No requests match this status filter.')}
               </p>
             </>
           ) : (
@@ -618,9 +632,13 @@ export function CustomerRfqInboxPage() {
             const qtyLabel = fmtQty(shown.quantity, shown.unit)
             const items = Array.isArray(shown.items) ? shown.items : []
             const deadline = shown.deadline ? new Date(shown.deadline) : null
-            const overdue = deadline != null && deadline.getTime() < Date.now() && shown.status === 'open'
-            const canQuote = !isAdmin && QUOTABLE_STATUSES.includes(shown.status) && !(deadline != null && deadline.getTime() < Date.now())
+            const overdue = shown.submissionWindow?shown.submissionWindow==='deadline_passed':deadline!=null&&deadline.getTime()<Date.now()&&QUOTABLE_STATUSES.includes(shown.status)
             const myQuote = shown.myQuote ?? null
+            const ownSupplier=sellerRoom?.slice('seller:'.length)
+            const targetSupplier=shown.requestedSku?.supplierId??items.find(i=>i.requestedSku)?.requestedSku?.supplierId
+            const targeted=shown.requestMode==='basket'||!!shown.productId
+            const allowedTarget=!targeted||(statusTab==='accepting'&&!directRfqId)||(targetSupplier?ownSupplier===targetSupplier||myQuote?.supplierId===targetSupplier:!!myQuote)
+            const canQuote=!isAdmin&&QUOTABLE_STATUSES.includes(shown.status)&&!overdue&&(!shown.submissionWindow||shown.submissionWindow==='open')&&(!myQuote||myQuote.status==='pending')&&allowedTarget
             return (
               <div key={rfq.id} className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 overflow-hidden">
                 {/* Row */}
@@ -689,6 +707,7 @@ export function CustomerRfqInboxPage() {
                           {shown.categorySlug && <span>{t("Category:")}{" "}<span className="font-bold text-slate-700 dark:text-neutral-300">{shown.categorySlug}</span></span>}
                           <span>{t("Quotes so far:")}{" "}<span className="font-bold text-slate-700 dark:text-neutral-300">{shown.quoteCount}</span></span>
                         </div>
+                        {shown.submissionWindow==='deadline_passed'&&<p className="text-xs rounded-lg bg-muted p-2 text-muted-foreground">{t('Submission deadline passed. New or revised supplier offers are not available.')}</p>}
                         {shown.description && (
                           <p className="text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300 whitespace-pre-line break-words">{shown.description}</p>
                         )}
@@ -739,6 +758,7 @@ export function CustomerRfqInboxPage() {
                               </span>
                             </div>
                             {isBasketRequest(shown.requestMode)&&hasWholeBasket(myQuote,items)&&<BasketOfferDetails lines={myQuote.lines!} items={items} revision={myQuote.revision} total={myQuote.totalPrice}/>}
+                            {!isAdmin&&<SubmittedQuoteHistory rfqId={shown.id} quoteId={myQuote.id}/>}
                             {!isAdmin&&isBasketRequest(shown.requestMode)&&myQuote.revisionRequest&&<SellerRevisionRequest key={myQuote.id+':'+myQuote.revision} quote={myQuote} rfqId={shown.id} onRefresh={async()=>{await Promise.all([loadRfqs(),refreshDetail(shown.id)])}}/>}
                             {myQuote.message && (
                               <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-words">{myQuote.message}</p>

@@ -1,0 +1,18 @@
+# RFQ accepting opportunities, recorded sheets, and exact outcome links (web)
+
+Supplier discovery defaults to the server's genuine **Accepting offers** feed, not literal stored Open. Other suppliers' pending sourcing quotes do not silently remove their opportunities. Open, Quoted, Awarded and other historical status filters remain distinct; the actual submission window controls new/revised offers, not retroactive award expiry. Targeted catalog baskets and linked SKUs do not invite an unrelated supplier to quote.
+
+The buyer and quoting supplier can separately inspect the recorded **submitted supplier sheets**, rather than confusing these with the private buyer revision-request timeline. Submission dates are shown only when recorded, preceding captures are labeled as captures, and missing/inconsistent historical evidence does not display a reconstructed price or SKU. No obsolete revision is actionable from the history.
+
+Actual durable RFQ outcomes contain the recipient's own quote reference, revision and decision. The notification list, detail CTA and keyboard-operable header notice route to the specific authorized supplier quote rather than a generic support ticket. The seller inbox loads that precise request and checks the expected own quote ID. Notifications display real read status, not an invented delivery/read assertion.
+
+Legacy linked/single/inquiry RFQ quantity validation uses the same lossless server parser. The original entered measurement is transmitted unchanged for server validation, including Bengali or Latin values and trailing zeroes. Invalid amounts that would require rounding aren't silently replaced with MOQ or converted to another measurement.
+
+## Disposable actual web role evidence
+
+- Buyer and supplier opened actual submitted quote history and reviewed two persisted revisions (goods BDT 30 and BDT 35) of the real prior synthetic sheet. The buyer history dialog reflowed at 320, 360, 768 and 1440 CSS pixels exactly.
+- A sourcing request with a first supplier's actual complete sheet appeared in an independent second supplier's default **Accepting offers** UI, without navigating to Quoted. After a real award, accepted and not-selected durable notices were read from each supplier's own local notification API. The accepted notification row and not-selected notification detail action opened their exact own RFQ quote. The desktop header native button was focused and activated with Enter, opening the same precise owned quote. The accepted quote destination reflowed at all four widths above.
+- A deadline-passed synthetic request was recorded with Prisma's real DateTime representation. The accepting feed omitted it; the explicit historical Quoted view showed that new/revised submissions were closed. The buyer kept the existing pending quote's ordinary award action.
+- The actual attached-product form retained original Bengali ১.২৩৪ and rejected it without an RFQ write. Entered ১.২৫০০ was transmitted as the original string for both the request and exact SKU item; creation returned 201 with stored quantity 1.25 and exact product/variant.
+
+Scoped TypeScript and full fixture bundle compilation exited successfully. The substantive browser cases above passed across the initial and continuation run (the continuation corrected only synthetic deadline storage representation). Direct before/after comparisons of all orders, payments, cart rows and product/variant stock found no changes from these RFQ-only actions. All writes were in a disposable local copy; no live order, payment, shipment, stock mutation or external service was involved.

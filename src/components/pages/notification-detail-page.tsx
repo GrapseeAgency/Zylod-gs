@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
+import {rfqOutcomeLink,readRfqOutcome,type RfqOutcome} from '@/lib/rfq-notification-route'
+import {useWebLocale} from '@/lib/web-locale'
 import { useAuthStore } from '@/store/auth-store'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -24,15 +26,18 @@ interface NotificationDetail {
   relatedShipmentId?: string | null
   /** Task 68-c: the exact payments row a payment notification is about. */
   relatedPaymentId?: string | null
+  rfqOutcome?:RfqOutcome|null
 }
 
 export function NotificationDetailPage() {
   const { navigate, goBack, pageParams } = useNavigationStore()
+  const {t}=useWebLocale()
   const { token, user } = useAuthStore()
 
   const notificationId = pageParams?.id || ''
   const [notification, setNotification] = useState<NotificationDetail | null>(null)
   const [loading, setLoading] = useState(true)
+  const [detailError,setDetailError]=useState('')
   const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
@@ -41,25 +46,27 @@ export function NotificationDetailPage() {
       return
     }
 
+    const controller=new AbortController()
     const fetchDetail = async () => {
       try {
-        setLoading(true)
+        setLoading(true);setNotification(null);setDetailError('')
         const headers: Record<string, string> = {}
         if (token) headers['Authorization'] = `Bearer ${token}`
 
-        const res = await fetch(`/api/notifications/${notificationId}`, { headers })
-        const data = await res.json()
-        if (data.success && data.data) {
-          setNotification(data.data)
-        }
+        const res = await fetch(`/api/notifications/${encodeURIComponent(notificationId)}`, { headers,credentials:'include',signal:controller.signal })
+        const data = await res.json().catch(()=>null)
+        if(controller.signal.aborted)return
+        if (res.ok&&data?.success&&data.data) setNotification(data.data)
+        else setDetailError(data?.error||'Notification unavailable')
       } catch (err) {
-        console.error('Failed to load notification detail:', err)
+        if(!controller.signal.aborted)setDetailError('Notification unavailable')
       } finally {
-        setLoading(false)
+        if(!controller.signal.aborted)setLoading(false)
       }
     }
 
     fetchDetail()
+    return()=>controller.abort()
   }, [notificationId, token])
 
   const handleDelete = async () => {
@@ -80,6 +87,9 @@ export function NotificationDetailPage() {
 
   const handleAction = () => {
     if (!notification) return
+    const target=rfqOutcomeLink(notification.rfqOutcome,user?.userType)
+    if(target){navigate(target.page,target.params);return}
+    if(notification.rfqOutcome){navigate('notifications');return}
 
     switch (notification.type) {
       case 'order':
@@ -155,6 +165,7 @@ export function NotificationDetailPage() {
   }
 
   const getActionLabel = () => {
+    if(rfqOutcomeLink(notification?.rfqOutcome,user?.userType))return t('View this RFQ quote')
     switch (notification?.type) {
       case 'order': return 'View Order Details →'
       case 'delivery': return 'Track Shipment →'
@@ -222,7 +233,7 @@ export function NotificationDetailPage() {
           <div className="text-center py-16 space-y-3">
             <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto" />
             <h3 className="font-bold text-gray-900 dark:text-gray-100 text-base">Notification not found</h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">This notification may have expired or been deleted.</p>
+            <p className="text-sm text-muted-foreground" role="alert">{detailError||t('Notification unavailable')}</p>
             <Button onClick={goBack} variant="outline" size="sm">Go Back</Button>
           </div>
         ) : (
@@ -253,11 +264,12 @@ export function NotificationDetailPage() {
                 {notification.message}
               </p>
 
+              {readRfqOutcome(notification.rfqOutcome)&&<div className="rounded-lg border p-3 space-y-1 text-sm" data-testid="rfq-notification-outcome"><p className="font-semibold">{t('RFQ quote revision')}: {notification.rfqOutcome!.revision}</p><p>{t(notification.rfqOutcome!.reason==='accepted'?'Quote accepted':notification.rfqOutcome!.reason==='declined'?'Quote declined':'Quote not selected')}</p></div>}
               {/* Status Badge */}
               <div className="pt-3 border-t border-gray-100 dark:border-gray-800 flex items-center justify-between text-xs">
                 <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">Read Status</span>
-                <span className="flex items-center gap-1 font-bold text-green-600">
-                  <CheckCircle2 className="w-4 h-4" /> Delivered &amp; Read
+                <span className="flex items-center gap-1 font-bold text-muted-foreground">
+                  {notification.isRead?<><CheckCircle2 className="w-4 h-4" aria-hidden/>{t('Read')}</>:t('Unread')}
                 </span>
               </div>
             </div>

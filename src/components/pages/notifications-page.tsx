@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
+import {rfqOutcomeLink,type RfqOutcome} from '@/lib/rfq-notification-route'
 import { useAuthStore } from '@/store/auth-store'
 import { useRealtimeRoom } from '@/hooks/use-realtime-room'
 import { Button } from '@/components/ui/button'
@@ -27,6 +28,7 @@ interface NotificationItem {
   relatedShipmentId?: string | null
   /** Task 68-c: the exact payments row a payment notification is about. */
   relatedPaymentId?: string | null
+  rfqOutcome?:RfqOutcome|null
 }
 
 export function NotificationsPage() {
@@ -154,6 +156,9 @@ export function NotificationsPage() {
   // its TARGET directly (order / product / shipment) instead of the generic
   // detail page; the row is marked read on the way (fire-and-forget).
   const targetFor = (notif: NotificationItem): { page: string; params?: Record<string, string> } => {
+    const outcome=rfqOutcomeLink(notif.rfqOutcome,user?.userType)
+    if(outcome)return outcome
+    if(notif.rfqOutcome)return {page:'notification-detail',params:{id:notif.id}}
     if (!notif.relatedId) return { page: 'notification-detail', params: { id: notif.id } }
     switch (notif.type) {
       case 'order':
