@@ -131,6 +131,7 @@ export async function POST(
       select: {
         id: true,
         quantity: true,
+        productId: true,
         deadline: true,
         status: true,
         items: { select: { quantity: true } },
@@ -138,6 +139,10 @@ export async function POST(
     })
     if (!rfq) {
       return NextResponse.json({ error: 'RFQ request not found' }, { status: 404 })
+    }
+
+    if (rfq.productId && !await db.products.findFirst({where:{id:rfq.productId,supplierId:profile.id,isActive:true,isApproved:true},select:{id:true}})) {
+      return NextResponse.json({error:'Only the owner of the linked listing may quote for this product. Use a freeform sourcing request to compare other suppliers.'},{status:409})
     }
 
     if (!(QUOTABLE_RFQ_STATUSES as readonly string[]).includes(rfq.status)) {

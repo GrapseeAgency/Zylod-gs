@@ -141,6 +141,11 @@ export function RfqListPage() {
   const [convertError, setConvertError] = useState<string | null>(null)
   const [convertAvailable, setConvertAvailable] = useState<number | null>(null)
   const [converting, setConverting] = useState(false)
+  const [addresses, setAddresses] = useState<Array<{id:string;label:string;addressLine1?:string;address_line1?:string;city:string}>>([])
+  const [deliveryAddressId, setDeliveryAddressId] = useState('')
+  const [shippingConsent, setShippingConsent] = useState(false)
+  const [addressLoading,setAddressLoading] = useState(false)
+
 
   // Latest loaders for the realtime onEvent callback (no resubscribe churn).
   const refreshRef = useRef<() => void>(() => {})
@@ -275,10 +280,20 @@ export function RfqListPage() {
     setConvertError(null)
     setConvertAvailable(null)
     setConvertTarget({ rfqId, quote, quantity, unit: rfq.unit || 'units' })
+    setDeliveryAddressId('')
+    setShippingConsent(false)
+    setAddresses([])
+    setAddressLoading(true)
+    void fetch('/api/addresses',{credentials:'include'}).then(async res=>{
+      const body=await res.json()
+      if (!res.ok || !Array.isArray(body.data)) throw Error('Unable to load addresses')
+      setAddresses(body.data)
+    }).catch(()=>setConvertError('Could not load your delivery addresses. Reopen this dialog to retry.')).finally(()=>setAddressLoading(false))
+
   }
 
   const executeConvert = async () => {
-    if (!convertTarget) return
+    if (!convertTarget || !deliveryAddressId || !shippingConsent) return
     setConverting(true)
     setConvertError(null)
     setConvertAvailable(null)
@@ -288,7 +303,7 @@ export function RfqListPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({}),
+        body: JSON.stringify({shippingAddressId:deliveryAddressId,shippingAgreedSeparately:shippingConsent}),
       })
       const json = await res.json().catch(() => null)
       if (res.status === 201 && json?.success && json.data) {
@@ -811,7 +826,7 @@ export function RfqListPage() {
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-3 border-t border-gray-200 dark:border-gray-800 pt-1.5">
-                    <span className="text-[#6B7280] dark:text-gray-400">Order total</span>
+                    <span className="text-[#6B7280] dark:text-gray-400">Goods subtotal (excludes delivery)</span>
                     <span className="font-black text-primary">
                       {formatBDT(roundQty(convertTarget.quantity * convertTarget.quote.pricePerUnit))}
                     </span>
@@ -836,6 +851,13 @@ export function RfqListPage() {
                   The order uses the negotiated quote price, not the list price. Stock is reserved
                   immediately and this request is marked converted — this cannot be undone.
                 </p>
+                <label className="block font-semibold" htmlFor="rfq-address">Delivery address</label>
+                <select id="rfq-address" className="w-full rounded-lg border bg-background p-2 min-h-11" value={deliveryAddressId} onChange={e=>setDeliveryAddressId(e.target.value)}>
+                  <option value="">{addressLoading?'Loading addresses…':'Choose a saved address'}</option>
+                  {addresses.map(a=><option key={a.id} value={a.id}>{a.label} · {a.addressLine1 || a.address_line1} · {a.city}</option>)}
+                </select>
+                {!addressLoading && addresses.length===0 && <p>No saved address. Add one from your account before placing the order.</p>}
+                <label className="flex items-start gap-2 leading-relaxed"><input type="checkbox" className="mt-1 h-4 w-4" checked={shippingConsent} onChange={e=>setShippingConsent(e.target.checked)} />I understand delivery costs are not included and will agree the amount with the supplier separately.</label>
                 {convertError && (
                   <div className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] dark:bg-rose-950/30 px-3 py-2 space-y-0.5">
                     <p className="text-[11px] font-semibold text-primary">{convertError}</p>
@@ -859,7 +881,7 @@ export function RfqListPage() {
               </button>
               <button
                 onClick={() => void executeConvert()}
-                disabled={converting}
+                disabled={converting || !deliveryAddressId || !shippingConsent}
                 className="inline-flex items-center justify-center gap-1.5 min-h-11 px-4 rounded-lg bg-primary hover:bg-primary/90 text-white text-xs font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {converting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Place order'}

@@ -5,6 +5,7 @@ import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { roundQty } from '@/lib/product-contract'
+import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { buildAddressSnapshot } from '@/lib/addresses'
 
 /**
@@ -52,7 +53,8 @@ const RATE_LIMIT = { limit: 20, windowMs: 60_000 }
 
 const convertSchema = z
   .object({
-    shippingAddressId: z.string().min(1).optional().nullable(),
+    shippingAddressId: z.string().min(1, 'Choose a delivery address'),
+    shippingAgreedSeparately: z.literal(true, {message:'Confirm delivery costs will be agreed separately'}),
   })
   .strict()
 
@@ -116,16 +118,9 @@ export async function POST(
     // Address validation identical to orders POST: must belong to THIS buyer.
     // Task 87: capture the address for the immutable order-time snapshot
     // (addresses are user-deletable; the FK alone would lose the history).
-    let shippingAddressSnapshot: string | null = null
-    if (shippingAddressId) {
-      const address = await db.addresses.findFirst({
-        where: { id: shippingAddressId, userId: buyerId },
-      })
-      if (!address) {
-        return NextResponse.json({ error: 'Invalid shipping address' }, { status: 400 })
-      }
-      shippingAddressSnapshot = buildAddressSnapshot(address)
-    }
+    const address = await db.addresses.findFirst({where:{id:shippingAddressId,userId:buyerId}})
+    if (!address) return NextResponse.json({error:'Choose a shipping address that belongs to your account'}, {status:400})
+    const shippingAddressSnapshot = buildAddressSnapshot(address)
 
     // 5a) Status guard — only an awarded RFQ (accepted quote decided) converts.
     if (rfq.status !== 'awarded') {
@@ -163,6 +158,16 @@ export async function POST(
       )
     }
 
+    if (product.supplierId !== quote.supplierId) {
+      return NextResponse.json({error:'The accepted supplier must publish its own product before this quote can become an order. No stock was reserved.'}, {status:409})
+    }
+    if (rfq.unit && rfq.unit !== product.unit) {
+      return NextResponse.json({error:'The quoted unit must match the purchasable listing unit before conversion.'}, {status:409})
+    }
+    if (await db.productVariants.count({where:{productId:product.id}}) > 0) {
+      return NextResponse.json({error:'A specific stock variant is required. Ask the supplier for a variant-linked listing or buy from product detail.'}, {status:409})
+    }
+
     // 6) Same quantity basis the supplier's totalPrice was computed with.
     const quantity = roundQty(rfq.quantity ?? rfq.items.reduce((s, it) => s + it.quantity, 0) ?? 1)
     if (!(quantity > 0)) {
@@ -186,7 +191,7 @@ export async function POST(
           orderNumber,
           totalAmount,
           paymentStatus: 'unpaid',
-          shippingAddressId: shippingAddressId ?? null,
+          shippingAddressId,
           shippingAddressSnapshot,
         },
       })
@@ -198,6 +203,7 @@ export async function POST(
           orderId: newOrder.id,
           supplierId: quote.supplierId,
           subtotal: totalAmount,
+          shippingCost: null,
           status: 'pending',
         },
       })
@@ -210,7 +216,7 @@ export async function POST(
           subOrderId: newSubOrder.id,
           status: 'pending',
           location: 'Order placed',
-          note: 'Converted from an accepted quote — awaiting payment and supplier confirmation.',
+          note: 'Converted from an accepted quote — delivery costs agreed separately; payment and supplier confirmation pending.',
         },
       })
 
@@ -230,7 +236,7 @@ export async function POST(
       // Guarded decrement inside the tx: if stock vanished since the
       // pre-check the whole transaction rolls back (never oversell).
       const decremented = await tx.products.updateMany({
-        where: { id: product.id, stockQuantity: { gte: quantity } },
+        where: { id: product.id, supplierId:quote.supplierId, isActive:true, isApproved:true, stockQuantity: { gte: quantity } },
         data: {
           stockQuantity: { decrement: quantity },
           soldCount: { increment: quantity },
@@ -256,10 +262,12 @@ export async function POST(
 
       // The conversion stamp lands in the SAME transaction as the order —
       // re-conversion is impossible even under concurrent double-clicks.
-      await tx.rfqRequests.update({
-        where: { id },
+      const claimed = await tx.rfqRequests.updateMany({
+        where: { id, buyerId, status:'awarded', convertedOrderId:null },
         data: { convertedOrderId: newOrder.id, convertedOrderNumber: orderNumber },
       })
+      if (claimed.count !== 1) throw new Error('RFQ_ALREADY_CONVERTED')
+      await snapshotOrderFinancials(tx,newOrder.id)
 
       // Audit mirror of the accept route's before/after shape.
       await tx.auditLogs.create({
@@ -270,7 +278,7 @@ export async function POST(
           entityId: id,
           metadata: JSON.stringify({
             before: { convertedOrderId: null, status: rfq.status },
-            after: { convertedOrderId: newOrder.id, convertedOrderNumber: orderNumber },
+            after: { convertedOrderId: newOrder.id, convertedOrderNumber: orderNumber, shippingAgreedSeparately:true },
           }),
         },
       })
@@ -326,6 +334,7 @@ export async function POST(
       { status: 201 }
     )
   } catch (error) {
+    if (error instanceof Error && error.message === 'RFQ_ALREADY_CONVERTED') return NextResponse.json({error:'This RFQ has already been converted'}, {status:409})
     if (error instanceof InsufficientStockError) {
       return NextResponse.json(
         { error: error.message, available: error.available },
