@@ -6,6 +6,7 @@ if (process.env.ZYLOD_QA_DISPOSABLE_DB !== '1') throw Error('Explicit disposable
 const db = new PrismaClient()
 try {
   const count = await db.users.count()
+  if(process.env.QA_EXPECT_BOOT_SENTINEL==='1')assert(await db.users.findUnique({where:{email:'preserve@example.invalid'}}),'pre-existing synthetic account survives boot')
   assert.equal(await db.products.count(), 0, 'must start with empty catalog, not an existing shop')
   const response = await fetch(base + '/api/support/status')
   assert.equal(response.status, 200)

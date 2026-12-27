@@ -112,7 +112,7 @@ export function SellerAddProductPage() {
     const maxOrderQty = optionalQty(form.maxOrderQty);
     const bundleSize = parseBundleSize(form.bundleSize);
     const weightKg = parseWeightKg(form.weightKg);
-    const stockQuantity = variants.length ? variants.reduce((sum,v)=>sum+Number(v.stockQuantity),0) : form.stockQuantity.trim() === '' ? NaN : Number(form.stockQuantity);
+    const stockQuantity = variants.some(v=>v.variantName.trim()&&v.variantValue.trim()) ? variants.filter(v=>v.variantName.trim()&&v.variantValue.trim()).reduce((sum,v)=>sum+Number(v.stockQuantity),0) : form.stockQuantity.trim() === '' ? NaN : Number(form.stockQuantity);
     // Task 57-b: '' = platform default (omit); otherwise decimal ≥ 0.
     const stockAlertThreshold = form.stockAlertThreshold.trim() === '' ? null : Number(form.stockAlertThreshold);
     const readyImages = images.filter((img) => img.status === 'ready');

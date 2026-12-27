@@ -707,10 +707,10 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
               type="number"
               min="0"
               step="any"
-              value={variants.length ? variants.reduce((sum,v)=>sum+(Number(v.stockQuantity)||0),0) : form.stockQuantity}
+              value={variants.some(v=>v.variantName.trim()&&v.variantValue.trim()) ? variants.filter(v=>v.variantName.trim()&&v.variantValue.trim()).reduce((sum,v)=>sum+(Number(v.stockQuantity)||0),0) : form.stockQuantity}
               onChange={(e) => onFormChange({ stockQuantity: e.target.value })}
-              readOnly={variants.length>0}
-              required={!variants.length}
+              readOnly={variants.some(v=>v.variantName.trim()&&v.variantValue.trim())}
+              required={!variants.some(v=>v.variantName.trim()&&v.variantValue.trim())}
               className={inputClass}
               placeholder={form.unit === 'kg' ? 'e.g., 250.5' : 'e.g., 1200'}
             />
