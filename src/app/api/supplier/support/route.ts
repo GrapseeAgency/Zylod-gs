@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
+import { supportTicketHistoryPage } from '@/lib/support-ticket-history'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { existingSupportFiling, recordSupportFiling, supportRequestHash, validSupportRequestKey, SupportFilingConflict } from '@/lib/support-ticket-filing-receipt'
 
@@ -48,43 +49,32 @@ export async function GET(request: NextRequest) {
       supplierId = profile.id
     }
 
-    const status = request.nextUrl.searchParams.get('status')
-
-    const tickets = await db.sellerSupportTickets.findMany({
-      where: {
-        ...(isAdmin ? {} : { supplierId: supplierId! }),
-        ...(status ? { status } : {}),
-      },
-      include: {
-        _count: { select: { messages: true } },
-        messages: {
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-          select: { message: true, createdAt: true, senderRole: true },
+    return await db.$transaction(async tx => {
+      const window = await supportTicketHistoryPage(tx,'seller',supplierId,request.nextUrl.searchParams)
+      if (!window) return NextResponse.json({error:'Ticket history position changed; start a new page.'},{status:400})
+      const rows = await tx.sellerSupportTickets.findMany({
+        where: { ...(isAdmin ? {} : {supplierId:supplierId!}),id:{in:window.ids} },
+        include: {
+          _count: { select: { messages: true } },
+          messages: {
+            orderBy: [{createdAt:'desc'},{id:'desc'}],
+            take: 1,
+            select: { message:true,createdAt:true,senderRole:true },
+          },
+          supplier: { select: { id:true,companyName:true,user:{select:{email:true}} } },
         },
-        supplier: { select: { id: true, companyName: true, user: { select: { email: true } } } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    })
-
-    return NextResponse.json({
-      success: true,
-      data: tickets.map((t) => ({
-        id: t.id,
-        category: t.category,
-        subject: t.subject,
-        description: t.description,
-        priority: t.priority,
-        status: t.status,
-        resolvedAt: t.resolvedAt,
-        createdAt: t.createdAt,
-        messageCount: t._count.messages,
-        lastMessage: t.messages[0] || null,
-        ...(isAdmin
-          ? { supplier: { id: t.supplier?.id, companyName: t.supplier?.companyName, email: t.supplier?.user?.email } }
-          : {}),
-      })),
+      })
+      const byId = new Map(rows.map(row=>[row.id,row]))
+      const tickets = window.ids.flatMap(id=>{const row=byId.get(id);return row?[row]:[]})
+      return NextResponse.json({
+        success:true,pagination:window.pagination,countsByStatus:window.countsByStatus,
+        data:tickets.map(t=>({
+          id:t.id,category:t.category,subject:t.subject,description:t.description,priority:t.priority,
+          status:t.status,resolvedAt:t.resolvedAt,createdAt:t.createdAt,messageCount:t._count.messages,
+          lastMessage:t.messages[0] || null,
+          ...(isAdmin ? {supplier:{id:t.supplier?.id,companyName:t.supplier?.companyName,email:t.supplier?.user?.email}} : {}),
+        })),
+      })
     })
   } catch (error) {
     console.error('Supplier support GET error:', error)

@@ -2,6 +2,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
+import { buyerSupportArchiveRequested, supportTicketHistoryPage } from '@/lib/support-ticket-history'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { existingSupportFiling, recordSupportFiling, supportRequestHash, validSupportRequestKey, SupportFilingConflict } from '@/lib/support-ticket-filing-receipt'
 
@@ -20,17 +21,28 @@ export async function GET(request: NextRequest) {
     // Task 75: the responder half — admins see EVERY thread (with the
     // filer's identity); buyers keep seeing only their own.
     const isAdmin = auth.user.userType === 'admin'
-    const tickets = await db.supportTickets.findMany({
-      where: isAdmin ? {} : { userId: auth.user.id },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        _count: { select: { messages: true } },
-        ...(isAdmin
-          ? { user: { select: { id: true, email: true, userType: true, buyerProfile: { select: { fullName: true } } } } }
-          : {}),
-      },
+    const ownerId = isAdmin ? null : auth.user.id
+    const scope = ownerId!==null ? {userId:ownerId} : {}
+    const include = {
+      _count: { select: { messages: true } },
+      ...(isAdmin
+        ? { user: { select: { id: true, email: true, userType: true, buyerProfile: { select: { fullName: true } } } } }
+        : {}),
+    } as const
+    const query = request.nextUrl.searchParams
+    if (!buyerSupportArchiveRequested(query)) {
+      // Preserve the complete legacy list for existing callers.
+      const tickets = await db.supportTickets.findMany({where:scope,orderBy:[{createdAt:'desc'},{id:'desc'}],include})
+      return NextResponse.json({ success:true,data:tickets })
+    }
+    return await db.$transaction(async tx => {
+      const window = await supportTicketHistoryPage(tx,'buyer',ownerId,query)
+      if (!window) return NextResponse.json({error:'Ticket history position changed; start a new page.'},{status:400})
+      const rows = await tx.supportTickets.findMany({where:{...scope,id:{in:window.ids}},include})
+      const byId = new Map(rows.map(row=>[row.id,row]))
+      const tickets = window.ids.flatMap(id=>{const row=byId.get(id);return row?[row]:[]})
+      return NextResponse.json({success:true,data:tickets,pagination:window.pagination,countsByStatus:window.countsByStatus})
     })
-    return NextResponse.json({ success: true, data: tickets })
   } catch (error) {
     console.error('Support tickets GET error:', error)
     return NextResponse.json({ error: 'Failed to load tickets' }, { status: 500 })
