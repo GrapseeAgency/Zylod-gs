@@ -2973,3 +2973,27 @@ model evidencePhotos {
   @@index([ownerType, complaintId])
   @@index([buyerId])
 }
+
+// Operator-attested evidence of a completed external transfer, never a payment
+// instruction. A canonical reference is reserved once across every outbound
+// rail, regardless of method; historical ledger rows are checked as well.
+// The statement locator is an internal evidence ID (not bank credentials,
+// account numbers, statement contents or a publicly accessible URL).
+model outboundTransferRecords {
+  id                 String   @id @default(cuid())
+  referenceKey       String   @unique
+  rail               String
+  ledgerEntryId      String
+  beneficiaryUserId  String
+  amount             Float
+  method             String
+  reference          String
+  statementLocator   String
+  settledAt          DateTime
+  attestedById       String
+  createdAt          DateTime @default(now())
+
+  @@unique([rail, ledgerEntryId])
+  @@index([beneficiaryUserId])
+  @@index([createdAt])
+}

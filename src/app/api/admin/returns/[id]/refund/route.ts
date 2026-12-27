@@ -1,3 +1,4 @@
+import { TransferEvidenceConflict } from '@/lib/outbound-transfers'
 import { PayoutConflict, assertUniquePayoutReference } from '@/lib/payouts'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -228,7 +229,7 @@ export async function POST(
       message: updated.status === 'refunded' ? 'Refund recorded; approved amount is fully settled.' : 'Partial refund recorded; remaining amount stays open for settlement.',
     })
   } catch (error) {
-    if (error instanceof GuardError || error instanceof PayoutConflict) {
+    if (error instanceof GuardError || error instanceof PayoutConflict || error instanceof TransferEvidenceConflict) {
       return NextResponse.json({ error: error.message }, { status: error.status })
     }
     console.error('Admin return refund POST error:', error)

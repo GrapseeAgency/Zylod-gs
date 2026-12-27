@@ -1,3 +1,4 @@
+import { recordExternalTransfer, validateExternalTransfer, TransferEvidenceConflict, shapeTransferEvidence } from '@/lib/outbound-transfers'
 import { PayoutConflict, assertUniquePayoutReference } from '@/lib/payouts'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -36,7 +37,7 @@ export async function PATCH(
         { status: 400 }
       )
     }
-    const { action, reference, note } = parsed.data
+    const { action, reference, note, transferEvidence } = parsed.data
 
     const result = await db.$transaction(async (tx) => {
       const payout = await tx.sellerPayouts.findUnique({ where: { id } })
@@ -53,7 +54,9 @@ export async function PATCH(
         if(changed.count !== 1) throw new PayoutConflict('Payout already decided')
         const updated = await tx.sellerPayouts.findUniqueOrThrow({where:{id}})
         await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'payout_rejected',entityType:'sellerPayouts',entityId:updated.id,metadata:JSON.stringify({amount:updated.amount,method:updated.method,note:note??null})}})
-      return { payout: updated }
+        const owner = await tx.supplierProfiles.findUnique({where:{id:payout.supplierId},select:{userId:true}})
+        if (owner) await tx.notifications.create({data:{userId:owner.userId,type:'payment',title:'Payout request rejected',body:'Your payout request was rejected. The hold was freed; your wallet was not debited.',relatedEntityId:payout.id}})
+        return { payout: updated }
       }
 
       // action === 'complete' — money leaves the ledger NOW, inside this tx.
@@ -67,7 +70,11 @@ export async function PATCH(
       if (wallet.balance < payout.amount) {
         return { insufficient: true as const, payout }
       }
-      await assertUniquePayoutReference(tx, reference!, payout.method)
+      if (!payout.destination?.trim() || payout.fee !== 0) throw new PayoutConflict('Missing beneficiary destination or unallocated payout fee; reconcile before posting')
+      const settledAt = validateExternalTransfer(transferEvidence!, payout.amount, payout.createdAt)
+      const referenceKey = await assertUniquePayoutReference(tx, reference!, payout.method)
+      const evidence = await recordExternalTransfer(tx, {rail:'seller_payout', ledgerEntryId:payout.id, beneficiaryUserId:profile.userId,
+        amount:payout.amount, method:payout.method, reference:reference!, referenceKey, evidence:transferEvidence!, settledAt, actorId:auth.user!.id})
       const debited = await tx.wallets.updateMany({ where: { id: wallet.id, balance: { gte: payout.amount } }, data: { balance: { decrement: payout.amount } } })
       if (debited.count !== 1) throw new PayoutConflict('Wallet balance changed; recheck available funds')
       const newBalance = (await tx.wallets.findUniqueOrThrow({where:{id:wallet.id},select:{balance:true}})).balance
@@ -86,8 +93,9 @@ export async function PATCH(
       })
         if(changed.count !== 1) throw new PayoutConflict('Payout already decided')
         const updated = await tx.sellerPayouts.findUniqueOrThrow({where:{id}})
-      await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'payout_completed',entityType:'sellerPayouts',entityId:updated.id,metadata:JSON.stringify({amount:updated.amount,method:updated.method,reference:updated.reference,note:note??null,balanceAfter:newBalance})}})
-      return { payout: updated }
+      await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'payout_completed',entityType:'sellerPayouts',entityId:updated.id,metadata:JSON.stringify({amount:updated.amount,method:updated.method,reference:updated.reference,note:note??null,balanceAfter:newBalance,transferEvidenceId:evidence.id})}})
+      await tx.notifications.create({data:{userId:profile.userId,type:'payment',title:'External payout recorded',body:`Your payout of ৳${payout.amount.toLocaleString()} was recorded against transfer reference ${reference}. Verify against your statement.`,relatedEntityId:payout.id}})
+      return { payout: updated, evidence }
     })
 
     if ('notFound' in result && result.notFound) {
@@ -116,9 +124,9 @@ export async function PATCH(
       status: payout.status,
       amount: payout.amount,
     })
-    return NextResponse.json({ success: true, data: shapeAdminPayout(payout, undefined), message: action === 'complete' ? 'Payout settled — wallet debited with the reference on record' : 'Payout rejected — the hold is freed, no money moved' })
+    return NextResponse.json({ success: true, data: { ...shapeAdminPayout(payout, undefined), transferEvidence: shapeTransferEvidence("evidence" in result ? result.evidence : null) }, message: action === 'complete' ? 'External payout recorded — wallet debited against operator-attested evidence' : 'Payout rejected — the hold is freed, no money moved' })
   } catch (error) {
-    if (error instanceof PayoutConflict) return NextResponse.json({error:error.message},{status:error.status})
+    if (error instanceof PayoutConflict || error instanceof TransferEvidenceConflict) return NextResponse.json({error:error.message},{status:error.status})
     console.error('Admin payout decision error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

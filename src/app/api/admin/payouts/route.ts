@@ -1,3 +1,4 @@
+import { shapeTransferEvidence } from '@/lib/outbound-transfers'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -47,7 +48,9 @@ export async function GET(request: NextRequest) {
       if (g.status in stats) stats[g.status as 'pending' | 'processing' | 'completed' | 'failed'] += g._count.status
     }
 
-    return NextResponse.json({ success: true, data: rows.map((r) => shapeAdminPayout(r, r.supplier.companyName)), stats })
+    const evidence = await db.outboundTransferRecords.findMany({where:{rail:'seller_payout',ledgerEntryId:{in:rows.map(r=>r.id)}}})
+    const byId = new Map(evidence.map(e=>[e.ledgerEntryId,e]))
+    return NextResponse.json({ success: true, data: rows.map((r) => ({...shapeAdminPayout(r, r.supplier.companyName),transferEvidence:shapeTransferEvidence(byId.get(r.id))})), stats })
   } catch (error) {
     console.error('Admin payouts GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

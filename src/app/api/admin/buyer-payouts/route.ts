@@ -1,3 +1,4 @@
+import { shapeTransferEvidence } from '@/lib/outbound-transfers'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -90,10 +91,12 @@ export async function GET(request: NextRequest) {
       stats.total += row._count._all
     }
 
+    const evidence = await db.outboundTransferRecords.findMany({where:{rail:'buyer_payout',ledgerEntryId:{in:payouts.map(p=>p.id)}}})
+    const byId = new Map(evidence.map(e=>[e.ledgerEntryId,e]))
     const data = payouts.map((p) => {
       const displayName =
         p.user.buyerProfile?.fullName ?? p.user.buyerProfile?.businessName ?? p.user.supplierProfile?.companyName ?? null
-      return shapeAdminBuyerPayout(p, { displayName, email: p.user.email })
+      return {...shapeAdminBuyerPayout(p, { displayName, email: p.user.email }), transferEvidence:shapeTransferEvidence(byId.get(p.id))}
     })
 
     // pending-first for real: explicit rank partition on the page's rows.

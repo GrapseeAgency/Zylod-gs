@@ -143,7 +143,8 @@ try {
  const withdrawals=await Promise.all([request(b2.token,'/api/buyer/withdrawals',withdrawal),request(b2.token,'/api/buyer/withdrawals',withdrawal)])
  expectOne('concurrent withdrawal requests exceed spendable amount',withdrawals,balance(b2.id)===100&&sql("select sum(amount) n from buyerPayouts where userId=? and status='pending'",b2.id).n===75)
  const wid=sql("select id from buyerPayouts where userId=? and status='pending'",b2.id).id
- const wr=ref(),payouts=await Promise.all([request(admin,'/api/admin/buyer-payouts/'+wid,{action:'complete',reference:wr},'PATCH'),request(admin,'/api/admin/buyer-payouts/'+wid,{action:'complete',reference:wr},'PATCH')])
+ const payoutEvidence = (amount) => ({amount,settledAt:new Date().toISOString(),statementLocator:'SYNTHETIC-FIXTURE-'+randomUUID(),beneficiaryConfirmed:true,completedExternally:true});
+const wr=ref(),payouts=await Promise.all([request(admin,'/api/admin/buyer-payouts/'+wid,{action:'complete',reference:wr,transferEvidence:payoutEvidence(75)},'PATCH'),request(admin,'/api/admin/buyer-payouts/'+wid,{action:'complete',reference:wr,transferEvidence:payoutEvidence(75)},'PATCH')])
  expectOne('concurrent duplicate payout decision',payouts,balance(b2.id)===25&&sql("select count(*) n from buyerPayouts where id=? and status='completed'",wid).n===1)
  console.log(JSON.stringify({cases:cases.length,passed:cases.filter(x=>x.ok).length,failed:errors}))
  if(errors.length)process.exitCode=1

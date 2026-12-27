@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ExternalTransferEvidence, emptyEvidence, transferEvidencePayload } from '@/components/admin/external-transfer-evidence'
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -32,6 +33,7 @@ interface PayoutRow {
   destination: string | null;
   reference: string | null;
   fee: number;
+  transferEvidence?: {statementLocator:string;settledAt:string;verification:string} | null;
   processedAt: string | null;
   createdAt: string;
 }
@@ -66,6 +68,7 @@ export function AdminPayoutsManager() {
 
   const [dialog, setDialog] = useState<{ row: PayoutRow; action: 'complete' | 'reject' } | null>(null);
   const [reference, setReference] = useState('');
+  const [transferEvidence, setTransferEvidence] = useState(emptyEvidence);
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -98,6 +101,7 @@ export function AdminPayoutsManager() {
   const openDialog = (row: PayoutRow, action: 'complete' | 'reject') => {
     setDialog({ row, action });
     setReference('');
+    setTransferEvidence(emptyEvidence());
     setNote('');
     setFormError('');
   };
@@ -109,6 +113,8 @@ export function AdminPayoutsManager() {
       setFormError('Transfer reference is required — a settled payout with no reference is an untraceable money claim.');
       return;
     }
+    const evidence = dialog.action === 'complete' ? transferEvidencePayload(transferEvidence,dialog.row.amount) : null;
+    if (dialog.action === 'complete' && !evidence) { setFormError('Verify the external amount, settlement time, evidence ID and beneficiary before recording.'); return; }
     setSaving(true);
     try {
       const res = await fetch(`/api/admin/payouts/${dialog.row.id}`, {
@@ -117,7 +123,7 @@ export function AdminPayoutsManager() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: dialog.action,
-          ...(dialog.action === 'complete' ? { reference: reference.trim() } : {}),
+          ...(dialog.action === 'complete' ? { reference: reference.trim(), transferEvidence:evidence } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
         }),
       });
@@ -224,6 +230,7 @@ export function AdminPayoutsManager() {
                   <span className="text-[10px] text-muted-foreground font-mono shrink-0">ref {p.reference}</span>
                 )}
               </div>
+              {p.status === 'completed' && <p className="text-xs text-muted-foreground pl-7">{p.transferEvidence ? `Operator-attested: ${p.transferEvidence.statementLocator} · ${new Date(p.transferEvidence.settledAt).toLocaleString()}` : 'Historical transfer: supporting evidence not recorded'}</p>}
               {p.destination && (
                 <p className="text-[11px] text-muted-foreground font-mono pl-7 break-all">{p.destination}</p>
               )}
@@ -241,7 +248,7 @@ export function AdminPayoutsManager() {
             </DialogTitle>
             <DialogDescription>
               {dialog?.action === 'complete'
-                ? 'The wallet is debited and the reference is stamped in the SAME transaction — money and record move together.'
+                ? 'Only record a transfer already completed outside Zylod. The wallet debit and evidence are recorded together.'
                 : 'The hold is freed and the row is marked failed. The wallet was never debited, so nothing needs refunding.'}
             </DialogDescription>
           </DialogHeader>
@@ -252,6 +259,7 @@ export function AdminPayoutsManager() {
                 <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={64} placeholder="e.g. TrxID 8HJ2K9LM" aria-label="Transfer reference" />
               </div>
             )}
+            {dialog?.action === 'complete' && <ExternalTransferEvidence value={transferEvidence} onChange={setTransferEvidence} expected={dialog.row.amount}/>}
             <div>
               <Label className="text-xs font-medium block mb-1">Note (optional)</Label>
               <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Context for the audit trail" aria-label="Note" />
@@ -272,7 +280,7 @@ export function AdminPayoutsManager() {
               className={dialog?.action === 'reject' ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : ''}
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-              {dialog?.action === 'complete' ? 'Settle & debit wallet' : 'Reject & free hold'}
+              {dialog?.action === 'complete' ? 'Record completed transfer' : 'Reject & free hold'}
             </Button>
           </DialogFooter>
         </DialogContent>

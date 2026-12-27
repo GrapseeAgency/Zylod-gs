@@ -25,17 +25,15 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
     }
 
-    const payouts = await db.sellerPayouts.findMany({
+    const [payouts,summaryRows] = await Promise.all([db.sellerPayouts.findMany({
       where: { supplierId: profile.id },
       orderBy: { createdAt: 'desc' },
       take: 100,
-    })
-
-    // Real summary derived ONLY from the rows above — zeros when empty.
-    const completed = payouts.filter((p) => p.status === 'completed')
-    const pending = payouts.filter((p) => p.status === 'pending' || p.status === 'processing')
-    const totalPaid = completed.reduce((sum, p) => sum + p.amount, 0)
-    const pendingAmount = pending.reduce((sum, p) => sum + p.amount, 0)
+    }), db.sellerPayouts.groupBy({by:['status'],where:{supplierId:profile.id},_sum:{amount:true},_count:{_all:true}})])
+    const completed = summaryRows.filter(p=>p.status==='completed')
+    const pending = summaryRows.filter(p=>p.status==='pending'||p.status==='processing')
+    const totalPaid = completed.reduce((sum,p)=>sum+(p._sum.amount??0),0)
+    const pendingAmount = pending.reduce((sum,p)=>sum+(p._sum.amount??0),0)
 
     return NextResponse.json({
       success: true,
@@ -43,8 +41,8 @@ export async function GET(request: NextRequest) {
         summary: {
           totalPaid: Math.round(totalPaid * 100) / 100,
           pendingAmount: Math.round(pendingAmount * 100) / 100,
-          completedCount: completed.length,
-          pendingCount: pending.length,
+          completedCount: completed.reduce((n,p)=>n+p._count._all,0),
+          pendingCount: pending.reduce((n,p)=>n+p._count._all,0),
         },
         payouts: payouts.map((p) => ({
           id: p.id,

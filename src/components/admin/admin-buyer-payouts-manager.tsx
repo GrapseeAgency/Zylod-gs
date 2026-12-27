@@ -25,6 +25,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { ExternalTransferEvidence, emptyEvidence, transferEvidencePayload } from '@/components/admin/external-transfer-evidence'
 import { Input } from '@/components/ui/input'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -49,6 +50,7 @@ interface ApiPayoutRow {
   destination: string | null
   reference: string | null
   fee: number
+  transferEvidence?: {statementLocator:string;settledAt:string;verification:string} | null
   processedAt: string | null
   createdAt: string
 }
@@ -113,6 +115,7 @@ export function AdminBuyerPayoutsManager() {
   // Decision dialog state (no optimistic moves — server response applied on 200)
   const [dialogTarget, setDialogTarget] = useState<{ row: ApiPayoutRow; action: 'complete' | 'reject' } | null>(null)
   const [dialogReference, setDialogReference] = useState('')
+  const [transferEvidence,setTransferEvidence] = useState(emptyEvidence)
   const [dialogNote, setDialogNote] = useState('')
   const [dialogError, setDialogError] = useState('')
   const [deciding, setDeciding] = useState(false)
@@ -207,6 +210,7 @@ export function AdminBuyerPayoutsManager() {
   const openDecision = (row: ApiPayoutRow, action: 'complete' | 'reject') => {
     setDialogTarget({ row, action })
     setDialogReference('')
+    setTransferEvidence(emptyEvidence())
     setDialogNote('')
     setDialogError('')
   }
@@ -223,13 +227,15 @@ export function AdminBuyerPayoutsManager() {
         setDialogError('Transfer reference is required to complete a payout (TRXID / bank ref)')
         return
       }
+      const evidence = action === 'complete' ? transferEvidencePayload(transferEvidence,row.amount) : null
+      if (action==='complete' && !evidence) {setDialogError('Verify the external amount, settlement time, evidence ID and beneficiary before recording.'); return}
       const res = await fetch(`/api/admin/buyer-payouts/${encodeURIComponent(row.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
           action,
-          ...(reference ? { reference } : {}),
+          ...(action==='complete' ? { reference, transferEvidence:evidence } : {}),
           ...(note ? { note } : {}),
         }),
       })
@@ -387,7 +393,8 @@ export function AdminBuyerPayoutsManager() {
                       <td className="px-3 py-2.5 font-mono max-w-[220px] truncate text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{p.destination || '--'}</td>
                       <td className="px-3 py-2.5 text-right font-black whitespace-nowrap">
                         {formatPrice(p.amount)}
-                        {p.reference ? <span className="block text-[9px] text-slate-400 dark:text-neutral-500 font-normal">ref {p.reference}</span> : null}
+                        {p.status==='completed' && <span className="text-xs text-muted-foreground">{p.transferEvidence ? `Operator-attested: ${p.transferEvidence.statementLocator} · ${formatDate(p.transferEvidence.settledAt)}` : 'Historical transfer: supporting evidence not recorded'}</span>}
+                    {p.reference ? <span className="block text-[9px] text-slate-400 dark:text-neutral-500 font-normal">ref {p.reference}</span> : null}
                       </td>
                       <td className="px-3 py-2.5"><StatusChip status={p.status} /></td>
                       <td className="px-3 py-2.5 text-slate-400 dark:text-neutral-500 whitespace-nowrap">{formatDate(p.createdAt)}</td>
@@ -422,6 +429,7 @@ export function AdminBuyerPayoutsManager() {
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                     <span className="bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-lg px-2 py-1 capitalize inline-flex items-center gap-1"><PIcon className="h-3 w-3" />{p.method}</span>
+                    {p.status==='completed' && <span className="text-xs text-muted-foreground">{p.transferEvidence ? `Operator-attested: ${p.transferEvidence.statementLocator} · ${formatDate(p.transferEvidence.settledAt)}` : 'Historical transfer: supporting evidence not recorded'}</span>}
                     {p.reference ? <span className="bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-lg px-2 py-1 font-mono">ref {p.reference}</span> : null}
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-mono break-all">{p.destination || '--'}</p>
@@ -481,7 +489,7 @@ export function AdminBuyerPayoutsManager() {
                 </DialogTitle>
                 <DialogDescription className="text-xs">
                   {dialogTarget.action === 'complete'
-                    ? `${dialogTarget.row.claimant.displayName || dialogTarget.row.claimant.email || 'The buyer'} · ${dialogTarget.row.method} · ${dialogTarget.row.destination || 'destination on file'}. Settling debits ${formatPrice(dialogTarget.row.amount)} from their wallet and records your transfer reference — this is the only action that moves the money. Only continue after the transfer really left the company account.`
+                    ? `${dialogTarget.row.claimant.displayName || dialogTarget.row.claimant.email || 'The buyer'} · ${dialogTarget.row.method} · ${dialogTarget.row.destination || 'destination on file'}. Settling debits ${formatPrice(dialogTarget.row.amount)} from their wallet and records your transfer reference — this records the completed transfer, not sends money. Only continue after verifying the actual external payment and beneficiary.`
                     : `Ref on file: ${dialogTarget.row.destination || '--'}. Rejecting marks this request FAILED — no money moves, the hold is freed, and the buyer is notified. They can request again with corrected details.`}
                 </DialogDescription>
               </DialogHeader>
@@ -499,6 +507,7 @@ export function AdminBuyerPayoutsManager() {
                     />
                   </div>
                 )}
+                {dialogTarget.action==='complete' && <ExternalTransferEvidence value={transferEvidence} onChange={setTransferEvidence} expected={dialogTarget.row.amount}/>}
                 <div className="space-y-1">
                   <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 block">Decision note (optional)</label>
                   <Input
@@ -524,7 +533,7 @@ export function AdminBuyerPayoutsManager() {
                   disabled={deciding || (dialogTarget.action === 'complete' && dialogReference.trim().length < 3)}
                   className={`h-10 px-5 rounded-xl text-xs font-bold text-white ${dialogTarget.action === 'complete' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'}`}
                 >
-                  {deciding ? 'Recording…' : dialogTarget.action === 'complete' ? 'Confirm & settle' : 'Reject request'}
+                  {deciding ? 'Recording…' : dialogTarget.action === 'complete' ? 'Record completed transfer' : 'Reject request'}
                 </Button>
               </DialogFooter>
             </>

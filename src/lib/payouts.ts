@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
+import { transferEvidenceSchema, assertUnusedTransferReference } from '@/lib/outbound-transfers'
 
 /**
  * Task 107: THE PAYOUT RAIL (shared contracts). Withdrawal requests are a
@@ -32,12 +33,15 @@ export const payoutDecisionSchema = z
     action: z.enum(['complete', 'reject']),
     reference: z.string().trim().min(3, 'Transfer reference is required to complete a payout (TRXID / bank ref)').max(64).optional(),
     note: z.string().trim().max(500).optional(),
+    transferEvidence: transferEvidenceSchema.optional(),
   })
   .strict()
   .superRefine((d, ctx) => {
     if (d.action === 'complete' && !d.reference) {
       ctx.addIssue({ code: 'custom', message: 'Transfer reference is required to complete a payout (TRXID / bank ref)' })
     }
+    if (d.action === 'complete' && !d.transferEvidence) ctx.addIssue({code:'custom', message:'Completed external transfer evidence is required'})
+    if (d.action === 'reject' && (d.reference || d.transferEvidence)) ctx.addIssue({code:'custom', message:'A rejected payout cannot claim a completed transfer'})
   })
 
 /**
@@ -126,9 +130,6 @@ export async function pendingBuyerHold(tx: Prisma.TransactionClient, userId: str
   const held=await tx.buyerPayouts.aggregate({where:{userId,status:{in:['pending','processing']}},_sum:{amount:true}})
   return Math.round((held._sum.amount??0)*100)/100
 }
-export async function assertUniquePayoutReference(tx: Prisma.TransactionClient, reference: string, method: string) {
-  if (await tx.buyerPayouts.findFirst({where:{reference,method,status:'completed'},select:{id:true}}) ||
-      await tx.sellerPayouts.findFirst({where:{reference,method,status:'completed'},select:{id:true}}) ||
-      await tx.refunds.findFirst({where:{reference,method,status:'processed'},select:{id:true}}))
-    throw new PayoutConflict('This transfer reference was already recorded for an outgoing payment')
+export async function assertUniquePayoutReference(tx: Prisma.TransactionClient, reference: string, _method: string) {
+  return assertUnusedTransferReference(tx,reference)
 }

@@ -156,22 +156,23 @@ export async function GET(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const [wallet, rows] = await Promise.all([
+    const [wallet, rows, holds] = await Promise.all([
       db.wallets.findFirst({ where: { userId: auth.user.id }, select: { balance: true } }),
       db.buyerPayouts.findMany({
         where: { userId: auth.user.id },
         orderBy: [{ createdAt: 'desc' }],
         take: 100,
       }),
+      db.buyerPayouts.aggregate({where:{userId:auth.user.id,status:{in:['pending','processing']}},_sum:{amount:true}}),
     ])
-    const onHold = holdsOn(rows.filter((r) => r.status === 'pending' || r.status === 'processing'))
+    const onHold = Math.round((holds._sum.amount??0)*100)/100
     const balance = wallet?.balance ?? 0
     return NextResponse.json({
       success: true,
       data: {
         balance,
         onHold,
-        available: balance - onHold,
+        available: Math.max(0,Math.round((balance-onHold)*100)/100),
         payouts: rows.map((r) => ({
           id: r.id,
           amount: r.amount,
