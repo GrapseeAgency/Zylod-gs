@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
+import { storedReviewMediaReferences } from '@/lib/review-media-references'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { buyerHasDeliveredProduct, requireNewRootReview, refreshRootReviewRating, RootReviewAlreadyExists } from '@/lib/review-purchase-evidence'
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
         productId: r.productId,
         rating: r.rating,
         comment: r.comment,
-        images: r.images ? JSON.parse(r.images) : [],
+        images: storedReviewMediaReferences(r.images),
         verifiedPurchase: r.verifiedPurchase,
         createdAt: r.createdAt.toISOString(),
         buyerName: r.buyer?.buyerProfile?.businessName || r.buyer?.buyerProfile?.fullName || 'Buyer',

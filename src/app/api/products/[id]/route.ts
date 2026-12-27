@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
+import { storedReviewMediaReferences } from '@/lib/review-media-references'
 
 function mapReview(review: {
   id: string
@@ -15,7 +16,7 @@ function mapReview(review: {
     id: review.id,
     rating: review.rating,
     comment: review.comment,
-    images: review.images ? JSON.parse(review.images) : [],
+    images: storedReviewMediaReferences(review.images),
     verifiedPurchase: review.verifiedPurchase,
     createdAt: review.createdAt,
     buyer: {

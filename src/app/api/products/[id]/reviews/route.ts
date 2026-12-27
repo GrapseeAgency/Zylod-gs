@@ -1,10 +1,11 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
-import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { buyerHasDeliveredProduct, requireNewRootReview, refreshRootReviewRating, RootReviewAlreadyExists } from '@/lib/review-purchase-evidence'
+import { productReviewArchivePage } from '@/lib/product-review-archive'
+import { storedReviewMediaReferences } from '@/lib/review-media-references'
 
 function mapReview(review: {
   id: string
@@ -16,15 +17,11 @@ function mapReview(review: {
   createdAt: Date
   buyer: { id: string; buyerProfile: { fullName: string | null; businessName: string | null; businessType: string | null } | null }
 }) {
-  let images: string[] = []
-  try {
-    if (review.images) images = JSON.parse(review.images)
-  } catch { /* ignore malformed images */ }
   return {
     id: review.id,
     rating: review.rating,
     comment: review.comment,
-    images,
+    images: storedReviewMediaReferences(review.images),
     verifiedPurchase: review.verifiedPurchase,
     replyToId: review.replyToId,
     createdAt: review.createdAt,
@@ -44,128 +41,86 @@ export async function GET(
 ) {
   try {
     const { id } = await params
-    const searchParams = request.nextUrl.searchParams
-    const page = parseInt(searchParams.get('page') || '1')
-    const limit = parseInt(searchParams.get('limit') || '10')
-    const sortBy = searchParams.get('sortBy') || 'newest'
-    const ratingFilter = searchParams.get('rating')
+    return await db.$transaction(async tx => {
+      // Preserve the existing product existence/read scope; the archive
+      // selection is over actual top-level review rows for this product.
+      const product = await tx.products.findUnique({ where: { id }, select: { id: true } })
+      if (!product) return NextResponse.json({ error: 'Product not found' }, { status: 404 })
+      const window = await productReviewArchivePage(tx, id, request.nextUrl.searchParams)
+      if (!window) return NextResponse.json({ error: 'Review position changed; start a new page.' }, { status: 400 })
 
-    // Verify product exists
-    const product = await db.products.findUnique({ where: { id } })
-    if (!product) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-    }
-
-    // Build where clause — top-level reviews only (replies nested)
-    const where: Record<string, unknown> = { productId: id, replyToId: null }
-    if (ratingFilter) {
-      const rating = parseInt(ratingFilter)
-      if (rating >= 1 && rating <= 5) {
-        where.rating = rating
-      }
-    }
-
-    // Determine sort order
-    const orderBy: Prisma.reviewsOrderByWithRelationInput = (() => {
-      switch (sortBy) {
-        case 'highest':
-          return { rating: 'desc' }
-        case 'lowest':
-          return { rating: 'asc' }
-        default:
-          return { createdAt: 'desc' }
-      }
-    })()
-
-    const total = await db.reviews.count({ where })
-
-    const reviews = await db.reviews.findMany({
-      where,
-      include: {
-        buyer: {
-          select: {
-            id: true,
-            buyerProfile: {
-              select: {
-                fullName: true,
-                businessName: true,
-                businessType: true,
+      const rows = await tx.reviews.findMany({
+        where: { id: { in: window.ids }, productId: id, replyToId: null },
+        include: {
+          buyer: {
+            select: {
+              id: true,
+              buyerProfile: {
+                select: {
+                  fullName: true,
+                  businessName: true,
+                  businessType: true,
+                },
               },
             },
           },
-        },
-        replies: {
-          orderBy: { createdAt: 'asc' },
-          include: {
-            buyer: {
-              select: {
-                id: true,
-                buyerProfile: {
-                  select: {
-                    fullName: true,
-                    businessName: true,
-                    businessType: true,
+          replies: {
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            include: {
+              buyer: {
+                select: {
+                  id: true,
+                  buyerProfile: {
+                    select: {
+                      fullName: true,
+                      businessName: true,
+                      businessType: true,
+                    },
                   },
                 },
               },
             },
           },
         },
-      },
-      orderBy,
-      skip: (page - 1) * limit,
-      take: limit,
-    })
+      })
+      const byId = new Map(rows.map(row => [row.id,row]))
+      const reviews = window.ids.flatMap(id => { const row = byId.get(id); return row ? [row] : [] })
 
-    // Calculate summary stats from ALL top-level reviews
-    const allReviews = await db.reviews.findMany({
-      where: { productId: id, replyToId: null },
-      select: { rating: true, comment: true },
-    })
+      // The existing summary covers ALL root reviews, separately from a
+      // filtered page count. Aggregate real ratings without hydrating history
+      // comments or counting nonrating threaded replies.
+      const groups = await tx.reviews.groupBy({ where: { productId:id, replyToId:null }, by:['rating'], _count:{_all:true} })
+      const totalReviews = groups.reduce((n,g) => n + g._count._all,0)
+      const avgRating = totalReviews ? groups.reduce((n,g) => n + g.rating*g._count._all,0) / totalReviews : 0
+      const countOf = (rating: number) => groups.find(g => g.rating === rating)?._count._all ?? 0
+      const ratingDistribution = [1,2,3,4,5].map(rating => ({
+        rating, count: countOf(rating), percentage: totalReviews ? Math.round(countOf(rating)*100/totalReviews) : 0,
+      }))
+      const sentimentSummary = {
+        positive: groups.filter(g => g.rating >= 4).reduce((n,g)=>n+g._count._all,0),
+        neutral: countOf(3),
+        negative: groups.filter(g => g.rating <= 2).reduce((n,g)=>n+g._count._all,0),
+      }
 
-    const totalReviews = allReviews.length
-    const avgRating = totalReviews > 0
-      ? allReviews.reduce((sum, r) => sum + r.rating, 0) / totalReviews
-      : 0
+      // Map reviews with buyer info + nested replies
+      const mappedReviews = reviews.map(review => ({
+        ...mapReview(review),
+        replies: (review.replies || []).map(reply => mapReview(reply)),
+      }))
 
-    const ratingDistribution = [1, 2, 3, 4, 5].map(r => ({
-      rating: r,
-      count: allReviews.filter(rev => rev.rating === r).length,
-      percentage: totalReviews > 0
-        ? Math.round((allReviews.filter(rev => rev.rating === r).length / totalReviews) * 100)
-        : 0,
-    }))
-
-    // Simple sentiment analysis based on rating
-    const sentimentSummary = {
-      positive: allReviews.filter(r => r.rating >= 4).length,
-      neutral: allReviews.filter(r => r.rating === 3).length,
-      negative: allReviews.filter(r => r.rating <= 2).length,
-    }
-
-    // Map reviews with buyer info + nested replies
-    const mappedReviews = reviews.map(review => ({
-      ...mapReview(review),
-      replies: (review.replies || []).map(reply => mapReview(reply)),
-    }))
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        reviews: mappedReviews,
-        summary: {
-          avgRating: Math.round(avgRating * 10) / 10,
-          totalReviews,
-          ratingDistribution,
-          sentimentSummary,
+      return NextResponse.json({
+        success: true,
+        data: {
+          reviews: mappedReviews,
+          summary: {
+            avgRating: Math.round(avgRating * 10) / 10,
+            totalReviews,
+            ratingDistribution,
+            sentimentSummary,
+          },
         },
-      },
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
+        pagination: window.pagination,
+      })
     })
   } catch (error) {
     console.error('Product reviews GET error:', error)
