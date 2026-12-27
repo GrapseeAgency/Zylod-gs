@@ -1,3 +1,4 @@
+import { overallOrderStatus, type OrderOverallStatus } from '@/lib/order-overall-status'
 import { platformFinanceTotals } from '@/lib/platform-finance-totals'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -19,10 +20,9 @@ import { requireUserType } from '@/lib/auth'
  * status = 'success' — filtering on the non-existent 'paid' status would
  * silently report ৳0 forever, which would be a false zero.
  *
- * NOTE on ordersByStatus: the orders table has no status column; order
- * status is derived from subOrder statuses using the exact same derivation
- * as the admin payments queue (/api/admin/orders) — 'processing' |
- * 'delivered' | 'cancelled' | 'shipped'.
+ * Order status comes from actual subOrder statuses. ordersByStatus is the
+ * older coarse compatibility view; ordersByFulfillmentStatus is the exact
+ * canonical parent state including mixed/returned shipments.
  */
 export async function GET(request: NextRequest) {
   const auth = await requireUserType(request, ['admin'])
@@ -131,15 +131,18 @@ export async function GET(request: NextRequest) {
     }
 
     const ordersByStatus: Record<string, number> = { processing: 0, shipped: 0, delivered: 0, cancelled: 0 }
+    const ordersByFulfillmentStatus: Record<OrderOverallStatus, number> = { pending: 0, confirmed: 0, packed: 0, shipped: 0, delivered: 0, cancelled: 0, returned: 0, partial: 0 }
     for (const o of ordersWithSubOrders) {
       const st = deriveOrderStatus(o.subOrders.map((s) => s.status))
       ordersByStatus[st] = (ordersByStatus[st] || 0) + 1
+      ordersByFulfillmentStatus[overallOrderStatus(o.subOrders.map(s => s.status || 'pending'))]++
     }
 
     const recentOrders = recentOrdersRaw.map((o) => ({
       id: o.id,
       orderNumber: o.orderNumber,
       status: deriveOrderStatus(o.subOrders.map((s) => s.status)),
+      fulfillmentStatus: overallOrderStatus(o.subOrders.map(s => s.status || 'pending')),
       paymentStatus: o.paymentStatus,
       totalAmount: o.totalAmount,
       placedAt: o.placedAt.toISOString(),
@@ -157,6 +160,7 @@ export async function GET(request: NextRequest) {
           totalCategories,
           totalOrders,
           ordersByStatus,
+          ordersByFulfillmentStatus,
           totalSubOrders,
           subOrdersByStatus,
           totalPayments,
@@ -187,7 +191,7 @@ export async function GET(request: NextRequest) {
         dataNotes: [
           'Verified gross order receipts are successful payment records, not platform revenue. Net recorded order consideration deducts recorded external return/cancellation refunds. Platform revenue is not recorded by an approved fee ledger.',
           'Return and complaint counts come from their actual tables.',
-          'ordersByStatus is derived from subOrder statuses using the same rules as the admin payments queue (orders have no status column).',
+          'ordersByFulfillmentStatus is the canonical overall state derived from actual recorded shipments. ordersByStatus retains the prior coarse compatibility buckets; recent order fulfillmentStatus is canonical.',
         ],
       },
     })

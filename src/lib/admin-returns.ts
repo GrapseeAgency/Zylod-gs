@@ -14,6 +14,7 @@
  * financial truth.
  */
 import type { returnRequests, returnRequestItems, refunds, returnReceipts, outboundTransferRecords, refundFundingAllocations } from '@prisma/client'
+import { overallOrderStatus, type OrderOverallStatus } from './order-overall-status'
 import { shapeTransferEvidence } from '@/lib/outbound-transfers'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from './order-restoration-basis'
 import { receiptMeasurementView, type ReceiptMeasurementView, type ReceiptOrderLine } from './return-receipt-measurements'
@@ -25,8 +26,10 @@ export type ReturnStatus = (typeof RETURN_STATUSES)[number]
 
 export interface AdminReturnOrderInfo {
   orderNumber: string | null
-  /** orders has NO status column — derived from subOrders exactly like /api/admin/orders. */
+  /** Legacy coarse status, retained for existing clients. */
   status: string | null
+  /** Canonical actual overall fulfillment projection across the recorded shipments. */
+  fulfillmentStatus: OrderOverallStatus
   paymentStatus: string | null
 }
 
@@ -192,6 +195,7 @@ export function serializeAdminReturn(
       ? {
           orderNumber: order.orderNumber,
           status: deriveOrderStatus(order.subOrders.map((s) => s.status)),
+          fulfillmentStatus: overallOrderStatus(order.subOrders.map(s => s.status || 'pending')),
           paymentStatus: order.paymentStatus,
         }
       : null,

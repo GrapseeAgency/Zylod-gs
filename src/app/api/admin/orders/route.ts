@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
+import { overallOrderStatus } from '@/lib/order-overall-status'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
 type OrderWithIncludes = Prisma.ordersGetPayload<{
@@ -117,7 +118,8 @@ export async function GET(request: NextRequest) {
             orderNumber: o.orderNumber,
             totalAmount: o.totalAmount,
             paymentStatus: o.paymentStatus,
-            status: derivedStatus,
+            status: derivedStatus, // legacy coarse compatibility
+            fulfillmentStatus: overallOrderStatus(statuses),
             placedAt: o.placedAt.toISOString(),
             buyer: o.buyer
               ? { id: o.buyer.id, email: o.buyer.email, name: buyerName, userType: o.buyer.userType }

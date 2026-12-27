@@ -222,7 +222,7 @@ export async function GET(request: NextRequest) {
           ),
           counts: { ...counts, total },
           dataNotes: [
-            'Order status is derived from sub-order statuses (orders has no status column) using the same derivation as /api/admin/orders.',
+            'Order fulfillmentStatus is the canonical actual overall state of the recorded shipments. Legacy order.status retains the earlier coarse compatibility labels.',
             'Buyer name comes from the buyer profile (users table has no name column); a missing profile or email is shown as null.',
             'Refunds are a real ledger of money that actually moved OUTSIDE this system (bank transfer / mobile banking / cash) — recording one requires a real transaction reference; the return closes only at full approved settlement. This rail never moves money itself.',
             'orders.paymentStatus is deliberately never modified by the refund rail — no real payment write-back exists, and flipping it without one would fake financial truth.',
