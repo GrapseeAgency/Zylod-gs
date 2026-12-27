@@ -1426,7 +1426,25 @@ model rfqItems {
   @@index([rfqId])
 }
 
+model rfqQuoteRevisionRequests {
+  id               String   @id @default(cuid())
+  quoteId          String
+  quoteRevision    Int
+  buyerNote        String?
+  targetsSnapshot  String
+  status           String   @default("pending") // pending | revised | declined | closed
+  responseNote     String?
+  responseRevision Int?
+  createdAt        DateTime @default(now())
+  resolvedAt       DateTime?
+  quote            rfqQuotes @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+
+  @@unique([quoteId, quoteRevision])
+  @@index([status, quoteId])
+}
+
 model rfqQuotes {
+  revisionRequests rfqQuoteRevisionRequests[]
   id           String   @id @default(cuid())
   rfqId        String
   supplierId   String

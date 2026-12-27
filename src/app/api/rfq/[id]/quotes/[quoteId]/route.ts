@@ -43,6 +43,9 @@ export async function PATCH(request:NextRequest,{params}:{params:Promise<{id:str
         await tx.rfqRequests.update({where:{id},data:{status:'awarded'}})
         rfqStatus='awarded'
       }
+      // A non-binding request never reserves or blocks an award. Once a quote
+      // is decided, pending conversations about that sheet are no longer open.
+      await tx.rfqQuoteRevisionRequests.updateMany({where:{status:'pending',...(action==='accept'?{quote:{rfqId:id}}:{quoteId:quote.id})},data:{status:'closed',resolvedAt:new Date()}})
       const updated=await tx.rfqQuotes.findUniqueOrThrow({where:{id:quote.id}})
       await tx.auditLogs.create({data:{actorId,action:action==='accept'?'rfq_quote_accepted':'rfq_quote_rejected',entityType:'rfqQuotes',entityId:quote.id,metadata:JSON.stringify({rfqId:id,quoteId:quote.id,revision:quote.revision,offer:parseRfqOffer(quote.offerSnapshot),lines:parseBasketOffer(quote.offerSnapshot,quote.offerMode)})}})
       return {quote:updated,rfqStatus}

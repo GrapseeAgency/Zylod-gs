@@ -1,3 +1,4 @@
+import { latestRevisionRequest,revisionRequestView } from '@/lib/rfq-revision-request'
 import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
@@ -77,14 +78,14 @@ export async function GET(
     let myQuote: Record<string, unknown> | null = null
     if (supplierScope) {
       const own = await db.rfqQuotes.findFirst({
-        where: { rfqId: rfq.id, supplierId: supplierScope },
+        where: { rfqId: rfq.id, supplierId: supplierScope },include:{revisionRequests:latestRevisionRequest},
       })
       if (own) {
         myQuote = {
           id: own.id,
           rfqId: own.rfqId,
           supplierId: own.supplierId,
-          revision:own.revision,
+          revision:own.revision,revisionRequest:revisionRequestView(own.revisionRequests[0]),
           offerMode:own.offerMode,
           offer:parseRfqOffer(own.offerSnapshot),lines:parseBasketOffer(own.offerSnapshot,own.offerMode),
           pricePerUnit: own.pricePerUnit,

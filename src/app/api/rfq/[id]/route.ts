@@ -1,3 +1,4 @@
+import { latestRevisionRequest,revisionRequestView } from '@/lib/rfq-revision-request'
 import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { legacyLinkedOffer, parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
@@ -53,6 +54,7 @@ export async function GET(
           orderBy: { createdAt: 'desc' },
           include: {
             supplier: { select: { id: true, companyName: true } },
+            revisionRequests:{...latestRevisionRequest,where:{quote:{rfqRequest:{buyerId:auth.user.id}}}},
           },
         },
         buyer: { include: { buyerProfile: { select: { fullName: true } } } },
@@ -90,6 +92,7 @@ export async function GET(
         rfqId: q.rfqId,
         supplierId: q.supplierId,
         revision:q.revision,
+        ...(isOwner?{revisionRequest:revisionRequestView(q.revisionRequests[0])}:{}),
         offerMode:q.offerMode,
         offer:parseRfqOffer(q.offerSnapshot),lines:parseBasketOffer(q.offerSnapshot,q.offerMode),
         legacyOffer:legacyLinkedOffer(rfq,q,rfq.product),

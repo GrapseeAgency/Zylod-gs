@@ -51,8 +51,10 @@ export async function GET(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   const isAdmin = auth.user.userType === 'admin'
+  let supplierScope:string|null=null
   if (!isAdmin) {
     const profile = await resolveSupplierProfile(auth.user)
+    supplierScope=profile?.id??null
     if (!profile) {
       return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
     }
@@ -87,7 +89,12 @@ export async function GET(request: NextRequest) {
     const q = (searchParams.get('q') || '').trim()
 
     const where: Record<string, unknown> = {}
-    if (statusFilter) where.status = statusFilter
+    const needsRevision=searchParams.get('needsRevision')==='true'
+    if(needsRevision && !supplierScope)return NextResponse.json({error:'This work queue is for a quoting supplier.'},{status:400})
+    if(needsRevision){
+      where.status='quoted'
+      where.quotes={some:{supplierId:supplierScope,status:'pending',revisionRequests:{some:{status:'pending'}}}}
+    }else if (statusFilter) where.status = statusFilter
     if (q) where.title = { contains: q }
 
     const [rfqs, total] = await Promise.all([

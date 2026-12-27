@@ -1,3 +1,4 @@
+import { rfqTransaction,rfqErrorResponse,RfqContractError } from '@/lib/rfq-write'
 import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -149,22 +150,14 @@ export async function PATCH(
       )
     }
 
-    const [, updated] = await db.$transaction([
-      db.rfqRequests.update({ where: { id }, data: { status: 'closed' } }),
-      db.auditLogs.create({
-        data: {
-          actorId: auth.user.id,
-          action: 'rfq_closed',
-          entityType: 'rfqRequests',
-          entityId: id,
-          metadata: JSON.stringify({
-            rfqId: id,
-            before: existing.status,
-            after: 'closed',
-          }),
-        },
-      }),
-    ])
+    const actorId=auth.user.id
+    const updated=await rfqTransaction(id,async tx=>{
+      const closed=await tx.rfqRequests.updateMany({where:{id,status:{in:['open','quoted']}},data:{status:'closed'}})
+      if(closed.count!==1)throw new RfqContractError('The request has already been closed or awarded.')
+      await tx.rfqQuoteRevisionRequests.updateMany({where:{quote:{rfqId:id},status:'pending'},data:{status:'closed',resolvedAt:new Date()}})
+      await tx.auditLogs.create({data:{actorId,action:'rfq_closed',entityType:'rfqRequests',entityId:id,metadata:JSON.stringify({rfqId:id,before:existing.status,after:'closed'})}})
+      return tx.rfqRequests.findUniqueOrThrow({where:{id},select:{id:true,status:true,updatedAt:true}})
+    })
 
     // Real-time closure notice into the token-gated rfq:<id> room (rooms are
     // token-issued by /api/realtime/room-token, rfq support Task 52-a).
@@ -174,6 +167,7 @@ export async function PATCH(
 
     return NextResponse.json({ success: true, data: updated })
   } catch (error) {
+    const known=rfqErrorResponse(error);if(known)return known
     console.error('Admin RFQ close PATCH error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

@@ -1,3 +1,4 @@
+import { revisionRequestView } from '@/lib/rfq-revision-request'
 import { isBasketMode, basketPrices, parseBasketOffer, priceBasket } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -91,12 +92,17 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
         if(updated.count!==1)throw new RfqContractError('The quote changed. Refresh and review its latest revision.')
         saved=await tx.rfqQuotes.findUniqueOrThrow({where:{id:own.id}})
       }else saved=await tx.rfqQuotes.create({data:{...data,rfqId:id,supplierId:profile.id,revision:data.offerMode===null?0:1}})
+      if(own){
+        const replied=await tx.rfqQuoteRevisionRequests.updateMany({where:{quoteId:saved.id,quoteRevision:own.revision,status:'pending'},data:{status:'revised',responseRevision:saved.revision,resolvedAt:new Date()}})
+        if(replied.count)await tx.notifications.create({data:{userId:rfq.buyerId,type:'system',relatedEntityId:id,title:'Supplier revised your quote',body:'Review the new complete quote. Your requested prices were not accepted automatically.'}})
+      }
       if(rfq.status==='open')await tx.rfqRequests.update({where:{id},data:{status:'quoted'}})
       await tx.auditLogs.create({data:{actorId,action:'rfq_quoted',entityType:'rfqRequests',entityId:id,metadata:JSON.stringify({actorType:'supplier',supplierId:profile.id,rfqId:id,quoteId:saved.id,before:own?quoteView(own):null,after:quoteView(saved)})}})
-      return saved
+      const negotiation=own&&isBasketMode(rfq.requestMode)?await tx.rfqQuoteRevisionRequests.findFirst({where:{quoteId:saved.id},orderBy:{quoteRevision:'desc'}}):null
+      return {...saved,revisionRequest:revisionRequestView(negotiation??undefined)}
     })
     void broadcastToRoom(`rfq:${id}`,'rfq:new-quote',{rfqId:id,quoteId:quote.id,pricePerUnit:quote.pricePerUnit,totalPrice:quote.totalPrice,deliveryDays:quote.deliveryDays,status:quote.status,revision:quote.revision,updatedAt:quote.createdAt.toISOString()})
-    return NextResponse.json({success:true,data:quoteView(quote)},{status:201})
+    return NextResponse.json({success:true,data:{...quoteView(quote),revisionRequest:quote.revisionRequest}},{status:201})
   }catch(error){
     const known=rfqErrorResponse(error);if(known)return known
     console.error('Supplier RFQ quote POST error:',error)
