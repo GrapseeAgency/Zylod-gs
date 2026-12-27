@@ -397,7 +397,7 @@ export function QuoteRequestPage() {
           </p>
           <div className="space-y-2 pt-2">
             <Button className="w-full min-h-11 text-xs font-bold rounded-xl" onClick={() => navigate('rfq-list')}>
-              View My Quote Requests
+              {t('View My Quote Requests')}
             </Button>
             <Button variant="outline" className="w-full min-h-11 text-xs font-bold rounded-xl border-slate-200 dark:border-neutral-800" onClick={() => navigate('home')}>
               {t("Back to Home")}
@@ -743,14 +743,14 @@ export function QuoteRequestPage() {
           <Button type="submit" disabled={submitting || attachedProductBlocked || variantBlocked} className="w-full min-h-11 text-xs font-bold rounded-2xl shadow-md">
             {submitting ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> Submitting request…
+                <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> {t('Submitting request…')}
               </>
             ) : attachedProductBlocked ? (
-              productError ? 'Retry the attached product first' : 'Loading attached product…'
+              t(productError ? 'Retry the attached product first' : 'Loading attached product…')
             ) : variantBlocked ? (
-              'Choose a specific variant first'
+              t('Choose a specific variant first')
             ) : (
-              'Submit Quote Request'
+              t('Submit Quote Request')
             )}
           </Button>
           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 text-center">

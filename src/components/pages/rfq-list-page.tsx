@@ -727,9 +727,9 @@ export function RfqListPage() {
                                           {isActing ? (
                                             <Loader2 className="h-4 w-4 animate-spin mx-auto" />
                                           ) : isArmed && armed?.action === 'accept' ? (
-                                            'Confirm accept'
+                                            t('Confirm accept')
                                           ) : (
-                                            'Accept'
+                                            t('Accept')
                                           )}
                                         </button>
                                         <button
@@ -744,9 +744,9 @@ export function RfqListPage() {
                                               ? 'bg-primary text-white border-primary hover:bg-primary/90'
                                               : 'bg-white dark:bg-gray-900 text-primary border-[#FECDD3] hover:bg-[#FFF1F2] dark:bg-rose-950/30'
                                           }`}
-                                          aria-label={isArmed && armed?.action === 'reject' ? 'Confirm reject quote' : 'Reject quote'}
+                                          aria-label={t(isArmed && armed?.action === 'reject' ? 'Confirm reject quote' : 'Reject quote')}
                                         >
-                                          {isArmed && armed?.action === 'reject' ? 'Confirm reject' : 'Reject'}
+                                          {t(isArmed && armed?.action === 'reject' ? 'Confirm reject' : 'Reject')}
                                         </button>
                                       </div>
                                     ) : (
@@ -787,7 +787,7 @@ export function RfqListPage() {
                             </button>
                           ) : acceptedQuote ? (
                             <p className="text-[11px] text-[#6B7280] dark:text-gray-400 bg-[#F8F9FA] dark:bg-gray-950 rounded-lg px-3 py-2">
-                              This accepted inquiry does not contain an agreed orderable SKU/variant. To place an order, ask for a new explicit SKU-linked quote; no product or stock will be guessed.
+                              {t('This accepted inquiry does not contain an agreed orderable SKU/variant. To place an order, ask for a new explicit SKU-linked quote; no product or stock will be guessed.')}
                             </p>
                           ) : null
                         )}
@@ -869,9 +869,9 @@ export function RfqListPage() {
                 <p className="text-[11px] leading-relaxed text-[#6B7280] dark:text-gray-400">
                   {t("The order uses the negotiated quote price, not the list price. Stock is reserved immediately and this request is marked converted — this cannot be undone.")}
                 </p>
-                <label className="block font-semibold" htmlFor="rfq-address">Delivery address</label>
+                <label className="block font-semibold" htmlFor="rfq-address">{t('Delivery address')}</label>
                 <select id="rfq-address" className="w-full rounded-lg border bg-background p-2 min-h-11" value={deliveryAddressId} onChange={e=>setDeliveryAddressId(e.target.value)}>
-                  <option value="">{addressLoading?'Loading addresses…':'Choose a saved address'}</option>
+                  <option value="">{t(addressLoading?'Loading addresses…':'Choose a saved address')}</option>
                   {addresses.map(a=><option key={a.id} value={a.id}>{a.label} · {a.addressLine1 || a.address_line1} · {a.city}</option>)}
                 </select>
                 {!addressLoading && addresses.length===0 && <p>{t("No saved address. Add one from your account before placing the order.")}</p>}
@@ -902,7 +902,7 @@ export function RfqListPage() {
                 disabled={converting || !deliveryAddressId || !shippingConsent}
                 className="inline-flex items-center justify-center gap-1.5 min-h-11 px-4 rounded-lg bg-primary hover:bg-primary/90 text-white text-xs font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {converting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Place order'}
+                {converting ? <Loader2 className="h-4 w-4 animate-spin" /> : t('Place order')}
               </button>
             </DialogFooter>
           </DialogContent>

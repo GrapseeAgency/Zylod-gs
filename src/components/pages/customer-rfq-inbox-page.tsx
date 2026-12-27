@@ -131,10 +131,11 @@ const statusChipClass: Record<string, string> = {
 }
 
 function StatusChip({ status }: { status: string }) {
+  const {t}=useWebLocale()
   const cls = statusChipClass[status] ?? statusChipClass.closed
   return (
     <span className={`shrink-0 text-[10px] font-bold border rounded-lg px-2 py-1 uppercase tracking-wide ${cls}`}>
-      {status}
+      {t(status)}
     </span>
   )
 }
@@ -614,7 +615,7 @@ export function CustomerRfqInboxPage() {
                   <div className="flex-1 min-w-[200px]">
                     <div className="flex items-start gap-2">
                       <span className="text-xs font-black leading-snug line-clamp-2 flex-1">{shown.title}</span>
-                      <StatusChip status={t(shown.status)} />
+                      <StatusChip status={shown.status} />
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1">
                       {shown.buyer?.displayName || 'Buyer name unavailable'}
@@ -738,7 +739,7 @@ export function CustomerRfqInboxPage() {
                             className="min-h-11 px-5 rounded-xl text-xs font-bold gap-2"
                           >
                             <SendHorizonal className="h-3.5 w-3.5" />
-                            {myQuote && myQuote.status === 'pending' ? 'Update quote' : 'Respond with a quote'}
+                            {t(myQuote && myQuote.status === 'pending' ? 'Update quote' : 'Respond with a quote')}
                           </Button>
                         ) : isAdmin ? (
                           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-start gap-1.5">
@@ -787,7 +788,7 @@ export function CustomerRfqInboxPage() {
         <DialogContent className="max-w-md rounded-3xl p-6 max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-sm font-black">
-              {respondRfq?.myQuote ? 'Update your quote' : 'Respond with a quote'}
+              {t(respondRfq?.myQuote ? 'Update your quote' : 'Respond with a quote')}
             </DialogTitle>
             <DialogDescription className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
               {respondRfq?.title ? `For: ${respondRfq.title}` : ''}
@@ -817,7 +818,7 @@ export function CustomerRfqInboxPage() {
               </>}
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="quote-price" className="text-[11px] font-bold">Price per unit ({respondRfq?.unit || 'pcs'}) *</Label>
+              <Label htmlFor="quote-price" className="text-[11px] font-bold">{t('Price per unit')} ({respondRfq?.unit || 'pcs'}) *</Label>
               <Input
                 id="quote-price"
                 type="number"
