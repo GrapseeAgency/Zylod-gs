@@ -1,158 +1,54 @@
-'use client';
-import React, { useEffect, useState } from 'react';
-import { useNavigationStore } from '@/store/navigation-store';
-import { useAuthStore } from '@/store/auth-store';
-import { AccountGate } from '@/components/shared/account-gate';
-import { motion } from 'framer-motion';
-import { MessageCircle, AlertCircle, Inbox } from 'lucide-react';
+'use client'
 
-interface QueryRow {
-  id: string;
-  buyerName: string;
-  subject: string;
-  lastMessage: string;
-  productName: string | null;
-  status: string;
-  createdAt: string;
+import React from 'react'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {AccountGate} from '@/components/shared/account-gate'
+import {useWebLocale} from '@/lib/web-locale'
+import {Button} from '@/components/ui/button'
+import {PageLoader} from '@/components/ui/page-loader'
+import {InquiryProductContext,type InquiryProductEvidence} from '@/components/inquiry/inquiry-evidence'
+import {usePrivateInquiryArchive} from '@/components/inquiry/use-private-inquiry-archive'
+import {InquiryArchiveControls} from '@/components/inquiry/archive-controls'
+
+interface SellerInquiry extends InquiryProductEvidence{
+ id:string;buyerName:string;subject:string;lastMessage:string;queryType:string
+ productName:string|null;status:string;createdAt:string;replyMessage:string|null
 }
 
-export function CustomerQueriesPage() {
-  const { navigate, goBack } = useNavigationStore();
-  const { isAuthenticated, user } = useAuthStore();
-  const [queries, setQueries] = useState<QueryRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [gateLoading, setGateLoading] = useState(true);
-
-  // Deep links can mount before the boot session probe settles — keep loading briefly.
-  useEffect(() => {
-    if (isAuthenticated) {
-      setGateLoading(false);
-      return;
-    }
-    const t = setTimeout(() => setGateLoading(false), 1500);
-    return () => clearTimeout(t);
-  }, [isAuthenticated]);
-
-  const load = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await fetch('/api/supplier/queries');
-      const json = await res.json();
-      if (res.ok && json.success && Array.isArray(json.data)) {
-        setQueries(json.data);
-      } else {
-        setError(json.error || 'Could not load customer queries');
-        setQueries([]);
-      }
-    } catch {
-      setError('Could not reach the queries service');
-      setQueries([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, []);
-
-  if (!gateLoading && !isAuthenticated) {
-    return (
-      <AccountGate
-        title="Sign in to view customer queries"
-        message="Customer queries are the real messages buyers sent your store. Sign in to continue."
-        showBecomeSupplier
-      />
-    );
-  }
-  if (isAuthenticated && user && user.userType !== 'supplier' && user.userType !== 'admin') {
-    return (
-      <AccountGate
-        title="Supplier accounts only"
-        message={`Customer queries belong to supplier accounts — you are signed in as a ${user.userType}.`}
-        showBecomeSupplier
-      />
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col">
-      <header className="bg-primary text-white p-4 flex items-center md:hidden">
-        <button onClick={goBack} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none active:scale-95 transition-transform" aria-label="Go back">←</button>
-        <h1 className="text-xl font-bold">Customer Queries</h1>
-      </header>
-      <main className="flex-1 p-4 md:px-6 md:py-8 md:max-w-5xl md:w-full md:mx-auto">
-        <div className="flex space-x-4 mb-6">
-          <button onClick={() => navigate('customer-rfq-inbox')} className="flex-1 md:flex-none md:px-8 bg-white dark:bg-gray-900 border border-primary text-primary py-2 rounded font-bold">
-            View RFQ Inbox
-          </button>
-        </div>
-        {loading ? (
-          <div className="space-y-4 animate-pulse">
-            <div className="h-20 bg-gray-200 rounded"></div>
-          </div>
-        ) : error ? (
-          <div className="bg-white dark:bg-gray-900 p-6 rounded text-center shadow">
-            <AlertCircle className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-            <p className="text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500">{error}</p>
-          </div>
-        ) : queries.length === 0 ? (
-          <div className="bg-white dark:bg-gray-900 p-8 rounded text-center shadow">
-            <Inbox className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-            <h3 className="text-sm font-bold text-gray-700 dark:text-gray-300">No customer queries yet</h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">
-              Direct buyer queries — pre-order asks, custom requests, complaints — will land here.
-              Today most buyer questions arrive through product Q&amp;A, the RFQ inbox, and chat.
-            </p>
-          </div>
-        ) : (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
-            <div className="space-y-4 md:hidden">
-              {queries.map(q => (
-                <div key={q.id} onClick={() => navigate('customer-query-detail', { id: q.id })} className="bg-white dark:bg-gray-900 p-4 rounded shadow cursor-pointer flex items-start">
-                  <div className="bg-gray-100 dark:bg-gray-900 p-3 rounded-full mr-4">
-                    <MessageCircle className="w-6 h-6 text-gray-500 dark:text-gray-400 dark:text-gray-500" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex justify-between items-center gap-2">
-                      <h3 className="font-bold">{q.buyerName}</h3>
-                      <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{new Date(q.createdAt).toLocaleDateString()}</span>
-                    </div>
-                    <p className="text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500 mt-1 truncate">{q.subject}: {q.lastMessage}</p>
-                    <span className="inline-block mt-1.5 text-[10px] font-black uppercase tracking-wide px-2 py-0.5 rounded-full border bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 dark:text-gray-500 border-gray-200 dark:border-gray-800">{q.status}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="hidden md:block bg-white dark:bg-gray-900 border rounded-lg overflow-hidden">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-red-50/50 text-left">
-                    <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300">Buyer</th>
-                    <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300">Last Message</th>
-                    <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300">Status</th>
-                    <th className="px-4 py-3 font-medium text-gray-700 dark:text-gray-300">Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {queries.map(q => (
-                    <tr key={q.id} onClick={() => navigate('customer-query-detail', { id: q.id })} className="border-t cursor-pointer hover:bg-red-50/30">
-                      <td className="px-4 py-3 font-bold">{q.buyerName}</td>
-                      <td className="px-4 py-3 text-gray-600 dark:text-gray-400 dark:text-gray-500 max-w-md truncate">{q.subject}: {q.lastMessage}</td>
-                      <td className="px-4 py-3"><span className="text-[10px] font-black uppercase tracking-wide px-2 py-0.5 rounded-full border bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-400 dark:text-gray-500 border-gray-200 dark:border-gray-800">{q.status}</span></td>
-                      <td className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{new Date(q.createdAt).toLocaleDateString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </motion.div>
-        )}
-      </main>
+export function CustomerQueriesPage(){
+ const {navigate,goBack}=useNavigationStore(),{t}=useWebLocale()
+ const user=useAuthStore(s=>s.user)
+ const archive=usePrivateInquiryArchive<SellerInquiry>('supplier')
+ if(user&&user.userType!=='supplier'&&user.userType!=='admin')return <AccountGate title={t('Supplier accounts only')} message={t('Private customer inquiries belong to supplier accounts.')} showBecomeSupplier/>
+ if(archive.needsAuth)return <AccountGate title={t('Sign in to view customer queries')} message={t('Customer queries are the private questions buyers sent your store.')} showBecomeSupplier/>
+ return <div className="min-h-screen bg-background">
+  <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 space-y-4 pb-24 md:pb-8">
+   <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="flex items-start gap-2">
+     <Button variant="ghost" size="icon" onClick={goBack} className="min-h-11 min-w-11 md:hidden" aria-label={t('Go back')}>←</Button>
+     <div><h1 className="text-xl sm:text-2xl font-bold">{t('Private customer inquiries')}</h1><p className="text-sm text-muted-foreground">{t('Review your store’s own buyer questions and recorded responses.')}</p></div>
     </div>
-  );
+    <Button variant="outline" className="min-h-11" onClick={()=>navigate('customer-rfq-inbox')}>{t('View RFQ Inbox')}</Button>
+   </div>
+   <InquiryArchiveControls {...archive} loaded={archive.rows.length} onRefresh={()=>void archive.load()}/>
+   {archive.loading?<PageLoader label={t('Loading private inquiries…')}/>:archive.error?<div className="rounded-xl border p-4 space-y-2" role="alert"><p className="text-sm text-destructive break-words">{archive.error}</p><Button variant="outline" onClick={()=>void archive.load()}>{t('Retry')}</Button></div>:!archive.rows.length?<div className="rounded-xl border bg-card text-center p-6 space-y-2"><h2 className="font-bold">{t('No matching private inquiries')}</h2><p className="text-sm text-muted-foreground">{t('Try a different search or status.')}</p></div>:<div className="space-y-3">
+   {archive.rows.map(q=><article key={q.id} data-testid="seller-inquiry-row" data-query-id={q.id} className="rounded-xl border bg-card p-4 sm:p-5 min-w-0 space-y-2">
+     <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="flex-1 min-w-0"><h2 className="font-bold break-words">{q.subject}</h2><p className="text-xs text-muted-foreground break-words">{q.buyerName} · {t(q.queryType.replaceAll('_',' '))} · {new Date(q.createdAt).toLocaleString()}</p></div>
+      <span className="rounded-full border bg-muted px-3 py-1 text-xs font-bold">{t(q.status)}</span>
+     </div>
+     <p className="text-xs font-mono text-muted-foreground break-all">{t('Inquiry reference')}: {q.id}</p>
+     <InquiryProductContext data={q} liveName={q.productName}/>
+     <p className="text-sm break-words line-clamp-3">{q.lastMessage}</p>
+     <a href={'/?page=customer-query-detail&id='+encodeURIComponent(q.id)} onClick={e=>{if(e.button===0&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();navigate('customer-query-detail',{id:q.id})}}} className="inline-flex min-h-11 items-center rounded-lg border border-primary/40 px-3 text-primary font-semibold text-sm">{t('Open inquiry')}</a>
+   </article>)}
+   </div>}
+   {archive.cursor&&!archive.loading&&<div className="text-center space-y-2">
+    {archive.moreError&&<p className="text-sm text-destructive break-words" role="alert">{archive.moreError}</p>}
+    <Button variant="outline" className="min-h-11" disabled={archive.loadingMore} onClick={()=>void archive.load(archive.cursor)}>{t(archive.loadingMore?'Loading more…':'Load more inquiries')}</Button>
+   </div>}
+  </div>
+ </div>
 }
-
-export default CustomerQueriesPage;
+export default CustomerQueriesPage

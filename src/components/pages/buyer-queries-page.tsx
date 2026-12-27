@@ -1,130 +1,49 @@
-'use client';
+'use client'
 
-import React, { useEffect, useState } from 'react';
-import { useNavigationStore } from '@/store/navigation-store';
-import { ArrowLeft, MessageCircleQuestion, Loader2, Inbox } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Button } from '@/components/ui/button';
+import React from 'react'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {Button} from '@/components/ui/button'
+import {PageLoader} from '@/components/ui/page-loader'
+import {MessageCircleQuestion} from 'lucide-react'
+import {InquiryProductContext,InquiryReplyHistory,type InquiryProductEvidence,type InquiryHistory} from '@/components/inquiry/inquiry-evidence'
+import {usePrivateInquiryArchive} from '@/components/inquiry/use-private-inquiry-archive'
+import {InquiryArchiveControls} from '@/components/inquiry/archive-controls'
 
-interface QueryRow {
-  id: string;
-  queryType: string;
-  subject: string;
-  message: string;
-  status: string;
-  replyMessage: string | null;
-  repliedAt: string | null;
-  createdAt: string;
-  supplierName: string | null;
-  product?: { id: string; name: string } | null;
+interface BuyerInquiry extends InquiryProductEvidence,InquiryHistory{
+ id:string;queryType:string;subject:string;message:string;status:string
+ replyMessage:string|null;repliedAt:string|null;createdAt:string
+ supplierName:string|null;product?:{id:string;name:string}|null
 }
 
-const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-export function BuyerQueriesPage() {
-  const navigate = useNavigationStore((state) => state.navigate);
-  const goBack = useNavigationStore((state) => state.goBack);
-  const [rows, setRows] = useState<QueryRow[] | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [authRequired, setAuthRequired] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const res = await fetch('/api/queries');
-        const json = await res.json().catch(() => null);
-        if (!alive) return;
-        if (res.status === 401) setAuthRequired(true);
-        else if (res.ok && json?.success) setRows(json.data?.queries ?? []);
-        else setError(json?.error || 'Could not load your questions.');
-      } catch {
-        if (alive) setError('Network error loading your questions.');
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => { alive = false; };
-  }, []);
-
-  const statusBadge = (s: string) =>
-    s === 'replied' ? (
-      <Badge className="bg-emerald-600 text-white">Replied</Badge>
-    ) : s === 'resolved' ? (
-      <Badge variant="outline" className="border-emerald-200 text-emerald-700">Resolved</Badge>
-    ) : s === 'closed' ? (
-      <Badge variant="outline" className="border-gray-200 dark:border-gray-800 text-gray-500 dark:text-gray-400 dark:text-gray-500">Closed</Badge>
-    ) : (
-      <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50">Awaiting reply</Badge>
-    );
-
-  return (
-    <div className="min-h-screen bg-background">
-      <header className="bg-white dark:bg-gray-900 dark:bg-gray-800 px-4 md:px-6 py-4 shadow-sm sticky top-0 z-10 flex items-center gap-3">
-        <button onClick={goBack} className="md:hidden p-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 dark:hover:bg-gray-700 transition" aria-label="Go back">
-          <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300 dark:text-gray-200" />
-        </button>
-        <div className="flex items-center gap-2">
-          <MessageCircleQuestion className="w-5 h-5 text-teal-600" />
-          <div>
-            <h1 className="font-bold text-gray-900 dark:text-gray-100 dark:text-white text-base md:text-xl">My Questions</h1>
-            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">What you asked the stores — and their replies</p>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-3xl mx-auto px-4 py-5 space-y-3 pb-24 md:pb-8">
-        {loading ? (
-          [1, 2].map((i) => (
-            <div key={i} className="bg-white dark:bg-gray-900 dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-5 space-y-2">
-              <Skeleton className="h-4 w-1/3" />
-              <Skeleton className="h-3 w-2/3" />
-            </div>
-          ))
-        ) : authRequired ? (
-          <div className="bg-white dark:bg-gray-900 dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-8 text-center space-y-3">
-            <Inbox className="w-10 h-10 mx-auto text-gray-300" />
-            <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 dark:text-white">Sign in to see your questions</p>
-            <Button size="sm" onClick={() => navigate('login')}>Sign In</Button>
-          </div>
-        ) : error ? (
-          <div className="bg-white dark:bg-gray-900 dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-8 text-center text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500 dark:text-gray-300">{error}</div>
-        ) : !rows || rows.length === 0 ? (
-          <div className="bg-white dark:bg-gray-900 dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-8 text-center space-y-2">
-            <MessageCircleQuestion className="w-10 h-10 mx-auto text-gray-300" />
-            <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 dark:text-white">No questions yet</p>
-            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Visit a store and press “Ask the seller” — pre-order terms, custom orders, complaints.</p>
-          </div>
-        ) : (
-          rows.map((q) => (
-            <div key={q.id} className="bg-white dark:bg-gray-900 dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-4 sm:p-5 space-y-2">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="font-bold text-gray-900 dark:text-gray-100 dark:text-white text-sm truncate">{q.subject}</h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">
-                    {q.supplierName ?? 'A store'} · {q.queryType.replace('_', ' ')} · {fmtDate(q.createdAt)}
-                  </p>
-                </div>
-                {statusBadge(q.status)}
-              </div>
-              <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-line">{q.message}</p>
-              {q.replyMessage && (
-                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900 p-3 mt-1">
-                  <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 uppercase mb-1">
-                    {q.supplierName ?? 'The seller'} replied {q.repliedAt ? `· ${fmtDate(q.repliedAt)}` : ''}
-                  </p>
-                  <p className="text-sm text-emerald-900 dark:text-emerald-100 whitespace-pre-line">{q.replyMessage}</p>
-                </div>
-              )}
-            </div>
-          ))
-        )}
-      </main>
+export function BuyerQueriesPage(){
+ const {navigate,goBack}=useNavigationStore(),{t}=useWebLocale()
+ const archive=usePrivateInquiryArchive<BuyerInquiry>('buyer')
+ return <div className="min-h-screen bg-background">
+  <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 space-y-4 pb-24 md:pb-8">
+   <div className="flex items-start gap-3">
+    <Button variant="ghost" size="icon" onClick={goBack} className="min-h-11 min-w-11 md:hidden" aria-label={t('Go back')}>←</Button>
+    <div className="min-w-0"><h1 className="font-bold text-xl sm:text-2xl">{t('My private inquiries')}</h1><p className="text-sm text-muted-foreground">{t('Your questions to sellers and their recorded replies. These are separate from public product Q&A and binding orders.')}</p></div>
+   </div>
+   {!archive.needsAuth&&<InquiryArchiveControls {...archive} loaded={archive.rows.length} onRefresh={()=>void archive.load()}/>}
+   {archive.loading?<PageLoader label={t('Loading private inquiries…')}/>:archive.needsAuth?<div className="rounded-xl border bg-card p-6 text-center space-y-3"><p>{t('Sign in to see your private inquiries.')}</p><Button onClick={()=>navigate('login')}>{t('Sign In')}</Button></div>:archive.error?<div className="rounded-xl border bg-card p-4 space-y-2" role="alert"><p className="text-destructive text-sm break-words">{archive.error}</p><Button variant="outline" onClick={()=>void archive.load()}>{t('Retry')}</Button></div>:!archive.rows.length?<div className="rounded-xl border bg-card p-6 text-center space-y-2"><MessageCircleQuestion className="size-8 mx-auto text-muted-foreground"/><h2 className="font-bold">{t('No matching private inquiries')}</h2><p className="text-sm text-muted-foreground">{t('Try another search or use Ask the seller on a store or product page.')}</p></div>:<div className="space-y-3">
+   {archive.rows.map(q=><article key={q.id} data-testid="buyer-inquiry-row" data-query-id={q.id} className="rounded-xl border bg-card p-4 sm:p-5 space-y-3 min-w-0">
+    <div className="flex flex-wrap items-start justify-between gap-2">
+     <div className="min-w-0 flex-1"><h2 className="font-bold text-base break-words">{q.subject}</h2><p className="text-xs text-muted-foreground break-words">{q.supplierName??t('Seller name not recorded')} · {t(q.queryType.replaceAll('_',' '))} · {new Date(q.createdAt).toLocaleString()}</p></div>
+     <span className="rounded-full bg-muted border px-3 py-1 text-xs font-semibold">{t(q.status)}</span>
     </div>
-  );
+    <p className="text-xs text-muted-foreground font-mono break-all">{t('Inquiry reference')}: {q.id}</p>
+    <InquiryProductContext data={q} liveName={q.product?.name}/>
+    <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{q.message}</p>
+    {q.replyMessage&&<div className="rounded-lg bg-muted/50 border p-3 space-y-1"><p className="text-xs font-semibold">{t('Latest recorded reply')}</p><p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{q.replyMessage}</p></div>}
+    <InquiryReplyHistory queryId={q.id} role="buyer" initial={q}/>
+   </article>)}
+   </div>}
+   {archive.cursor&&!archive.loading&&<div className="text-center space-y-2">
+    {archive.moreError&&<p role="alert" className="text-sm text-destructive break-words">{archive.moreError}</p>}
+    <Button variant="outline" className="min-h-11" disabled={archive.loadingMore} onClick={()=>void archive.load(archive.cursor)}>{t(archive.loadingMore?'Loading more…':'Load more inquiries')}</Button>
+   </div>}
+  </div>
+ </div>
 }
-
-export default BuyerQueriesPage;
+export default BuyerQueriesPage
