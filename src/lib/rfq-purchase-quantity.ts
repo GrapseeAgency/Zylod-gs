@@ -1,0 +1,32 @@
+import { normalizeWholesaleNumber } from '@/lib/wholesale-search-query'
+
+/** Parse an explicitly entered measurement without silently buying a rounded
+ * amount. Numbers and legacy exact decimal strings are both supported; work
+ * from the decimal digits before converting to JS/SQLite Float. The only
+ * ceiling is lossless representation, not a new commercial order limit. */
+export function exactRfqPurchaseQuantity(value:unknown):number|null {
+  if(typeof value!=='number'&&typeof value!=='string')return null
+  let raw=String(value).trim().replace(/[০-৯]/g,c=>String(c.charCodeAt(0)-0x09e6))
+  if(raw.includes(',')){
+    if(normalizeWholesaleNumber(raw)===undefined)return null
+    raw=raw.replace(/,/g,'')
+  }
+  const m=/^\+?(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i.exec(raw)
+  if(!m)return null
+  const fraction=m[2]??m[3]??'',exponent=Number(m[4]??0)
+  let digits=((m[1]??'')+fraction).replace(/^0+/,'')
+  if(!digits||!Number.isSafeInteger(exponent))return null
+  const shift=exponent-fraction.length+2
+  if(shift<0){
+    if(-shift>=digits.length||!/^[0]+$/.test(digits.slice(shift)))return null
+    digits=digits.slice(0,shift)
+  }else{
+    if(digits.length+shift>16)return null
+    digits+='0'.repeat(shift)
+  }
+  if(digits.length>16)return null
+  const hundredths=Number(digits)
+  if(!Number.isSafeInteger(hundredths)||hundredths<=0)return null
+  const amount=hundredths/100
+  return amount.toFixed(2).replace('.','').replace(/^0+/,'')===digits ? amount : null
+}

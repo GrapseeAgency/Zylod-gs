@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
-import { roundQty } from '@/lib/product-contract'
+import { exactRfqPurchaseQuantity } from '@/lib/rfq-purchase-quantity'
 
 /**
  * GET /api/rfq — list RFQ requests for the authenticated user
@@ -189,8 +189,10 @@ export async function POST(request: NextRequest) {
     // Do not normalize a missing/invalid line quantity into an invented unit.
     // New single-line requests may derive the request total from that one
     // explicitly supplied line; mixed requests remain inquiry-only.
-    const normalizeQty=(value:unknown)=>typeof value==='number'||typeof value==='string' ? (Number.isFinite(Number(value))&&roundQty(Number(value))>0?roundQty(Number(value)):null):null
-    if(quantity!=null && normalizeQty(quantity)===null)return NextResponse.json({error:'Enter a positive request quantity'},{status:400})
+    const normalizeQty=exactRfqPurchaseQuantity
+    if(quantity!=null && normalizeQty(quantity)===null)return NextResponse.json({error:'Enter a positive request quantity exactly representable to two decimal places.'},{status:400})
+    const due=deadline?new Date(deadline):null
+    if(due&&!Number.isFinite(due.getTime()))return NextResponse.json({error:'Enter a valid quoting deadline.'},{status:400})
     if(items!=null&&!Array.isArray(items))return NextResponse.json({error:'RFQ items must be an array'},{status:400})
     const allowedUnit=(u:unknown)=>typeof u==='string'&&u.length<=100&&!!u.trim()
     if(unit!=null&&!allowedUnit(unit))return NextResponse.json({error:'Choose a supported purchase unit'},{status:400})
@@ -212,7 +214,7 @@ export async function POST(request: NextRequest) {
         unit: safeUnit,
         targetPrice: targetPrice || null,
         deliveryCity: deliveryCity || null,
-        deadline: deadline ? new Date(deadline) : null,
+        deadline: due,
         items: safeItems
           ? { create: safeItems.map((item: { productName: string; specifications?: string; quantity: number; unit?: string; targetPrice?: number }) => ({
               productName: item.productName,
