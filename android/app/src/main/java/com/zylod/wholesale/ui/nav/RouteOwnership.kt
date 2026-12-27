@@ -80,7 +80,7 @@ object RouteOwnership {
         data object Deals : Destination()
 
         /** Native Compose product detail (back-bar push, no tab highlight). */
-        data class Product(val productId: String) : Destination()
+        data class Product(val productId: String, val variantId: String? = null) : Destination()
 
         /** Native fullscreen auth screen — [route] is the NavHost route name. */
         data class Auth(val route: String) : Destination()
@@ -150,7 +150,9 @@ object RouteOwnership {
                 // (legacy zylod:// deep links).
                 val productId = RouteOwnership.queryParam(query, "productId")
                     .ifBlank { RouteOwnership.queryParam(query, "id") }
-                if (productId.isNotBlank()) Destination.Product(productId)
+                if (productId.isNotBlank()) Destination.Product(
+                    productId, RouteOwnership.queryParam(query, "variantId").takeIf(String::isNotBlank),
+                )
                 // t246 — zero-WebView coverage contract: known pageIds never
                 // fall back to Web; id-less product links land on the native
                 // catalog (all-products), not a blank WebView PDP.

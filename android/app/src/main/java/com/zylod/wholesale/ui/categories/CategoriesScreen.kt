@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -169,6 +170,7 @@ private fun CategoryRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = if (indented) 20.dp else 0.dp)
+            .testTag("native-category-" + category.id)
             .clickable { openPage("category-products", "category=${category.slug ?: category.id}") },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(12.dp)) {

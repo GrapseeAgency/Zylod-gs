@@ -44,6 +44,7 @@ internal fun CategoryArtwork(kind: CategoryArtKind, modifier: Modifier = Modifie
                 CategoryArtKind.Electronics -> laptop()
                 CategoryArtKind.Home -> cookware()
                 CategoryArtKind.Beauty -> bottles()
+                CategoryArtKind.Packaging -> cardboard()
                 CategoryArtKind.Other -> Unit
             }
         }
@@ -115,4 +116,23 @@ private fun DrawScope.bottles() {
     }
     bottle(4f,7f,16f,32f,Color(0xFFDD958C),Color(0xFFFFDDD2))
     bottle(25f,4f,18f,35f,Color(0xFFE25F43),Color(0xFFFFA58A))
+}
+
+
+private fun DrawScope.cardboard() {
+    // Warm carton artwork for the actual Packaging category, matching the
+    // object illustration family rather than pretending a missing beauty tile.
+    val left = Path().apply { moveTo(5f, 14f); lineTo(23.5f, 24f); lineTo(23.5f, 45f); lineTo(5f, 34f); close() }
+    val right = Path().apply { moveTo(23.5f,24f); lineTo(44f,14f); lineTo(44f,34f); lineTo(23.5f,45f); close() }
+    val top = Path().apply { moveTo(5f,14f); lineTo(24f,4f); lineTo(44f,14f); lineTo(23.5f,24f); close() }
+    drawPath(left, Brush.horizontalGradient(listOf(Color(0xFFBC783D), Color(0xFFE7AF70)), startX=5f,endX=24f))
+    drawPath(right, Brush.horizontalGradient(listOf(Color(0xFFE7AF70),Color(0xFFBD783E)),startX=24f,endX=44f))
+    drawPath(top, Brush.verticalGradient(listOf(Color(0xFFF5CD9A),Color(0xFFDDA162)),startY=4f,endY=24f))
+    val tape = Path().apply { moveTo(13f,10f); lineTo(32f,20f); lineTo(37f,17f); lineTo(18f,7f); close() }
+    drawPath(tape, Color(0xFFF6DBB6))
+    drawPath(left,Color(0xFF9A6036),style=Stroke(.8f))
+    drawPath(right,Color(0xFF9A6036),style=Stroke(.8f))
+    drawPath(top,Color(0xFFAA794D),style=Stroke(.8f))
+    drawLine(Color(0xFF80512D),Offset(28f,34f),Offset(39f,28.5f),strokeWidth=1f,cap=StrokeCap.Round)
+    drawLine(Color(0xFF80512D),Offset(28f,37f),Offset(35f,33.5f),strokeWidth=1f,cap=StrokeCap.Round)
 }

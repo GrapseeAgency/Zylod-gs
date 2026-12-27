@@ -42,5 +42,8 @@ class HomeProductPricingTest {
         assertNull(homeOffer(basic.copy(variants = null)).price)
         assertNull(homeOffer(basic.copy(maxOrderQty = 5.0)).price)
         assertNull(homeOffer(basic.copy(basePrice = 0.0)).price)
+        assertNull(homeOffer(basic.copy(stockQuantity = 2.0)).price)
+        assertNull(homeOffer(basic.copy(moq = 0.251)).minimumLabel)
+        assertNull(homeOffer(basic.copy(moq = 10_001.0, stockQuantity = 20_000.0)).price)
     }
 }

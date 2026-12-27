@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -87,6 +88,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
@@ -143,9 +145,10 @@ fun ProductDetailScreen(
     productId: String,
     onBack: () -> Unit,
     openPage: (pageId: String, query: String) -> Unit,
+    initialVariantId: String? = null,
 ) {
     val context = LocalContext.current
-    val vm: ProductDetailViewModel = viewModel(key = "pdp-$productId") {
+    val vm: ProductDetailViewModel = viewModel(key = "pdp-$productId-${initialVariantId.orEmpty()}") {
         ProductDetailViewModel(context.applicationContext)
     }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -153,7 +156,7 @@ fun ProductDetailScreen(
     var showQr by remember { mutableStateOf(false) }
     var shareRequested by remember { mutableStateOf(false) }
 
-    LaunchedEffect(productId) { vm.load(productId) }
+    LaunchedEffect(productId, initialVariantId) { vm.load(productId, initialVariantId) }
 
     // VM toasts: MOQ / stock / cart-sync / order messages (web sonner parity).
     LaunchedEffect(state.toast) {
@@ -256,7 +259,7 @@ fun ProductDetailScreen(
 
             when {
                 state.loading -> PdpLoading()
-                state.error != null -> PdpError(state.error.orEmpty()) { vm.load(productId) }
+                state.error != null -> PdpError(state.error.orEmpty()) { vm.load(productId, initialVariantId) }
                 product != null -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -610,7 +613,10 @@ private fun ProductInfo(
                                     MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                 },
                             ),
-                            modifier = Modifier.testTag("pdp-variant-" + variant.id).clickable(enabled = !outOfStock) { vm.selectVariant(variant.id) },
+                            modifier = Modifier.testTag("pdp-variant-" + variant.id)
+                                .selectable(selected = selected, enabled = !outOfStock, role = Role.RadioButton) {
+                                    vm.selectVariant(variant.id)
+                                },
                         ) {
                             Text(
                                 listOfNotNull(variant.variantName, variant.variantValue).distinct().joinToString(": ").ifBlank { "Variant" } + (if (outOfStock) " · below MOQ" else ""),

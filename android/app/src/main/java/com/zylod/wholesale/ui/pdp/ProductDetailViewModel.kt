@@ -105,7 +105,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
         return api ?: ApiClient.productDetailApi(base).also { api = it }
     }
 
-    fun load(productId: String) {
+    fun load(productId: String, initialVariantId: String? = null) {
         if (productId.isBlank()) {
             _state.update { it.copy(loading = false, error = "Product not found") }
             return
@@ -159,7 +159,14 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                         // the stepper/variant the user already chose (Back
                         // from login/buy-now used to snap both back to MOQ).
                         quantityInput = if (alreadyLoaded) it.quantityInput else exactQuantityText(product.moq),
-                        selectedVariantId = if (alreadyLoaded) it.selectedVariantId?.takeIf { id -> product.selectedVariant(id) != null } else null,
+                        // An exact scanned variant follows the PDP only if
+                        // that ID is still offered by the freshly read product.
+                        // A parent scan never guesses one of its variants, and
+                        // a removed SKU requires a fresh explicit choice.
+                        selectedVariantId = (if (alreadyLoaded) it.selectedVariantId else initialVariantId)
+                            ?.takeIf { id -> product.selectedVariant(id) != null },
+                        toast = if (!alreadyLoaded && initialVariantId != null && product.selectedVariant(initialVariantId) == null)
+                            "The scanned variant is no longer offered. Choose an available variant." else it.toast,
                     )
                 }
                 // Optional sub-fetch: specifications (mobile PDP L83-95).

@@ -38,7 +38,7 @@ internal fun homePalette(): HomePalette {
         red = Color(0xFFFF6371), pink = Color(0xFF432027), hero = Color(0xFF301B20), dark = true,
     ) else HomePalette(
         canvas = Color(0xFFF8F4F5), card = Color(0xFFFFFDFD), photo = Color(0xFFF4F0F0),
-        border = Color(0xFFECE4E5), ink = Color(0xFF171113), muted = Color(0xFF655E66),
+        border = Color(0xFFEDE7E8), ink = Color(0xFF171113), muted = Color(0xFF655E66),
         red = Color(0xFFD90018), pink = Color(0xFFFFE2E5), hero = Color(0xFFFFE8E9), dark = false,
     )
 }
@@ -72,15 +72,19 @@ internal fun ReferenceAction(
     badge: Boolean = false,
 ) {
     val p = homePalette()
+    // Keep the real 44dp interaction region while matching the smaller,
+    // softer visible circle in 30398.png (the previous 44dp fill looked huge).
     Box(
-        modifier.size(44.dp).shadow(3.dp, CircleShape).clip(CircleShape)
-            .background(p.card).clickable(onClickLabel = label, onClick = onClick),
+        modifier.size(44.dp).clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = p.ink, modifier = Modifier.size(22.dp))
-        if (badge) Box(
-            Modifier.align(Alignment.TopEnd).size(11.dp).clip(CircleShape).background(p.card),
-            contentAlignment = Alignment.Center,
-        ) { Box(Modifier.size(8.dp).clip(CircleShape).background(p.red)) }
+        Box(Modifier.size(35.dp).shadow(1.4.dp, CircleShape).clip(CircleShape).background(p.card),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, label, tint = p.ink, modifier = Modifier.size(20.dp))
+            if (badge) Box(
+                Modifier.align(Alignment.TopEnd).size(10.dp).clip(CircleShape).background(p.card),
+                contentAlignment = Alignment.Center,
+            ) { Box(Modifier.size(7.dp).clip(CircleShape).background(p.red)) }
+        }
     }
 }

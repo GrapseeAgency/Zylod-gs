@@ -158,6 +158,7 @@ object DeepLinkBus {
 
 /** The tab root every bottom-bar navigation pops up to (see openPage KDoc). */
 private const val HOME_ROUTE = "home"
+private const val PDP_ROUTE = "product-detail/{productId}?variantId={variantId}"
 
 // Native fullscreen routes (web FULLSCREEN_PAGES) — the bottom bar is hidden.
 private val FULLSCREEN_ROUTES = setOf(
@@ -203,7 +204,7 @@ fun ZylodRoot() {
         // tab (the bar HAS a deals tab — TabItem("deals", "Hot Deals") —
         // so it is a tab destination like cart/orders, not fullscreen).
         "deals" -> "deals"
-        in FULLSCREEN_ROUTES, "product-detail/{productId}" -> ""
+        in FULLSCREEN_ROUTES, PDP_ROUTE -> ""
         else -> RouteOwnership.activeTabFor(webPageId)
     }
     val showBottomBar = route !in FULLSCREEN_ROUTES
@@ -278,7 +279,8 @@ fun ZylodRoot() {
                     restoreState = true
                 }
             is Destination.Product ->
-                navController.navigate("product-detail/${Uri.encode(destination.productId)}") {
+                navController.navigate("product-detail/${Uri.encode(destination.productId)}" +
+                    (destination.variantId?.let { "?variantId=" + Uri.encode(it) } ?: "")) {
                     // t216: dedup rapid double-taps (e.g. the cart item card)
                     // — the same product must not push twice; a DIFFERENT
                     // product id still stacks (launchSingleTop compares args).
@@ -516,11 +518,18 @@ fun ZylodRoot() {
                     openPage = { pageId, query -> openPage(pageId, query) },
                 )
             }
-            composable("product-detail/{productId}") { entry ->
+            composable(
+                route = PDP_ROUTE,
+                arguments = listOf(
+                    navArgument("productId") { type = NavType.StringType },
+                    navArgument("variantId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                ),
+            ) { entry ->
                 ProductDetailScreen(
                     productId = entry.arguments?.getString("productId").orEmpty(),
                     onBack = { navController.popBackStack() },
                     openPage = { pageId, query -> openPage(pageId, query) },
+                    initialVariantId = entry.arguments?.getString("variantId"),
                 )
             }
 
@@ -688,11 +697,11 @@ private fun ZylodBottomBar(activeTab: String, cartBadge: Int, onTab: (TabItem) -
     val ink = if (dark) colors.onSurface else Color(0xFF171113)
     val red = if (dark) Color(0xFFFF6371) else Color(0xFFD90018)
     val pink = if (dark) Color(0xFF432027) else Color(0xFFFFE2E5)
-    Box(Modifier.fillMaxWidth().background(canvas).navigationBarsPadding().padding(horizontal = 5.dp, vertical = 3.dp)) {
-        Surface(shape = RoundedCornerShape(18.dp), color = card, shadowElevation = 5.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, colors.outline.copy(alpha = .5f)),
+    Box(Modifier.fillMaxWidth().background(canvas).navigationBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp)) {
+        Surface(shape = RoundedCornerShape(17.dp), color = card, shadowElevation = 1.5.dp,
+            border = androidx.compose.foundation.BorderStroke(.8.dp, colors.outline.copy(alpha = .27f)),
             modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TABS.forEach { tab ->
                     // Search is subordinate to Home rather than a sixth tab.
                     val active = tab.id == (if (activeTab == "search") "home" else activeTab)
@@ -707,15 +716,15 @@ private fun ZylodBottomBar(activeTab: String, cartBadge: Int, onTab: (TabItem) -
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(if (tab.id == "home" && active) ZylodIcons.glyph("HomeActive", filled = true) else tab.icon,
-                                tab.label, tint = if (active) red else ink, modifier = Modifier.size(24.dp))
+                                tab.label, tint = if (active) red else ink, modifier = Modifier.size(22.dp))
                             if (tab.id == "cart" && cartBadge > 0) {
                                 Text(if (cartBadge > 99) "99+" else cartBadge.toString(),
                                     fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
                                     modifier = Modifier.align(Alignment.TopEnd).background(red, CircleShape).padding(horizontal = 4.dp, vertical = 1.dp))
                             }
                         }
-                        Spacer(Modifier.height(3.dp))
-                        Text(tab.label, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        Spacer(Modifier.height(2.dp))
+                        Text(tab.label, fontSize = 11.sp, lineHeight = 13.sp, letterSpacing = 0.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             color = if (active) red else ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

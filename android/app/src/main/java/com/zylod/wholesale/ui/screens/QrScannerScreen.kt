@@ -1,116 +1,24 @@
 package com.zylod.wholesale.ui.screens
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import com.zylod.wholesale.ui.icons.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zylod.wholesale.ui.pages.NativePageBody
 import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
-import com.zylod.wholesale.ui.pages.NativePageViewModel
 
-/**
- * t233 — NATIVE Kotlin screen for the SPA pageId "qr-scanner"
- * (src/lib/page-loader.ts registry entry, now owned by Compose — the
- * WebView is fallback-only for unregistered ids).
- *
- * No obvious SPA endpoint feeds this page — it renders its curated Kotlin metadata.
-"QR Scanner — find anything across the Zylod wholesale marketplace. This long-tail page renders its honest on-device content and links into the live native surfaces around it."
- */
+/** Alias deliberately shares the real camera/manual/photo scanner. */
 data object QrScannerPageMeta : NativePageMeta() {
     override val pageId = "qr-scanner"
     override val title = "QR Scanner"
     override val category = "Search & Navigation"
     override val kind = NativePageKind.CONTENT
-    override val endpoint: String? = null
-    override val summary = ": (resultMessage || ’No legible barcode or QR code found in the photo’)}"
-    override val tabHint = ""
-    override val bullets = listOf(
-        "Live scanning is not supported in this browser — use",
-        "Could not process the image — try again or scan with the camera",
-        "No legible barcode or QR code found in the photo",
-    )
-    override val related = listOf(
-        NativePageLink("search-results", "Search Results"),
-        NativePageLink("category-browser", "Category Browser"),
-        NativePageLink("all-products", "All Products"),
-    )
+    override val endpoint: String? = "api/search/barcode"
+    override val summary = "Scan an actual QR product code or enter the exact code."
+    override val tabHint = "home"
+    override val bullets = BarcodeScannerPageMeta.bullets
+    override val related = listOf(NativePageLink("search-home", "Search products"))
 }
 
-/**
- * Real themed Compose screen: native top bar (back arrow pops the back
- * stack toward Home), sections driven by the shared [NativePageData] model
- * through [NativePageBody] — live data when the endpoint feeds it, the
- * device-saved cache offline, curated Kotlin metadata otherwise, with a
- * working retry state. Stable keys inside the shared renderer.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QrScannerScreen(
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    val context = LocalContext.current
-    val vm: NativePageViewModel = viewModel(key = "native-page-qr-scanner") {
-        NativePageViewModel(context.applicationContext, QrScannerPageMeta)
-    }
-    val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refresh(query) }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "QR Scanner",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.ArrowBack,
-                                "Go back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            NativePageBody(
-                meta = QrScannerPageMeta,
-                state = state,
-                onRetry = { vm.refresh() },
-                openPage = openPage,
-            )
-        }
-    }
+fun QrScannerScreen(onBack: (() -> Unit)?, openPage: (String, String) -> Unit, query: String) {
+    SharedBarcodeScannerScreen("QR & barcode scanner", onBack, openPage)
 }

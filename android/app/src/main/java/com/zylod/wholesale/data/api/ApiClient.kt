@@ -36,6 +36,7 @@ interface ZylodApi {
         // with the web contract's own filter params (src/app/api/products).
         @Query("search") search: String? = null,
         @Query("category") category: String? = null,
+        @Query("brand") brand: String? = null,
     ): ApiEnvelope<List<ProductDto>>
 
     // t233 — native Home banner rail (public banners table, home_top slot).

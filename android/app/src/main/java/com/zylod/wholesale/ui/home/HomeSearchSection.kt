@@ -93,7 +93,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.zylod.wholesale.ui.wallet.formatBdt
 import kotlinx.coroutines.delay
 
 /**
@@ -188,13 +187,13 @@ private val MORE_LINKS = listOf(
 fun HomeHeaderRow(unread: Int, openPage: (pageId: String, query: String) -> Unit) {
     val p = homePalette()
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        ZylodMark(Modifier.size(30.dp))
+        ZylodMark(Modifier.size(28.dp))
         Spacer(Modifier.width(7.dp))
         Column(Modifier.weight(1f)) {
-            Text("Zylod", fontSize = 21.sp, lineHeight = 23.sp, fontWeight = FontWeight.Black, color = p.ink, maxLines = 1)
-            Text("Wholesale Marketplace", fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Zylod", fontSize = 20.sp, lineHeight = 22.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Black, color = p.ink, maxLines = 1)
+            Text("Wholesale Marketplace", fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             ReferenceAction(ZylodIcons.glyph("Search"), "Search", { openPage("search-home", "") }, modifier = Modifier.testTag("home-search-action"))
             ReferenceAction(ZylodIcons.glyph("Notifications"), if (unread > 0) "Notifications, $unread unread" else "Notifications", { openPage("notifications", "") }, badge = unread > 0)
             ReferenceAction(ZylodIcons.glyph("Message"), "Messages", { openPage("chat-list", "") })
@@ -242,19 +241,20 @@ fun HomeSearchSection(
         Surface(
             shape = RoundedCornerShape(40.dp),
             color = p.card,
-            shadowElevation = 3.dp,
-            border = BorderStroke(1.dp, if (focused) p.red else p.border),
+            shadowElevation = 1.dp,
+            border = BorderStroke(.8.dp, if (focused) p.red else p.border),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 45.dp).padding(start = 13.dp, end = 3.dp)) {
-                Icon(ZylodIcons.glyph("Search"), contentDescription = null, tint = p.ink, modifier = Modifier.size(23.dp))
-                Spacer(Modifier.width(9.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 44.dp).padding(start = 11.dp, end = 3.dp)) {
+                Icon(ZylodIcons.glyph("Search"), contentDescription = null, tint = p.ink, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(7.dp))
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
                             "Search products, brands, or suppliers…",
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            letterSpacing = 0.sp,
                             color = p.muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -265,8 +265,9 @@ fun HomeSearchSection(
                         onValueChange = onQueryChange,
                         singleLine = true,
                         textStyle = TextStyle(
-                            fontSize = 13.sp,
-                            lineHeight = 23.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 20.sp,
+                            letterSpacing = 0.sp,
                             lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
                             color = p.ink,
                         ),
@@ -278,12 +279,13 @@ fun HomeSearchSection(
                     )
                 }
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(44.dp)) {
                         Icon(ZylodIcons.glyph("Close"), contentDescription = "Clear search", tint = p.muted, modifier = Modifier.size(18.dp))
                     }
                 }
-                IconButton(onClick = { keyboard?.hide(); focusManager.clearFocus(); openPage("barcode-scanner", "") }, modifier = Modifier.size(44.dp)) {
-                    Icon(ZylodIcons.glyph("Scan"), contentDescription = "Scan barcode or QR code", tint = p.red, modifier = Modifier.size(24.dp))
+                IconButton(onClick = { keyboard?.hide(); focusManager.clearFocus(); openPage("barcode-scanner", "") },
+                    modifier = Modifier.size(44.dp).testTag("home-scan-action")) {
+                    Icon(ZylodIcons.glyph("Scan"), contentDescription = "Scan barcode or QR code", tint = p.red, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -372,7 +374,7 @@ private fun SuggestionRow(suggestion: HomeSuggestion, openPage: (pageId: String,
                     is HomeSuggestion.Product -> openPage("product-detail", "productId=${suggestion.id}")
                     is HomeSuggestion.Category ->
                         openPage("category-products", "category=${android.net.Uri.encode(suggestion.slug ?: suggestion.id)}")
-                    is HomeSuggestion.Supplier -> openPage("suppliers", "")
+                    is HomeSuggestion.Supplier -> openPage("supplier-profile", "supplierId=" + android.net.Uri.encode(suggestion.id))
                     is HomeSuggestion.Term ->
                         openPage("search-results", "query=${android.net.Uri.encode(suggestion.term)}")
                 }
@@ -409,13 +411,12 @@ private fun SuggestionRow(suggestion: HomeSuggestion, openPage: (pageId: String,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (suggestion is HomeSuggestion.Product && suggestion.price != null) {
-            Text(
-                formatBdt(suggestion.price),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Black,
-                color = MaterialTheme.colorScheme.primary,
-            )
+        if (suggestion is HomeSuggestion.Product) {
+            // The typeahead endpoint is a brief base-price row, with no
+            // MOQ, pack, stock or variant terms. Don't present it as a
+            // purchasable wholesale quote; the real PDP resolves those.
+            Text("View terms", fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary, maxLines = 1)
             Spacer(Modifier.width(4.dp))
         }
         Icon(

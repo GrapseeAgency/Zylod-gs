@@ -1,7 +1,8 @@
 package com.zylod.wholesale.ui.home
 
 import com.zylod.wholesale.data.api.ProductDto
-import com.zylod.wholesale.data.api.apiQty
+import com.zylod.wholesale.data.api.exactQuantityText
+import com.zylod.wholesale.data.api.parseWholesaleQuantity
 import com.zylod.wholesale.data.api.wholesaleUnitPrice
 
 /**
@@ -19,20 +20,22 @@ internal fun homeOffer(product: ProductDto): HomeOffer {
     val unit = product.unit?.trim()?.takeIf(String::isNotBlank)
     val bundle = product.bundleSize?.takeIf { it.isFinite() && it > 1.0 }
     val orderUnit = if (bundle != null) "bundle" else unit
-    val moq = product.moq.takeIf { it.isFinite() && it > 0 }
+    val moq = product.moq.takeIf { it.isFinite() && it > 0 &&
+        parseWholesaleQuantity(exactQuantityText(it)) == it }
     fun plural(label: String, count: Double): String = if (count == 1.0) label else when (label.lowercase()) {
         "pack", "set", "bundle", "carton", "bag", "piece" -> label + "s"
         "box" -> label + "es"
         else -> label
     }
-    val minimumLabel = moq?.let { qty -> "MOQ: " + qty.apiQty() + (orderUnit?.let { u -> " " + plural(u, qty) } ?: "") }
-    val packageLabel = bundle?.let { count -> "Bundle of " + count.apiQty() + (unit?.let { u -> " " + plural(u, count) } ?: "") }
+    val minimumLabel = moq?.let { qty -> "MOQ: " + exactQuantityText(qty) + (orderUnit?.let { u -> " " + plural(u, qty) } ?: "") }
+    val packageLabel = bundle?.let { count -> "Bundle of " + exactQuantityText(count) + (unit?.let { u -> " " + plural(u, count) } ?: "") }
     // Old cached/brief product payloads may not carry the pricing relations.
     // Do not label their base price as the actual MOQ price.
     val tiers = product.priceTiers
     val variants = product.variants
     val prices: List<Double> = if (moq == null || tiers == null || variants == null ||
-        (product.maxOrderQty != null && moq > product.maxOrderQty)) emptyList()
+        moq > 10_000.0 || !product.stockQuantity.isFinite() || product.stockQuantity < moq ||
+        product.maxOrderQty?.let { !it.isFinite() || moq > it } == true) emptyList()
     else {
         val tierPrice = wholesaleUnitPrice(product.basePrice, null, tiers, moq)
         if (variants.isEmpty()) listOf(tierPrice)
