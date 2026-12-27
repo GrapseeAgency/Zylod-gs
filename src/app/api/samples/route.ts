@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { buildAddressSnapshot, parseAddressSnapshot } from '@/lib/addresses'
+import { existingServiceFiling, serviceFilingMetadata, serviceRequestHash, validServiceRequestKey, ServiceFilingConflict } from '@/lib/service-request-filing-receipt'
 import { checkoutTransaction } from '@/lib/checkout-write'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
@@ -69,7 +70,20 @@ export async function POST(request: NextRequest) {
     const quantity = exactPurchaseQuantity(submitted?.quantity === undefined ? parsed.data.quantity : submitted.quantity)
     if (quantity === null) return NextResponse.json({ error: purchaseQuantityMessage }, { status: 400 })
     const buyerId = auth.user.id
+    const key=request.headers.get('Idempotency-Key')||null
+    if(key&&!validServiceRequestKey(key)) throw new SampleRequestError('Use a valid sample request retry key.',400)
+    const hash=key ? serviceRequestHash({productId,variantId:variantId??null,quantity,shippingAddressId:shippingAddressId??null}) : null
     const result = await checkoutTransaction(true, async tx => {
+      if (key&&hash) {
+        const receipt=await existingServiceFiling(tx,'sample',buyerId,key,hash)
+        if(receipt) {
+          const sample=await tx.sampleOrders.findFirst({where:{id:receipt.id,buyerId}})
+          if(!sample) throw new ServiceFilingConflict('Earlier sample request is unavailable. Review your request history.',receipt.id)
+          // Do not require a still-visible listing, option or address-book
+          // row; the original request snapshot is the historical evidence.
+          return {kind:'replay' as const,sample,requestedItem:parseSampleItem(sample.requestedItemSnapshot),receipt}
+        }
+      }
       const product = await tx.products.findFirst({
         where: { id: productId, isActive: true, isApproved: true },
         select: { id: true, name: true, sku: true, supplierId: true, unit: true, bundleSize: true,
@@ -100,11 +114,15 @@ export async function POST(request: NextRequest) {
         requestedItemSnapshot: JSON.stringify(requestedItem),
         shippingAddressId: shippingAddressId ?? null, shippingAddressSnapshot: addressSnapshot,
       } })
+      const filing=serviceFilingMetadata('sample',sample,key,hash)
       await tx.auditLogs.create({ data: { actorId: buyerId, action: 'sample_requested', entityType: 'sampleOrders', entityId: sample.id,
-        metadata: JSON.stringify({ productId, supplierId: product.supplierId, quantity, requestedItem }) } })
-      return { product, sample, requestedItem, buyerProfile, addressSnapshot }
+        metadata: JSON.stringify({ productId, supplierId: product.supplierId, quantity, requestedItem,...filing.metadata }) } })
+      return { kind:'created' as const, product, sample, requestedItem, buyerProfile, addressSnapshot,receipt:filing.receipt }
     })
-    const { product, sample, requestedItem, buyerProfile, addressSnapshot } = result
+    const {sample,requestedItem,receipt}=result
+    const data={sampleId:sample.id,status:sample.status,requestedItem,declaredValueStatus:sampleValueStatus(sample),valueDeclarationEvidence:sampleValueEvidence(sample)}
+    if(result.kind==='replay') return NextResponse.json({success:true,data,filingReceipt:receipt,replayed:true})
+    const { product, buyerProfile, addressSnapshot } = result
 
     // The supplier is TOLD — durable (prefs-checked) + live user-room push:
     await sendNotification({
@@ -123,10 +141,11 @@ export async function POST(request: NextRequest) {
     })
 
     return NextResponse.json(
-      { success: true, data: { sampleId: sample.id, status: sample.status, requestedItem, declaredValueStatus: sampleValueStatus(sample), valueDeclarationEvidence: sampleValueEvidence(sample) } },
-      { status: 201 }
+      { success:true,data,...(receipt?{filingReceipt:receipt,replayed:false}:{}) },
+      { status:201 }
     )
   } catch (err) {
+    if(err instanceof ServiceFilingConflict) return sampleRequestError(new SampleRequestError(err.message,409,err.existingId))!
     const known = sampleRequestError(err)
     if (known) return known
     console.error('POST /api/samples error:', err)

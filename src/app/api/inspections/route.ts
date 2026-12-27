@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { existingServiceFiling, serviceFilingMetadata, serviceRequestHash, validServiceRequestKey, ServiceFilingConflict } from '@/lib/service-request-filing-receipt'
 import { checkoutTransaction } from '@/lib/checkout-write'
 import { inspectionNoteViews } from '@/lib/inspection-notes'
 import { InspectionLifecycleError, inspectionLifecycleError } from '@/lib/inspection-lifecycle-error'
@@ -70,7 +71,18 @@ export async function POST(request: NextRequest) {
     const { orderId, inspectorType, note } = parsed.data
 
     const buyerId = auth.user.id
-    const { order, inspection } = await checkoutTransaction(true, async tx => {
+    const key=request.headers.get('Idempotency-Key')||null
+    if(key&&!validServiceRequestKey(key)) throw new InspectionLifecycleError('Use a valid inspection request retry key.',400)
+    const hash=key ? serviceRequestHash({orderId,inspectorType,note:note||null}) : null
+    const result = await checkoutTransaction(true, async tx => {
+      if(key&&hash) {
+        const receipt=await existingServiceFiling(tx,'inspection',buyerId,key,hash)
+        if(receipt) {
+          const inspection=await tx.inspectionRequests.findFirst({where:{id:receipt.id,buyerId}})
+          if(!inspection) throw new ServiceFilingConflict('Earlier inspection request is unavailable. Review your request history.',receipt.id)
+          return {kind:'replay' as const,inspection,receipt}
+        }
+      }
       const order = await tx.orders.findFirst({ where: { id: orderId, buyerId }, select: { id: true, orderNumber: true } })
       if (!order) throw new InspectionLifecycleError('Order not found', 404)
       const activeDuplicate = await tx.inspectionRequests.findFirst({
@@ -79,10 +91,15 @@ export async function POST(request: NextRequest) {
       })
       if (activeDuplicate) throw new InspectionLifecycleError('This order already has an inspection in progress', 409, activeDuplicate.id)
       const inspection = await tx.inspectionRequests.create({ data: { orderId, buyerId, inspectorType, status: 'pending', requestNote: note || null } })
+      const filing=serviceFilingMetadata('inspection',inspection,key,hash)
       await tx.auditLogs.create({ data: { actorId: buyerId, action: 'inspection_requested', entityType: 'inspectionRequests', entityId: inspection.id,
-        metadata: JSON.stringify({ orderId, orderNumber: order.orderNumber, inspectorType, note: note || null }) } })
-      return { order, inspection }
+        metadata: JSON.stringify({ orderId, orderNumber: order.orderNumber, inspectorType, note: note || null,...filing.metadata }) } })
+      return {kind:'created' as const,order,inspection,receipt:filing.receipt}
     })
+    const {inspection,receipt}=result
+    const data={inspectionId:inspection.id,status:inspection.status}
+    if(result.kind==='replay') return NextResponse.json({success:true,data,filingReceipt:receipt,replayed:true})
+    const {order}=result
 
     // EVERY admin is told — durable each:
     const buyerProfile = await db.buyerProfiles.findUnique({
@@ -110,10 +127,11 @@ export async function POST(request: NextRequest) {
     })
 
     return NextResponse.json(
-      { success: true, data: { inspectionId: inspection.id, status: inspection.status } },
-      { status: 201 }
+      {success:true,data,...(receipt?{filingReceipt:receipt,replayed:false}:{})},
+      {status:201}
     )
   } catch (err) {
+    if(err instanceof ServiceFilingConflict) return inspectionLifecycleError(new InspectionLifecycleError(err.message,409,err.existingId))!
     const known = inspectionLifecycleError(err)
     if (known) return known
     console.error('POST /api/inspections error:', err)
