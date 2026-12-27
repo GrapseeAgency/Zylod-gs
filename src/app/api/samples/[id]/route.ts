@@ -111,6 +111,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
             ? 'The buyer cancelled their sample request before shipment.'
             : 'The buyer confirmed the sample arrived. A bulk order may follow.',
         relatedEntityId: id,
+        relatedServiceKind: 'sample',
       })
     } else if (isSupplier && sample.buyerId) {
       await sendNotification({
@@ -122,6 +123,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
             ? `${sample.supplier.companyName || 'The supplier'} shipped your sample${sampleValueEvidence(updated) === 'explicit' && updated.samplePrice > 0 ? ` (declared value ৳${updated.samplePrice})` : ''}.`
             : 'The supplier cancelled the sample request before shipment.',
         relatedEntityId: id,
+        relatedServiceKind: 'sample',
       })
     }
 

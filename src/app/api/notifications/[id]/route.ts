@@ -1,4 +1,5 @@
 import { outcomeView } from '@/lib/rfq-outcomes'
+import { resolveServiceNoticeTargets } from '@/lib/service-notice-target'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -36,6 +37,7 @@ export async function GET(
       })
     }
 
+    const serviceTargets=await resolveServiceNoticeTargets([notification],auth.user)
     return NextResponse.json({
       success: true,
       data: {
@@ -49,6 +51,7 @@ export async function GET(
         relatedShipmentId: notification.relatedShipmentId,
         relatedPaymentId: notification.relatedPaymentId,
         rfqOutcome: outcomeView(notification),
+        serviceTarget: serviceTargets.get(notification.id)??null,
       },
     })
   } catch (error) {

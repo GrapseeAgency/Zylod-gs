@@ -94,6 +94,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         title: `Inspection scheduled — ${orderLabel}`,
         body: `A slot was recorded for your ${inspection.inspectorType === 'third_party' ? 'third-party' : 'self'} inspection: ${scheduledAt.toISOString()}. Review it on your order page.`,
         relatedEntityId: id,
+        relatedServiceKind: 'inspection',
+        relatedServiceOrderId: inspection.orderId,
       })
     } else if (action === 'complete' && reportUrl) {
       await sendNotification({
@@ -102,6 +104,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         title: `Inspection completed — ${orderLabel}`,
         body: 'An inspection completion and report location were recorded. Review the report for the actual findings; completion is not a pass verdict.',
         relatedEntityId: id,
+        relatedServiceKind: 'inspection',
+        relatedServiceOrderId: inspection.orderId,
       })
     } else if (action === 'fail' && note) {
       await sendNotification({
@@ -110,6 +114,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         title: `Inspection failed — ${orderLabel}`,
         body: `Finding: "${note}"`,
         relatedEntityId: id,
+        relatedServiceKind: 'inspection',
+        relatedServiceOrderId: inspection.orderId,
       })
     }
 

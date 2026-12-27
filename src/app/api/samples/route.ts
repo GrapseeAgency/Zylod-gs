@@ -133,6 +133,7 @@ export async function POST(request: NextRequest) {
       title: `Sample request: ${product.name} ×${quantity}`,
       body: `${buyerProfile?.fullName || 'A buyer'} requested a sample${addressSnapshot ? ' — shipping address attached' : ' — no address provided yet'}.`,
       relatedEntityId: sample.id,
+      relatedServiceKind: 'sample',
     })
     // PLUS the seller console's live tap (fire-and-forget; DB row is truth).
     void broadcastToRoom(`seller:${product.supplier.id}`, 'sample:new', {

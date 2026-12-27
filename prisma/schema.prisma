@@ -943,6 +943,10 @@ model notifications {
   // Task 68-c: for payment notifications — the exact payments row this
   // notification is about (order-detail deep-links to + highlights it).
   relatedPaymentId  String?
+  // Service notification destinations: original relatedEntityId is the
+  // exact sample/inspection id; inspection also records its actual order.
+  relatedServiceKind String? // sample | inspection
+  relatedServiceOrderId String?
   // Participant-only RFQ outcome; previous notification kinds remain null.
   relatedQuoteId       String?
   relatedQuoteRevision Int?

@@ -117,6 +117,8 @@ export async function POST(request: NextRequest) {
           title: `Inspection requested — ${order.orderNumber}`,
           body: `${buyerProfile?.fullName || 'A buyer'} asked for a ${inspectorType === 'third_party' ? 'third-party' : 'self'} inspection of order ${order.orderNumber}${note ? `: "${note.slice(0, 160)}"` : ''}.`,
           relatedEntityId: inspection.id,
+          relatedServiceKind: 'inspection',
+          relatedServiceOrderId: order.id,
         })
       )
     )

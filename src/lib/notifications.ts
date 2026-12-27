@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { recordedServiceTarget } from '@/lib/service-notice-target'
 
 export type NotificationType =
   | 'order'
@@ -21,6 +22,8 @@ export interface CreateNotificationParams {
   relatedShipmentId?: string | null
   /** Task 68-c: the exact payments row this notification is about. */
   relatedPaymentId?: string | null
+  relatedServiceKind?: 'sample' | 'inspection' | null
+  relatedServiceOrderId?: string | null
 }
 
 /**
@@ -35,6 +38,8 @@ export async function sendNotification({
   relatedEntityId = null,
   relatedShipmentId = null,
   relatedPaymentId = null,
+  relatedServiceKind = null,
+  relatedServiceOrderId = null,
 }: CreateNotificationParams) {
   try {
     // Check user preferences if exists
@@ -67,6 +72,8 @@ export async function sendNotification({
         relatedEntityId: relatedEntityId || null,
         relatedShipmentId: relatedShipmentId || null,
         relatedPaymentId: relatedPaymentId || null,
+        relatedServiceKind,
+        relatedServiceOrderId,
       },
     })
 
@@ -83,6 +90,7 @@ export async function sendNotification({
       relatedId: notif.relatedEntityId,
       relatedShipmentId: notif.relatedShipmentId,
       relatedPaymentId: notif.relatedPaymentId,
+      serviceTarget: recordedServiceTarget(notif),
       timestamp: notif.createdAt.toISOString(),
     })
 
