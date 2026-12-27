@@ -193,7 +193,9 @@ export async function POST(request: NextRequest) {
 
         const stockAvailable = variant ? Math.min(variant.stockQuantity,product.stockQuantity) : product.stockQuantity
         const previousQuantity = existing?.quantity ?? 0
-        const mergedQuantity = previousQuantity + item.quantity
+        // Match the single-cart writer before applying stock, MOQ/tier and
+        // maximum bounds: 0.10 + 0.20 must be the purchasable 0.30 unit.
+        const mergedQuantity = roundQty(previousQuantity + item.quantity)
 
         // Max order quantity (real column, server-side) applies to the merged line.
         if (mergedQuantity > 10000 || (product.maxOrderQty != null && mergedQuantity > product.maxOrderQty)) {
