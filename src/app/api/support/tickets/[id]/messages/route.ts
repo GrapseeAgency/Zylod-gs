@@ -2,6 +2,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
+import { chronologicalMessageRows, supportMessageHistoryPage, supportMessagePagingRequested } from '@/lib/support-message-history'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { supportRequestHash, validSupportRequestKey } from '@/lib/support-ticket-filing-receipt'
 import { existingSupportReply, recordSupportReply, recordSupportNotice, publishSupportNotice, SupportReplyConflict } from '@/lib/support-reply-receipt'
@@ -21,22 +22,24 @@ export async function GET(
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
     }
 
-    const ticket = await db.supportTickets.findFirst({
-      where: { id, userId: auth.user.id },
-      select: { id: true },
-    })
-
-    if (!ticket) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
+    const where={id,userId:auth.user.id},query=request.nextUrl.searchParams
+    if(!supportMessagePagingRequested(query)){
+      const ticket=await db.supportTickets.findFirst({where,select:{id:true}})
+      if(!ticket)return NextResponse.json({error:'Ticket not found'},{status:404})
+      const messages=await db.supportTicketMessages.findMany({where:{ticketId:id},orderBy:[{createdAt:'asc'},{id:'asc'}]})
+      return NextResponse.json({success:true,data:messages})
     }
-
-    const messages = await db.supportTicketMessages.findMany({
-      where: { ticketId: id },
-      orderBy: { createdAt: 'asc' },
+    return await db.$transaction(async tx=>{
+      // Preserve the separate message-list route's existing caller scope.
+      const ticket=await tx.supportTickets.findFirst({where,select:{id:true}})
+      if(!ticket)return NextResponse.json({error:'Ticket not found'},{status:404})
+      const window=await supportMessageHistoryPage(tx,'buyer',id,query)
+      if(!window)return NextResponse.json({error:'Conversation history position changed; reload the latest messages.'},{status:400})
+      const rows=await tx.supportTicketMessages.findMany({where:{ticketId:id,id:{in:window.ids}}})
+      return NextResponse.json({success:true,data:chronologicalMessageRows(window.ids,rows),pagination:window.pagination})
     })
-
-    return NextResponse.json({ success: true, data: messages })
   } catch (error) {
+    if(isCheckoutBusy(error))return NextResponse.json({error:'Conversation history is temporarily busy. Reload and retry.'},{status:503,headers:{'Retry-After':'2'}})
     console.error('Ticket messages GET error:', error)
     return NextResponse.json({ error: 'Failed to load ticket messages' }, { status: 500 })
   }

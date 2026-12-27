@@ -2,6 +2,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
+import { chronologicalMessageRows, supportMessageHistoryPage, supportMessagePagingRequested } from '@/lib/support-message-history'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { supportRequestHash, validSupportRequestKey } from '@/lib/support-ticket-filing-receipt'
 import { existingSupportStatus, recordSupportStatus, SupportStatusConflict } from '@/lib/support-status-receipt'
@@ -24,24 +25,24 @@ export async function GET(
     // Task 75: admins can open ANY thread (the responder half); buyers only
     // their own. Not-yours stays a no-leak 404.
     const isAdmin = auth.user.userType === 'admin'
-    const ticket = await db.supportTickets.findFirst({
-      where: isAdmin ? { id } : { id, userId: auth.user.id },
-      include: {
-        messages: {
-          orderBy: { createdAt: 'asc' },
-        },
-        ...(isAdmin
-          ? { user: { select: { id: true, email: true, userType: true, buyerProfile: { select: { fullName: true } } } } }
-          : {}),
-      },
-    })
-
-    if (!ticket) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
+    const where=isAdmin?{id}:{id,userId:auth.user.id}
+    const identity=isAdmin?{user:{select:{id:true,email:true,userType:true,buyerProfile:{select:{fullName:true}}}}} as const:{}
+    const query=request.nextUrl.searchParams
+    if(!supportMessagePagingRequested(query)){
+      const ticket=await db.supportTickets.findFirst({where,include:{...identity,messages:{orderBy:[{createdAt:'asc'},{id:'asc'}]}}})
+      if(!ticket)return NextResponse.json({error:'Ticket not found'},{status:404})
+      return NextResponse.json({success:true,data:ticket})
     }
-
-    return NextResponse.json({ success: true, data: ticket })
+    return await db.$transaction(async tx=>{
+      const ticket=await tx.supportTickets.findFirst({where,include:identity})
+      if(!ticket)return NextResponse.json({error:'Ticket not found'},{status:404})
+      const window=await supportMessageHistoryPage(tx,'buyer',id,query)
+      if(!window)return NextResponse.json({error:'Conversation history position changed; reload the latest messages.'},{status:400})
+      const rows=await tx.supportTicketMessages.findMany({where:{ticketId:id,id:{in:window.ids}}})
+      return NextResponse.json({success:true,data:{...ticket,messages:chronologicalMessageRows(window.ids,rows),messageCount:window.pagination.total},pagination:window.pagination})
+    })
   } catch (error) {
+    if(isCheckoutBusy(error))return NextResponse.json({error:'Conversation history is temporarily busy. Reload and retry.'},{status:503,headers:{'Retry-After':'2'}})
     console.error('Ticket GET error:', error)
     return NextResponse.json({ error: 'Failed to load ticket' }, { status: 500 })
   }

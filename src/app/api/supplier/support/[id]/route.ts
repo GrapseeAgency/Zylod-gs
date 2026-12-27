@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
+import { chronologicalMessageRows, supportMessageHistoryPage, supportMessagePagingRequested } from '@/lib/support-message-history'
 import { existingSupportStatus, recordSupportStatus, SupportStatusConflict } from '@/lib/support-status-receipt'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { supportRequestHash, validSupportRequestKey } from '@/lib/support-ticket-filing-receipt'
@@ -98,18 +99,24 @@ export async function GET(
     }
 
     const { id } = await params
-    const ticket = await db.sellerSupportTickets.findFirst({
-      where: isAdmin ? { id } : { id, supplierId: supplierId! },
-      include: {
-        messages: { orderBy: { createdAt: 'asc' } },
-        supplier: { select: { companyName: true, user: { select: { email: true } } } },
-      },
-    })
-    if (!ticket) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
+    const where=isAdmin?{id}:{id,supplierId:supplierId!}
+    const identity={supplier:{select:{companyName:true,user:{select:{email:true}}}}} as const
+    const query=request.nextUrl.searchParams
+    if(!supportMessagePagingRequested(query)){
+      const ticket=await db.sellerSupportTickets.findFirst({where,include:{...identity,messages:{orderBy:[{createdAt:'asc'},{id:'asc'}]}}})
+      if(!ticket)return NextResponse.json({error:'Ticket not found'},{status:404})
+      return NextResponse.json({success:true,data:ticket})
     }
-    return NextResponse.json({ success: true, data: ticket })
+    return await db.$transaction(async tx=>{
+      const ticket=await tx.sellerSupportTickets.findFirst({where,include:identity})
+      if(!ticket)return NextResponse.json({error:'Ticket not found'},{status:404})
+      const window=await supportMessageHistoryPage(tx,'seller',id,query)
+      if(!window)return NextResponse.json({error:'Conversation history position changed; reload the latest messages.'},{status:400})
+      const rows=await tx.sellerSupportMessages.findMany({where:{ticketId:id,id:{in:window.ids}}})
+      return NextResponse.json({success:true,data:{...ticket,messages:chronologicalMessageRows(window.ids,rows),messageCount:window.pagination.total},pagination:window.pagination})
+    })
   } catch (error) {
+    if(isCheckoutBusy(error))return NextResponse.json({error:'Conversation history is temporarily busy. Reload and retry.'},{status:503,headers:{'Retry-After':'2'}})
     console.error('Support ticket GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
