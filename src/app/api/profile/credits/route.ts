@@ -14,8 +14,9 @@ export async function GET(request: NextRequest) {
   try {
     const userId = auth.user.id
 
-    // Find or create wallet for user
-    let wallet = await db.wallets.findFirst({
+    // Profile/credit history is a read. Explicit wallet initialization and
+    // the existing credit write rails remain the only relevant creation paths.
+    const wallet = await db.wallets.findUnique({
       where: { userId },
       include: {
         transactions: {
@@ -26,10 +27,11 @@ export async function GET(request: NextRequest) {
     })
 
     if (!wallet) {
-      wallet = await db.wallets.create({
-        data: { userId, balance: 0 },
-        include: { transactions: true },
-      })
+      // No wallet row or ledger history is recorded yet. Preserve the
+      // existing zero-BDT response without a write or initialization race.
+      return NextResponse.json({ success: true, data: {
+        balance: 0, totalEarned: 0, totalUsed: 0, currency: 'BDT', history: [],
+      } })
     }
 
     const totalEarned = wallet.transactions
