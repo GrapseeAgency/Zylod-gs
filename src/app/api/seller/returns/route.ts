@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
+import { returnHistoryPage, invalidReturnStatus, RETURN_HISTORY_STATUS_ERROR } from '@/lib/return-history-page'
 import { receiptMeasurementView } from '@/lib/return-receipt-measurements'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -31,15 +32,9 @@ import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplie
  *   Σ(orderItem.totalPrice × returnedQty ÷ orderedQty) over their items.
  *   The return's estimatedRefund covers the whole request (all suppliers);
  *   the seller's honest slice is computed here from real order rows.
- * - Scope cap (stated, not hidden): the newest 1000 order lines of this
- *   supplier are considered when mapping return items to their goods.
+ * - Search and page the actual requests that contain this supplier's goods,
+ *   independent of later order activity. The default remains 50 returns.
  */
-
-const TAKE_RETURNS = 50
-const SCOPE_CAP_ORDER_LINES = 1000
-
-const RETURN_STATUSES = ['pending', 'approved', 'rejected', 'refunded'] as const
-type ReturnStatus = (typeof RETURN_STATUSES)[number]
 
 export async function GET(request: NextRequest) {
   // 1) Auth first — 401 before anything else.
@@ -59,166 +54,131 @@ export async function GET(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    // 4) Optional status filter — validated, never passed through raw.
-    const statusParam = request.nextUrl.searchParams.get('status')
-    if (statusParam && statusParam !== 'all' && !RETURN_STATUSES.includes(statusParam as ReturnStatus)) {
-      return NextResponse.json(
-        { error: `Invalid status — use one of ${RETURN_STATUSES.join(', ')} or all` },
-        { status: 400 }
-      )
+    const query = request.nextUrl.searchParams
+    if (invalidReturnStatus(query.get('status'))) {
+      return NextResponse.json({ error: RETURN_HISTORY_STATUS_ERROR }, { status: 400 })
     }
+    return await db.$transaction(async tx => {
+      const window = await returnHistoryPage(tx, query, { supplierId: profile.id })
+      if (!window) return NextResponse.json({ error: 'Return history position changed; start a new page.' }, { status: 400 })
+      // Match the existing request rows first; read exactly their relevant order lines.
+      const rows = await tx.returnRequests.findMany({
+        where: { id: { in: window.ids } },
+        select: {
+          id: true,
+          returnNumber: true,
+          orderId: true,
+          status: true,
+          shippingMethod: true,
+          estimatedRefund: true,
+          resolutionNote: true,
+          resolvedAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      })
 
-    // 5) Map this supplier's goods → the return items that reference them.
-    //    orderItems → (string FK) returnRequestItems.orderItemId, so two
-    //    scoped queries with a stated cap; nothing outside the supplier's
-    //    own lines can ever enter the result.
-    const myOrderItems = await db.orderItems.findMany({
-      where: { subOrder: { supplierId: profile.id } },
-      orderBy: { id: 'desc' },
-      take: SCOPE_CAP_ORDER_LINES,
-      select: { id: true },
-    })
-    const myItemIds = myOrderItems.map((i) => i.id)
+      const rowById = new Map(rows.map(r => [r.id, r]))
+      const returns = window.ids.flatMap(id => { const row = rowById.get(id); return row ? [row] : [] })
+      const returnItems = await tx.returnRequestItems.findMany({
+        where: { returnRequestId: { in: returns.map(r => r.id) } },
+      })
+      const joinedOrderItems = await tx.orderItems.findMany({
+        where: { id: { in: [...new Set(returnItems.map(i => i.orderItemId))] },
+          subOrder: { supplierId: profile.id, orderId: { in: [...new Set(returns.map(r => r.orderId))] } } },
+        select: {
+          id: true,
+          quantity: true,
+          totalPrice: true,
+          subOrder: { select: { orderId: true } },
+          product: { select: { name: true, unit: true } },
+          variant: { select: { variantName: true, variantValue: true } },
+        },
+      })
+      const orderItemById = new Map(joinedOrderItems.map((i) => [i.id, i]))
+      const myItems = returnItems.filter(i => orderItemById.get(i.orderItemId)?.subOrder.orderId === rowById.get(i.returnRequestId)?.orderId)
+      const receiptLines = new Map(joinedOrderItems.map(i => [i.id, { supplierId: profile.id, quantity: i.quantity }]))
 
-    if (myItemIds.length === 0) {
-      return NextResponse.json({ success: true, data: [] })
-    }
+      // 8) Order context (orderNumber only — the seller already sees their
+      //    orders; no other buyer data rides along).
+      const orders = await tx.orders.findMany({
+        where: { id: { in: [...new Set(returns.map((r) => r.orderId))] } },
+        select: { id: true, orderNumber: true, paymentStatus: true, financialSnapshot: true },
+      })
+      const orderById = new Map(orders.map((o) => [o.id, o]))
 
-    const myReturnItemRows = await db.returnRequestItems.findMany({
-      where: { orderItemId: { in: myItemIds } },
-      select: { returnRequestId: true },
-    })
-    const myReturnIds = [...new Set(myReturnItemRows.map((r) => r.returnRequestId))]
+      // 8b) THIS supplier's receipt rows for these returns (Task 60-a) — one
+      //     per (return, supplier) by the unique constraint, so the map is flat.
+      const myReceipts = await tx.returnReceipts.findMany({
+        where: { returnRequestId: { in: returns.map((r) => r.id) }, supplierId: profile.id },
+      })
+      const receiptByReturnId = new Map(myReceipts.map((rc) => [rc.returnRequestId, rc]))
 
-    if (myReturnIds.length === 0) {
-      return NextResponse.json({ success: true, data: [] })
-    }
-
-    // 6) The real return requests (newest first, optional status filter).
-    const returns = await db.returnRequests.findMany({
-      where: {
-        id: { in: myReturnIds },
-        ...(statusParam && statusParam !== 'all' ? { status: statusParam } : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      take: TAKE_RETURNS,
-      select: {
-        id: true,
-        returnNumber: true,
-        orderId: true,
-        status: true,
-        shippingMethod: true,
-        estimatedRefund: true,
-        resolutionNote: true,
-        resolvedAt: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    })
-
-    if (returns.length === 0) {
-      return NextResponse.json({ success: true, data: [] })
-    }
-
-    // 7) THIS supplier's items inside those returns, joined to the real
-    //    order/product rows for names and the honest per-seller share.
-    const myItems = await db.returnRequestItems.findMany({
-      where: {
-        returnRequestId: { in: returns.map((r) => r.id) },
-        orderItemId: { in: myItemIds },
-      },
-    })
-
-    const joinedOrderItems = await db.orderItems.findMany({
-      where: { id: { in: myItems.map((i) => i.orderItemId) } },
-      select: {
-        id: true,
-        quantity: true,
-        totalPrice: true,
-        product: { select: { name: true, unit: true } },
-        variant: { select: { variantName: true, variantValue: true } },
-      },
-    })
-    const orderItemById = new Map(joinedOrderItems.map((i) => [i.id, i]))
-    const receiptLines = new Map(joinedOrderItems.map(i => [i.id, { supplierId: profile.id, quantity: i.quantity }]))
-
-    // 8) Order context (orderNumber only — the seller already sees their
-    //    orders; no other buyer data rides along).
-    const orders = await db.orders.findMany({
-      where: { id: { in: [...new Set(returns.map((r) => r.orderId))] } },
-      select: { id: true, orderNumber: true, paymentStatus: true, financialSnapshot: true },
-    })
-    const orderById = new Map(orders.map((o) => [o.id, o]))
-
-    // 8b) THIS supplier's receipt rows for these returns (Task 60-a) — one
-    //     per (return, supplier) by the unique constraint, so the map is flat.
-    const myReceipts = await db.returnReceipts.findMany({
-      where: { returnRequestId: { in: returns.map((r) => r.id) }, supplierId: profile.id },
-    })
-    const receiptByReturnId = new Map(myReceipts.map((rc) => [rc.returnRequestId, rc]))
-
-    let sellerShareTotal = 0
-    const data = returns.map((r) => {
-      const order = orderById.get(r.orderId)
-      const bases = recordedOrderPurchaseBases(order?.financialSnapshot ?? null)
-      const items = myItems
-        .filter((i) => i.returnRequestId === r.id)
-        .map((i) => {
-          const oi = orderItemById.get(i.orderItemId)
-          const prorated = oi ? Math.round(((oi.totalPrice * i.quantity) / oi.quantity) * 100) / 100 : 0
-          sellerShareTotal += prorated
-          return {
-            id: i.id,
-            orderItemId: i.orderItemId,
-            productName: oi?.product.name ?? null,
-            unit: oi?.product.unit ?? null,
-            purchaseBasis: purchaseBasisForOrderItem(bases, i.orderItemId, oi?.quantity),
-            variant: oi?.variant
-              ? `${oi.variant.variantName}: ${oi.variant.variantValue}`
-              : null,
-            quantity: i.quantity,
-            orderedQuantity: oi?.quantity ?? null,
-            reason: i.reason,
-            comments: i.comments,
-            estimatedItemValue: prorated,
-          }
-        })
-
-      return {
-        id: r.id,
-        returnNumber: r.returnNumber,
-        orderId: r.orderId,
-        orderNumber: order?.orderNumber ?? null,
-        orderPaymentStatus: order?.paymentStatus ?? null,
-        status: r.status,
-        shippingMethod: r.shippingMethod,
-        estimatedRefund: r.estimatedRefund,
-        sellerShare: Math.round(items.reduce((s, i) => s + i.estimatedItemValue, 0) * 100) / 100,
-        resolutionNote: r.resolutionNote,
-        resolvedAt: r.resolvedAt?.toISOString() ?? null,
-        createdAt: r.createdAt.toISOString(),
-        updatedAt: r.updatedAt.toISOString(),
-        myReceipt: receiptByReturnId.has(r.id)
-          ? {
-              ...receiptMeasurementView(receiptByReturnId.get(r.id)!, items, receiptLines, order?.financialSnapshot ?? null),
-              itemsRestored: receiptByReturnId.get(r.id)!.itemsRestored,
-              restoredValue: receiptByReturnId.get(r.id)!.restoredValue,
-              note: receiptByReturnId.get(r.id)!.note,
-              createdAt: receiptByReturnId.get(r.id)!.createdAt.toISOString(),
+      let sellerShareTotal = 0
+      const data = returns.map((r) => {
+        const order = orderById.get(r.orderId)
+        const bases = recordedOrderPurchaseBases(order?.financialSnapshot ?? null)
+        const items = myItems
+          .filter((i) => i.returnRequestId === r.id)
+          .map((i) => {
+            const oi = orderItemById.get(i.orderItemId)
+            const prorated = oi ? Math.round(((oi.totalPrice * i.quantity) / oi.quantity) * 100) / 100 : 0
+            sellerShareTotal += prorated
+            return {
+              id: i.id,
+              orderItemId: i.orderItemId,
+              productName: oi?.product.name ?? null,
+              unit: oi?.product.unit ?? null,
+              purchaseBasis: purchaseBasisForOrderItem(bases, i.orderItemId, oi?.quantity),
+              variant: oi?.variant
+                ? `${oi.variant.variantName}: ${oi.variant.variantValue}`
+                : null,
+              quantity: i.quantity,
+              orderedQuantity: oi?.quantity ?? null,
+              reason: i.reason,
+              comments: i.comments,
+              estimatedItemValue: prorated,
             }
-          : null,
-        items,
-      }
-    })
+          })
 
-    return NextResponse.json({
-      success: true,
-      data,
-      meta: {
-        count: data.length,
-        sellerShareTotal: Math.round(sellerShareTotal * 100) / 100,
-        note: 'Returns are reviewed and resolved by the Zylod team. Once a return is approved, confirm receipt here when the goods physically arrive — that is what restores your stock.'
-      },
+        return {
+          id: r.id,
+          returnNumber: r.returnNumber,
+          orderId: r.orderId,
+          orderNumber: order?.orderNumber ?? null,
+          orderPaymentStatus: order?.paymentStatus ?? null,
+          status: r.status,
+          shippingMethod: r.shippingMethod,
+          estimatedRefund: r.estimatedRefund,
+          sellerShare: Math.round(items.reduce((s, i) => s + i.estimatedItemValue, 0) * 100) / 100,
+          resolutionNote: r.resolutionNote,
+          resolvedAt: r.resolvedAt?.toISOString() ?? null,
+          createdAt: r.createdAt.toISOString(),
+          updatedAt: r.updatedAt.toISOString(),
+          myReceipt: receiptByReturnId.has(r.id)
+            ? {
+                ...receiptMeasurementView(receiptByReturnId.get(r.id)!, items, receiptLines, order?.financialSnapshot ?? null),
+                itemsRestored: receiptByReturnId.get(r.id)!.itemsRestored,
+                restoredValue: receiptByReturnId.get(r.id)!.restoredValue,
+                note: receiptByReturnId.get(r.id)!.note,
+                createdAt: receiptByReturnId.get(r.id)!.createdAt.toISOString(),
+              }
+            : null,
+          items,
+        }
+      })
+
+      return NextResponse.json({
+        success: true,
+        data,
+        pagination: window.pagination,
+        meta: {
+          count: data.length,
+          scope: 'page',
+          sellerShareTotal: Math.round(sellerShareTotal * 100) / 100,
+          note: 'Returns are reviewed and resolved by the Zylod team. Once a return is approved, confirm receipt here when the goods physically arrive — that is what restores your stock.'
+        },
+      })
     })
   } catch (error) {
     console.error('Seller returns list error:', error)

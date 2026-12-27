@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 
-type Filters = { search: string; status: string; kind: 'buyer' | 'supplier' | 'buyer_query' | 'supplier_query' }
+type Filters = { search: string; status: string; kind: 'buyer' | 'supplier' | 'buyer_query' | 'supplier_query' | 'buyer_return' | 'supplier_return' }
 export type HistoryPaging = { page: number; limit: number; cursor: string | null }
 
 export function positivePageParam(raw: string | null, fallback: number, max: number) {
@@ -10,7 +10,7 @@ export function positivePageParam(raw: string | null, fallback: number, max: num
 }
 
 function cursorVersion(kind: Filters['kind']) {
-  return kind === 'buyer' ? 1 : kind === 'supplier' ? 'supplier_quote_v1' : kind === 'buyer_query' ? 'buyer_query_v1' : 'supplier_query_v1'
+  return kind === 'buyer' ? 1 : kind === 'supplier' ? 'supplier_quote_v1' : kind === 'buyer_query' ? 'buyer_query_v1' : kind === 'supplier_query' ? 'supplier_query_v1' : kind === 'buyer_return' ? 'buyer_return_v1' : 'supplier_return_v1'
 }
 
 function encodeCursor(id: string, { search, status, kind }: Filters) {

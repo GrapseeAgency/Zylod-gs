@@ -68,19 +68,15 @@ export async function POST(
       return NextResponse.json({ error: 'Return request not found' }, { status: 404 })
     }
 
-    // 5) THIS supplier's order lines (scoped like GET /api/seller/returns,
-    //    stated cap 1000 newest lines), intersected with the return's items.
+    // 5) Match the returned order's exact lines, not an unrelated window
+    // of this supplier's later procurement history.
+    const returnItems = await db.returnRequestItems.findMany({ where: { returnRequestId: id } })
     const myOrderItems = await db.orderItems.findMany({
-      where: { subOrder: { supplierId: profile.id } },
-      orderBy: { id: 'desc' },
-      take: 1000,
+      where: { id: { in: [...new Set(returnItems.map(i => i.orderItemId))] },
+        subOrder: { supplierId: profile.id, orderId: existing.orderId } },
       select: { id: true },
     })
-    const myItemIds = new Set(myOrderItems.map((i) => i.id))
-
-    const returnItems = await db.returnRequestItems.findMany({
-      where: { returnRequestId: id },
-    })
+    const myItemIds = new Set(myOrderItems.map(i => i.id))
     const myReturnItems = returnItems.filter((i) => myItemIds.has(i.orderItemId))
 
     // No ownership leak: a return with zero of my lines = a return I cannot
