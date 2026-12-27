@@ -1,4 +1,8 @@
-'use client';
+'use client'
+import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
+import { formatSettlementBdt } from '@/lib/settlement-display'
+
+import { ReturnReceiptFacts, type ReturnReceiptMeasurements } from '@/components/shared/return-receipt-measurements';
 
 /**
  * Return Inspection (Task 175-c) — REAL hydration.
@@ -48,6 +52,7 @@
  *     rail exists) with the real reason — no theater success.
  */
 import { useWebLocale } from '@/lib/web-locale'
+import { inspectedRestockItems, ReturnRestockInput } from '@/components/shared/return-restock-input'
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -76,6 +81,7 @@ interface ReturnItem {
   orderItemId: string;
   reason: string;
   quantity: number;
+  purchaseBasis?: RecordedPurchaseBasis|null;
   comments: string | null;
 }
 interface EvidencePhoto {
@@ -86,7 +92,7 @@ interface EvidencePhoto {
   createdAt: string;
   url: string;
 }
-interface SellerReceipt {
+interface SellerReceipt extends ReturnReceiptMeasurements {
   supplierId: string;
   itemsRestored: number;
   restoredValue: number;
@@ -142,6 +148,8 @@ export function ReturnClaimDetailPage() {
   const {t,language}=useWebLocale()
   const { goBack, navigate, pageParams } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
+  const isAuthenticated = useAuthStore(s => s.isAuthenticated);
+  const userType = useAuthStore(s => s.user?.userType);
   const returnId = pageParams?.returnId || pageParams?.id || '';
 
   const [state, setState] = useState<LoadState>('loading');
@@ -153,7 +161,7 @@ export function ReturnClaimDetailPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
-    if (!token) {
+    if (!isAuthenticated) {
       setState('auth');
       setLoadError('Return inspection requires a signed-in seller account. Sign in to view this return.');
       return;
@@ -167,7 +175,7 @@ export function ReturnClaimDetailPage() {
     setLoadError('');
     try {
       const res = await fetch(`/api/returns/${encodeURIComponent(returnId)}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
         credentials: 'include',
       });
       const json = await res.json().catch(() => null);
@@ -193,7 +201,7 @@ export function ReturnClaimDetailPage() {
       setState('error');
       setLoadError('Network error while loading the return. Check your connection and retry.');
     }
-  }, [token, returnId]);
+  }, [isAuthenticated, token, returnId]);
 
   useEffect(() => {
     load();
@@ -205,12 +213,13 @@ export function ReturnClaimDetailPage() {
    *  restoredValue, subOrdersMarkedReturned). Honest 409 / 400 / 500 surfaced. */
   const confirmReceipt = useCallback(async () => {
     if (!ret) return;
-    if (!token) {
+    if (!isAuthenticated || userType !== 'supplier' || !ret.sellerScoped) {
       toast.error('Sign in required', { description: 'Confirming receipt requires a seller session.' });
       return;
     }
-    if(ret.items.some(i=>restock[i.id]===undefined||restock[i.id].trim()===''||Number(restock[i.id])<0||Number(restock[i.id])>i.quantity||!Number.isFinite(Number(restock[i.id])))){
-      toast.error('Enter the inspected resellable quantity for every returned line (0 if not sellable).');return
+    const restockItems = inspectedRestockItems(ret.items, restock);
+    if (!restockItems) {
+      toast.error(t('Enter zero or an exact quantity with up to two decimal places, no more than received.'));return
     }
     setSubmitting(true);
     try {
@@ -219,9 +228,9 @@ export function ReturnClaimDetailPage() {
         `/api/seller/returns/${encodeURIComponent(ret.id)}/confirm-receipt`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           credentials: 'include',
-          body: JSON.stringify({note:trimmed,restockItems:ret.items.map(i=>({returnItemId:i.id,quantity:Number(restock[i.id])}))}),
+          body: JSON.stringify({note:trimmed,restockItems}),
         }
       );
       const body = await res.json().catch(() => null);
@@ -236,8 +245,7 @@ export function ReturnClaimDetailPage() {
           });
         } else if (res.status === 409) {
           toast.error(body?.error || 'Receipt not allowed', {
-            description:
-              'The return is not approved yet, or you already confirmed receipt of these goods.',
+            description: 'No stock was changed by this failed request. Review the recorded return before trying again.',
           });
         } else {
           toast.error(body?.error || `Could not confirm receipt (HTTP ${res.status})`);
@@ -247,7 +255,7 @@ export function ReturnClaimDetailPage() {
       const d = body?.data;
       toast.success(body?.message || 'Receipt confirmed', {
         description: d
-          ? `${d.itemsRestored} item line(s) restored · ৳${d.restoredValue} value${
+          ? `${d.itemsRestored} line(s) with resellable stock restored${
               d.subOrdersMarkedReturned?.length ? ` · ${d.subOrdersMarkedReturned.length} shipment(s) marked returned` : ''
             }`
           : undefined,
@@ -259,7 +267,7 @@ export function ReturnClaimDetailPage() {
     } finally {
       setSubmitting(false);
     }
-  }, [ret, token, note, load,restock]);
+  }, [ret, isAuthenticated, userType, token, note, load, restock, t]);
 
   /* ─── Loading skeleton ─── */
   if (state === 'loading') {
@@ -336,7 +344,7 @@ export function ReturnClaimDetailPage() {
   const StatusIcon = statusMeta.icon;
 
   // Confirm-receipt is only legal when the return is approved or refunded.
-  const canConfirmReceipt = Boolean(ret.sellerScoped) && (ret.status === 'approved'||ret.status==='refunded');
+  const canConfirmReceipt = userType === 'supplier' && Boolean(ret.sellerScoped) && (ret.status === 'approved'||ret.status==='refunded');
   // Has the seller already confirmed? Show the receipt(s) as read-only state.
   const alreadyReceived = ret.receipts.length > 0;
 
@@ -412,8 +420,8 @@ export function ReturnClaimDetailPage() {
                     <span className="text-xs font-mono text-gray-500 dark:text-gray-400 dark:text-gray-500">
                       {t("Line")}{" "}{it.orderItemId.slice(-8)}
                     </span>
-                    <span className="text-xs font-bold text-gray-900 dark:text-gray-100">
-                      {t("Qty")}{" "}{it.quantity}
+                    <span className="text-xs font-bold text-gray-900 dark:text-gray-100 text-right break-words">
+                      {t("Qty")}{" "}{it.quantity} {recordedPurchaseBasisLabel(it.purchaseBasis)??t("Original purchasing unit not recorded")}
                     </span>
                   </div>
                   <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{it.reason}</p>
@@ -426,7 +434,7 @@ export function ReturnClaimDetailPage() {
           )}
           {ret.estimatedRefund != null && (
             <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
-              {t("Estimated refund:")}{" "}<span className="font-bold text-primary">৳{ret.estimatedRefund}</span>
+              {t("Estimated refund:")}{" "}<span className="font-bold text-primary">{formatSettlementBdt(ret.estimatedRefund)}</span>
             </p>
           )}
         </div>
@@ -475,7 +483,7 @@ export function ReturnClaimDetailPage() {
                   className="p-3 rounded-lg border border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-xs space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-gray-900 dark:text-gray-100">৳{r.amount}</span>
+                    <span className="font-bold text-gray-900 dark:text-gray-100">{formatSettlementBdt(r.amount)}</span>
                     <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500">{r.method}</span>
                   </div>
                   {r.reference && (
@@ -503,12 +511,7 @@ export function ReturnClaimDetailPage() {
                   key={`${rc.supplierId}-${i}`}
                   className="p-3 rounded-lg border border-emerald-100 dark:border-emerald-900/40 bg-emerald-50 dark:bg-emerald-950/20 text-xs space-y-1"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-emerald-800 dark:text-emerald-300">
-                      {rc.itemsRestored}{" "}{t("item line(s) restored")}
-                    </span>
-                    <span className="text-emerald-700 dark:text-emerald-400 font-bold">৳{rc.restoredValue}</span>
-                  </div>
+                  <ReturnReceiptFacts receipt={rc} lines={ret.items} />
                   <p className="text-emerald-700 dark:text-emerald-400">
                     {t("Received")}{" "}{new Date(rc.receivedAt).toLocaleString()}
                   </p>
@@ -525,7 +528,7 @@ export function ReturnClaimDetailPage() {
             <RotateCcw className="w-4 h-4 text-primary" />{" "}{t("Confirm Receipt of Returned Goods")}
           </h3>
           <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 leading-relaxed">
-            Confirming receipt is what restores stock for your items on this return — the API is the source of truth.
+            Confirm only after every returned line has physically arrived in the claimed quantity. Only the inspected resellable quantity is added to sellable stock. Receipt does not decide or pay a refund.
             The action is only allowed when the return status is <span className="font-medium">{t("approved")}</span> or{' '}
             <span className="font-medium">{t("refunded")}</span> (goods only travel back after approval).
           </p>
@@ -533,16 +536,19 @@ export function ReturnClaimDetailPage() {
             value={note}
             onChange={(e) => setNote(e.target.value.slice(0, 500))}
             disabled={!canConfirmReceipt || alreadyReceived || submitting}
-            placeholder="Optional inspection note (max 500 chars) — included on the receipt audit row."
+            aria-label={t("Inspection note (optional)")}
+            placeholder={t("Inspection note (optional)")}
             className="w-full min-h-20 px-3 py-2 bg-gray-50 dark:bg-gray-950 border border-gray-300 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
           />
-          {canConfirmReceipt&&!alreadyReceived&&ret.items.map(item=><label key={item.id} className="block text-xs space-y-1">
-            <span>Inspected resellable quantity for returned line ({item.quantity} received)</span>
-            <input type="number" min="0" max={item.quantity} step="0.001" className="w-full border rounded p-2 bg-background" value={restock[item.id]??''} onChange={e=>setRestock(prev=>({...prev,[item.id]:e.target.value}))}/>
-          </label>)}
+          {canConfirmReceipt && !alreadyReceived && ret.items.map(item =>
+            <ReturnRestockInput key={item.id}
+              label={`${t('Inspected resellable quantity')} (${item.quantity} ${recordedPurchaseBasisLabel(item.purchaseBasis??null)??t('Original purchasing unit not recorded')} ${t('claimed return quantity')})`}
+              receivedQuantity={item.quantity} value={restock[item.id] ?? ''}
+              onChange={value => setRestock(prev => ({...prev, [item.id]: value}))} disabled={submitting} />
+          )}
           <button
             onClick={confirmReceipt}
-            disabled={!canConfirmReceipt || alreadyReceived || submitting}
+            disabled={!canConfirmReceipt || alreadyReceived || submitting || !inspectedRestockItems(ret.items, restock)}
             className="w-full min-h-12 py-3 bg-primary text-white rounded-xl font-medium flex justify-center items-center gap-2 disabled:bg-gray-300 dark:disabled:bg-gray-700 disabled:cursor-not-allowed disabled:text-gray-500 dark:text-gray-400 dark:text-gray-500 dark:disabled:text-gray-400 dark:text-gray-500"
           >
             <Check className="w-5 h-5" />

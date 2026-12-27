@@ -1,4 +1,8 @@
 'use client'
+import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
+import { formatSettlementBdt } from '@/lib/settlement-display'
+
+import { ReturnReceiptFacts, type ReturnReceiptMeasurements } from '@/components/shared/return-receipt-measurements'
 import { ExternalTransferEvidence, emptyEvidence, transferEvidencePayload } from '@/components/admin/external-transfer-evidence'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -12,7 +16,6 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
 import { toast } from 'sonner'
 import { EvidenceThumbs } from '@/components/pages/evidence-thumbs'
 import {
@@ -41,6 +44,7 @@ interface ApiAdminReturnItem {
   orderItemId: string
   reason: string
   quantity: number
+  purchaseBasis?:RecordedPurchaseBasis|null
   comments: string | null
 }
 
@@ -67,7 +71,7 @@ interface ApiReturnEvidence {
   url: string
 }
 
-interface ApiReturnReceipt {
+interface ApiReturnReceipt extends ReturnReceiptMeasurements {
   supplierId: string
   itemsRestored: number
   restoredValue: number
@@ -165,7 +169,6 @@ function shippingLabel(method: string): string {
 
 export function AdminReturnsPage() {
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
 
   const [returns, setReturns] = useState<ApiAdminReturn[]>([])
   const [counts, setCounts] = useState<ApiReturnCounts | null>(null)
@@ -320,7 +323,7 @@ export function AdminReturnsPage() {
       return
     }
     if (Math.round(amount * 100) / 100 > remaining) {
-      setRefundError(`Refund amount exceeds the remaining refund budget: ${formatPrice(remaining)} remains on ${ret.returnNumber}.`)
+      setRefundError(`Refund amount exceeds the remaining refund budget: ${formatSettlementBdt(remaining)} remains on ${ret.returnNumber}.`)
       return
     }
     const trimmedRef = refundRef.trim()
@@ -551,7 +554,7 @@ export function AdminReturnsPage() {
         <div className="max-h-[70vh] overflow-y-auto scrollbar-thin pr-1 space-y-3">
           {returns.map((r) => (
             <div
-              key={r.id}
+              key={r.id} data-return-id={r.id}
               className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 p-4 md:p-5 space-y-3 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
             >
               {/* Top row: number + status + order chips */}
@@ -591,10 +594,10 @@ export function AdminReturnsPage() {
                   <Wallet className="h-3.5 w-3.5 text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 shrink-0" />
                   <div className="min-w-0">
                     <p className="text-[10px] uppercase tracking-wider font-black text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Estimated refund</p>
-                    <p className="text-xs font-black text-primary tabular-nums">{formatPrice(r.estimatedRefund)}</p>
+                    <p className="text-xs font-black text-primary tabular-nums">{formatSettlementBdt(r.estimatedRefund)}</p>
                     {r.refundTotal > 0 && (
                       <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">
-                        {formatPrice(r.refundTotal)} refunded · {formatPrice(r.refundRemaining)} remaining
+                        {formatSettlementBdt(r.refundTotal)} refunded · {formatSettlementBdt(r.refundRemaining)} remaining
                       </p>
                     )}
                   </div>
@@ -628,16 +631,18 @@ export function AdminReturnsPage() {
                     </p>
                     {r.receipts.length === 0 ? (
                       <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                        Not yet — stock restores when each seller confirms the goods arrived
+                        Not yet. Only inspected resellable quantities can restore stock when each seller records the receipt.
                       </p>
                     ) : (
                       <>
                         <p className="text-xs font-bold text-slate-700 dark:text-neutral-300">
-                          {r.receipts.length}/{r.supplierCount} seller(s) · {r.receipts.reduce((s, x) => s + x.itemsRestored, 0)} line(s) back in stock
+                          {r.receipts.length}/{r.supplierCount} seller receipt(s) recorded
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 tabular-nums">
-                          {r.receipts.map((rc) => formatPrice(rc.restoredValue)).join(' + ')} stock value restored
-                        </p>
+                        <div className="space-y-3">
+                          {r.receipts.map((rc, index) => <div key={`${rc.supplierId}-${index}`} className="rounded-md border bg-background p-2">
+                            <ReturnReceiptFacts receipt={rc} lines={r.items} />
+                          </div>)}
+                        </div>
                       </>
                     )}
                   </div>
@@ -658,7 +663,7 @@ export function AdminReturnsPage() {
                           <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 break-words">&ldquo;{item.comments}&rdquo;</p>
                         )}
                       </div>
-                      <span className={`text-[10px] shrink-0 ${chipClass}`}>Qty {item.quantity}</span>
+                      <span className={`text-xs text-right break-words max-w-[55%] ${chipClass}`}>Qty {item.quantity} {recordedPurchaseBasisLabel(item.purchaseBasis)??"Original purchasing unit not recorded"}</span>
                     </div>
                   ))}
                 </div>
@@ -678,11 +683,11 @@ export function AdminReturnsPage() {
                       <div key={f.id} className="px-3 py-2 flex items-start justify-between gap-2 flex-wrap">
                         <div className="min-w-0">
                           <p className="text-xs font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            {formatPrice(f.amount)} <span className="font-bold">· {refundMethodLabel(f.method)}</span>
+                            {formatSettlementBdt(f.amount)} <span className="font-bold">· {refundMethodLabel(f.method)}</span>
                           </p>
                           <p className="text-[10px] font-mono text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-all">ref {f.reference}</p>
                           {f.transferEvidence ? <p className="text-[10px] text-muted-foreground">Operator-attested: {f.transferEvidence.statementLocator}</p> : <p className="text-[10px] text-muted-foreground">Historical transfer: no supporting evidence recorded</p>}
-                          {f.allocations?.map(a=><p key={a.supplierId} className="text-[10px] text-muted-foreground">{a.source==='supplier_external'?'Direct supplier transfer':'Held proceeds'} · {formatPrice(a.amount)}</p>)}
+                          {f.allocations?.map(a=><p key={a.supplierId} className="text-[10px] text-muted-foreground">{a.source==='supplier_external'?'Direct supplier transfer':'Held proceeds'} · {formatSettlementBdt(a.amount)}</p>)}
                           {f.note && <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 break-words">&ldquo;{f.note}&rdquo;</p>}
                         </div>
                         <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0">{formatTimestamp(f.createdAt)}</span>
@@ -776,7 +781,7 @@ export function AdminReturnsPage() {
 
               <div className="space-y-3 py-1">
                 <div className="rounded-xl bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 px-3 py-2 text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                  Order {dialog.ret.order?.orderNumber ?? '—'} · {dialog.ret.items.length} item{dialog.ret.items.length === 1 ? '' : 's'} · estimated refund {formatPrice(dialog.ret.estimatedRefund)}
+                  Order {dialog.ret.order?.orderNumber ?? '—'} · {dialog.ret.items.length} item{dialog.ret.items.length === 1 ? '' : 's'} · estimated refund {formatSettlementBdt(dialog.ret.estimatedRefund)}
                 </div>
 
                 {dialog.action === 'approve' && (
@@ -858,8 +863,8 @@ export function AdminReturnsPage() {
 
               <div className="space-y-3 py-1">
                 <div className="rounded-xl bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 px-3 py-2 text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                  Order {refundDialog.ret.order?.orderNumber ?? '—'} · estimate {formatPrice(refundDialog.ret.estimatedRefund)}
-                  {' '}· remaining <span className="font-bold tabular-nums">{formatPrice(refundDialog.ret.refundRemaining)}</span>
+                  Order {refundDialog.ret.order?.orderNumber ?? '—'} · estimate {formatSettlementBdt(refundDialog.ret.estimatedRefund)}
+                  {' '}· remaining <span className="font-bold tabular-nums">{formatSettlementBdt(refundDialog.ret.refundRemaining)}</span>
                 </div>
 
                 <div className="space-y-1.5">
@@ -872,7 +877,7 @@ export function AdminReturnsPage() {
                     className="h-10 rounded-xl text-xs"
                   />
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                    Prefilled with the remaining approved amount. Must be &gt; 0 and ≤ {formatPrice(refundDialog.ret.refundRemaining)} (estimate minus what is already refunded).
+                    Prefilled with the remaining approved amount. Must be &gt; 0 and ≤ {formatSettlementBdt(refundDialog.ret.refundRemaining)} (estimate minus what is already refunded).
                   </p>
                 </div>
 
@@ -911,7 +916,7 @@ export function AdminReturnsPage() {
                     const draft=fundingDraft[option.supplierId]??{source:'',amount:''}
                     return <div key={option.supplierId} className="space-y-2 border-b pb-3">
                       <div className="font-semibold">{option.supplierName}</div>
-                      <p className="text-muted-foreground">Remaining claim cap: {formatPrice(option.claimRemaining)}. Held: {formatPrice(option.heldAvailable)}. Previously released and not directly refunded: {formatPrice(option.externallyFundable)}.</p>
+                      <p className="text-muted-foreground">Remaining claim cap: {formatSettlementBdt(option.claimRemaining)}. Held: {formatSettlementBdt(option.heldAvailable)}. Previously released and not directly refunded: {formatSettlementBdt(option.externallyFundable)}.</p>
                       <label className="block">Confirmed source
                         <select className="w-full bg-background border rounded p-2" value={draft.source} onChange={e=>setFundingDraft(prev=>({...prev,[option.supplierId]:{...draft,source:e.target.value as typeof draft.source}}))}>
                           <option value="">Not allocated</option>

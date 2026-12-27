@@ -1,9 +1,12 @@
 'use client'
+import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
+import { formatSettlementBdt } from '@/lib/settlement-display'
+
+import { ReturnReceiptFacts, type ReturnReceiptMeasurements } from '@/components/shared/return-receipt-measurements'
 
 import React, { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
 import { EvidenceManager } from '@/components/pages/evidence-manager'
 import {
   ArrowLeft, Truck, Headphones,
@@ -28,6 +31,7 @@ interface ReturnItem {
   orderItemId: string
   reason: string
   quantity: number
+  purchaseBasis?:RecordedPurchaseBasis|null
   comments: string | null
 }
 
@@ -45,7 +49,7 @@ interface ReturnRequest {
   items: ReturnItem[]
   refunds: RefundRecord[]
   /** Seller receipts of the returned GOODS (Task 60-a) + the supplier denominator. */
-  receipts: Array<{ supplierId: string; itemsRestored: number; restoredValue: number; note: string | null; receivedAt: string }>
+  receipts: Array<ReturnReceiptMeasurements & { supplierId: string; note: string | null; receivedAt: string }>
   supplierCount: number
 }
 
@@ -86,7 +90,6 @@ function refundMethodLabel(method: string): string {
 
 export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
   const returnId = pageParams.returnId || pageParams.id || ''
@@ -306,9 +309,9 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
                       <Banknote className="h-3.5 w-3.5 text-emerald-600" /> Refund issued
                     </h2>
                     {ret.refunds.map((f) => (
-                      <div key={f.id} className="p-3 bg-emerald-50/60 rounded-2xl border border-emerald-100 space-y-1">
+                      <div key={f.id} className="p-3 bg-emerald-50/60 dark:bg-emerald-950/20 rounded-2xl border border-emerald-100 dark:border-emerald-900 space-y-1">
                         <div className="flex justify-between items-baseline gap-2">
-                          <span className="text-base font-black text-emerald-700 tabular-nums">{formatPrice(f.amount)}</span>
+                          <span className="text-base font-black text-emerald-700 tabular-nums">{formatSettlementBdt(f.amount)}</span>
                           <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">{new Date(f.processedAt).toLocaleString()}</span>
                         </div>
                         <p className="text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
@@ -331,10 +334,8 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
                       <PackageCheck className="h-3.5 w-3.5 text-emerald-600" /> Goods received by seller
                     </h2>
                     {ret.receipts.map((rc, idx) => (
-                      <div key={`${rc.supplierId}-${idx}`} className="p-3 bg-emerald-50/60 rounded-2xl border border-emerald-100 space-y-1">
-                        <p className="text-[11px] font-bold text-emerald-800">
-                          {rc.itemsRestored} item line(s) received back · {formatPrice(rc.restoredValue)} stock restored
-                        </p>
+                      <div key={`${rc.supplierId}-${idx}`} className="p-3 bg-emerald-50/60 dark:bg-emerald-950/20 rounded-2xl border border-emerald-100 dark:border-emerald-900 space-y-1">
+                        <ReturnReceiptFacts receipt={rc} lines={ret.items} />
                         <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
                           Confirmed {new Date(rc.receivedAt).toLocaleString()}{rc.note ? ` — ${rc.note}` : ''}
                         </p>
@@ -359,7 +360,7 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
                           <span className="text-[11px] font-bold text-slate-700 dark:text-neutral-300 break-all">
                             Item #{item.orderItemId.slice(-8).toUpperCase()}
                           </span>
-                          <span className="text-[10px] font-black text-slate-500 dark:text-neutral-400 dark:text-neutral-500 shrink-0">Qty: {item.quantity}</span>
+                          <span className="text-xs text-muted-foreground text-right break-words max-w-[55%]">Qty: {item.quantity} {recordedPurchaseBasisLabel(item.purchaseBasis)??"Original purchasing unit not recorded"}</span>
                         </div>
                         <p className="text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500 mt-1">
                           <span className="font-semibold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Reason: </span>{item.reason}
@@ -372,13 +373,13 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
 
                     <div className="pt-3 border-t border-slate-100 dark:border-neutral-800 flex justify-between items-baseline">
                       <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">Estimated refund</span>
-                      <span className="text-base font-black text-slate-900 dark:text-neutral-100">{formatPrice(ret.estimatedRefund)}</span>
+                      <span className="text-base font-black text-slate-900 dark:text-neutral-100">{formatSettlementBdt(ret.estimatedRefund)}</span>
                     </div>
                     {ret.refunds.length > 0 && (
                       <div className="flex justify-between items-baseline">
                         <span className="text-xs font-bold text-emerald-700">Refunded so far</span>
                         <span className="text-sm font-black text-emerald-700 tabular-nums">
-                          {formatPrice(ret.refunds.reduce((sum, f) => sum + f.amount, 0))}
+                          {formatSettlementBdt(ret.refunds.reduce((sum, f) => sum + f.amount, 0))}
                         </span>
                       </div>
                     )}

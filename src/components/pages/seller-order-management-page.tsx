@@ -1,4 +1,8 @@
-'use client';
+'use client'
+import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
+import { formatSettlementBdt } from '@/lib/settlement-display'
+
+import { ReturnReceiptFacts, type ReturnReceiptMeasurements } from '@/components/shared/return-receipt-measurements';
 
 /**
  * Seller Order Management — REAL subOrder list + LIVE order feed.
@@ -21,6 +25,7 @@
  */
 
 import { useWebLocale } from '@/lib/web-locale'
+import { inspectedRestockItems, ReturnRestockInput } from '@/components/shared/return-restock-input'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigationStore } from '@/store/navigation-store';
 import { motion } from 'framer-motion';
@@ -70,7 +75,7 @@ interface SupplierOrderRow {
   buyerName: string;
   moqPackCount: number;
   totalAmount: number;
-  items: { name: string; imageUrl: string | null; quantity: number; price: number; unit: string | null }[];
+  items: { id?:string; name: string; imageUrl: string | null; quantity: number; price: number; unit: string | null; purchaseBasis?: RecordedPurchaseBasis|null }[];
 }
 
 /** Real row shape of GET /api/seller/returns (Task 59-a). */
@@ -88,7 +93,7 @@ interface SellerReturnRow {
   resolvedAt: string | null;
   createdAt: string;
   /** THIS supplier's receipt of the returned goods (Task 60-a) — null until confirmed. */
-  myReceipt: {
+  myReceipt: ReturnReceiptMeasurements & {
     itemsRestored: number;
     restoredValue: number;
     note: string | null;
@@ -98,6 +103,7 @@ interface SellerReturnRow {
     id: string;
     productName: string | null;
     unit: string | null;
+    purchaseBasis?: RecordedPurchaseBasis|null;
     variant: string | null;
     quantity: number;
     orderedQuantity: number | null;
@@ -328,8 +334,9 @@ export function SellerOrderManagementPage() {
   const confirmReceipt = useCallback(
     async (ret: SellerReturnRow) => {
       const returnId=ret.id
-      if(ret.items.some(i=>restockDraft[i.id]===undefined||restockDraft[i.id].trim()===''||!Number.isFinite(Number(restockDraft[i.id]))||Number(restockDraft[i.id])<0||Number(restockDraft[i.id])>i.quantity)){
-        toast.error('Enter the inspected resellable quantity for every returned line (0 if damaged or not sellable).');return
+      const restockItems = inspectedRestockItems(ret.items, restockDraft);
+      if (!restockItems) {
+        toast.error(t('Enter zero or an exact quantity with up to two decimal places, no more than received.'));return
       }
       setConfirmingReceiptId(returnId);
       try {
@@ -338,7 +345,7 @@ export function SellerOrderManagementPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({note,restockItems:ret.items.map(i=>({returnItemId:i.id,quantity:Number(restockDraft[i.id])}))}),
+          body: JSON.stringify({note,restockItems}),
         });
         const body = await res.json().catch(() => null);
         if (!res.ok) {
@@ -348,7 +355,7 @@ export function SellerOrderManagementPage() {
         const d = body?.data;
         toast.success(body?.message || 'Receipt confirmed', {
           description: d
-            ? `${d.itemsRestored} item line(s) back in stock · ৳${d.restoredValue} restored${d.subOrdersMarkedReturned?.length ? ` · ${d.subOrdersMarkedReturned.length} shipment(s) marked returned` : ''}`
+            ? `${d.itemsRestored} line(s) with resellable stock restored${d.subOrdersMarkedReturned?.length ? ` · ${d.subOrdersMarkedReturned.length} shipment(s) marked returned` : ''}`
             : undefined,
         });
         setReceiptConfirmFor(null);
@@ -365,7 +372,7 @@ export function SellerOrderManagementPage() {
         setConfirmingReceiptId(null);
       }
     },
-    [receiptNotes, fetchReturns, fetchOrders,restockDraft]
+    [receiptNotes, fetchReturns, fetchOrders, restockDraft, t]
   );
 
   const onLiveEvent = useCallback(
@@ -636,10 +643,10 @@ export function SellerOrderManagementPage() {
               ) : (
                 <>
                   <p className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
-                    The Zylod team reviews and resolves every return. Once a return is APPROVED, confirm receipt below when the returned goods physically reach your warehouse — that confirmation restores your stock.
+                    The Zylod team reviews and resolves every return. Once a return is APPROVED, confirm receipt below when the returned goods physically reach your warehouse — only the inspected resellable portion restores sellable stock. Confirming receipt does not decide or pay a refund.
                   </p>
                   {returns.map((r) => (
-                    <div key={r.id} className="border border-gray-100 dark:border-gray-800 rounded-lg p-3 space-y-2">
+                    <div key={r.id} data-return-id={r.id} className="border border-gray-100 dark:border-gray-800 rounded-lg p-3 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">{r.returnNumber}</p>
@@ -649,18 +656,18 @@ export function SellerOrderManagementPage() {
                           <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium capitalize ${RETURN_STATUS_CHIP[r.status] || 'bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-300'}`}>
                             {t(r.status)}
                           </span>
-                          <p className="text-xs font-bold text-primary mt-1">৳{r.sellerShare?.toLocaleString()} <span className="font-normal text-gray-400 dark:text-gray-500 dark:text-gray-400">{t("your share")}</span></p>
+                          <p className="text-xs font-bold text-primary mt-1">{formatSettlementBdt(r.sellerShare)} <span className="font-normal text-gray-400 dark:text-gray-500 dark:text-gray-400">{t("your share")}</span></p>
                         </div>
                       </div>
                       <div className="space-y-1.5">
                         {r.items.map((it) => (
                           <div key={it.id} className="bg-gray-50 dark:bg-gray-950 border border-gray-100 dark:border-gray-800 rounded-md px-2.5 py-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <p className="text-xs font-medium text-gray-800 dark:text-gray-200 truncate">
+                              <p className="text-sm font-medium text-gray-800 dark:text-gray-200 min-w-0 break-words">
                                 {it.productName ?? 'Item'}{it.variant ? ` (${it.variant})` : ''}
                               </p>
-                              <span className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 shrink-0">
-                                {it.quantity}/{it.orderedQuantity ?? '?'} {it.unit ?? ''} · ৳{it.estimatedItemValue?.toLocaleString()}
+                              <span className="text-xs text-gray-600 dark:text-gray-400 text-right min-w-0 break-words">
+                                {it.quantity}/{it.orderedQuantity ?? '?'} {recordedPurchaseBasisLabel(it.purchaseBasis??null) ?? t('Original purchasing unit not recorded')} · {formatSettlementBdt(it.estimatedItemValue)}
                               </span>
                             </div>
                             <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">{t("Reason:")}{" "}{it.reason}{it.comments ? ` — “${it.comments}”` : ''}</p>
@@ -669,18 +676,17 @@ export function SellerOrderManagementPage() {
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
                         <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {format(new Date(r.createdAt), 'MMM dd, HH:mm')}</span>
-                        <span>· full-request refund estimate ৳{r.estimatedRefund?.toLocaleString()}</span>
+                        <span>· full-request refund estimate {formatSettlementBdt(r.estimatedRefund)}</span>
                         {r.resolutionNote && <span className="text-gray-600 dark:text-gray-400 dark:text-gray-500">· note: {r.resolutionNote}</span>}
                       </div>
 
                       {/* Task 60-a — the physical half of the returns flow */}
                       {r.myReceipt ? (
-                        <div className="bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-2 flex items-start gap-2">
+                        <div className="bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 rounded-md px-2.5 py-2 flex items-start gap-2">
                           <PackageCheck className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
                           <div className="min-w-0">
-                            <p className="text-[11px] font-semibold text-emerald-800">
-                              {t("Goods received ·")}{" "}{r.myReceipt.itemsRestored} item line(s) back in stock · ৳{r.myReceipt.restoredValue?.toLocaleString()} restored
-                            </p>
+                            <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">{t("Goods received")}</p>
+                            <ReturnReceiptFacts receipt={r.myReceipt} lines={r.items} />
                             <p className="text-[10px] text-emerald-700 mt-0.5">
                               {t("Confirmed")}{" "}{format(new Date(r.myReceipt.createdAt), 'MMM dd, HH:mm')}{r.myReceipt.note ? ` — “${r.myReceipt.note}”` : ''}
                             </p>
@@ -699,22 +705,26 @@ export function SellerOrderManagementPage() {
                               <p className="text-[11px] text-emerald-900">
                                 Confirm ONLY when every returned item is physically back with you. Enter only the inspected resellable quantity; unsellable or damaged goods receive no stock increment. Location declarations must be reconciled separately.
                               </p>
-                              {r.items.map(item=><label key={item.id} className="block text-xs space-y-1">
-                                <span>{item.productName??'Returned item'} · {item.quantity} {item.unit??''} received; resellable quantity</span>
-                                <input type="number" min="0" max={item.quantity} step="0.001" value={restockDraft[item.id]??''} onChange={e=>setRestockDraft(prev=>({...prev,[item.id]:e.target.value}))} className="w-full border rounded p-2 bg-background"/>
-                              </label>)}
+                              {r.items.map(item =>
+                                <ReturnRestockInput key={item.id}
+                                  label={`${item.productName ?? t('Returned item')} · ${item.quantity} ${recordedPurchaseBasisLabel(item.purchaseBasis??null)??t('Original purchasing unit not recorded')} ${t('claimed return quantity')}; ${t('Inspected resellable quantity')}`}
+                                  receivedQuantity={item.quantity} value={restockDraft[item.id] ?? ''}
+                                  onChange={value => setRestockDraft(prev => ({...prev, [item.id]: value}))}
+                                  disabled={confirmingReceiptId === r.id} />
+                              )}
                               <input
                                 type="text"
                                 value={receiptNotes[r.id] || ''}
                                 onChange={(e) => setReceiptNotes((prev) => ({ ...prev, [r.id]: e.target.value }))}
-                                placeholder={t("Inspection note (required for unsellable goods)")}
+                                aria-label={t("Inspection note (optional)")}
+                                placeholder={t("Inspection note (optional)")}
                                 maxLength={500}
                                 className="w-full min-h-10 bg-white dark:bg-gray-900 border border-gray-300 rounded-md px-3 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               />
                               <div className="flex gap-2">
                                 <button
                                   onClick={() => void confirmReceipt(r)}
-                                  disabled={confirmingReceiptId === r.id}
+                                  disabled={confirmingReceiptId === r.id || !inspectedRestockItems(r.items, restockDraft)}
                                   className="min-h-10 flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors"
                                 >
                                   {confirmingReceiptId === r.id ? 'Confirming…' : 'Yes, goods received'}
@@ -806,10 +816,13 @@ export function SellerOrderManagementPage() {
                       <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
                         {order.buyerCompanyName || order.buyerName}
                       </p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1 line-clamp-1">
-                        {order.items?.length} line(s) • {order.moqPackCount}{" "}{t("units")}
-                        {order.items?.[0]?.unit ? ` • per ${order.items[0].unit}` : ''}
-                      </p>
+                      <p className="text-xs text-muted-foreground mt-1">{order.items?.length ?? 0} {t('order line(s)')}</p>
+                      <ul className="text-xs text-muted-foreground space-y-1 mt-1">
+                        {order.items?.slice(0,2).map((item,i)=><li key={item.id??i} className="break-words">
+                          {item.name} · {item.quantity} {recordedPurchaseBasisLabel(item.purchaseBasis)??t('Original purchasing unit not recorded')}
+                        </li>)}
+                        {(order.items?.length??0)>2&&<li>{t('More order lines in details')}</li>}
+                      </ul>
                       <p className="text-primary font-semibold text-sm mt-1">
                         ৳{order.totalAmount?.toLocaleString()}
                       </p>
