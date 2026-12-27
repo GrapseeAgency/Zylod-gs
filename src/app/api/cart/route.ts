@@ -79,6 +79,10 @@ export async function GET(request: NextRequest) {
         })
         continue
       }
+      if (!item.variantId && await db.productVariants.count({where:{productId:item.productId}})) {
+        pricedItems.push({...item,unitPrice:null,totalPrice:null,pricingIssue:'Select a specific variant on the product page'})
+        continue
+      }
       try {
         const resolved = await resolveUnitPrice(
           db,
@@ -188,6 +192,9 @@ export async function POST(request: NextRequest) {
     // a client-sent supplierId is never trusted.
     const supplierId = product.supplierId
 
+    if (!variantId && await db.productVariants.count({where:{productId}})) {
+      return NextResponse.json({error:'Choose a specific product variant before adding to cart'},{status:400})
+    }
     // Check stock (variant stock is checked against the variant row when set)
     let availableStock: number
     if (variantId) {
@@ -195,7 +202,7 @@ export async function POST(request: NextRequest) {
       if (!variant || variant.productId !== productId) {
         return NextResponse.json({ error: 'Invalid variant for this product' }, { status: 400 })
       }
-      availableStock = variant.stockQuantity
+      availableStock = Math.min(variant.stockQuantity,product.stockQuantity)
       if (safeQuantity > availableStock) {
         return NextResponse.json({ error: 'Quantity exceeds available stock', stockAvailable: availableStock }, { status: 400 })
       }

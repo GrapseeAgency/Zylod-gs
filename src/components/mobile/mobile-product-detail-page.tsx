@@ -324,6 +324,8 @@ export function MobileProductDetailPage() {
       navigate('login')
       return
     }
+    if (product.variants?.length && !selectedVariant) { toast.error('Choose a product option first');return }
+    if (quantity > currentVariantStock || quantity < product.moq || (product.maxOrderQty != null && quantity > product.maxOrderQty)) { toast.error('Choose an available wholesale quantity');return }
     // Task 67-a: ordering a selected variant with zero stock stays impossible.
     if (currentVariantStock === 0) {
       toast.error(selectedVariantLabel ? `${selectedVariantLabel} is out of stock` : 'Out of stock', {
@@ -372,17 +374,12 @@ export function MobileProductDetailPage() {
   }, [product, quantity, selectedVariantId, selectedVariant, selectedVariantLabel, currentPrice, currentVariantStock, activeTier, addItem])
 
   const handleBuyNow = useCallback(() => {
-    if (currentVariantStock === 0 || quantity < (product?.moq || 1)) return
-    // t195 ACCOUNT WALL: mobile Buy Now rides the cart rail — the same
-    // account wall applies BEFORE anything is stored or navigated.
-    if (!useAuthStore.getState().isAuthenticated) {
-      toast.error('Sign in required', { description: 'Create a Zylod account or sign in to buy this product.' })
-      navigate('login')
-      return
-    }
-    handleAddToCart()
-    navigate('cart')
-  }, [handleAddToCart, navigate, currentVariantStock, quantity, product])
+    if (!product || currentVariantStock === 0 || quantity < product.moq ||
+        quantity > currentVariantStock || (product.maxOrderQty != null && quantity > product.maxOrderQty)) return
+    if (!useAuthStore.getState().isAuthenticated) { toast.error('Sign in to buy this product');navigate('login');return }
+    if (product.variants?.length && !selectedVariantId) { toast.error('Choose a product option first');return }
+    navigate('buy-now',{productId:product.id,quantity:String(quantity),...(selectedVariantId?{variantId:selectedVariantId}:{})})
+  }, [navigate,currentVariantStock,quantity,product,selectedVariantId])
 
   const handleToggleWishlist = useCallback(async () => {
     if (!product) return

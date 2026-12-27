@@ -165,6 +165,10 @@ export async function POST(request: NextRequest) {
           continue
         }
 
+        if (!variantId && await tx.productVariants.count({where:{productId:item.productId}})) {
+          reject('Choose a specific product variant before adding to cart')
+          continue
+        }
         // Variant must exist and belong to this product (same rule as /api/cart).
         let variant: { id: string; productId: string; stockQuantity: number } | null = null
         if (variantId) {
@@ -187,12 +191,12 @@ export async function POST(request: NextRequest) {
           where: { cartId: cart.id, productId: item.productId, variantId },
         })
 
-        const stockAvailable = variant ? variant.stockQuantity : product.stockQuantity
+        const stockAvailable = variant ? Math.min(variant.stockQuantity,product.stockQuantity) : product.stockQuantity
         const previousQuantity = existing?.quantity ?? 0
         const mergedQuantity = previousQuantity + item.quantity
 
         // Max order quantity (real column, server-side) applies to the merged line.
-        if (product.maxOrderQty != null && mergedQuantity > product.maxOrderQty) {
+        if (mergedQuantity > 10000 || (product.maxOrderQty != null && mergedQuantity > product.maxOrderQty)) {
           reject(`Maximum order quantity is ${product.maxOrderQty}`, {
             maxOrderQty: product.maxOrderQty,
             requestedTotal: mergedQuantity,

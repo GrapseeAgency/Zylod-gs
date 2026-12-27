@@ -43,6 +43,9 @@ export async function PUT(
     }
 
     const { product, variant } = cartItem
+    if (!cartItem.variantId && await db.productVariants.count({where:{productId:cartItem.productId}})) {
+      return NextResponse.json({error:'Choose a specific product variant before updating this line'},{status:400})
+    }
     if (!product.isActive || !product.isApproved) {
       return NextResponse.json({ error: 'Product is not available' }, { status: 409 })
     }

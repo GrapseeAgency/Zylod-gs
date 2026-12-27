@@ -567,7 +567,7 @@ function DesktopProductDetailPage() {
   // platform default (5) applies when the seller never tuned one.
   const stockAlertThreshold = product?.stockAlertThreshold ?? LOW_STOCK_THRESHOLD_DEFAULT
   const stockStatus = getStockStatus(currentVariantStock, maxStock, stockAlertThreshold)
-  const deliveryDays = currentVariantStock === 0 ? 21 : currentVariantStock < maxStock * 0.2 ? 10 : 5
+  const deliveryDays = null
 
   const handleAddToCart = async () => {
     if (!product) return
@@ -583,6 +583,7 @@ function DesktopProductDetailPage() {
     const selectedVariant = selectedVariantId && product.variants
       ? product.variants.find(v => v.id === selectedVariantId)
       : null
+    if (product.variants?.length && !selectedVariant) { toast({title:'Choose a product option first'});return }
 
     const added = await addItem({
       id: `cart-${product.id}-${selectedVariantId || 'default'}-${Date.now()}`,
@@ -661,12 +662,13 @@ function DesktopProductDetailPage() {
   // collects a real shipping address, and lets the server price the order
   // (client-sent prices are ignored by the API contract).
   const handleBuyNow = useCallback(() => {
-    if (!product || currentVariantStock === 0 || quantity < moq) return
+    if (!product || currentVariantStock === 0 || quantity < moq || quantity > currentVariantStock ||
+        (product.maxOrderQty != null && quantity > product.maxOrderQty)) return
+    if (product.variants?.length && !selectedVariantId) { toast({title:'Choose a product option first'});return }
     navigate('buy-now', {
-      productId: product.id,
-      quantity: String(quantity),
+      productId: product.id, quantity: String(quantity), ...(selectedVariantId ? {variantId:selectedVariantId}:{}),
     })
-  }, [product, quantity, moq, currentVariantStock, navigate])
+  }, [product, quantity, moq, currentVariantStock, selectedVariantId, navigate, toast])
 
   // ─── Loading State — the standard page loader ───
   if (loading) {
@@ -878,7 +880,7 @@ function DesktopProductDetailPage() {
                 <span>{maxStock > 0 ? `${Math.round((currentVariantStock / maxStock) * 100)}% available` : '0% available'}</span>
                 <div className="flex items-center gap-1">
                   <Truck className="h-3 w-3" />
-                  <span>Est. delivery: {deliveryDays} business days</span>
+                  <span>Delivery quote at checkout</span>
                 </div>
               </div>
             </CardContent>
@@ -1558,7 +1560,7 @@ function DesktopProductDetailPage() {
                       title: 'Delivered',
                       description: 'Order delivered to your location',
                       status: 'upcoming',
-                      date: `Day ${deliveryDays <= 5 ? deliveryDays : deliveryDays - 2}-${deliveryDays}`,
+                      date: "After supplier/carrier confirmation",
                       icon: <CircleCheck className="h-4 w-4" />,
                     },
                   ].map((item) => (
@@ -1699,7 +1701,7 @@ function DesktopProductDetailPage() {
           <Truck className="h-5 w-5 text-[primary] shrink-0" />
           <div>
             <p className="font-medium text-xs">Fast Delivery</p>
-            <p className="text-muted-foreground text-[10px]">{deliveryDays} business days</p>
+            <p className="text-muted-foreground text-[10px]">Quote at checkout</p>
           </div>
         </div>
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">

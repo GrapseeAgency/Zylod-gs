@@ -1,9 +1,10 @@
 'use client'
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
+import { resolveClientUnitPrice } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import {
   ArrowLeft, Truck, CreditCard, CheckCircle2,
@@ -19,6 +20,9 @@ interface ProductData {
   unit?: string
   moq?: number
   stockQuantity?: number
+  maxOrderQty?: number | null
+  priceTiers?: {minQty:number;maxQty:number|null;pricePerUnit:number}[]
+  variants?: {id:string;variantName:string;variantValue:string;stockQuantity:number;priceOverride:number|null}[]
   weightKg?: number | null
   thumbnailUrl?: string | null
   images?: Array<{ imageUrl?: string; url?: string }>
@@ -72,6 +76,15 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   const { user } = useAuthStore()
   const pageParams = _pageParams || storeParams || {}
   const productId = pageParams.productId || pageParams.id || ''
+  const [variantId,setVariantId] = useState(pageParams.variantId || '')
+  const [acceptSeparateShipping,setAcceptSeparateShipping] = useState(false)
+  const [pending,setPending] = useState<{key:string;body:string}|null>(null)
+  const posting = useRef(false)
+  const pendingKey = user?.id && productId ? 'zylod-direct-pending:'+user.id+':'+productId : ''
+  useEffect(()=>{
+    if (pendingKey) try { setPending(JSON.parse(sessionStorage.getItem(pendingKey)||'null')) } catch {}
+  },[pendingKey])
+  const clearPending = () => {setPending(null);if(pendingKey)try{sessionStorage.removeItem(pendingKey)}catch{}}
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -201,10 +214,14 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     return () => { mounted = false }
   }, [])
 
-  const unitPrice = product?.basePrice || 0
-  const subtotal = useMemo(() => unitPrice * (quantity || 0), [unitPrice, quantity])
+  const selectedVariant = product?.variants?.find(v=>v.id===variantId)
+  const requiresVariant = Boolean(product?.variants?.length)
+  const validVariant = !requiresVariant || Boolean(selectedVariant)
   const moq = product?.moq || 1
-  const stock = product?.stockQuantity ?? 0
+  const stock = Math.min(product?.stockQuantity ?? 0, selectedVariant?.stockQuantity ?? product?.stockQuantity ?? 0, product?.maxOrderQty ?? 10000, 10000)
+  const unitPrice = resolveClientUnitPrice({basePrice:product?.basePrice,variantPriceOverride:selectedVariant?.priceOverride,priceTiers:product?.priceTiers || [],quantity:quantity || moq})
+  const subtotal = useMemo(() => unitPrice * (quantity || 0), [unitPrice, quantity])
+  useEffect(()=>{setQuantity(q=>Math.max(moq,Math.min(q??moq,stock||moq)));setAcceptSeparateShipping(false)},[variantId,stock,moq,selectedAddressId])
   // Task 95: this shipment's weight — null when the supplier never filed one.
   const shipmentWeightKg =
     product?.weightKg != null && quantity != null ? Math.round(quantity * product.weightKg * 100) / 100 : null
@@ -266,44 +283,33 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   }
 
   const handlePlaceOrder = async () => {
-    if (!product || !product.supplier?.id) {
-      setSubmitError('This product has no supplier assigned and cannot be ordered right now.')
-      return
+    if (posting.current) return
+    if (!pending && (!product || !product.supplier?.id || !validVariant || (quantity ?? 0)<moq || (quantity??0)>stock)) {
+      setSubmitError('Choose an available product variant and a valid wholesale quantity first.');return
     }
-    if (!selectedAddressId) {
-      setSubmitError('Please select a delivery address first.')
-      return
+    if (!pending && (!selectedAddressId || !paymentMethod)) {
+      setSubmitError('Choose a delivery address and payment method.');return
     }
-    // t194: no payment method, no order — the zero-decision path is closed.
-    if (!paymentMethod) {
-      setSubmitError('Select a payment method before placing the order.')
-      return
+    if (!pending && paymentMethod==='cod' && codLocked) {
+      setSubmitError('Cash on Delivery requires a verified account.');return
     }
-    // t196: COD is verification-gated — the UI mirrors the server's 403.
-    if (paymentMethod === 'cod' && codLocked) {
-      setSubmitError('Cash on Delivery requires a verified account — verify your email or phone in your profile first.')
-      return
+    if (!pending && (quote?.loading || (!shippingMethodId && !acceptSeparateShipping))) {
+      setSubmitError('Review the shipping quote and accept any separately arranged shipping.');return
     }
-    setSubmitting(true)
-    setSubmitError(null)
+    const intent = pending || {
+      key:crypto.randomUUID(),
+      body:JSON.stringify({productId,quantity,variantId:selectedVariant?.id || null,shippingAddressId:selectedAddressId,paymentMethod,
+        ...(shippingMethodId ? {shippingMethodId} : {}),acceptSeparateShipping})
+    }
+    setPending(intent)
+    if(pendingKey)try{sessionStorage.setItem(pendingKey,JSON.stringify(intent))}catch{}
+    posting.current = true
+    setSubmitting(true);setSubmitError(null)
     try {
-      const res = await fetch('/api/orders/create-direct', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productId: product.id,
-          quantity,
-          unitPrice: unitPrice, // from the server's product record — never a client-invented price
-          supplierId: product.supplier.id,
-          shippingAddressId: selectedAddressId,
-          paymentMethod,
-          // Task 95: the method id only — never a price. The server re-quotes
-          // the shipment against the live rate book.
-          ...(shippingMethodId ? { shippingMethodId } : {}),
-        }),
-      })
+      const res = await fetch('/api/orders/create-direct',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':intent.key},body:intent.body})
       const data = await res.json().catch(() => null)
-      if (!res.ok) {
+      if (!res.ok || !data?.success) {
+        if(res.status>=400&&res.status<500&&![401,429].includes(res.status)) clearPending()
         if (res.status === 401) {
           setNeedsAuth(true)
           setSubmitError('Your session has expired. Please sign in to place this order.')
@@ -319,13 +325,23 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
         }
         return
       }
+      clearPending()
       setPlacedOrder(data?.data || null)
     } catch (e) {
-      setSubmitError(e instanceof Error ? e.message : 'Network error while placing the order')
+      setSubmitError('No order confirmation received. Retry the same order to avoid duplicates.')
     } finally {
+      posting.current=false
       setSubmitting(false)
     }
   }
+
+  if (pending && user) return <main className="max-w-lg mx-auto p-6 text-center space-y-4">
+    <h1 className="text-xl font-bold">Confirm your last Buy Now attempt</h1>
+    <p>Retry the exact order to recover its receipt or finish that order without creating it twice.</p>
+    {submitError && <p role="alert" className="text-destructive">{submitError}</p>}
+    <Button disabled={submitting} onClick={handlePlaceOrder}>{submitting ? 'Checking order…' : 'Retry same order'}</Button>
+    <Button variant="outline" onClick={()=>navigate('orders')}>View my orders</Button>
+  </main>
 
   /* ─── No product id — honest state ─── */
   if (!productId) {
@@ -482,7 +498,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     return <PageLoader />
   }
 
-  const outOfStock = stock === 0
+  const outOfStock = stock < moq
 
   return (
     <div className="min-h-screen bg-background pb-[calc(var(--bottom-nav-h)+150px)] lg:pb-10 text-slate-900 dark:text-neutral-100">
@@ -534,6 +550,12 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             </div>
 
             {/* Quantity stepper — MOQ enforced from real product data */}
+            {requiresVariant && <label className="block text-sm font-medium space-y-2">Choose product option
+              <select className="w-full min-h-11 rounded-xl border border-border bg-background px-3" value={variantId} onChange={e=>setVariantId(e.target.value)}>
+                <option value="">Select a variant</option>
+                {product.variants?.map(v=><option value={v.id} key={v.id}>{v.variantName}: {v.variantValue} ({v.stockQuantity} available)</option>)}
+              </select>
+            </label>}
             <div className="flex items-center justify-between bg-slate-50 dark:bg-background/70 border border-slate-100 dark:border-neutral-800 rounded-2xl p-3">
               <div>
                 <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 uppercase block">Quantity</span>
@@ -712,6 +734,10 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             </p>
           </div>
 
+          {!shippingMethodId && <label className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-sm leading-relaxed">
+            <input type="checkbox" checked={acceptSeparateShipping} onChange={e=>setAcceptSeparateShipping(e.target.checked)} className="h-5 w-5 mt-0.5 accent-primary shrink-0"/>
+            I understand this total excludes shipping and agree to arrange and pay shipping separately with the supplier.
+          </label>}
           {/* Payment Method Card — t194: explicit choice, no silent default.
               The buyer MUST actively pick one of the real methods. */}
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
@@ -814,7 +840,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             </div>
 
             <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 flex justify-between items-baseline">
-              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">{quotedOption ? 'Total (goods + shipping)' : 'Order Total'}</span>
+              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">{quotedOption ? 'Total (goods + shipping)' : 'Total excluding separate shipping'}</span>
               <div className="text-xl font-black text-primary">
                 {formatPrice(orderTotal)}
               </div>
@@ -822,7 +848,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
 
             <Button
               onClick={handlePlaceOrder}
-              disabled={submitting || outOfStock || !selectedAddressId}
+              disabled={submitting || outOfStock || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping)}
               className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md disabled:opacity-50"
             >
               {submitting ? 'Placing Order…' : outOfStock ? 'Out of Stock' : 'Place Order'}
@@ -860,14 +886,14 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
               </div>
             )}
             <div className="pt-1 border-t border-slate-100 dark:border-neutral-800 flex justify-between items-baseline">
-              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">{quotedOption ? 'Total (goods + shipping)' : 'Order Total'}</span>
+              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">{quotedOption ? 'Total (goods + shipping)' : 'Total excluding separate shipping'}</span>
               <span className="text-lg font-black text-primary">{formatPrice(orderTotal)}</span>
             </div>
           </div>
 
           <Button
             onClick={handlePlaceOrder}
-            disabled={submitting || outOfStock || !selectedAddressId}
+            disabled={submitting || outOfStock || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping)}
             className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md disabled:opacity-50"
           >
             {submitting ? 'Placing Order…' : outOfStock ? 'Out of Stock' : 'Place Order'}

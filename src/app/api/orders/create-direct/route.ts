@@ -3,6 +3,7 @@ import { holdEscrowInTx } from '@/lib/escrow'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { createHash } from 'node:crypto'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -62,6 +63,7 @@ const createDirectSchema = z.object({
   // client NEVER sends a price — the server re-quotes the shipment against
   // the live zones/methods/rates book.
   shippingMethodId: z.string().min(1).optional(),
+  acceptSeparateShipping: z.boolean().optional(),
 })
 
 /** Thrown inside the transaction when stock is insufficient —
@@ -109,7 +111,7 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { productId, quantity: rawQty, variantId, shippingAddressId, shippingMethodId, paymentMethod } = parsed.data
+    const { productId, quantity: rawQty, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping } = parsed.data
 
     // t196 ZERO-PAYMENT GATE: cash on delivery ships goods before any money
     // arrives, so an UNVERIFIED account must never be able to place one.
@@ -141,6 +143,24 @@ export async function POST(request: NextRequest) {
     // Unit-bearing decimal (kg: 2.5 valid) — normalize to 2 dp.
     const qty = roundQty(rawQty)
 
+    const checkoutKey = request.headers.get('Idempotency-Key')
+    if (checkoutKey && !/^[A-Za-z0-9_-]{16,100}$/.test(checkoutKey)) {
+      return NextResponse.json({error:'Invalid checkout retry key'},{status:400})
+    }
+    const checkoutRequestHash = checkoutKey ? createHash('sha256').update(JSON.stringify({endpoint:'create-direct',...parsed.data})).digest('hex') : null
+    const replay = async () => {
+      if (!checkoutKey) return null
+      const existing = await db.orders.findUnique({where:{buyerId_checkoutKey:{buyerId,checkoutKey}},select:{checkoutRequestHash:true,checkoutReceipt:true}})
+      if (!existing) return null
+      if (existing.checkoutRequestHash!==checkoutRequestHash || !existing.checkoutReceipt) return NextResponse.json({error:'This checkout retry key belongs to a different order intent.'},{status:409})
+      return NextResponse.json(JSON.parse(existing.checkoutReceipt),{status:200})
+    }
+    const previous = await replay()
+    if (previous) return previous
+    if (checkoutKey && !shippingMethodId && acceptSeparateShipping!==true) {
+      return NextResponse.json({error:'Confirm that shipping will be arranged and paid separately with the supplier.'},{status:400})
+    }
+
     // Validate shipping address belongs to this buyer
     // Task 87: capture the address for the immutable order-time snapshot
     // (addresses are user-deletable; the FK alone would lose the history).
@@ -171,6 +191,9 @@ export async function POST(request: NextRequest) {
           throw new PricingError('PRODUCT_NOT_FOUND', 'Product not available')
         }
 
+        if (!variantId && await tx.productVariants.count({where:{productId}})) {
+          throw new PricingError('VARIANT_MISMATCH','Choose a specific product variant before ordering')
+        }
         // Variant must exist and belong to this product
         let variantRef: { id: string; productId: string; priceOverride: number | null } | null = null
         if (variantId) {
@@ -342,6 +365,8 @@ export async function POST(request: NextRequest) {
             paymentStatus: walletLeg ? 'paid' : 'unpaid',
             shippingAddressId,
             shippingAddressSnapshot,
+            checkoutKey: checkoutKey || null,
+            checkoutRequestHash,
           },
         })
 
@@ -473,17 +498,33 @@ export async function POST(request: NextRequest) {
         }
 
         // Product-level stock decrement + soldCount (existing behaviour kept)
-        await tx.products.update({
-          where: { id: productId },
-          data: {
-            stockQuantity: { decrement: qty },
-            soldCount: { increment: qty },
-          },
+        const updated = await tx.products.updateMany({
+          where: { id: productId, stockQuantity: { gte: qty } },
+          data: { stockQuantity: { decrement: qty }, soldCount: { increment: qty } },
         })
+        if (updated.count !== 1) throw new StockError('Insufficient remaining product stock',product.stockQuantity)
 
         if (walletPaymentId) await holdEscrowInTx(tx, newOrder.id, buyerId)
         await snapshotOrderFinancials(tx, newOrder.id)
-        return { order: newOrder, subOrder, supplierId, appliedPromotion, walletPaymentId, manualPaymentId }
+        const receipt = {
+        success: true,
+        data: {
+          orderId: newOrder.id,
+          orderNumber: newOrder.orderNumber,
+          totalAmount: newOrder.totalAmount,
+          shippingFee: newOrder.shippingFee,
+          paymentStatus: newOrder.paymentStatus,
+          // t194: the honest receipt — the method chosen + pending payment
+          // row for the manual legs awaiting verification.
+          paymentMethod,
+          walletPaymentId: walletPaymentId,
+          manualPaymentId: manualPaymentId,
+          // Task 100: the honest buy-now receipt — the campaign that applied.
+          promotionApplied: appliedPromotion,
+        },
+      }
+        if (checkoutKey) await tx.orders.update({where:{id:newOrder.id},data:{checkoutReceipt:JSON.stringify(receipt)}})
+        return { order: newOrder, subOrder, supplierId, appliedPromotion, walletPaymentId, manualPaymentId, receipt }
       })
 
       await notifyOrderMilestone(buyerId, order.order.orderNumber, 'confirmed', order.order.id)
@@ -501,24 +542,10 @@ export async function POST(request: NextRequest) {
         createdAt: order.order.createdAt.toISOString(),
       })
 
-      return NextResponse.json({
-        success: true,
-        data: {
-          orderId: order.order.id,
-          orderNumber: order.order.orderNumber,
-          totalAmount: order.order.totalAmount,
-          shippingFee: order.order.shippingFee,
-          paymentStatus: order.order.paymentStatus,
-          // t194: the honest receipt — the method chosen + pending payment
-          // row for the manual legs awaiting verification.
-          paymentMethod,
-          walletPaymentId: order.walletPaymentId,
-          manualPaymentId: order.manualPaymentId,
-          // Task 100: the honest buy-now receipt — the campaign that applied.
-          promotionApplied: order.appliedPromotion,
-        },
-      }, { status: 201 })
+      return NextResponse.json(order.receipt,{status:201})
     } catch (txError) {
+      const committed = await replay()
+      if (committed) return committed
       if (txError instanceof StockError) {
         return NextResponse.json(
           { error: txError.message, available: txError.available },

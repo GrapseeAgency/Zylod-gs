@@ -321,6 +321,10 @@ export async function POST(request: NextRequest) {
             throw new PricingError('PRODUCT_NOT_FOUND', `Product ${item.productId} not available`)
           }
 
+          if (!item.variantId && await tx.productVariants.count({where:{productId:item.productId}})) {
+            throw new PricingError('VARIANT_MISMATCH','Choose a specific product variant before ordering')
+          }
+
           // Fail fast on product-level stock before pricing (variant-level
           // stock is guarded atomically at decrement time below).
           if (item.quantity > product.stockQuantity) {
