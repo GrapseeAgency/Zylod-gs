@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
+import { liveBroadcastAvailable, LIVE_STREAM_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion';
 import { useNavigationStore } from '@/store/navigation-store';
 import {
@@ -37,7 +38,9 @@ interface StreamRow {
   title: string;
   description: string;
   isLive: boolean;
-  viewerCount: number;
+  viewerCount: number | null;
+  recordedLiveFlag?: boolean;
+  recordedStreamUrl?: string | null;
   scheduledAt: string;
   endedAt: string | null;
   streamUrl: string | null;
@@ -140,7 +143,7 @@ export function SellerLiveConsolePage() {
   const handleCreate = async () => {
     setFormError('');
     if (title.trim().length < 3 || description.trim().length < 3) {
-      setFormError('Give the broadcast a title and a description (at least 3 characters each).');
+      setFormError('Give the showcase a title and a description (at least 3 characters each).');
       return;
     }
     setCreating(true);
@@ -163,7 +166,7 @@ export function SellerLiveConsolePage() {
       if (res.status === 201) {
         resetForm();
         setFormOpen(false);
-        setToast('Broadcast scheduled — start it when the factory floor is ready.');
+        setToast('Showcase and planned date recorded. No broadcast started.');
         await loadConsole();
         setTimeout(() => setToast(''), 4000);
       } else {
@@ -177,6 +180,7 @@ export function SellerLiveConsolePage() {
   };
 
   const handleControl = async (stream: StreamRow, action: 'start' | 'end') => {
+    if(action==='start'&&!liveBroadcastAvailable()){setToast(LIVE_STREAM_REASON);return}
     setBusyId(stream.id);
     setRowError(null);
     try {
@@ -187,9 +191,7 @@ export function SellerLiveConsolePage() {
       });
       const json = await res.json().catch(() => null);
       if (res.ok) {
-        setToast(action === 'start'
-          ? 'You are LIVE — the public room is open.'
-          : 'Broadcast ended — the session is archived with its end time.');
+        setToast(json?.message||'Recorded session flag closed; no provider action.');
         setTimeout(() => setToast(''), 4000);
         await loadConsole();
       } else {
@@ -217,27 +219,28 @@ export function SellerLiveConsolePage() {
         <button onClick={goBack} className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 dark:hover:bg-gray-700" aria-label="Go back">
           <ArrowLeft className="h-5 w-5 text-gray-700 dark:text-gray-300 dark:text-gray-200" />
         </button>
-        <h1 className="text-lg font-semibold text-gray-900 dark:text-gray-100 dark:text-white">Go Live console</h1>
+        <h1 className="text-lg font-semibold text-gray-900 dark:text-gray-100 dark:text-white">Supplier showcase console</h1>
       </header>
 
       <main className="p-4 space-y-6 md:p-6 md:max-w-5xl md:mx-auto md:pt-6">
         <div className="hidden md:flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-neutral-100 dark:text-white">Go Live console</h1>
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-neutral-100 dark:text-white">Supplier showcase console</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">
-              Schedule factory-floor broadcasts, feature your own products, and control when the room is actually live.
+              Record a supplier showcase and actual featured listings. {LIVE_STREAM_REASON}
             </p>
           </div>
           <Button onClick={() => setFormOpen(o => !o)} className="shrink-0">
-            {formOpen ? <><X className="h-4 w-4 mr-2" />Close form</> : <><PlusCircle className="h-4 w-4 mr-2" />Schedule broadcast</>}
+            {formOpen ? <><X className="h-4 w-4 mr-2" />Close form</> : <><PlusCircle className="h-4 w-4 mr-2" />Record showcase</>}
           </Button>
         </div>
 
         {/* Mobile schedule trigger */}
         <Button className="md:hidden w-full" onClick={() => setFormOpen(o => !o)}>
-          {formOpen ? <><X className="h-4 w-4 mr-2" />Close form</> : <><PlusCircle className="h-4 w-4 mr-2" />Schedule broadcast</>}
+          {formOpen ? <><X className="h-4 w-4 mr-2" />Close form</> : <><PlusCircle className="h-4 w-4 mr-2" />Record showcase</>}
         </Button>
 
+        <p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{LIVE_STREAM_REASON}</p>
         {toast && (
           <div className="rounded-md border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-900 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200" role="status" data-testid="live-console-toast">
             {toast}
@@ -251,7 +254,7 @@ export function SellerLiveConsolePage() {
             <CardContent className="p-8 text-center space-y-3">
               <Radio className="w-10 h-10 text-gray-300 mx-auto" />
               <h2 className="text-base font-bold dark:text-white">Seller sign-in required</h2>
-              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Sign in with a supplier account to schedule and control broadcasts.</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Sign in with a supplier account to record and review showcases.</p>
               <button onClick={() => navigate('login')} className="inline-flex h-11 items-center justify-center rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground">
                 Sign In
               </button>
@@ -355,7 +358,7 @@ export function SellerLiveConsolePage() {
                   <div className="flex items-center gap-3">
                     <Button onClick={handleCreate} disabled={creating} data-testid="live-console-submit">
                       {creating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CalendarClock className="h-4 w-4 mr-2" />}
-                      Schedule broadcast
+                      Record showcase
                     </Button>
                     <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">
                       A schedule is NOT live — buyers see it as upcoming until you press Start.
@@ -389,18 +392,18 @@ export function SellerLiveConsolePage() {
                         ) : s.endedAt ? (
                           <Badge className="bg-gray-200 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 text-[10px]">ENDED</Badge>
                         ) : (
-                          <Badge className="bg-sky-100 text-sky-800 hover:bg-sky-100 dark:bg-sky-950 dark:text-sky-300 text-[10px]">SCHEDULED</Badge>
+                          <Badge className="bg-sky-100 text-sky-800 hover:bg-sky-100 dark:bg-sky-950 dark:text-sky-300 text-[10px]">{s.recordedLiveFlag?'UNVERIFIED RECORD':'PLANNED RECORD'}</Badge>
                         )}
                         <h3 className="font-semibold text-gray-900 dark:text-gray-100 dark:text-white text-sm flex-1 min-w-40">{s.title}</h3>
                         {s.isLive && (
-                          <span className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500" title="Live viewers">
+                          <span className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500" title="Verified viewers">
                             <Eye className="h-3.5 w-3.5" /> {s.viewerCount}
                           </span>
                         )}
                       </div>
                       <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 dark:text-gray-300 line-clamp-2">{s.description}</p>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                        <span className="flex items-center gap-1"><CalendarClock className="h-3 w-3" /> Scheduled: {fmtDateTime(s.scheduledAt)}</span>
+                        <span className="flex items-center gap-1"><CalendarClock className="h-3 w-3" /> Recorded planned date: {fmtDateTime(s.scheduledAt)}</span>
                         {s.endedAt && <span className="flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> Ended: {fmtDateTime(s.endedAt)}</span>}
                       </div>
 
@@ -418,21 +421,21 @@ export function SellerLiveConsolePage() {
                       {rowError && busyId === s.id && <p className="text-xs text-red-600 dark:text-red-400" role="alert">{rowError}</p>}
 
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {s.isLive ? (
+                        {(s.isLive||s.recordedLiveFlag) ? (
                           <Button size="sm" variant="destructive" onClick={() => handleControl(s, 'end')} disabled={busyId === s.id} data-testid={`live-end-${s.id}`}>
                             {busyId === s.id ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Square className="h-3.5 w-3.5 mr-1.5" />}
-                            End broadcast
+                            Close recorded session
                           </Button>
                         ) : !s.endedAt ? (
-                          <Button size="sm" onClick={() => handleControl(s, 'start')} disabled={busyId === s.id} data-testid={`live-start-${s.id}`}>
+                          <Button size="sm" onClick={() => handleControl(s, 'start')} disabled={busyId === s.id||!liveBroadcastAvailable()} data-testid={`live-start-${s.id}`}>
                             {busyId === s.id ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Play className="h-3.5 w-3.5 mr-1.5" />}
-                            Go live
+                            Broadcast unavailable
                           </Button>
                         ) : (
                           <span className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">Session archived</span>
                         )}
                         <Button size="sm" variant="ghost" onClick={() => navigate('live-shopping-detail', { id: s.id })}>
-                          <ExternalLink className="h-3.5 w-3.5 mr-1.5" /> Public room
+                          <ExternalLink className="h-3.5 w-3.5 mr-1.5" /> View showcase
                         </Button>
                       </div>
                     </CardContent>

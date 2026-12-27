@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { LIVE_STREAM_REASON, unavailableProgram, recordedBroadcastPresentation } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -15,7 +16,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 export async function GET(request: NextRequest) {
   try {
     const streams = await db.liveStreams.findMany({
-      orderBy: [{ isLive: 'desc' }, { scheduledAt: 'asc' }],
+      orderBy: { scheduledAt: 'desc' },
       take: 20,
     })
 
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
       : []
     const suppMap = new Map(suppliers.map(s => [s.id, s]))
 
-    const data = streams.map(s => {
+    const data = streams.filter(s=>suppMap.has(s.supplierId)).map(s => {
       const supp = suppMap.get(s.supplierId)
       return {
         id: s.id,
@@ -49,18 +50,16 @@ export async function GET(request: NextRequest) {
         supplierRatingCount: supp?.ratingCount ?? 0,
         title: s.title,
         description: s.description,
-        isLive: s.isLive,
-        viewerCount: s.viewerCount,
+        ...recordedBroadcastPresentation(s),
         // Returned as-is (may be null) — clients render a neutral block,
         // external placeholder imagery is never injected.
         thumbnailUrl: s.thumbnailUrl,
-        streamUrl: s.streamUrl,
-        playbackUrl: s.playbackUrl,
         scheduledAt: s.scheduledAt.toISOString(),
+        endedAt:s.endedAt?.toISOString()??null,
       }
     })
 
-    return NextResponse.json({ success: true, data })
+    return NextResponse.json({ success: true, data,program:unavailableProgram(LIVE_STREAM_REASON) })
   } catch (error) {
     console.error('Live shopping GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -110,55 +109,28 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { title, description, scheduledAt, streamUrl, thumbnailUrl, featuredProductIds } = parsed.data
+    const { title, description, scheduledAt, streamUrl, thumbnailUrl } = parsed.data
+    const featuredProductIds=[...new Set(parsed.data.featuredProductIds??[])]
 
     // Featured products must exist AND belong to THIS store — a broadcast
     // featuring someone else's goods would misrepresent their catalog.
     if (featuredProductIds && featuredProductIds.length > 0) {
       const owned = await db.products.findMany({
-        where: { id: { in: featuredProductIds }, supplierId: profile.id },
+        where: { id: { in: featuredProductIds }, supplierId: profile.id, isActive:true, isApproved:true },
         select: { id: true },
       })
       if (owned.length !== featuredProductIds.length) {
-        return NextResponse.json({ error: 'Featured products must belong to your own store' }, { status: 403 })
+        return NextResponse.json({ error: 'Featured products must be approved, visible listings belonging to your own store' }, { status: 403 })
       }
     }
 
-    const stream = await db.liveStreams.create({
-      data: {
-        supplierId: profile.id,
-        title,
-        description,
-        scheduledAt: scheduledAt ?? new Date(),
-        streamUrl: streamUrl || null,
-        thumbnailUrl: thumbnailUrl || null,
-        featuredProductIds: featuredProductIds?.length ? featuredProductIds.join(',') : null,
-        // A schedule is not live — isLive flips through the owner's real
-        // start action (PATCH /api/live-shopping/[id]), never at creation.
-        isLive: false,
-        viewerCount: 0,
-      },
+    const stream = await db.$transaction(async tx=>{
+      const record=await tx.liveStreams.create({data:{supplierId:profile.id,title,description,scheduledAt:scheduledAt??new Date(),streamUrl:streamUrl||null,thumbnailUrl:thumbnailUrl||null,featuredProductIds:featuredProductIds.length?featuredProductIds.join(','):null,isLive:false,viewerCount:0}})
+      await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'live_showcase_recorded',entityType:'liveStreams',entityId:record.id,metadata:JSON.stringify({supplierId:profile.id,title,scheduledAt:record.scheduledAt.toISOString(),featuredCount:featuredProductIds.length,providerBooked:false,providerVerified:false})}})
+      return record
     })
 
-    await db.auditLogs
-      .create({
-        data: {
-          actorId: auth.user.id,
-          action: 'live_stream_scheduled',
-          entityType: 'liveStreams',
-          entityId: stream.id,
-          metadata: JSON.stringify({
-            supplierId: profile.id,
-            companyName: profile.companyName,
-            title,
-            scheduledAt: (scheduledAt ?? new Date()).toISOString(),
-            featuredCount: featuredProductIds?.length ?? 0,
-          }),
-        },
-      })
-      .catch(() => { /* evidence, not a gate */ })
-
-    return NextResponse.json({ success: true, data: stream }, { status: 201 })
+    return NextResponse.json({ success: true, data: { ...stream,...recordedBroadcastPresentation(stream) }, program:unavailableProgram(LIVE_STREAM_REASON),message:'Showcase and planned date recorded; no live broadcast or provider booking was started.' }, { status: 201 })
   } catch (error) {
     console.error('Live shopping POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

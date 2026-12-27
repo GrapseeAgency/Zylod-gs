@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { LIVE_STREAM_REASON, unavailableProgram, recordedBroadcastPresentation } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { resolveSupplierProfile } from '@/lib/supplier-scope'
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
     const products =
       allIds.length > 0
         ? await db.products.findMany({
-            where: { id: { in: allIds } },
+            where: { id: { in: allIds },supplierId:profile.id },
             select: { id: true, name: true, basePrice: true, thumbnailUrl: true, isActive: true, isApproved: true },
           })
         : []
@@ -51,14 +52,15 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      program:unavailableProgram(LIVE_STREAM_REASON),
       data: {
         streams: streams.map((s) => ({
           id: s.id,
           title: s.title,
           description: s.description,
-          streamUrl: s.streamUrl,
-          isLive: s.isLive,
-          viewerCount: s.viewerCount,
+          ...recordedBroadcastPresentation(s),
+          // The seller saved stream configuration/flag is history, not verified live state.
+          recordedStreamUrl:s.streamUrl,recordedLiveFlag:s.isLive,
           scheduledAt: s.scheduledAt,
           endedAt: s.endedAt,
           featuredProducts: (s.featuredProductIds ? s.featuredProductIds.split(',').map((x) => x.trim()) : [])

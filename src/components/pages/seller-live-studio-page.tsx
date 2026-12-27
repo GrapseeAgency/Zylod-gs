@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
+import { liveBroadcastAvailable, LIVE_STREAM_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion';
 import { useNavigationStore } from '@/store/navigation-store';
 import { Button } from '@/components/ui/button';
@@ -33,7 +34,9 @@ interface StreamRow {
   description: string;
   streamUrl: string | null;
   isLive: boolean;
-  viewerCount: number;
+  viewerCount: number | null;
+  recordedLiveFlag?: boolean;
+  recordedStreamUrl?: string | null;
   scheduledAt: string;
   endedAt: string | null;
   featuredProducts: FeaturedProduct[];
@@ -45,7 +48,7 @@ const fmtWhen = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 function stateOf(s: StreamRow): 'live' | 'ended' | 'scheduled' {
-  if (s.isLive) return 'live';
+  if (liveBroadcastAvailable()&&s.isLive) return 'live';
   if (s.endedAt) return 'ended';
   return 'scheduled';
 }
@@ -138,7 +141,7 @@ export function SellerLiveStudioPage() {
       });
       const json = await res.json().catch(() => null);
       if (res.status === 201) {
-        toast.success('Broadcast scheduled — it goes live only when YOU start it.');
+        toast.success('Showcase and planned date recorded. No broadcast started.');
         setDialogOpen(false);
         setTitle(''); setDescription(''); setWhen(''); setStreamUrl('');
         await load();
@@ -153,6 +156,7 @@ export function SellerLiveStudioPage() {
   };
 
   const control = async (stream: StreamRow, action: 'start' | 'end') => {
+    if(action==='start'&&!liveBroadcastAvailable()){toast.error(LIVE_STREAM_REASON);return}
     try {
       setBusyId(stream.id);
       const res = await fetch(`/api/live-shopping/${stream.id}`, {
@@ -162,7 +166,7 @@ export function SellerLiveStudioPage() {
       });
       const json = await res.json().catch(() => null);
       if (res.ok) {
-        toast.success(action === 'start' ? 'YOU ARE LIVE — the room is open.' : 'Broadcast ended.');
+        toast.success('Recorded session closed; no provider action.');
         await load();
       } else {
         toast.error(json?.error || `Control failed (${res.status}).`);
@@ -186,7 +190,7 @@ export function SellerLiveStudioPage() {
             <Radio className="w-5 h-5 text-rose-600 flex-shrink-0" />
             <div className="min-w-0">
               <h1 className="font-bold text-gray-900 dark:text-gray-100 dark:text-white text-base md:text-xl truncate">Live Studio</h1>
-              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Schedule broadcasts and control the room</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Record supplier showcases and prior session flags</p>
             </div>
           </div>
         </div>
@@ -203,11 +207,11 @@ export function SellerLiveStudioPage() {
       <main className="max-w-4xl mx-auto px-4 py-5 space-y-4 pb-24 md:pb-8">
         {/* Doctrine strip */}
         <div className="rounded-2xl border border-rose-100 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-900 px-4 py-3 text-xs text-rose-800 dark:text-rose-200">
-          A schedule is a promise, not a live state: the room opens only when you press <strong>Go Live</strong> — buyers watching the
-          public feed see it the moment you do. Going live and ending are audited.
+          A recorded planned date is not a confirmed broadcast. Buyers can view the recorded showcase and ordinary featured listings. Recording and closing legacy session flags are audited; no provider action is made.
         </div>
 
-        {loading ? (
+        <p role="status" className="text-sm rounded-xl border p-3 text-muted-foreground">{LIVE_STREAM_REASON}</p>
+      {loading ? (
           <div className="space-y-3">
             {[1, 2].map((i) => (
               <div key={i} className="bg-white dark:bg-gray-900 dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-5 space-y-3">
@@ -257,7 +261,7 @@ export function SellerLiveStudioPage() {
                             LIVE
                           </Badge>
                         )}
-                        {st === 'scheduled' && <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50">SCHEDULED</Badge>}
+                        {st === 'scheduled' && <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50">{s.recordedLiveFlag?'UNVERIFIED RECORD':'PLANNED RECORD'}</Badge>}
                         {st === 'ended' && <Badge variant="outline" className="border-gray-200 dark:border-gray-800 text-gray-500 dark:text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-950">ENDED</Badge>}
                         <h3 className="font-bold text-gray-900 dark:text-gray-100 dark:text-white text-sm sm:text-base truncate">{s.title}</h3>
                       </div>
@@ -290,17 +294,17 @@ export function SellerLiveStudioPage() {
                   )}
 
                   <div className="flex items-center gap-2 pt-1 flex-wrap">
-                    {st === 'scheduled' && (
+                    {st === 'scheduled' && !s.recordedLiveFlag && (
                       <Button
                         size="sm"
-                        disabled={busy}
+                        disabled={busy||!liveBroadcastAvailable()}
                         onClick={() => control(s, 'start')}
                         className="bg-red-600 hover:bg-red-700 text-white h-9"
                       >
-                        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 mr-1" />} Go Live
+                        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 mr-1" />} Broadcast unavailable
                       </Button>
                     )}
-                    {st === 'live' && (
+                    {(st === 'live'||s.recordedLiveFlag) && (
                       <Button
                         size="sm"
                         disabled={busy}
@@ -308,7 +312,7 @@ export function SellerLiveStudioPage() {
                         variant="outline"
                         className="border-red-200 text-red-700 hover:bg-red-50 h-9"
                       >
-                        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Square className="w-4 h-4 mr-1" />} End Broadcast
+                        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Square className="w-4 h-4 mr-1" />} Close recorded session
                       </Button>
                     )}
                     <Button
@@ -331,15 +335,15 @@ export function SellerLiveStudioPage() {
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Schedule a live broadcast</DialogTitle>
+            <DialogTitle>Record a supplier showcase</DialogTitle>
             <DialogDescription>
-              Featured products must belong to your store. The room opens only when you press Go Live.
+              Featured products must be your approved, visible listings. This records a showcase and planned date only, not an actual broadcast.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="ls-title">Title</Label>
-              <Input id="ls-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Live from the loom — monsoon collection" maxLength={160} />
+              <Input id="ls-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Supplier showcase — seasonal collection" maxLength={160} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="ls-desc">Description</Label>
@@ -382,7 +386,7 @@ export function SellerLiveStudioPage() {
               className="w-full bg-rose-600 hover:bg-rose-700 text-white h-10"
             >
               {creating ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Radio className="w-4 h-4 mr-1" />}
-              Schedule broadcast
+              Record showcase
             </Button>
           </div>
         </DialogContent>

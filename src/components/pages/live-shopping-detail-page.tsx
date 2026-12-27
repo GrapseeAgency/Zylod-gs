@@ -1,141 +1,22 @@
 'use client'
-
-import React, { useState, useEffect } from 'react'
+import React,{useCallback,useEffect,useState} from 'react'
+import { ArrowLeft,Package,Radio,CalendarClock,AlertCircle,RefreshCw } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
-import {
-  ArrowLeft, Radio, Eye, Send
-} from 'lucide-react'
+import { LIVE_STREAM_REASON } from '@/lib/merchandising-availability'
 
-export function LiveShoppingDetailPage() {
-  const { currentPage, navigate, goBack, pageParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
-  const streamId = pageParams?.id
-
-  const [stream, setStream] = useState<any>(null)
-  const [messages, setMessages] = useState<any[]>([])
-  const [inputMsg, setInputMsg] = useState('')
-  const [loadError, setLoadError] = useState('')
-
-  useEffect(() => {
-    if (!streamId) return
-    fetch(`/api/live-shopping/${streamId}`)
-      .then(res => res.json())
-      .then(data => {
-        if (data.success && data.data) {
-          setStream(data.data)
-          // Real chat state only — the server never seeds fake messages
-          setMessages(data.data.liveMessages || [])
-        } else {
-          setLoadError(data.error || 'Live stream not found')
-        }
-      })
-      .catch(err => {
-        console.error(err)
-        setLoadError('Could not reach the live stream service')
-      })
-  }, [streamId])
-
-  return (
-    <div className="flex flex-col min-h-screen bg-background text-gray-900 dark:text-white">
-      {/* Header */}
-      <div className="md:hidden sticky top-0 z-20 bg-card/95 backdrop-blur-md border-b border-slate-200 dark:border-neutral-800 px-4 py-3.5 flex items-center justify-between shadow-sm">
-        <div className="flex items-center gap-3">
-          <button onClick={goBack} className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-card transition">
-            <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-          </button>
-          <div className="flex items-center gap-2">
-            <Radio className={`w-4 h-4 ${stream?.isLive ? 'text-red-500 animate-pulse' : 'text-slate-500'}`} />
-            <h1 className="font-bold text-sm sm:text-base truncate max-w-xs">{stream?.supplierName || stream?.title || 'Live Stream'}</h1>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {stream?.isLive && (
-            <span className="bg-red-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
-              <span className="w-1.5 h-1.5 rounded-full bg-white dark:bg-gray-900 animate-ping" /> LIVE
-            </span>
-          )}
-          <span className="text-xs text-slate-400 dark:text-neutral-500 flex items-center gap-1">
-            <Eye className="w-3.5 h-3.5" /> {stream?.viewerCount ?? 0}
-          </span>
-        </div>
-      </div>
-
-      <div className="flex-1 px-4 py-4 max-w-3xl mx-auto w-full space-y-4 pb-24 md:pb-8 lg:max-w-6xl lg:grid lg:grid-cols-3 lg:gap-6 lg:items-start lg:space-y-0 lg:px-6 lg:py-6">
-        {/* Live Video Stage */}
-        <div className="relative aspect-video w-full rounded-3xl overflow-hidden bg-gradient-to-br from-neutral-800 via-neutral-900 to-neutral-950 border border-neutral-800 shadow-2xl lg:col-span-2 flex items-center justify-center">
-          {stream?.thumbnailUrl ? (
-            <img
-              src={stream.thumbnailUrl}
-              alt="Live Factory Stream"
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <div className="text-center space-y-2">
-              <Radio className="w-10 h-10 text-slate-600 dark:text-neutral-400 dark:text-neutral-500 mx-auto" />
-              <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">No stream video yet</p>
-            </div>
-          )}
-
-          {loadError && (
-            <div className="absolute inset-x-4 top-4 bg-red-950/90 border border-red-800 rounded-2xl p-3">
-              <p className="text-[11px] font-bold text-red-300">{loadError}</p>
-            </div>
-          )}
-
-          <div className="absolute top-4 left-4 bg-black/60 backdrop-blur-md rounded-2xl p-3 max-w-xs space-y-1">
-            <h3 className="text-xs font-bold text-white line-clamp-1">{stream?.title || 'Live Stream'}</h3>
-            {stream?.supplierName && (
-              <p className="text-[10px] text-slate-300">Hosted by {stream.supplierName}</p>
-            )}
-          </div>
-        </div>
-
-        {/* Live Chat & Messages */}
-        <div className="bg-card rounded-3xl p-4 border border-slate-200 dark:border-neutral-800 shadow-sm space-y-3 lg:col-span-1">
-          <h3 className="text-xs font-bold text-slate-400 dark:text-neutral-500 uppercase tracking-wider">Live Factory Floor Q&amp;A</h3>
-
-          <div className="space-y-2 max-h-48 lg:max-h-[420px] overflow-y-auto pr-1">
-            {messages.length === 0 ? (
-              <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-                No messages yet. Live chat opens for everyone once the host starts broadcasting.
-              </p>
-            ) : (
-              messages.map((m, i) => (
-                <div key={i} className="text-xs flex items-baseline gap-2">
-                  <span className="font-bold text-amber-600 dark:text-amber-400">{m.sender}:</span>
-                  <span className="text-slate-700 dark:text-neutral-200">{m.text}</span>
-                </div>
-              ))
-            )}
-          </div>
-
-          <div className="flex gap-2 pt-2 border-t border-slate-200 dark:border-neutral-800">
-            <Input
-              placeholder="Chat opens when the stream is live"
-              value={inputMsg}
-              onChange={e => setInputMsg(e.target.value)}
-              disabled={!stream?.isLive}
-              className="bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-gray-900 dark:text-white text-xs disabled:opacity-50"
-            />
-            <Button
-              size="sm"
-              disabled={!stream?.isLive}
-              title={stream?.isLive ? 'Send message' : 'Real-time chat connects when the host is live'}
-              className="bg-red-600 hover:bg-red-700 text-white rounded-xl disabled:opacity-50"
-            >
-              <Send className="w-3.5 h-3.5" />
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+type Product={id:string;name:string;basePrice:number;thumbnailUrl:string|null;stockQuantity:number;currency:string;unit:string;bundleSize:number|null;moq:number}
+type Showcase={id:string;title:string;description:string|null;thumbnailUrl:string|null;supplierName:string|null;scheduledAt:string;endedAt:string|null;broadcastState:string;featuredProducts:Product[]}
+const when=(d:string|null)=>d&&Number.isFinite(Date.parse(d))?new Date(d).toLocaleString():'No recorded date'
+export function LiveShoppingDetailPage(){
+ const {navigate,goBack,pageParams}=useNavigationStore();const streamId=pageParams?.id
+ const [stream,setStream]=useState<Showcase|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('')
+ const load=useCallback(async(signal?:AbortSignal)=>{setLoading(true);setError('');try{if(!streamId)throw Error('No showcase selected.');const res=await fetch('/api/live-shopping/'+encodeURIComponent(streamId),{cache:'no-store',signal});const j=await res.json().catch(()=>null);if(!res.ok||!j?.success)throw Error(j?.error||'Showcase not available');if(!signal?.aborted)setStream(j.data)}catch(e){if(!signal?.aborted){setStream(null);setError(e instanceof Error?e.message:'Showcase unavailable')}}finally{if(!signal?.aborted)setLoading(false)}},[streamId])
+ useEffect(()=>{const c=new AbortController();void load(c.signal);return()=>c.abort()},[load])
+ return <div className="min-h-screen bg-background text-foreground pb-20 md:pb-8"><header className="border-b bg-card px-4 py-3"><div className="max-w-5xl mx-auto flex items-start gap-3"><button type="button" aria-label="Go back" onClick={goBack} className="min-w-11 min-h-11 flex items-center justify-center rounded-lg"><ArrowLeft size={20}/></button><div className="min-w-0"><h1 className="font-semibold text-lg break-words">{stream?.title??'Supplier showcase'}</h1>{stream?.supplierName&&<p className="text-sm text-muted-foreground">{stream.supplierName}</p>}</div></div></header><main className="max-w-5xl mx-auto p-4 md:p-6 space-y-5">
+ <section className="rounded-2xl border bg-card p-4 space-y-2"><h2 className="font-medium flex items-center gap-2"><Radio size={18} className="shrink-0"/> Recorded showcase, not a live broadcast</h2><p role="status" className="text-sm text-muted-foreground">{LIVE_STREAM_REASON} No real-time video, chat, viewer count or broadcast voucher is verified. Products below are ordinary seller listings.</p>{stream&&<p className="text-xs text-muted-foreground flex flex-wrap gap-2 items-center"><CalendarClock size={15}/> Recorded planned date: {when(stream.scheduledAt)}{stream.endedAt&&' · Record closed '+when(stream.endedAt)}</p>}</section>
+ {loading&&!stream?<p role="status" className="text-sm text-muted-foreground">Loading recorded showcase…</p>:null}{error&&<div role="alert" className="rounded-xl border p-4 text-sm space-y-2"><p className="flex gap-2"><AlertCircle size={16}/>{error}</p><Button variant="outline" onClick={()=>void load()} className="min-h-11"><RefreshCw size={16} className="mr-2"/>Retry</Button></div>}
+ {stream&&<><section className="rounded-2xl border bg-card p-4 space-y-3">{stream.thumbnailUrl&&<img src={stream.thumbnailUrl} alt="Recorded showcase thumbnail" className="w-full max-h-80 object-contain rounded-lg"/>}{stream.description&&<p className="text-sm whitespace-pre-wrap break-words">{stream.description}</p>}</section><section aria-label="Featured seller listings" className="space-y-3"><div><h2 className="text-base font-semibold">Featured seller listings</h2><p className="text-xs text-muted-foreground mt-1">Current listing price, MOQ, stock and ordinary shipping rules apply. No special live price or physical stock reservation is promised.</p></div>{stream.featuredProducts.length===0?<p className="rounded-xl border p-4 text-sm text-muted-foreground">No currently available featured listing was recorded by this seller.</p>:<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">{stream.featuredProducts.map(p=><article key={p.id} className="min-w-0 rounded-xl border bg-card p-3 space-y-3"><div className="flex items-start gap-3"><div className="h-16 w-16 shrink-0 rounded-lg bg-muted flex items-center justify-center overflow-hidden">{p.thumbnailUrl?<img src={p.thumbnailUrl} alt="" className="h-full w-full object-cover"/>:<Package size={24} className="text-muted-foreground"/>}</div><div className="min-w-0"><h3 className="text-sm font-semibold break-words">{p.name}</h3><p className="text-xs text-muted-foreground">Base {p.currency==='BDT'?'৳':p.currency+' '}{p.basePrice.toLocaleString()} / {p.unit}</p><p className="text-xs text-muted-foreground">MOQ {p.moq} · {p.stockQuantity>0?`${p.stockQuantity} in current stock`:'Out of stock'}</p></div></div><Button type="button" variant="outline" className="min-h-11 w-full" onClick={()=>navigate('product-detail',{productId:p.id})} aria-label={'View product '+p.name}>View product listing</Button></article>)}</div>}</section></>}
+ </main></div>
 }
-
 export default LiveShoppingDetailPage

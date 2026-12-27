@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { liveBroadcastAvailable, LIVE_STREAM_REASON, unavailableProgram, recordedBroadcastPresentation } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -34,38 +35,18 @@ export async function GET(
       },
     })
 
-    // Fetch featured products if specified
-    const prodIds = stream.featuredProductIds
-      ? stream.featuredProductIds.split(',').map(s => s.trim()).filter(Boolean)
-      : []
-
-    const products = prodIds.length > 0
-      ? await db.products.findMany({
-          where: { id: { in: prodIds } },
-          select: { id: true, name: true, basePrice: true, thumbnailUrl: true, stockQuantity: true },
-        })
-      : await db.products.findMany({
-          where: { isActive: true },
-          take: 4,
-          select: { id: true, name: true, basePrice: true, thumbnailUrl: true, stockQuantity: true },
-        })
-
+    if (!supplier) return NextResponse.json({error:'Showcase not available'},{status:404})
+    // This is an explicitly curated catalog showcase, never unrelated
+    // fallback goods or a guessed broadcast-specific discounted price.
+    const prodIds=[...new Set((stream.featuredProductIds??'').split(',').map(s=>s.trim()).filter(Boolean))]
+    const products=prodIds.length?await db.products.findMany({where:{id:{in:prodIds},supplierId:stream.supplierId,isActive:true,isApproved:true},select:{id:true,name:true,basePrice:true,thumbnailUrl:true,stockQuantity:true,currency:true,unit:true,bundleSize:true,moq:true}}):[]
+    const byId=new Map(products.map(p=>[p.id,p]))
     return NextResponse.json({
-      success: true,
-      data: {
-        ...stream,
-        supplierName: supplier?.companyName || null,
-        supplierLogo: supplier?.storeCustomization?.logoUrl ?? null,
-        // Real aggregate from supplier reviews — null when the supplier has
-        // never been rated (no constant/fabricated rating is ever sent).
-        supplierRating: supplier && supplier.ratingCount > 0 ? supplier.ratingAvg : null,
-        supplierRatingCount: supplier?.ratingCount ?? 0,
-        featuredProducts: products,
-        // REAL chat state: no persisted messages yet. Real-time chat is wired
-        // via socket.io when the host goes live — never seeded with fake rows.
-        liveMessages: [],
-      },
-    })
+      success:true,program:unavailableProgram(LIVE_STREAM_REASON),
+      data:{id:stream.id,supplierId:stream.supplierId,title:stream.title,description:stream.description,thumbnailUrl:stream.thumbnailUrl,scheduledAt:stream.scheduledAt,endedAt:stream.endedAt,
+        ...recordedBroadcastPresentation(stream),supplierName:supplier.companyName??null,supplierLogo:supplier.storeCustomization?.logoUrl??null,supplierRating:supplier.ratingCount>0?supplier.ratingAvg:null,supplierRatingCount:supplier.ratingCount,
+        featuredProducts:prodIds.map(id=>byId.get(id)).filter(Boolean),liveMessages:[],purchaseMode:'ordinary_catalog_only',broadcastDiscountAvailable:false},
+      })
   } catch (error) {
     console.error('Live shopping stream GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -116,6 +97,7 @@ export async function PATCH(
     }
 
     if (parsed.data.action === 'start') {
+      if (!liveBroadcastAvailable()) return NextResponse.json({error:LIVE_STREAM_REASON,...unavailableProgram(LIVE_STREAM_REASON)},{status:409})
       if (stream.isLive) {
         return NextResponse.json({ error: 'This broadcast is already live' }, { status: 409 })
       }
@@ -137,26 +119,18 @@ export async function PATCH(
       return NextResponse.json({ success: true, data: updated })
     }
 
-    // end
-    if (!stream.isLive) {
-      return NextResponse.json({ error: 'This broadcast is not live' }, { status: 409 })
-    }
-    const updated = await db.liveStreams.update({
-      where: { id },
-      data: { isLive: false, endedAt: new Date() },
+    // Only close an existing recorded flag. This is not proof that an
+    // external broadcast stopped; no provider is connected to this action.
+    if (!stream.isLive) return NextResponse.json({error:'No prior open session flag to close'},{status:409})
+    const updated=await db.$transaction(async tx=>{
+      const moved=await tx.liveStreams.updateMany({where:{id,isLive:true},data:{isLive:false,endedAt:new Date()}})
+      if(moved.count!==1)return null
+      const record=await tx.liveStreams.findUniqueOrThrow({where:{id}})
+      await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'live_stream_record_closed',entityType:'liveStreams',entityId:id,metadata:JSON.stringify({title:stream.title,supplierId:stream.supplierId,previouslyRecordedLiveFlag:true,providerContacted:false,providerVerified:false})}})
+      return record
     })
-    await db.auditLogs
-      .create({
-        data: {
-          actorId: auth.user.id,
-          action: 'live_stream_ended',
-          entityType: 'liveStreams',
-          entityId: id,
-          metadata: JSON.stringify({ title: stream.title, supplierId: stream.supplierId }),
-        },
-      })
-      .catch(() => { /* evidence, not a gate */ })
-    return NextResponse.json({ success: true, data: updated })
+    if(!updated)return NextResponse.json({error:'Recorded session already closed'},{status:409})
+    return NextResponse.json({ success:true,data:{...updated,...recordedBroadcastPresentation(updated)},recordClosed:true,message:'The prior recorded session flag was closed; no external streaming service was contacted.' })
   } catch (error) {
     console.error('Live shopping stream PATCH error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

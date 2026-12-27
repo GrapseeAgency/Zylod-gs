@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { liveBroadcastAvailable,LIVE_STREAM_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { PageLoader } from '@/components/ui/page-loader'
 import {
@@ -40,8 +41,8 @@ export function LiveShoppingPage() {
             <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
           </button>
           <div className="flex items-center gap-2">
-            <Radio className="w-5 h-5 text-red-500 animate-pulse" />
-            <h1 className="font-bold text-base">Factory Live Shopping</h1>
+            <Radio className="w-5 h-5 text-slate-500" />
+            <h1 className="font-bold text-base">Supplier Showcases</h1>
           </div>
         </div>
       </div>
@@ -50,11 +51,11 @@ export function LiveShoppingPage() {
         {/* Banner */}
         <div className="bg-gradient-to-r from-red-600 via-rose-600 to-primary/90 rounded-3xl p-5 md:p-6 text-white shadow-xl space-y-1.5">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-100">
-            <Sparkles className="w-4 h-4 text-amber-300" /> Real-time Factory Walkthroughs
+            <Sparkles className="w-4 h-4 text-amber-300" /> Recorded supplier showcases
           </div>
-          <h2 className="text-base sm:text-lg md:text-2xl font-black">Watch Live Production Lines &amp; Grab Broadcast Vouchers</h2>
+          <h2 className="text-base sm:text-lg md:text-2xl font-black">Explore listings featured by suppliers</h2>
           <p className="text-xs md:text-sm text-red-100">
-            Chat directly with mill owners on camera, inspect fabric texture live, and claim flash discounts.
+            {LIVE_STREAM_REASON} These records link to ordinary seller listings only.
           </p>
         </div>
 
@@ -71,17 +72,18 @@ export function LiveShoppingPage() {
           ) : streams.length === 0 ? (
             <div className="col-span-full text-center py-16">
               <Radio className="w-12 h-12 text-slate-700 dark:text-neutral-300 mx-auto mb-3" />
-              <h3 className="text-sm font-bold text-slate-600 dark:text-neutral-300">No live streams right now</h3>
+              <h3 className="text-sm font-bold text-slate-600 dark:text-neutral-300">No recorded showcases returned</h3>
               <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 max-w-xs mx-auto">
-                No broadcast sessions have been scheduled yet. Check back once a supplier goes live.
+                No supplier showcase record is currently available.
               </p>
             </div>
           ) : (
             streams.map(st => (
-              <div
+              <button type="button"
+                aria-label={'View recorded showcase '+st.title}
                 key={st.id}
                 onClick={() => navigate('live-shopping-detail', { id: st.id })}
-                className="bg-white dark:bg-card border border-slate-200 dark:border-neutral-800 rounded-3xl overflow-hidden shadow-sm hover:border-red-500 transition cursor-pointer group flex flex-col justify-between"
+                className="bg-white dark:bg-card border border-slate-200 dark:border-neutral-800 rounded-3xl overflow-hidden shadow-sm hover:border-red-500 transition cursor-pointer group flex flex-col justify-between text-left"
               >
                 <div className="relative aspect-[16/10] bg-slate-200 dark:bg-card overflow-hidden">
                   {st.thumbnailUrl ? (
@@ -97,28 +99,24 @@ export function LiveShoppingPage() {
                   )}
 
                   <div className="absolute top-3 left-3 flex items-center gap-2">
-                    {st.isLive ? (
+                    {liveBroadcastAvailable()&&st.isLive ? (
                       <span className="bg-red-600 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-md">
                         <span className="w-1.5 h-1.5 rounded-full bg-white dark:bg-gray-900 animate-ping" /> LIVE
                       </span>
                     ) : (
                       <span className="bg-neutral-900/80 text-slate-200 dark:text-neutral-300 text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-sm">
-                        Scheduled
+                        {st.broadcastState==='recorded_ended'?'Recorded closed':st.broadcastState==='unverified_record'?'Recorded, unverified':'Recorded planned date'}
                       </span>
                     )}
 
-                    {st.isLive && (
+                    {liveBroadcastAvailable()&&st.isLive && (
                       <span className="bg-black/60 text-white text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-sm flex items-center gap-1">
                         <Eye className="w-3 h-3" /> {st.viewerCount}
                       </span>
                     )}
                   </div>
 
-                  <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
-                    <div className="w-12 h-12 rounded-full bg-red-600 flex items-center justify-center shadow-lg">
-                      <Play className="w-5 h-5 text-white ml-0.5" />
-                    </div>
-                  </div>
+
                 </div>
 
                 <div className="p-4 space-y-2">
@@ -139,7 +137,7 @@ export function LiveShoppingPage() {
                     )}
                   </div>
                 </div>
-              </div>
+              </button>
             ))
           )}
         </div>
