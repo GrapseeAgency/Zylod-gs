@@ -21,6 +21,7 @@
  * page (PATCH /api/admin/suppliers); the silent "// Graceful" catches are gone.
  */
 import { useWebLocale } from '@/lib/web-locale'
+import { AccountGate } from '@/components/shared/account-gate'
 import React, { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -90,7 +91,7 @@ function AdminStatCard({
         <Icon className="h-5 w-5" />
       </div>
       <div>
-        <div className={`text-2xl font-black font-mono leading-none ${urgent ? 'text-rose-600 dark:text-rose-300' : 'text-gray-900 dark:text-white'}`}>
+        <div className={`text-lg sm:text-2xl font-black font-mono leading-tight break-all ${urgent ? 'text-rose-600 dark:text-rose-300' : 'text-gray-900 dark:text-white'}`}>
           {value}
         </div>
         <span className={`text-[11px] font-bold uppercase tracking-wider block mt-1 ${urgent ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-neutral-400'}`}>{label}</span>
@@ -104,7 +105,7 @@ function AdminStatCard({
 export function AdminProfilePage() {
   const {t,language}=useWebLocale()
   const { navigate } = useNavigationStore()
-  const { user, logout } = useAuthStore()
+  const { user, logout, isAuthenticated } = useAuthStore()
   const { formatPrice } = useCurrencyStore()
 
   // Active tab — the dead Staff Roster / KYC-queue / Broadcast tabs are gone.
@@ -190,9 +191,10 @@ export function AdminProfilePage() {
   }, [])
 
   useEffect(() => {
+    if(!isAuthenticated || user?.userType!=='admin'){setStats({});setComplaints([]);setComplaintCounts(null);return}
     fetchStats()
     fetchComplaints()
-  }, [fetchStats, fetchComplaints])
+  }, [fetchStats, fetchComplaints,isAuthenticated,user?.id,user?.userType])
 
   // ─── PING SERVER (real endpoint: GET /api) ────────────────────────────────
   const pingServer = async () => {
@@ -210,13 +212,15 @@ export function AdminProfilePage() {
     }
   }
 
+  if(!isAuthenticated || user?.userType!=='admin' || statsNeedsAuth) return <AccountGate title={t('Admin access required')} message={t('Sign in with an admin account to view the command center.')}/>
+
   // ─── RENDER ────────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-background text-gray-900 dark:text-white pb-28 md:pb-8">
       {/* Header */}
       <header className="sticky top-0 z-40 bg-card/95 backdrop-blur-md border-b border-slate-200 dark:border-neutral-800 px-4 py-3 shadow-xl flex items-center justify-between md:hidden">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('home')} className="p-1 text-slate-500 dark:text-neutral-400 hover:text-gray-900 dark:hover:text-white" title={t("Home")}>
+          <button onClick={() => navigate('home')} aria-label={t('Home')} className="min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-primary text-slate-500 dark:text-neutral-400 hover:text-gray-900 dark:hover:text-white" title={t("Home")}>
             <ArrowLeft className="h-5 w-5" />
           </button>
           <div>
@@ -229,7 +233,7 @@ export function AdminProfilePage() {
         <div className="flex items-center gap-2">
           <button
             onClick={pingServer}
-            className="h-9 px-3 rounded-xl bg-white dark:bg-card border border-slate-200 dark:border-neutral-700 text-slate-600 dark:text-neutral-300 hover:text-gray-900 dark:hover:text-white text-xs font-bold flex items-center gap-1.5"
+            className="min-h-11 px-3 rounded-xl focus-visible:outline-2 focus-visible:outline-primary bg-white dark:bg-card border border-slate-200 dark:border-neutral-700 text-slate-600 dark:text-neutral-300 hover:text-gray-900 dark:hover:text-white text-xs font-bold flex items-center gap-1.5"
           >
             {pingLoading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -245,7 +249,7 @@ export function AdminProfilePage() {
           <button
             onClick={() => navigate('account-settings')}
             className="min-h-11 min-w-11 rounded-full bg-white dark:bg-card border border-slate-200 dark:border-neutral-700 flex items-center justify-center text-slate-500 dark:text-neutral-400 hover:text-gray-900 dark:hover:text-white"
-            title="Settings"
+            title={t("Settings")} aria-label={t("Settings")}
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -264,7 +268,7 @@ export function AdminProfilePage() {
           <div className="flex items-center gap-2">
             <button
               onClick={pingServer}
-              className="h-9 px-3 rounded-xl bg-white dark:bg-card border border-slate-200 dark:border-neutral-700 text-slate-600 dark:text-neutral-300 hover:text-gray-900 dark:hover:text-white text-xs font-bold flex items-center gap-1.5"
+              className="min-h-11 px-3 rounded-xl focus-visible:outline-2 focus-visible:outline-primary bg-white dark:bg-card border border-slate-200 dark:border-neutral-700 text-slate-600 dark:text-neutral-300 hover:text-gray-900 dark:hover:text-white text-xs font-bold flex items-center gap-1.5"
             >
               {pingLoading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -280,7 +284,7 @@ export function AdminProfilePage() {
             <button
               onClick={() => navigate('account-settings')}
               className="min-h-11 min-w-11 rounded-full bg-white dark:bg-card border border-slate-200 dark:border-neutral-700 flex items-center justify-center text-slate-500 dark:text-neutral-400 hover:text-gray-900 dark:hover:text-white"
-              title="Settings"
+              title={t("Settings")} aria-label={t("Settings")}
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -292,7 +296,7 @@ export function AdminProfilePage() {
           <div className="px-4 py-5 md:px-6 space-y-4">
             <div className="flex items-center gap-4">
               {/* Avatar */}
-              <div className="relative">
+              <div className="relative shrink-0">
                 <div className="w-20 h-20 rounded-2xl bg-slate-100 dark:bg-card border-2 border-slate-200 dark:border-neutral-700 overflow-hidden ring-2 ring-rose-500/30 flex items-center justify-center">
                   <Shield className="h-10 w-10 text-rose-500" />
                 </div>
@@ -302,9 +306,9 @@ export function AdminProfilePage() {
               </div>
 
               {/* Identity */}
-              <div className="flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-xl md:text-2xl font-black text-gray-900 dark:text-white tracking-tight">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap min-w-0">
+                  <h1 className="text-xl md:text-2xl font-black text-gray-900 dark:text-white tracking-tight min-w-0 break-words [overflow-wrap:anywhere]">
                     {user?.fullName || 'Platform Administrator'}
                   </h1>
                   <span className="text-[10px] font-black text-rose-600 dark:text-rose-300 bg-rose-500/20 border border-rose-500/30 px-2.5 py-0.5 rounded-full flex items-center gap-1">
@@ -312,8 +316,8 @@ export function AdminProfilePage() {
                     {t("Admin")}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-neutral-400 mt-0.5">{user?.email || 'Not signed in'}</p>
-                <p className="text-[11px] font-mono text-slate-500 dark:text-neutral-400 mt-0.5">{user ? 'Admin Session Active' : 'Sign in to load live platform data'}</p>
+                <p className="text-xs text-slate-500 dark:text-neutral-400 mt-0.5 break-all">{user?.email || 'Not signed in'}</p>
+                <p className="text-[11px] font-mono text-slate-500 dark:text-neutral-400 mt-0.5">{t('Admin Session Active')}</p>
               </div>
             </div>
           </div>
@@ -335,7 +339,8 @@ export function AdminProfilePage() {
                 <button
                   key={tab.key}
                   onClick={() => setActiveTab(tab.key as typeof activeTab)}
-                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                  aria-pressed={isActive}
+                  className={`min-h-11 focus-visible:outline-2 focus-visible:outline-primary px-3.5 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${
                     isActive
                       ? 'bg-primary text-gray-900 dark:text-white shadow-xs font-black'
                       : 'text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-card'
@@ -392,12 +397,12 @@ export function AdminProfilePage() {
                         <AdminStatCard
                           icon={DollarSign}
                           value={stats.totalRevenue !== undefined ? formatPrice(stats.totalRevenue) : '—'}
-                          label="Verified order receipts"
+                          label={t('Verified order receipts')}
                         />
                         <AdminStatCard
                           icon={Building2}
                           value={stats.totalSellers !== undefined ? String(stats.totalSellers) : '—'}
-                          label="Approved active sellers"
+                          label={t('Approved active sellers')}
                         />
                         <AdminStatCard
                           icon={Store}
@@ -441,7 +446,7 @@ export function AdminProfilePage() {
                             >
                               <span>
                                 <span className="text-xs font-black text-gray-900 dark:text-white block">{t(item.label)}</span>
-                                <span className="text-[10px] text-slate-500 dark:text-neutral-400">{item.desc}</span>
+                                <span className="text-[10px] text-slate-500 dark:text-neutral-400">{t(item.desc)}</span>
                               </span>
                               <ChevronRight className="h-4 w-4 text-slate-500 dark:text-neutral-400 shrink-0" />
                             </button>
