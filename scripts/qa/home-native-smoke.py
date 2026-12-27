@@ -9,6 +9,8 @@ PKG="com.zylod.wholesale.debug"
 ACTIVITY=PKG+"/com.zylod.wholesale.NativeMainActivity"
 VIEW_W,VIEW_H=1080,1920
 LAST_UI=b""
+LAUNCHER_ANR_COUNT=0
+PIXEL_LAUNCHER="com.google.android.apps.nexuslauncher"
 VIEWPORT=os.environ.get("ZYLOD_QA_VIEWPORT","compact")
 assert VIEWPORT in {"compact","tall"}
 BASE="http://127.0.0.1:3000"
@@ -29,12 +31,35 @@ def visible(n):
     bounds=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
     return len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]
 def ui():
-    global LAST_UI
-    try:
-        adb("shell","uiautomator","dump","/sdcard/zylod-home.xml")
-        LAST_UI=adb("shell","cat","/sdcard/zylod-home.xml")
-        return [n for n in ET.fromstring(LAST_UI).iter("node") if visible(n)]
-    except (subprocess.SubprocessError,ET.ParseError): return []
+    global LAST_UI,LAUNCHER_ANR_COUNT
+    for _ in range(3):
+        try:
+            adb("shell","rm","-f","/sdcard/zylod-home.xml")
+            adb("shell","uiautomator","dump","/sdcard/zylod-home.xml")
+            LAST_UI=adb("shell","cat","/sdcard/zylod-home.xml")
+            nodes=[n for n in ET.fromstring(LAST_UI).iter("node") if visible(n)]
+        except (subprocess.SubprocessError,ET.ParseError): return []
+        # The f03bee9 run proved BOTH emulators displayed a system ANR from
+        # Pixel Launcher over the responsive Zylod onboarding. Recover only
+        # that exact, unrelated launcher dialog on this disposable device.
+        # Never dismiss or mark a Zylod/system crash as a passed app test.
+        title=next((n.get("text") for n in nodes if n.get("package")=="android" and
+                    n.get("resource-id")=="android:id/alertTitle" and
+                    "isn't responding" in n.get("text","")),None)
+        if title is None: return nodes
+        if title!="Pixel Launcher isn't responding":
+            raise AssertionError("Unexpected Android ANR: "+title)
+        close=next((n for n in nodes if n.get("resource-id")=="android:id/aerr_close" and
+                    n.get("package")=="android" and n.get("clickable")=="true"),None)
+        assert close is not None, "Pixel Launcher ANR missing its system close action"
+        LAUNCHER_ANR_COUNT+=1
+        assert LAUNCHER_ANR_COUNT<=3, "Disposable emulator launcher repeatedly fails"
+        screenshot(f"harness-{VIEWPORT}-launcher-anr-{LAUNCHER_ANR_COUNT}")
+        tap(close)
+        adb("shell","am","force-stop",PIXEL_LAUNCHER)
+        time.sleep(3)
+        record("RECOVERED verified unrelated Pixel Launcher ANR; Zylod UI still requires real tests")
+    raise AssertionError("Unable to restore the native app after Pixel Launcher ANR")
 def tag(n): return n.get("resource-id","").split(":id/")[-1]
 def label(n): return n.get("text","")+" "+n.get("content-desc","")
 def home_marker(n): return tag(n) in {"zylod-home","home-search-input"} or n.get("text")=="Deliver to"
@@ -60,8 +85,15 @@ def screenshot(name):
     record(f"Screenshot {name}: actual {w}x{h} PNG")
     return w,h
 def open_app():
-    launch=adb("shell","am","start","-W","-n",ACTIVITY).decode(errors="replace")
+    launch=adb("shell","am","start","-W","-n",ACTIVITY,timeout=90).decode(errors="replace")
     assert "Error:" not in launch and "Exception" not in launch, "Native launch failed: "+launch
+    foreground=adb("shell","dumpsys","activity","activities").decode(errors="replace")
+    # On a fresh AVD the background launcher can still be rebuilding after
+    # first boot. Stop this known disposable emulator process only after
+    # the real native activity is resumed; never stop the app under test.
+    if any(PKG in line for line in foreground.splitlines() if
+           "mResumedActivity" in line or "topResumedActivity" in line):
+        adb("shell","am","force-stop",PIXEL_LAUNCHER)
 def home():
     wait(home_marker,"native Home search or delivery header",240)
     has_text("Trending Products")
@@ -102,13 +134,19 @@ def local_endpoint():
     assert value is not None and value.text.rstrip("/")=="http://10.0.2.2:3000", "Debug APK is not bound to disposable runner; no mutations permitted"
 def screen(w,h,d):
     global VIEW_W,VIEW_H
-    adb("shell","wm","size",f"{w}x{h}")
-    adb("shell","wm","density",str(d))
-    time.sleep(3)
-    sizes=adb("shell","wm","size").decode(errors="replace").strip()
-    densities=adb("shell","wm","density").decode(errors="replace").strip()
-    actual=re.findall(r"(\d+)x(\d+)",sizes)
-    scales=re.findall(r"(?:Physical|Override) density: (\d+)",densities)
+    def metrics():
+        sizes=adb("shell","wm","size").decode(errors="replace").strip()
+        densities=adb("shell","wm","density").decode(errors="replace").strip()
+        return sizes,densities,re.findall(r"(\d+)x(\d+)",sizes),re.findall(r"(?:Physical|Override) density: (\d+)",densities)
+    sizes,densities,actual,scales=metrics()
+    # Avoid forcing a live configuration change on the newly booted
+    # launcher when its preconfigured framebuffer/density is already right.
+    if not actual or tuple(map(int,actual[-1]))!=(w,h):
+        adb("shell","wm","size",f"{w}x{h}")
+    if not scales or int(scales[-1])!=d:
+        adb("shell","wm","density",str(d))
+    time.sleep(8)
+    sizes,densities,actual,scales=metrics()
     assert actual and scales, "Emulator viewport unavailable"
     VIEW_W,VIEW_H=map(int,actual[-1])
     density=int(scales[-1])
@@ -219,6 +257,7 @@ try:
     login=api("/api/auth/login",body={"email":"buyer1@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})
     assert login.get("success") and login.get("token"),"Disposable buyer login failed"
     token=login["token"]
+    if os.environ.get("GITHUB_ACTIONS")=="true": print("::add-mask::"+token,flush=True)
     address=api("/api/addresses",token,{"label":"QA delivery","address_line1":"Disposable QA fixture","city":"Dhaka","postal_code":"1207","country":"Bangladesh","is_default":True})
     assert address.get("success"),"Disposable address fixture failed"
     # The debug-only receiver installs the real local login session. This tests
@@ -343,7 +382,8 @@ except Exception as exc:
         return re.sub(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+","[redacted]",text)
     try:
         screenshot("failure-diagnostic-"+VIEWPORT)
-        ui()
+        try: ui()
+        except AssertionError: pass  # preserve the exact unexpected ANR XML
         (OUT/("failure-ui-"+VIEWPORT+".xml")).write_text(safe(LAST_UI.decode(errors="replace")))
         foreground=adb("shell","dumpsys","activity","activities").decode(errors="replace")
         (OUT/("failure-foreground-"+VIEWPORT+".txt")).write_text(safe("\n".join(line for line in foreground.splitlines()
