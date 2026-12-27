@@ -4,7 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
-import { sendNotification } from '@/lib/notifications'
+import { existingSupportStatus, recordSupportStatus, SupportStatusConflict } from '@/lib/support-status-receipt'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { supportRequestHash, validSupportRequestKey } from '@/lib/support-ticket-filing-receipt'
 import { existingSupportReply, recordSupportReply, recordSupportNotice, publishSupportNotice, SupportReplyConflict } from '@/lib/support-reply-receipt'
@@ -35,33 +35,34 @@ export async function PATCH(
     }
 
     const { id } = await params
-    const ticket = await db.sellerSupportTickets.findUnique({
-      where: { id },
-      include: { supplier: { select: { userId: true } } },
+    const actorId=auth.user.id,requested=parsed.data.status,key=request.headers.get('Idempotency-Key')||null
+    if(key&&!validSupportRequestKey(key))return NextResponse.json({error:'Use a valid status retry key.'},{status:400})
+    const hash=key?supportRequestHash({status:requested}):null
+    const result=await checkoutTransaction(Boolean(key),async tx=>{
+      const ticket=await tx.sellerSupportTickets.findUnique({where:{id},include:{supplier:{select:{userId:true}}}})
+      if(!ticket)return null
+      const {supplier,...current}=ticket
+      if(key&&hash){
+        const receipt=await existingSupportStatus(tx,'seller',actorId,id,key,hash)
+        if(receipt)return {ticket:current,receipt,replayed:true,notice:null}
+      }
+      const changed=ticket.status!==requested
+      // Preserve the real last recorded resolution timestamp on a same-state
+      // action/reopen; stamp only a genuinely new transition to resolved.
+      const updated=changed?await tx.sellerSupportTickets.update({where:{id},data:{
+        status:requested,...(requested==='resolved'?{resolvedAt:new Date()}:{})}}):current
+      const receipt=await recordSupportStatus(tx,'seller',actorId,ticket,updated,changed,key,hash)
+      const notice=changed?await recordSupportNotice(tx,{userId:supplier.userId,
+        title:`Ticket ${requested==='resolved'?'Resolved':'Updated'}: ${ticket.subject}`,
+        body:`Your support ticket "${ticket.subject}" is now ${requested.replace('_',' ')}.`,relatedEntityId:id}):null
+      return {ticket:updated,receipt,replayed:false,notice}
     })
-    if (!ticket) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
-    }
-
-    const updated = await db.sellerSupportTickets.update({
-      where: { id },
-      data: {
-        status: parsed.data.status,
-        ...(parsed.data.status === 'resolved' ? { resolvedAt: new Date() } : {}),
-      },
-    })
-
-    // The seller learns the thread state changed (real row, deep-linkable).
-    void sendNotification({
-      userId: ticket.supplier.userId,
-      type: 'system',
-      title: `Ticket ${parsed.data.status === 'resolved' ? 'Resolved' : 'Updated'}: ${ticket.subject}`,
-      body: `Your support ticket "${ticket.subject}" is now ${parsed.data.status.replace('_', ' ')}.`,
-      relatedEntityId: id,
-    })
-
-    return NextResponse.json({ success: true, data: updated })
+    if(!result)return NextResponse.json({error:'Ticket not found'},{status:404})
+    if(result.notice)publishSupportNotice(result.notice)
+    return NextResponse.json({success:true,data:result.ticket,...(result.receipt?{statusReceipt:result.receipt,replayed:result.replayed}:{})})
   } catch (error) {
+    if(error instanceof SupportStatusConflict)return NextResponse.json({error:error.message,existingTicketId:error.existingTicketId},{status:409})
+    if(isCheckoutBusy(error))return NextResponse.json({error:'Ticket status is temporarily busy. Review the actual ticket and retry.'},{status:503,headers:{'Retry-After':'2'}})
     console.error('Support ticket PATCH error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

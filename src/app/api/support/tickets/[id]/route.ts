@@ -2,6 +2,9 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { supportRequestHash, validSupportRequestKey } from '@/lib/support-ticket-filing-receipt'
+import { existingSupportStatus, recordSupportStatus, SupportStatusConflict } from '@/lib/support-status-receipt'
 
 /**
  * GET /api/support/tickets/[id] — get a ticket and its messages
@@ -63,52 +66,36 @@ export async function PATCH(
     const body = await request.json()
     const { status } = body
 
-    // Task 75: the RESPONDER half of the status lifecycle. Admins drive the
-    // thread (in_progress / waiting_buyer / resolved / closed, assignedTo =
-    // the responding admin); the buyer keeps reopen/close on their own.
-    const ADMIN_STATUSES = ['open', 'in_progress', 'waiting_buyer', 'resolved', 'closed']
-    if (auth.user.userType === 'admin') {
-      const ticket = await db.supportTickets.findUnique({ where: { id } })
-      if (!ticket) {
-        return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
+    // Preserve the existing separate responder and buyer status policy.
+    const isAdmin=auth.user.userType==='admin',actorId=auth.user.id
+    const allowed=isAdmin?['open','in_progress','waiting_buyer','resolved','closed']:['open','closed']
+    const key=request.headers.get('Idempotency-Key')||null
+    if(key&&!validSupportRequestKey(key))return NextResponse.json({error:'Use a valid status retry key.'},{status:400})
+    if(key&&(typeof status!=='string'||!status))return NextResponse.json({error:'Send an explicit status with the retry key.'},{status:400})
+    const result=await checkoutTransaction(Boolean(key),async tx=>{
+      const ticket=await tx.supportTickets.findFirst({where:isAdmin?{id}:{id,userId:actorId}})
+      if(!ticket)return {kind:'missing' as const}
+      const requested=String(status||(isAdmin?'':ticket.status))
+      if(!allowed.includes(requested))return {kind:'invalid' as const}
+      const hash=key?supportRequestHash({status:requested}):null
+      if(key&&hash){
+        const receipt=await existingSupportStatus(tx,'buyer',actorId,id,key,hash)
+        if(receipt)return {kind:'success' as const,ticket,receipt,replayed:true}
       }
-      if (!ADMIN_STATUSES.includes(String(status || ''))) {
-        return NextResponse.json({ error: `status must be one of: ${ADMIN_STATUSES.join(' | ')}` }, { status: 400 })
-      }
-      const updated = await db.supportTickets.update({
-        where: { id },
-        data: {
-          status: String(status),
-          assignedTo: ticket.assignedTo ?? auth.user.id,
-        },
-      })
-      return NextResponse.json({ success: true, data: updated })
-    }
-
-    const existing = await db.supportTickets.findFirst({
-      where: { id, userId: auth.user.id },
+      // An unchanged state is not a later activity. The existing first
+      // responding-admin assignment is still recorded even if status matches.
+      const assignedTo=isAdmin?ticket.assignedTo??actorId:ticket.assignedTo
+      const changed=requested!==ticket.status||assignedTo!==ticket.assignedTo
+      const updated=changed?await tx.supportTickets.update({where:{id},data:{status:requested,...(isAdmin?{assignedTo}:{})}}):ticket
+      const receipt=await recordSupportStatus(tx,'buyer',actorId,ticket,updated,changed,key,hash)
+      return {kind:'success' as const,ticket:updated,receipt,replayed:false}
     })
-
-    if (!existing) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
-    }
-
-    // Buyers only move their OWN thread between open/closed — the lifecycle
-    // states (in_progress / waiting_buyer / resolved) belong to the responder.
-    const BUYER_STATUSES = ['open', 'closed']
-    if (!BUYER_STATUSES.includes(String(status || existing.status))) {
-      return NextResponse.json({ error: `status must be one of: ${BUYER_STATUSES.join(' | ')}` }, { status: 400 })
-    }
-
-    const updated = await db.supportTickets.update({
-      where: { id },
-      data: {
-        status: status || existing.status,
-      },
-    })
-
-    return NextResponse.json({ success: true, data: updated })
+    if(result.kind==='missing')return NextResponse.json({error:'Ticket not found'},{status:404})
+    if(result.kind==='invalid')return NextResponse.json({error:`status must be one of: ${allowed.join(' | ')}`},{status:400})
+    return NextResponse.json({success:true,data:result.ticket,...(result.receipt?{statusReceipt:result.receipt,replayed:result.replayed}:{})})
   } catch (error) {
+    if(error instanceof SupportStatusConflict)return NextResponse.json({error:error.message,existingTicketId:error.existingTicketId},{status:409})
+    if(isCheckoutBusy(error))return NextResponse.json({error:'Ticket status is temporarily busy. Review the actual ticket and retry.'},{status:503,headers:{'Retry-After':'2'}})
     console.error('Ticket PATCH error:', error)
     return NextResponse.json({ error: 'Failed to update ticket' }, { status: 500 })
   }
