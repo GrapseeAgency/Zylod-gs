@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
+import { invalidateKycCaches, revokeApproval, removeKyc, readKyc } from '@/lib/kyc-private'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { sendNotification } from '@/lib/notifications'
@@ -83,12 +84,15 @@ export async function DELETE(
       )
     }
 
-    const deleted = await db.sellerVerificationDocuments.deleteMany({
-      where: { id: docId, supplierId: supplier.id },
+    const doc=await db.sellerVerificationDocuments.findFirst({where:{id:docId,supplierId:supplier.id}})
+    if(!doc) return NextResponse.json({error:'Document not found'},{status:404})
+    await db.$transaction(async tx=>{
+      await tx.sellerVerificationDocuments.delete({where:{id:doc.id}})
+      await revokeApproval(tx,supplier.id)
+      await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'verification_document_removed',entityType:'sellerVerificationDocuments',entityId:doc.id}})
     })
-    if (deleted.count === 0) {
-      return NextResponse.json({ error: 'Document not found' }, { status: 404 })
-    }
+    await removeKyc(doc.fileUrl)
+    invalidateKycCaches()
 
     return NextResponse.json({
       success: true,
@@ -144,6 +148,8 @@ export async function PATCH(
       return NextResponse.json({ error: 'Document not found' }, { status: 404 })
     }
 
+    if(status==='verified' && !await readKyc(existing.fileUrl)) return NextResponse.json({error:'Document unavailable; request a secure upload before verification'},{status:409})
+
     // 5) The review write + audit in one transaction.
     const updated = await db.$transaction(async (tx) => {
       const row = await tx.sellerVerificationDocuments.update({
@@ -154,6 +160,7 @@ export async function PATCH(
           reviewedAt: new Date(),
         },
       })
+      if(status !== 'verified') await revokeApproval(tx,existing.supplierId)
       await tx.auditLogs.create({
         data: {
           actorId: auth.user!.id,
@@ -170,6 +177,8 @@ export async function PATCH(
       })
       return row
     })
+
+    invalidateKycCaches()
 
     // 6) The seller learns the decision (real notification row).
     const profile = await db.supplierProfiles.findUnique({

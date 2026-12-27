@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { REQUIRED_KYC, readKyc, invalidateKycCaches, reviewDocumentUrl } from '@/lib/kyc-private'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
-import { invalidateCacheKeys } from '@/lib/api-cache'
 
 /**
  * GET /api/admin/suppliers — supplier KYC verification queue (ADMIN ONLY)
@@ -124,7 +124,7 @@ export async function GET(request: NextRequest) {
         id: d.id,
         documentType: d.documentType,
         fileName: d.fileName,
-        fileUrl: d.fileUrl,
+        fileUrl: reviewDocumentUrl(d.id,d.fileUrl),
         fileSize: d.fileSize,
         status: d.status,
         rejectionReason: d.rejectionReason,
@@ -180,33 +180,25 @@ export async function PATCH(request: NextRequest) {
 
     const verificationStatus = action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'under_review'
 
-    const supplier = await db.supplierProfiles.update({
-      where: { id: supplierId },
-      data: {
-        verificationStatus,
-        rejectionReason: action === 'reject' ? String(reason).trim() : null,
-        verifiedBy: auth.user.id,
-        verifiedAt: new Date(),
-      },
+    const supplier = await db.$transaction(async tx=>{
+      if(action==='approve') {
+        const documents=await tx.sellerVerificationDocuments.findMany({where:{supplierId},orderBy:{uploadedAt:'desc'}})
+        for(const type of REQUIRED_KYC){
+          const latest=documents.find(d=>d.documentType===type)
+          if(!latest || latest.status!=='verified' || !await readKyc(latest.fileUrl)) throw Error('KYC_DOCS_PENDING')
+        }
+      }
+      const updated=await tx.supplierProfiles.update({where:{id:supplierId},data:{
+        verificationStatus,rejectionReason:action==='reject'?String(reason).trim():null,
+        verifiedBy:action==='approve'?auth.user!.id:null,verifiedAt:action==='approve'?new Date():null,
+      }})
+      await tx.auditLogs.create({data:{
+        actorId:auth.user!.id,action:`supplier_kyc_${action}`,entityType:'supplierProfiles',entityId:supplierId,
+        metadata:JSON.stringify({reason:action==='reject'?String(reason).trim():null,previousStatus:existing.verificationStatus,newStatus:verificationStatus})
+      }})
+      return updated
     })
-
-    // Task 68: KYC decisions change what the cached public suppliers list
-    // serves — drop it before the audit row.
-    invalidateCacheKeys('suppliers:list:')
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: `supplier_kyc_${action}`,
-        entityType: 'supplierProfiles',
-        entityId: supplierId,
-        metadata: JSON.stringify({
-          reason: action === 'reject' ? String(reason).trim() : null,
-          previousStatus: existing.verificationStatus,
-          newStatus: verificationStatus,
-        }),
-      },
-    })
+    invalidateKycCaches()
 
     // Real-time seller feed update (Task 51-b) — the KYC decision reaches the
     // owning supplier's room the moment it is persisted. Fire-and-forget: the
@@ -222,6 +214,7 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: { id: supplier.id, verificationStatus: supplier.verificationStatus, verifiedAt: supplier.verifiedAt } })
   } catch (error) {
+    if(error instanceof Error && error.message==='KYC_DOCS_PENDING') return NextResponse.json({error:'All required current documents must be privately uploaded and verified before supplier approval.'},{status:409})
     console.error('Admin suppliers PATCH error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

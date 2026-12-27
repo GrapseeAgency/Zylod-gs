@@ -112,14 +112,28 @@ function fmtBytes(size: string | null): string {
  * KYC with eyes on the docs the supplier actually uploaded — thumbnails for
  * images, file chips for anything else, honest absence when there is nothing.
  */
-function VerificationDocuments({ documents }: { documents: ApiDocument[] | undefined }) {
+function VerificationDocuments({ documents, onReviewed }: { documents: ApiDocument[] | undefined; onReviewed:()=>void }) {
   const docs = Array.isArray(documents) ? documents : []
+  const [busy,setBusy]=useState('')
+  const [reason,setReason]=useState<Record<string,string>>({})
+  const [reviewError,setReviewError]=useState('')
+  async function review(id:string,status:'verified'|'rejected'|'under_review'){
+    setBusy(id);setReviewError('')
+    try {
+      const res=await fetch('/api/supplier/verification/'+id,{method:'PATCH',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({status,...(status==='rejected'?{rejectionReason:reason[id]}:{})})})
+      const data=await res.json()
+      if(!res.ok) throw Error(data.error||'Review failed')
+      onReviewed()
+    } catch(e){setReviewError(e instanceof Error?e.message:'Review failed')} finally{setBusy('')}
+  }
+
   return (
     <div className="space-y-2">
       <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Verification documents</p>
+      {reviewError && <p role="alert" className="text-xs text-destructive">{reviewError}</p>}
       {docs.length === 0 ? (
         <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 bg-white dark:bg-gray-900 border border-slate-100 dark:border-neutral-800 rounded-xl px-3 py-2">
-          No documents uploaded yet — this supplier has not submitted any verification files. Approving now means approving without document evidence.
+          No documents uploaded yet. Verification approval requires all current required documents.
         </p>
       ) : (
         <div className="flex flex-wrap gap-2">
@@ -164,6 +178,12 @@ function VerificationDocuments({ documents }: { documents: ApiDocument[] | undef
                 {doc.status === 'rejected' && doc.rejectionReason && (
                   <p className="text-[9px] text-red-500 leading-snug">{doc.rejectionReason}</p>
                 )}
+                <div className="space-y-1 pt-1">
+                  <button className="min-h-9 w-full rounded border text-xs" disabled={Boolean(busy)||!doc.fileUrl} onClick={()=>void review(doc.id,'verified')}>Verify</button>
+                  <button className="min-h-9 w-full rounded border text-xs" disabled={Boolean(busy)} onClick={()=>void review(doc.id,'under_review')}>Review again</button>
+                  <input aria-label={`Rejection reason for ${label}`} placeholder="Reason" className="w-full border rounded p-1 text-xs bg-background" value={reason[doc.id]||''} onChange={e=>setReason(r=>({...r,[doc.id]:e.target.value}))} />
+                  <button className="min-h-9 w-full rounded border text-xs" disabled={Boolean(busy)||!reason[doc.id]?.trim()} onClick={()=>void review(doc.id,'rejected')}>Reject</button>
+                </div>
               </div>
             )
           })}
@@ -560,7 +580,7 @@ export function AdminSuppliersPage() {
                       {s.verifiedAt && <span>Last decision: <b>{fmtDate(s.verifiedAt)}</b></span>}
                     </div>
                     {/* Real uploaded verification documents (Task 52-c media strip) */}
-                    <VerificationDocuments documents={s.documents} />
+                    <VerificationDocuments documents={s.documents} onReviewed={()=>void loadSuppliers()} />
                     {/* Real rejection reason recorded by an admin */}
                     {s.verificationStatus === 'rejected' && (
                       <div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-900 rounded-xl px-3 py-2">

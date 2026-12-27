@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { writeFile, mkdir } from 'fs/promises'
-import path from 'path'
-import crypto from 'crypto'
 import { db } from '@/lib/db'
+import { REQUIRED_KYC, invalidateKycCaches, revokeApproval, saveKyc, removeKyc, reviewDocumentUrl } from '@/lib/kyc-private'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
@@ -21,7 +19,7 @@ import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplie
  */
 
 // Required document types (mirrors the Seller Verification Hub checklist)
-const REQUIRED_DOC_TYPES = ['trade_license', 'tin_certificate', 'nid_front', 'bank_statement'] as const
+const REQUIRED_DOC_TYPES = REQUIRED_KYC
 // Optional types the model also accepts
 const OPTIONAL_DOC_TYPES = ['nid_back', 'utility_bill'] as const
 const ALL_DOC_TYPES = [...REQUIRED_DOC_TYPES, ...OPTIONAL_DOC_TYPES] as const
@@ -53,13 +51,13 @@ export async function GET(request: NextRequest) {
 
     // Honest progress: only 'verified' rows count, and only for required types.
     const verifiedRequired = REQUIRED_DOC_TYPES.filter((type) =>
-      documents.some((d) => d.documentType === type && d.status === 'verified')
+      documents.find((d) => d.documentType === type)?.status === 'verified' && Boolean(reviewDocumentUrl(documents.find(d=>d.documentType===type)!.id,documents.find(d=>d.documentType===type)!.fileUrl))
     ).length
     const totalRequired = REQUIRED_DOC_TYPES.length
 
     return NextResponse.json({
       success: true,
-      data: documents,
+      data: documents.map(d=>({...d,fileUrl:reviewDocumentUrl(d.id,d.fileUrl)})),
       progress: {
         verifiedRequired,
         totalRequired,
@@ -119,16 +117,14 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg'
-    const fileName = `${profile.id}-${documentType}-${crypto.randomUUID()}.${ext}`
-    const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'verification')
-    await mkdir(uploadDir, { recursive: true })
     const bytes = Buffer.from(await file.arrayBuffer())
-    await writeFile(path.join(uploadDir, fileName), bytes)
+    const reference = await saveKyc(bytes,file.type)
 
     // A resubmission REPLACES the previous document of the same type (the old
     // row is removed so the checklist reflects the latest real submission).
+    const previous = await db.sellerVerificationDocuments.findMany({where:{supplierId:profile.id,documentType},select:{fileUrl:true}})
     const row = await db.$transaction(async (tx) => {
+      await revokeApproval(tx,profile.id)
       await tx.sellerVerificationDocuments.deleteMany({
         where: { supplierId: profile.id, documentType },
       })
@@ -136,14 +132,16 @@ export async function POST(request: NextRequest) {
         data: {
           supplierId: profile.id,
           documentType,
-          fileName: file.name || fileName,
-          fileUrl: `/uploads/verification/${fileName}`,
+          fileName: file.name.slice(0,200) || "Verification document",
+          fileUrl: reference,
           fileSize: String(bytes.length),
           // Real review pipeline: every new document starts as 'pending'.
           status: 'pending',
         },
       })
-    })
+    }).catch(async err=>{await removeKyc(reference);throw err})
+    await Promise.all(previous.map(d=>removeKyc(d.fileUrl)))
+    invalidateKycCaches()
 
     await db.auditLogs.create({
       data: {
@@ -154,15 +152,16 @@ export async function POST(request: NextRequest) {
         metadata: JSON.stringify({
           supplierId: profile.id,
           documentType,
-          fileName: row.fileName,
           sizeBytes: bytes.length,
         }),
       },
     })
 
-    return NextResponse.json({ success: true, data: row }, { status: 201 })
+    return NextResponse.json({ success: true, data: {...row,fileUrl:reviewDocumentUrl(row.id,row.fileUrl)} }, { status: 201 })
   } catch (error) {
-    console.error('Supplier verification POST error:', error)
+    if (error instanceof Error && error.message==='INVALID_KYC_IMAGE') return NextResponse.json({error:'Upload a valid JPEG, PNG or WebP image'},{status:400})
+    if (error instanceof Error && error.message==='KYC_STORAGE_UNCONFIGURED') return NextResponse.json({error:'Private verification storage is unavailable'},{status:503})
+    console.error('Supplier verification POST error')
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

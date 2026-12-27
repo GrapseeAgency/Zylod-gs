@@ -87,3 +87,6 @@ db/*.db-shm
 db/*.db-wal
 prisma/db/
 qa-screenshots/
+
+# Private local KYC fixture data
+.private/

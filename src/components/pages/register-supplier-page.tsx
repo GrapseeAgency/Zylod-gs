@@ -65,8 +65,8 @@ export default function RegisterSupplierPage() {
   ) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]
     if (!f) return
-    if (f.size > 8 * 1024 * 1024) {
-      setError('Document too large (max 8MB)')
+    if (f.size > 5 * 1024 * 1024) {
+      setError('Document too large (max 5MB)')
       return
     }
     setFile(f)
@@ -75,15 +75,14 @@ export default function RegisterSupplierPage() {
     reader.readAsDataURL(f)
   }
 
-  /** Upload one KYC document and return its server URL. */
-  const uploadKyc = async (file: File, kind: 'nid-front' | 'nid-back' | 'trade-license'): Promise<string> => {
+  /** Register first so all KYC bytes have a verified owning account. */
+  const uploadKyc = async (file: File, type: string, token:string) => {
     const form = new FormData()
     form.append('file', file)
-    form.append('kind', kind)
-    const res = await fetch('/api/uploads/kyc', { method: 'POST', body: form })
+    form.append('type', type)
+    const res = await fetch('/api/supplier/verification', {method:'POST',headers:{Authorization:'Bearer '+token},body:form})
     const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Failed to upload ${kind}`)
-    return data.url
+    if (!res.ok) throw new Error(data.error || `Failed to upload ${type}`)
   }
 
   const handleFinalSubmit = async () => {
@@ -91,15 +90,6 @@ export default function RegisterSupplierPage() {
     setError(null)
 
     try {
-      // Persist identity documents first so the profile stores real URLs.
-      let nidFrontUrl: string | undefined
-      let nidBackUrl: string | undefined
-      let tradeLicenseUrl: string | undefined
-
-      if (nidFrontFile) nidFrontUrl = await uploadKyc(nidFrontFile, 'nid-front')
-      if (nidBackFile) nidBackUrl = await uploadKyc(nidBackFile, 'nid-back')
-      if (tradeLicenseFile) tradeLicenseUrl = await uploadKyc(tradeLicenseFile, 'trade-license')
-
       // Register the supplier via our API
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -116,10 +106,7 @@ export default function RegisterSupplierPage() {
           city,
           // KYC documents
           nidNumber,
-          nidFrontImageUrl: nidFrontUrl,
-          nidBackImageUrl: nidBackUrl,
           tradeLicenseNumber,
-          tradeLicenseImageUrl: tradeLicenseUrl,
           tinNumber,
           bankName,
           bankAccountName,
@@ -150,7 +137,17 @@ export default function RegisterSupplierPage() {
         }, data.token)
       }
 
-      toast.success('Account created! Your profile is pending verification.')
+      // Account already exists if a subsequent upload fails; always take
+      // the supplier to its verification hub to finish or retry.
+      let uploadFailed=false
+      try {
+        if (!data.token) throw Error('Sign in to upload verification documents')
+        if (nidFrontFile) await uploadKyc(nidFrontFile,'nid_front',data.token)
+        if (nidBackFile) await uploadKyc(nidBackFile,'nid_back',data.token)
+        if (tradeLicenseFile) await uploadKyc(tradeLicenseFile,'trade_license',data.token)
+      } catch { uploadFailed=true }
+      if (uploadFailed) toast.warning('Account created. Some documents still need secure upload; finish them in Verification.')
+      else toast.success('Account created! Your profile is pending verification.')
 
       // Navigate to verification status page
       navigate('seller-verification')
