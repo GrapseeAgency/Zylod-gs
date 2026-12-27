@@ -36,10 +36,11 @@ export async function GET(request: NextRequest) {
       })
     }
 
+    const profile = auth.user.userType === 'supplier' ? await db.supplierProfiles.findUnique({where:{userId},select:{id:true}}) : null
     // Calculate escrow held amount
     const escrowHeld = await db.escrowAccounts.aggregate({
       where: {
-        OR: [{ buyerId: userId }, { supplierId: userId }],
+        ...(profile ? {supplierId:profile.id} : {buyerId:userId}),
         status: 'held',
       },
       _sum: { amount: true },

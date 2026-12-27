@@ -126,7 +126,7 @@ export function CommissionHistoryPage() {
             </div>
           </div>
           <p className="text-xs text-slate-600 dark:text-neutral-300 pt-1">
-            Commission entries recorded on fulfilled wholesale orders — amounts and rates come from your real order records.
+            Recorded seller order amounts and wallet releases. No separate marketplace commission charge is recorded.
           </p>
         </div>
 
@@ -141,7 +141,7 @@ export function CommissionHistoryPage() {
         <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
           <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center justify-between text-xs font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500 md:hidden">
             <span>Sub-Order / Date</span>
-            <span>Fee (3%) / Net</span>
+            <span>Recorded fee / Net</span>
           </div>
 
           {loading ? (
@@ -164,7 +164,7 @@ export function CommissionHistoryPage() {
                         -{formatPrice(item.commissionAmount)}
                       </span>
                       <span className="text-[10px] font-bold text-emerald-600 font-mono block">
-                        Net: {formatPrice(item.netPayout)}
+                        Released: {formatPrice(item.netPayout)}
                       </span>
                     </div>
                   </div>
@@ -179,8 +179,8 @@ export function CommissionHistoryPage() {
                       <th className="py-3 px-5 font-bold">Sub-Order</th>
                       <th className="py-3 px-3 font-bold">Date</th>
                       <th className="py-3 px-3 font-bold text-right">Gross</th>
-                      <th className="py-3 px-3 font-bold text-right">Fee (3%)</th>
-                      <th className="py-3 px-5 font-bold text-right">Net Payout</th>
+                      <th className="py-3 px-3 font-bold text-right">Recorded fee</th>
+                      <th className="py-3 px-5 font-bold text-right">Released to wallet</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-neutral-800">

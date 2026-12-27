@@ -1,3 +1,4 @@
+import { pendingBuyerHold } from '@/lib/payouts'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -18,14 +19,17 @@ export async function GET(request: NextRequest) {
       })
     }
 
+    const profile = auth.user.userType === 'supplier' ? await db.supplierProfiles.findUnique({where:{userId},select:{id:true}}) : null
+    const scope = profile ? {supplierId:profile.id} : {buyerId:userId}
+    const held = profile ? (await db.sellerPayouts.aggregate({where:{supplierId:profile.id,status:{in:['pending','processing']}},_sum:{amount:true}}))._sum.amount??0 : await pendingBuyerHold(db,userId)
     // Escrow Breakdown
     const heldEscrow = await db.escrowAccounts.aggregate({
-      where: { OR: [{ buyerId: userId }, { supplierId: userId }], status: 'held' },
+      where: { ...scope, status: 'held' },
       _sum: { amount: true },
     })
 
     const releasedEscrow = await db.escrowAccounts.aggregate({
-      where: { OR: [{ buyerId: userId }, { supplierId: userId }], status: 'released' },
+      where: { ...scope, status: 'released' },
       _sum: { amount: true },
     })
 
@@ -59,7 +63,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        availableBalance: wallet.balance,
+        availableBalance: Math.max(0, Math.round((wallet.balance-held)*100)/100),
+        ledgerBalance: wallet.balance,
+        reservedForWithdrawal: held,
         currency: wallet.currency,
         heldInEscrow: heldEscrow._sum.amount || 0,
         releasedEscrow: releasedEscrow._sum.amount || 0,

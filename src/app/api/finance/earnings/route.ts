@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
 
     // Gross GMV from supplier subOrders
     const salesAgg = await db.subOrders.aggregate({
-      where: { supplierId },
+      where: { supplierId, status: { not: 'cancelled' } },
       _sum: { subtotal: true, shippingCost: true },
       _count: { id: true },
     })
@@ -34,9 +34,8 @@ export async function GET(request: NextRequest) {
     const grossGMV = (salesAgg._sum.subtotal || 0) + (salesAgg._sum.shippingCost || 0)
     const totalOrders = salesAgg._count.id || 0
 
-    // Standard platform fee 3% for B2B wholesale
-    const platformCommission = grossGMV * 0.03
-    const netEarnings = grossGMV - platformCommission
+    // No approved recorded commission rail yet. Report actual credited proceeds, not GMV less a guessed fee.
+    const platformCommission = 0
 
     // Available for payout (wallet balance minus the seller's own pending
     // withdrawal requests — Task 107: requests HOLD their amount until an
@@ -58,14 +57,17 @@ export async function GET(request: NextRequest) {
     })
 
     // Task 73: money ACTUALLY paid out — the Task 72 payout ledger rows.
-    const payoutAgg = await db.walletTransactions.aggregate({
+    const releasedAgg = await db.walletTransactions.aggregate({
       where: { wallet: { userId }, type: 'payout' },
       _sum: { amount: true },
     })
 
+    const payoutAgg = await db.sellerPayouts.aggregate({ where:{supplierId,status:'completed'}, _sum:{amount:true} })
+    const netEarnings = releasedAgg._sum.amount || 0
+
     // Monthly breakdown (last 6 months calculation)
     const subOrders = await db.subOrders.findMany({
-      where: { supplierId },
+      where: { supplierId, status: { not: 'cancelled' } },
       select: { subtotal: true, shippingCost: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -82,7 +84,9 @@ export async function GET(request: NextRequest) {
         pendingEscrow: escrowAgg._sum.amount || 0,
         totalPaidOut: payoutAgg._sum.amount || 0,
         totalOrders,
-        commissionRate: '3.0%',
+        commissionRate: 'Not recorded',
+        commissionStatus: 'not_recorded',
+        releasedToWallet: netEarnings,
         currency: 'BDT',
         recentSales: subOrders.slice(0, 10).map((s) => ({
           total: s.subtotal + (s.shippingCost || 0),

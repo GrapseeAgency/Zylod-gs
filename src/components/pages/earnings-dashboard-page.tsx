@@ -171,7 +171,7 @@ export function EarningsDashboardPage() {
               {formatPrice(data.netEarnings)}
             </div>
             <span className="text-xs text-slate-500 dark:text-neutral-400 mt-1 block">
-              After {data.commissionRate} Zylod platform wholesale commission
+              Actual escrow credits to your wallet
             </span>
           </div>
 
@@ -222,7 +222,7 @@ export function EarningsDashboardPage() {
               <span className="font-bold text-slate-900 dark:text-neutral-100 font-mono">{formatPrice(data.grossGMV)}</span>
             </div>
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-slate-50 dark:bg-background md:rounded-xl md:border md:border-slate-100 dark:border-neutral-800 md:flex-col md:items-start md:gap-1">
-              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Platform Sourcing Commission (3.0%)</span>
+              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Recorded platform commission</span>
               <span className="font-bold text-rose-600 font-mono">-{formatPrice(data.platformCommission)}</span>
             </div>
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-slate-50 dark:bg-background md:rounded-xl md:border md:border-slate-100 dark:border-neutral-800 md:flex-col md:items-start md:gap-1">
@@ -236,7 +236,7 @@ export function EarningsDashboardPage() {
               <span className="font-bold text-amber-600 font-mono">{formatPrice(data.pendingEscrow)}</span>
             </div>
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-emerald-50 md:rounded-xl md:border md:border-emerald-100 md:flex-col md:items-start md:gap-1">
-              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Escrow Released &amp; Paid to Wallet</span>
+              <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Withdrawals actually recorded as settled</span>
               <span className="font-bold text-emerald-700 font-mono">{formatPrice(data.totalPaidOut ?? 0)}</span>
             </div>
             <div className="py-2.5 flex justify-between md:px-4 md:py-4 md:bg-slate-50 dark:bg-background md:rounded-xl md:border md:border-slate-100 dark:border-neutral-800 md:flex-col md:items-start md:gap-1">

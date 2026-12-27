@@ -219,7 +219,7 @@ export function RevenueReportsPagePage() {
                       <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
                         {bdt(earnings.netEarnings)}
                       </p>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">after {earnings.commissionRate} commission</p>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">Actual wallet credits</p>
                     </CardContent>
                   </Card>
                   <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
@@ -231,7 +231,7 @@ export function RevenueReportsPagePage() {
                       <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
                         {bdt(earnings.platformCommission)}
                       </p>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">{earnings.commissionRate} of GMV</p>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">No commission charge separately recorded</p>
                     </CardContent>
                   </Card>
                   <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">

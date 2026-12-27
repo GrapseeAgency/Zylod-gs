@@ -26,7 +26,7 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
       const shipment=order?.subOrders.find(s=>s.id===subOrderId)
       if (!order || !shipment) throw new ConfirmationError('Shipment not found',404)
       if (shipment.status!=='delivered' || order.paymentStatus!=='paid') throw new ConfirmationError('Only a delivered, fully paid shipment can be confirmed')
-      if (await tx.complaints.findFirst({where:{orderId:id,status:{in:['open','in_review']},OR:[{subOrderId:null},{subOrderId}]},select:{id:true}})) throw new ConfirmationError('A reported dispute must be resolved before settlement')
+      if (await tx.complaints.findFirst({where:{orderId:id,status:{in:['open','in_review']},OR:[{subOrderId:null},{subOrderId:{in:order.subOrders.filter(s=>s.supplierId===shipment.supplierId).map(s=>s.id)}}]},select:{id:true}})) throw new ConfirmationError('A reported dispute must be resolved before settlement')
       if (await tx.returnRequests.findFirst({where:{orderId:id,status:{in:['pending','approved'] }},select:{id:true}})) throw new ConfirmationError('An open return must be resolved before settlement')
       const prior=await tx.auditLogs.findFirst({where:{action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:subOrderId,actorId:userId}})
       const supplierId=shipment.supplierId

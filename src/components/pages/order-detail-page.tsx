@@ -74,6 +74,8 @@ interface ReceiptData {
   subtotal: number
   shipping: number
   tax: number
+  discount: number
+  otherCharge: number
   total: number
   currency: string
   buyer: { name: string; businessName: string | null }
@@ -1264,7 +1266,9 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                 <div className="bg-slate-50 dark:bg-background border-t border-slate-100 dark:border-neutral-800 px-3 py-2 space-y-1 text-[11px]">
                   <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>Subtotal</span><span className="font-bold">{formatPrice(receipt.subtotal)}</span></div>
                   <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>Shipping</span><span className="font-bold">{formatPrice(receipt.shipping)}</span></div>
-                  <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>VAT (15%)</span><span className="font-bold">{formatPrice(receipt.tax)}</span></div>
+                  <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>VAT</span><span>Not separately recorded</span></div>
+                  {receipt.discount > 0 && <div className="flex justify-between"><span>Discounts</span><span>− {formatPrice(receipt.discount)}</span></div>}
+                  {receipt.otherCharge > 0 && <div className="flex justify-between"><span>Other charge</span><span>{formatPrice(receipt.otherCharge)}</span></div>}
                   <div className="flex justify-between text-slate-900 dark:text-neutral-100 font-black pt-1 border-t border-slate-200 dark:border-neutral-800">
                     <span>Total</span><span>{formatPrice(receipt.total)}</span>
                   </div>
