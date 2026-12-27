@@ -174,13 +174,11 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
   const [maxMoq, setMaxMoq] = useState(initialFilters.maxMoq)
 
   const maxPrice = useMemo(() => {
-    if (products.length === 0) return 5000
-    return Math.max(...products.map((p) => p.base_price), 100)
+    return 9999999
   }, [products])
 
   const maxMoqVal = useMemo(() => {
-    if (products.length === 0) return 1000
-    return Math.max(...products.map((p) => p.moq), 10)
+    return 9999999
   }, [products])
 
   const toggleCert = (cert: string) => {
@@ -278,9 +276,9 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
                 />
               </div>
 
-              {/* Industry Certifications */}
+              {/* Recorded certifications */}
               <div>
-                <h4 className="text-sm font-bold mb-3">Industry Certifications</h4>
+                <h4 className="text-sm font-bold mb-3">Recorded certifications</h4><p className="text-xs text-muted-foreground mb-2">Supplier-listed certificates; confirm their validity before buying.</p>
                 <div className="flex flex-wrap gap-2">
                   {CERTS.map((cert) => (
                     <button
@@ -302,17 +300,8 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
               <div>
                 <h4 className="text-sm font-bold mb-3">Max Minimum Order Quantity</h4>
                 <div className="flex items-center gap-4">
-                  <Slider
-                    min={1}
-                    max={maxMoqVal}
-                    step={1}
-                    value={[maxMoq]}
-                    onValueChange={([val]) => setMaxMoq(val)}
-                    className="flex-1"
-                  />
-                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                    ≤ {maxMoq}
-                  </span>
+                  <input type="number" min="0" step="0.01" aria-label="Maximum MOQ" value={maxMoq}
+                    onChange={e=>setMaxMoq(Number(e.target.value))} className="w-full border border-border px-3 py-2 rounded-lg"/>
                 </div>
               </div>
             </div>
@@ -323,7 +312,7 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
                 onClick={handleApply}
                 className="w-full bg-primary text-white font-bold h-12 rounded-xl text-sm"
               >
-                Show {filteredCount.toLocaleString()} Results
+                Apply filters to catalog
               </Button>
             </div>
           </motion.div>
@@ -347,16 +336,36 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
     CATEGORY_NAME_MAP[categorySlug] ||
       (pageParams.category && pageParams.category !== 'all' ? pageParams.category : 'All Products')
   )
-  const subcategories = SUBCATEGORY_MAP[categorySlug] || ['All Parts']
+  type CategoryNode = { slug: string; name: string; children?: CategoryNode[] }
+  const [children, setChildren] = useState<CategoryNode[]>([])
+  const subcategories = ['All products', ...children.map(c => c.name)]
+  useEffect(() => {
+    const c = new AbortController()
+    setChildren([])
+    setActiveSubFilter(0)
+    fetch('/api/categories', {signal:c.signal}).then(r=>r.json()).then(data=>{
+      const find = (nodes: CategoryNode[]): CategoryNode | undefined => {
+        for (const node of nodes) {
+          if (node.slug === categorySlug) return node
+          const hit = find(node.children || [])
+          if (hit) return hit
+        }
+      }
+      if (!c.signal.aborted && Array.isArray(data.data)) setChildren(find(data.data)?.children || [])
+    }).catch(()=>{})
+    return ()=>c.abort()
+  }, [categorySlug])
   const categoryDescription =
     CATEGORY_DESCRIPTIONS[categorySlug] ||
-    'Wholesale products direct from verified manufacturers and suppliers.'
+    'Explore wholesale products and compare supplier offers.'
 
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('popular')
   const [activeSubFilter, setActiveSubFilter] = useState(0)
   const [allProducts, setAllProducts] = useState<CategoryProduct[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [retry, setRetry] = useState(0)
   // t229: TRUE server-paginated endless scroll. The old code one-shotted
   // `limit=100` and windowed client-side — categories with >100 products were
   // silently truncated at the server cap. Now each scroll-in appends the next
@@ -375,123 +384,58 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
     maxMoq: 9999999,
   })
 
+  // All sorting and filtering is applied to the complete catalog by the
+  // server before pagination. A filter/sort change aborts its previous run.
+  const [query, setQuery] = useState(searchQuery)
+  useEffect(() => { const t = setTimeout(() => setQuery(searchQuery), 200); return () => clearTimeout(t) }, [searchQuery])
+  const filterKey = useMemo(() => {
+    const q = new URLSearchParams({limit:'24'})
+    const selected = children[activeSubFilter-1]?.slug || categorySlug
+    if (selected) q.set('category',selected)
+    if (query.trim()) q.set('search',query.trim())
+    if (filters.priceMin > 0) q.set('minPrice',String(filters.priceMin))
+    if (filters.priceMax < 9999999) q.set('maxPrice',String(filters.priceMax))
+    if (filters.maxMoq < 9999999) q.set('maxMoq',String(filters.maxMoq))
+    for (const cert of filters.certifications) q.append('certification',cert)
+    q.set('sortBy', ['price_low','price_high'].includes(sortBy) ? 'basePrice' : sortBy === 'rating' ? 'ratingAvg' : sortBy === 'newest' ? 'createdAt' : 'soldCount')
+    q.set('sortOrder',sortBy === 'price_low' ? 'asc' : 'desc')
+    return q.toString()
+  }, [children,activeSubFilter,categorySlug,query,filters,sortBy])
+  const currentFilter = useRef(filterKey)
+  currentFilter.current = filterKey
+  const paging = useRef(false)
   useEffect(() => {
-    let mounted = true
-    setLoading(true)
-    setServerPage(1)
-    setTotalPages(1)
-
-    const fetchProducts = async () => {
-      try {
-        // First paint: two server pages (48 rows) so the grid feels full;
-        // deeper pages stream in on scroll via loadMorePages().
-        // t229c: build the query with URLSearchParams — the old string concat
-        // produced `/api/products&page=1` (no `?`) when categorySlug was
-        // empty (the All Products page), a 404 path that silently emptied
-        // the grid into "No products found".
-        const q1 = new URLSearchParams()
-        if (categorySlug) q1.set('category', categorySlug)
-        q1.set('page', '1'); q1.set('limit', '24')
-        const q2 = new URLSearchParams(q1)
-        q2.set('page', '2')
-        const pages = await Promise.all([
-          fetch(`/api/products?${q1}`, { credentials: 'include' }),
-          fetch(`/api/products?${q2}`, { credentials: 'include' }),
-        ])
-        if (!pages[0].ok) throw new Error(`Request failed: ${pages[0].status}`)
-        const jsons = await Promise.all(pages.map((r) => (r.ok ? r.json() : { data: [] })))
-        const first = jsons[0]
-        const items: CategoryProduct[] = []
-        const seen = new Set<string>()
-        for (const j of jsons) {
-          for (const raw of (Array.isArray(j.data) ? j.data : [])) {
-            if (!seen.has(raw.id)) {
-              seen.add(raw.id)
-              items.push(normalizeApiProduct(raw))
-            }
-          }
-        }
-        if (mounted) {
-          setAllProducts(items)
-          setTotalPages(Number(first?.pagination?.totalPages) || 1)
-          setServerPage(pages[1].ok ? 2 : 1)
-          setLoading(false)
-        }
-      } catch {
-        if (mounted) {
-          setAllProducts([])
-          setLoading(false)
-        }
-      }
-    }
-
-    fetchProducts()
-    return () => { mounted = false }
-  }, [categorySlug])
-
-  // t229: append the next server page. Guarded so overlapping observers,
-  // double sentinel hits and the fallback button can never duplicate rows
-  // or fire past the last page.
-  const loadMorePages = useCallback(async () => {
-    if (loading || loadingMore) return
-    if (serverPage >= totalPages) return
-    setLoadingMore(true)
+    const controller = new AbortController()
+    setLoading(true); setLoadError(''); setServerPage(1); setTotalPages(1); setAllProducts([]); setLoadingMore(false)
+    fetch('/api/products?' + filterKey + '&page=1',{signal:controller.signal}).then(async res=>{
+      if (!res.ok) throw Error('Could not load products')
+      const data = await res.json()
+      if (controller.signal.aborted) return
+      setAllProducts((data.data || []).map(normalizeApiProduct))
+      setTotalPages(Number(data.pagination?.totalPages)||1)
+    }).catch(()=>{if (!controller.signal.aborted) setLoadError('Could not load products. Try again.')})
+      .finally(()=>{if (!controller.signal.aborted) setLoading(false)})
+    return ()=>controller.abort()
+  },[filterKey,retry])
+  const loadMorePages = useCallback(async ()=>{
+    if (loading || paging.current || serverPage >= totalPages) return
+    const launched = filterKey
+    paging.current = true; setLoadingMore(true)
     try {
-      // t229c: URLSearchParams join — see fetchProducts (string concat lost
-      // the `?` on the uncategorized All Products feed).
-      const q = new URLSearchParams()
-      if (categorySlug) q.set('category', categorySlug)
-      q.set('page', String(serverPage + 1)); q.set('limit', '24')
-      const res = await fetch(`/api/products?${q}`, { credentials: 'include' })
-      if (!res.ok) throw new Error(`Request failed: ${res.status}`)
-      const json = await res.json()
-      const rows = Array.isArray(json.data) ? json.data : []
-      setAllProducts((prev) => {
-        const seen = new Set(prev.map((p) => p.id))
-        const fresh = rows.map(normalizeApiProduct).filter((p) => !seen.has(p.id))
-        return fresh.length ? [...prev, ...fresh] : prev
+      const res = await fetch('/api/products?'+launched+'&page='+(serverPage+1))
+      if(!res.ok) throw Error('Page')
+      const data = await res.json()
+      if (currentFilter.current !== launched) return
+      setAllProducts(prev => {
+        const seen = new Set(prev.map(p=>p.id))
+        return [...prev,...(data.data || []).map(normalizeApiProduct).filter((p:CategoryProduct)=>!seen.has(p.id))]
       })
-      setServerPage((p) => p + 1)
-      if (json?.pagination?.totalPages) setTotalPages(Number(json.pagination.totalPages))
-    } catch {
-      // Silent: the Load More button remains for a manual retry.
-    } finally {
-      setLoadingMore(false)
-    }
-  }, [categorySlug, loading, loadingMore, serverPage, totalPages])
-
-  const categoryProducts = useMemo(() => {
-    let items = allProducts
-    if (activeSubFilter > 0) {
-      const filter = subcategories[activeSubFilter]
-      items = items.filter((p) => (p.tags ?? []).some((t) => t.toLowerCase().includes(filter.toLowerCase())))
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase()
-      items = items.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          (p.tags ?? []).some((t) => t.toLowerCase().includes(q))
-      )
-    }
-    // Apply filters
-    items = items.filter((p) => {
-      if (p.base_price < filters.priceMin) return false
-      if (p.base_price > filters.priceMax) return false
-      if (p.moq > filters.maxMoq) return false
-      return true
-    })
-    const sorted = [...items]
-    switch (sortBy) {
-      case 'price_low': sorted.sort((a, b) => a.base_price - b.base_price); break
-      case 'price_high': sorted.sort((a, b) => b.base_price - a.base_price); break
-      case 'rating': sorted.sort((a, b) => b.rating_avg - a.rating_avg); break
-      case 'newest': sorted.reverse(); break
-      default: sorted.sort((a, b) => b.rating_avg - a.rating_avg)
-    }
-    return sorted
-  }, [allProducts, activeSubFilter, searchQuery, sortBy, subcategories, filters])
+      setServerPage(serverPage+1)
+      setTotalPages(Number(data.pagination?.totalPages)||1)
+    } catch {}
+    finally {paging.current=false; if(currentFilter.current===launched) setLoadingMore(false)}
+  },[filterKey,loading,serverPage,totalPages])
+  const categoryProducts = allProducts
 
   const visibleProducts = categoryProducts
   const hasMore = serverPage < totalPages
@@ -656,7 +600,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
             </div>
             <div className="p-4 md:w-1/2 md:p-6">
               <p className="text-[10px] font-bold text-primary uppercase tracking-wider mb-1">
-                {subcategories[activeSubFilter] !== 'All Parts' ? subcategories[activeSubFilter] : categoryName}
+                {activeSubFilter > 0 ? subcategories[activeSubFilter] : categoryName}
               </p>
               <h2 className="text-base font-bold text-gray-900 dark:text-gray-100 leading-snug mb-1">
                 {featuredProduct.name}
@@ -673,7 +617,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 text-primary/80" />
-                  <span>Lead Time: 7–10 Days</span>
+                  <span>Delivery quoted at checkout</span>
                 </div>
               </div>
               <Button
@@ -722,6 +666,8 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
         {/* Product grid */}
         {loading ? (
           <PageLoader />
+        ) : loadError ? (
+          <div role="alert" className="py-12 text-center space-y-4"><p>{loadError}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Retry</Button></div>
         ) : categoryProducts.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
             <Package className="h-12 w-12 text-gray-300 mb-3" />
@@ -781,7 +727,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
                       </p>
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-bold text-primary">
-                          {formatPrice(product.base_price)}
+                          {formatPrice(product.base_price)} / {product.unit}
                         </span>
                         <button
                           onClick={(e) => {

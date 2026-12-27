@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
     const minPrice = searchParams.get('minPrice')
     const maxPrice = searchParams.get('maxPrice')
     const moq = searchParams.get('moq') || searchParams.get('maxMoq')
+    const certifications = searchParams.getAll('certification').map(s=>s.trim()).filter(Boolean).slice(0,10)
     const supplier = searchParams.get('supplier')
     const supplierId = searchParams.get('supplierId')
     const brand = searchParams.get('brand')
@@ -28,6 +29,9 @@ export async function GET(request: NextRequest) {
 
     // Validate sort field
     const safeSortBy = ALLOWED_SORT_FIELDS.has(sortBy) ? sortBy : 'createdAt'
+    if ([minPrice,maxPrice,moq].some(v=>v!==null && (!Number.isFinite(Number(v)) || Number(v)<0))) {
+      return NextResponse.json({error:'Invalid price or minimum quantity filter'},{status:400})
+    }
 
     // Results are not personalized in this handler, so the cache key is the
     // raw query string — identical listing requests hit memory instead of the DB.
@@ -41,7 +45,16 @@ export async function GET(request: NextRequest) {
         }
 
         if (category && category !== 'all') {
-          where.category = { slug: category }
+          const active = await db.categories.findMany({where:{isActive:true},select:{id:true,slug:true,parentId:true}})
+          const root = active.find(c=>c.slug===category)
+          const ids = new Set(root ? [root.id] : [])
+          // Include real descendants, avoiding cycles in malformed category data.
+          let changed = true
+          while (changed) {
+            changed = false
+            for (const c of active) if(c.parentId && ids.has(c.parentId) && !ids.has(c.id)) { ids.add(c.id); changed=true }
+          }
+          where.categoryId = {in:[...ids]}
         }
 
         if (search) {
@@ -63,9 +76,14 @@ export async function GET(request: NextRequest) {
         }
 
         if (moq) {
-          where.moq = { lte: parseInt(moq) }
+          where.moq = { lte: Number(moq) }
         }
 
+        if (certifications.length) {
+          where.AND = certifications.map(certName => ({
+            certifications: {some:{certName:{contains:certName},OR:[{expiresAt:null},{expiresAt:{gte:new Date()}}]}}
+          }))
+        }
         if (supplier) {
           where.supplier = { companyName: { contains: supplier } }
         }
@@ -97,7 +115,7 @@ export async function GET(request: NextRequest) {
               priceTiers: { orderBy: { minQty: 'asc' } },
               variants: true,
             },
-            orderBy: { [safeSortBy]: sortOrder },
+            orderBy: [{ [safeSortBy]: sortOrder }, { id: "asc" }],
             skip: (page - 1) * limit,
             take: limit,
           }),

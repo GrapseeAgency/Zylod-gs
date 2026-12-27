@@ -5,6 +5,7 @@ import { ArrowRight } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { ProductCard, type HomeProduct } from './product-card'
+import { resolveClientUnitPrice } from '@/store/cart-store'
 
 /* ════════════════════════════════════════════════════════════════════
    Featured Products — REAL marketplace data only.
@@ -34,6 +35,10 @@ interface ApiProduct {
   reviewCount?: number | null
   thumbnailUrl?: string | null
   isActive?: boolean
+  bundleSize?: number | null
+  stockQuantity?: number | null
+  variants?: unknown[]
+  priceTiers?: {minQty:number;maxQty:number|null;pricePerUnit:number}[]
   supplier?: ApiSupplier | null
 }
 
@@ -45,6 +50,9 @@ function toHomeProduct(p: ApiProduct): HomeProduct {
     price: p.basePrice,
     moq: p.moq,
     unit: p.unit,
+    bundleSize: p.bundleSize,
+    stockQuantity: p.stockQuantity,
+    minimumUnitPrice: Array.isArray(p.variants) && p.variants.length === 0 && Array.isArray(p.priceTiers) ? resolveClientUnitPrice({basePrice:p.basePrice, priceTiers:p.priceTiers, quantity:p.moq}) : null,
     ratingAvg: p.ratingAvg,
     reviewCount: p.reviewCount,
     thumbnailUrl: p.thumbnailUrl,
@@ -84,6 +92,7 @@ export function FeaturedSection() {
   const { navigate } = useNavigationStore()
   const [products, setProducts] = useState<HomeProduct[] | null>(null) // null = loading
   const [loadFailed, setLoadFailed] = useState(false)
+  const [favoritedIds, setFavoritedIds] = useState<Set<string>>(new Set())
   // t228 social-style infinite scroll (same pattern as search-results-page):
   // a sentinel at the grid end fetches the next /api/products page and APPENDS
   // rows (deduped by id) until the API runs out of pages.
@@ -200,11 +209,7 @@ export function FeaturedSection() {
           const favBody = await favRes.json()
           const list: Array<{ product?: { id?: string } }> = Array.isArray(favBody.data) ? favBody.data : []
           const favIds = new Set(list.map((f) => f.product?.id).filter(Boolean) as string[])
-          if (favIds.size > 0) {
-            setProducts((prev) =>
-              prev ? prev.map((p) => (favIds.has(p.id) ? { ...p, isFavorited: true } : p)) : prev,
-            )
-          }
+          setFavoritedIds(favIds)
         }
       } catch {
         // Keep default wishlist state
@@ -238,7 +243,7 @@ export function FeaturedSection() {
 
       {/* Loading — skeletons in the real grid layout */}
       {products === null && !loadFailed && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3 md:gap-3.5 xl:gap-4">
+        <div className="grid grid-cols-1 min-[340px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 md:gap-3.5 xl:gap-4">
           {SKELETONS.map((i) => (
             <CardSkeleton key={i} />
           ))}
@@ -258,9 +263,9 @@ export function FeaturedSection() {
           </p>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3 md:gap-3.5 xl:gap-4">
+            <div className="grid grid-cols-1 min-[340px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 md:gap-3.5 xl:gap-4">
               {products.map((p) => (
-                <ProductCard key={p.id} product={p} />
+                <ProductCard key={p.id} product={{...p, isFavorited: favoritedIds.has(p.id)}} />
               ))}
             </div>
 

@@ -126,7 +126,7 @@ export function parseWholesaleProductQuery(raw: string): ParsedProductQuery {
   }
 }
 
-// Canonical wholesale catalog for instant zero-latency suggestions
+// Suggestions are actual catalog rows, never hardcoded landing-page fixtures.
 interface SuggestedProduct {
   id: string
   name: string
@@ -138,130 +138,6 @@ interface SuggestedProduct {
   supplierName?: string
   supplierVerified?: boolean
 }
-
-const CANONICAL_CATALOG: SuggestedProduct[] = [
-  {
-    id: 'cmvprj0mh002tporadr0f7af7',
-    name: 'Premium Cotton Fabric — Dyed 44"',
-    basePrice: 320,
-    moq: 100,
-    unit: 'yard',
-    thumbnailUrl: '/images/products/cotton-fabric.png',
-    ratingAvg: 4.8,
-    supplierName: 'Dhaka Textile Mills Ltd',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj0nj0031poraav2wv31u',
-    name: 'Export Quality Denim Fabric 12oz',
-    basePrice: 480,
-    moq: 200,
-    unit: 'yard',
-    thumbnailUrl: '/images/products/denim-fabric.png',
-    ratingAvg: 4.7,
-    supplierName: 'Dhaka Textile Mills Ltd',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj0pr0039porah6kpavfc',
-    name: 'Pure Silk Fabric — Handloom',
-    basePrice: 1250,
-    moq: 50,
-    unit: 'yard',
-    thumbnailUrl: '/images/products/silk-fabric.png',
-    ratingAvg: 4.9,
-    supplierName: 'Dhaka Textile Mills Ltd',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj0rj003hporasnaps58t',
-    name: 'Cotton Bath Towels — 6pc Bundle',
-    basePrice: 850,
-    moq: 20,
-    unit: 'set',
-    thumbnailUrl: '/images/products/towels.png',
-    ratingAvg: 4.6,
-    supplierName: 'Dhaka Agro Foods Ltd',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj0t6003pporage35ehz1',
-    name: 'Premium Basmati Rice — 50kg Bag',
-    basePrice: 4200,
-    moq: 10,
-    unit: 'bag',
-    thumbnailUrl: '/images/products/basmati-rice.png',
-    ratingAvg: 4.8,
-    supplierName: 'Bengal Agro Ltd',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj0uv003xporaacdr4545',
-    name: 'Natural Jute Tote Bags — 100pcs Bale',
-    basePrice: 18,
-    moq: 1000,
-    unit: 'piece',
-    thumbnailUrl: '/images/products/jute-shopping-bags.png',
-    ratingAvg: 4.5,
-    supplierName: 'GreenLife Packaging',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj0wl0045poran2v14q11',
-    name: 'Aromatic Kataribhog Rice — 25kg',
-    basePrice: 2600,
-    moq: 20,
-    unit: 'bag',
-    thumbnailUrl: '/images/products/kataribhog-rice-sacks.png',
-    ratingAvg: 4.7,
-    supplierName: 'Bengal Agro Ltd',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj0ya004dpora3s2a4b88',
-    name: 'Smartphone Galaxy S24 — Wholesale Lot',
-    basePrice: 92000,
-    moq: 5,
-    unit: 'piece',
-    thumbnailUrl: '/images/products/s24-box.png',
-    ratingAvg: 4.6,
-    supplierName: 'SmartTech Distribution',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj0zz004lpora9k2j5c12',
-    name: 'iPhone 15 — Bulk Import Carton',
-    basePrice: 118000,
-    moq: 5,
-    unit: 'piece',
-    thumbnailUrl: '/images/products/iphone15-box.png',
-    ratingAvg: 4.8,
-    supplierName: 'SmartTech Distribution',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj11r004tporac8v93d44',
-    name: 'Solar Power Bank 20000mAh',
-    basePrice: 2350,
-    moq: 50,
-    unit: 'piece',
-    thumbnailUrl: '/images/products/power-bank.png',
-    ratingAvg: 4.8,
-    supplierName: 'GreenTech Solutions',
-    supplierVerified: true,
-  },
-  {
-    id: 'cmvprj13j0051pora5m8n7e23',
-    name: 'LED Bulb 9W — Energy Saving',
-    basePrice: 45,
-    moq: 100,
-    unit: 'piece',
-    thumbnailUrl: '/images/products/led-bulb-9w.png',
-    ratingAvg: 4.7,
-    supplierName: 'LightHub Bangladesh',
-    supplierVerified: true,
-  },
-]
 
 const SMART_PROMPTS = [
   'Cotton fabric under 500',
@@ -288,6 +164,7 @@ export function HeroIntelligentSearch() {
   const [suggestions, setSuggestions] = useState<SuggestedProduct[]>([])
   const [recentSearches, setRecentSearches] = useState<string[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [suggestionError, setSuggestionError] = useState(false)
 
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -343,75 +220,48 @@ export function HeroIntelligentSearch() {
     return parseWholesaleProductQuery(query)
   }, [query])
 
-  // Debounced product suggestions fetch
+  // The catalog is the only source. Abort stale requests and render
+  // honest error/empty states instead of resurrecting hardcoded listings.
   useEffect(() => {
-    const clean = parsedQuery.cleanQuery.trim().toLowerCase()
+    const clean = parsedQuery.cleanQuery.trim()
+    const controller = new AbortController()
+    setSuggestions([])
+    setActiveIndex(-1)
+    setSuggestionError(false)
     if (!clean && parsedQuery.badges.length === 0) {
-      setSuggestions([])
       setIsLoading(false)
       return
     }
-
     setIsLoading(true)
     const timer = setTimeout(async () => {
       try {
-        // Query local canonical catalog first for instant response
-        const localMatches = CANONICAL_CATALOG.filter((p) => {
-          const matchName = clean ? p.name.toLowerCase().includes(clean) : true
-          const matchMaxPrice = parsedQuery.maxPrice ? p.basePrice <= parsedQuery.maxPrice : true
-          const matchMinPrice = parsedQuery.minPrice ? p.basePrice >= parsedQuery.minPrice : true
-          const matchMoq = parsedQuery.moq ? p.moq <= parsedQuery.moq : true
-          return matchName && matchMaxPrice && matchMinPrice && matchMoq
-        })
-
-        // Also fetch from API to get any fresh DB products
-        let apiProducts: SuggestedProduct[] = []
-        try {
-          const urlParams = new URLSearchParams()
-          if (clean) urlParams.set('search', clean)
-          if (parsedQuery.minPrice) urlParams.set('minPrice', String(parsedQuery.minPrice))
-          if (parsedQuery.maxPrice) urlParams.set('maxPrice', String(parsedQuery.maxPrice))
-          if (parsedQuery.moq) urlParams.set('moq', String(parsedQuery.moq))
-          urlParams.set('limit', '6')
-
-          const res = await fetch(`/api/products?${urlParams.toString()}`)
-          if (res.ok) {
-            const data = await res.json()
-            if (Array.isArray(data?.data)) {
-              apiProducts = data.data.map((p: any) => ({
-                id: p.id,
-                name: p.name,
-                basePrice: p.basePrice,
-                moq: p.moq,
-                unit: p.unit || 'piece',
-                thumbnailUrl: p.thumbnailUrl || p.imageUrls?.[0] || null,
-                ratingAvg: p.ratingAvg || 4.8,
-                supplierName: p.supplier?.companyName || p.supplierName,
-                supplierVerified: true,
-              }))
-            }
-          }
-        } catch {
-          // If API fails, localMatches will take over seamlessly
-        }
-
-        // Merge results prioritizing API, falling back to local
-        const seenIds = new Set<string>()
-        const merged: SuggestedProduct[] = []
-        for (const p of [...apiProducts, ...localMatches]) {
-          if (!seenIds.has(p.id)) {
-            seenIds.add(p.id)
-            merged.push(p)
-          }
-        }
-
-        setSuggestions(merged.slice(0, 6))
+        const params = new URLSearchParams({ limit: '6' })
+        if (clean) params.set('search', clean)
+        if (parsedQuery.minPrice != null) params.set('minPrice', String(parsedQuery.minPrice))
+        if (parsedQuery.maxPrice != null) params.set('maxPrice', String(parsedQuery.maxPrice))
+        if (parsedQuery.moq != null) params.set('moq', String(parsedQuery.moq))
+        if (parsedQuery.sortBy) params.set('sortBy', parsedQuery.sortBy)
+        if (parsedQuery.sortOrder) params.set('sortOrder', parsedQuery.sortOrder)
+        const res = await fetch('/api/products?' + params, { signal: controller.signal })
+        if (!res.ok) throw new Error('Catalog unavailable')
+        const data = await res.json()
+        if (controller.signal.aborted) return
+        if (!Array.isArray(data?.data)) throw new Error('Invalid catalog response')
+        setSuggestions(data.data.filter((p: any) => p.id && p.name && p.unit &&
+          Number.isFinite(p.basePrice) && Number.isFinite(p.moq)).map((p: any) => ({
+          id: p.id, name: p.name, basePrice: p.basePrice, moq: p.moq,
+          unit: p.unit, thumbnailUrl: p.thumbnailUrl ?? p.images?.[0]?.imageUrl ?? null,
+          ratingAvg: Number.isFinite(p.ratingAvg) ? p.ratingAvg : 0,
+          supplierName: p.supplier?.companyName,
+          supplierVerified: ['approved','verified'].includes(p.supplier?.verificationStatus),
+        })))
+      } catch {
+        if (!controller.signal.aborted) setSuggestionError(true)
       } finally {
-        setIsLoading(false)
+        if (!controller.signal.aborted) setIsLoading(false)
       }
-    }, 120)
-
-    return () => clearTimeout(timer)
+    }, 160)
+    return () => { clearTimeout(timer); controller.abort() }
   }, [parsedQuery])
 
   // Handle outside click to close dropdown
@@ -527,7 +377,7 @@ export function HeroIntelligentSearch() {
             }}
             onFocus={() => setIsOpen(true)}
             onKeyDown={handleKeyDown}
-            placeholder="Search products (e.g. 'cotton under 500')..."
+            placeholder="Search wholesale products"
             aria-label="Search wholesale products"
             className="w-full h-full pl-9 sm:pl-11 pr-24 sm:pr-32 rounded-l-xl bg-transparent text-[12.5px] sm:text-[13.5px] text-gray-900 placeholder:text-gray-400 focus:outline-none"
           />
@@ -649,7 +499,6 @@ export function HeroIntelligentSearch() {
                           setIsOpen(false)
                           navigate('product-detail', { id: product.id, productId: product.id })
                         }}
-                        onMouseEnter={() => setActiveIndex(index)}
                         className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-all ${
                           isActive
                             ? 'bg-rose-50/80 dark:bg-rose-950/30 ring-1 ring-rose-200 dark:ring-rose-900/50'
@@ -707,9 +556,9 @@ export function HeroIntelligentSearch() {
               ) : !isLoading ? (
                 <div className="px-3 py-4 text-center">
                   <p className="text-xs text-gray-500">
-                    No exact products matching &quot;<span className="font-semibold text-gray-800">{query}</span>&quot;
+                    {suggestionError ? 'Could not load catalog suggestions.' : <>No exact products matching &quot;<span className="font-semibold text-gray-800">{query}</span>&quot;</>}
                   </p>
-                  <p className="text-[11px] text-gray-400 mt-1">Try searching by category, material, or specifications.</p>
+                  <p className="text-[11px] text-gray-400 mt-1">{suggestionError ? "Try searching the full catalog or check your connection." : "Try searching by category, material, or specifications."}</p>
                 </div>
               ) : null}
 
@@ -773,7 +622,7 @@ export function HeroIntelligentSearch() {
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center gap-1.5 mb-1.5">
                   <TrendingUp className="h-3 w-3 text-rose-500" />
-                  Top Wholesale Searches
+                  Example searches
                 </span>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {POPULAR_SEARCHES.map((item) => (
