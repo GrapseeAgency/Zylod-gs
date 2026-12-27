@@ -1,3 +1,5 @@
+import { ProfileIntegrityError,updateSupplierIdentity } from '@/lib/profile-identity'
+import { invalidateKycCaches,reviewDocumentUrl } from '@/lib/kyc-private'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -51,13 +53,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 })
     }
 
-    const tin = user.supplierProfile?.tradeLicenseNumber || ''
+    const tin = user.supplierProfile?.tinNumber || null
     const docs = (user.supplierProfile?.verificationDocuments || [])
       .filter((d) => d.documentType.toLowerCase().includes('tax') || d.documentType.toLowerCase().includes('tin'))
       .map((d) => ({
         id: d.id,
         name: d.documentType,
-        type: 'TIN/VAT',
+        type: d.documentType,
+        url:reviewDocumentUrl(d.id,d.fileUrl),
         date: d.uploadedAt.toISOString().slice(0, 10),
         size: d.fileSize || 'N/A',
       }))
@@ -65,16 +68,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        taxId: tin || 'Not Set',
-        vatNumber: user.supplierProfile?.tinNumber || 'N/A',
+        taxId:tin,
+        taxIdStatus:tin?'recorded_requires_review_if_legacy':'not_recorded',
+        vatNumber:null,vatNumberSupported:false,
         // No business-entity-type field exists anywhere in the schema — the
         // old hardcoded 'Private Enterprise' was fabricated. Honest null.
         businessEntityType: null,
-        taxJurisdiction: 'Bangladesh (NBR)',
-        filingStatus: user.accountStatus === 'active' ? 'Active' : 'Pending',
+        taxJurisdiction:null,
+        filingStatus:'Not independently verified',
         documents: docs,
         // Factual absence: no exemption certificate is on file for anyone.
-        exemption: { status: 'Not Applied', hasCertificate: false },
+        exemption:{status:'Not recorded',hasCertificate:false},
         complianceAlerts: [],
       },
     })
@@ -113,45 +117,22 @@ async function handleTaxUpdate(request: NextRequest) {
       )
     }
 
-    const existing = await db.supplierProfiles.findUnique({ where: { userId: auth.user.id } })
-    if (!existing) {
-      return NextResponse.json(
-        { error: 'A supplier profile is required before tax information can be saved' },
-        { status: 403 }
-      )
-    }
-
-    const updated = await db.supplierProfiles.update({
-      where: { userId: auth.user.id },
-      data: {
-        tradeLicenseNumber: parsed.data.taxId || undefined,
-        tinNumber: parsed.data.vatNumber || undefined,
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'profile_tax_updated',
-        entityType: 'supplierProfiles',
-        entityId: updated.id,
-        metadata: JSON.stringify({
-          keys: Object.keys(parsed.data),
-          before: { tradeLicenseNumber: existing.tradeLicenseNumber, tinNumber: existing.tinNumber },
-          after: { tradeLicenseNumber: updated.tradeLicenseNumber, tinNumber: updated.tinNumber },
-        }),
-      },
-    })
+    if(parsed.data.vatNumber!==undefined)return NextResponse.json({error:'VAT registration number storage and verification are not supported. No tax identifiers were changed.',code:'VAT_ID_NOT_SUPPORTED'},{status:501})
+    const userId=auth.user.id
+    const result=await db.$transaction(tx=>updateSupplierIdentity(tx,userId,{tinNumber:parsed.data.taxId}))
+    if(result.changed)invalidateKycCaches()
+    const updated=result.profile
 
     return NextResponse.json({
       success: true,
-      message: 'Tax information updated',
+      message: result.changed?'TIN recorded; the relevant KYC document must be reviewed.':'TIN unchanged',
       data: {
-        taxId: updated.tradeLicenseNumber,
-        vatNumber: updated.tinNumber,
+        taxId:updated.tinNumber||null,
+        taxIdStatus:'recorded_requires_review_if_legacy',vatNumber:null,vatNumberSupported:false,
       },
     })
   } catch (error) {
+    if(error instanceof ProfileIntegrityError)return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     console.error('Tax update error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

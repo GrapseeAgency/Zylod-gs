@@ -1,3 +1,6 @@
+import { z } from 'zod'
+import { assertUnchangedContact, ProfileIntegrityError,updateSupplierIdentity,updateBuyerIdentity } from '@/lib/profile-identity'
+import { invalidateKycCaches } from '@/lib/kyc-private'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -92,60 +95,35 @@ async function handleProfileUpdate(request: NextRequest) {
       return NextResponse.json({ error: auth.error || 'Authentication required' }, { status: 401 })
     }
 
-    const body = await request.json()
-    const { fullName, email, phone, companyName, businessName, businessType, tradeLicenseNumber } = body
-
-    const userUpdates: Record<string, unknown> = {}
-    if (email) userUpdates.email = email
-    if (phone) userUpdates.phone = phone
-    // t280: honor avatarUrl:null (the web profile-photo page's Remove button
-    // PATCHes exactly this and it was silently dropped — the avatar survived
-    // every "remove" and reappeared on the next load now that the column is
-    // persisted). Only null is honored: the upload endpoint owns writes of
-    // real URLs.
-    if (body.avatarUrl === null) userUpdates.avatarUrl = null
-
-    if (Object.keys(userUpdates).length > 0) {
-      await db.users.update({
-        where: { id: auth.user.id },
-        data: userUpdates,
-      })
-    }
-
-    if (auth.user.userType === 'buyer') {
-      await db.buyerProfiles.upsert({
-        where: { userId: auth.user.id },
-        create: {
-          userId: auth.user.id,
-          fullName: fullName || auth.user.email?.split('@')[0] || 'Buyer',
-          businessName: businessName || fullName,
-          businessType: businessType || 'wholesaler',
-        },
-        update: {
-          fullName: fullName || undefined,
-          businessName: businessName || undefined,
-          businessType: businessType || undefined,
-        },
-      })
-    }
-
-    if (auth.user.userType === 'supplier') {
-      const existing = await db.supplierProfiles.findUnique({ where: { userId: auth.user.id } })
-      if (existing) {
-        await db.supplierProfiles.update({
-          where: { userId: auth.user.id },
-          data: {
-            companyName: companyName || fullName || undefined,
-            tradeLicenseNumber: tradeLicenseNumber || undefined,
-          },
-        })
+    const parsed=z.object({
+      fullName:z.string().trim().max(120).optional(),email:z.string().trim().max(254).nullable().optional(),phone:z.string().trim().max(32).nullable().optional(),
+      companyName:z.string().trim().max(120).optional(),businessName:z.string().trim().max(120).optional(),businessType:z.string().trim().max(80).optional(),
+      tradeLicenseNumber:z.string().trim().max(60).optional(),avatarUrl:z.null().optional(),
+    }).strict().safeParse(await request.json().catch(()=>null))
+    if(!parsed.success)return NextResponse.json({error:'Invalid profile fields',issues:parsed.error.flatten().fieldErrors},{status:400})
+    const {fullName,email,phone,companyName,businessName,businessType,tradeLicenseNumber,avatarUrl}=parsed.data
+    const actor=auth.user
+    const result=await db.$transaction(async tx=>{
+      const current=await tx.users.findUnique({where:{id:actor.id},select:{id:true,userType:true,email:true,phone:true}})
+      if(!current)throw new ProfileIntegrityError('User not found',404)
+      assertUnchangedContact(current,{email,phone})
+      if(avatarUrl===null)await tx.users.update({where:{id:actor.id},data:{avatarUrl:null}})
+      let kycChanged=false
+      if(current.userType==='buyer'){
+        if(fullName||businessName||businessType)await updateBuyerIdentity(tx,actor.id,{fullName,businessName,businessType},current.email?.split('@')[0]||'Buyer')
+      }else if(current.userType==='supplier'){
+        if(companyName||fullName||tradeLicenseNumber){
+          const changed=await updateSupplierIdentity(tx,actor.id,{companyName:companyName||fullName||undefined,tradeLicenseNumber:tradeLicenseNumber||undefined})
+          kycChanged=changed.changed
+        }
+      }else if(fullName||companyName||businessName||businessType||tradeLicenseNumber){
+        throw new ProfileIntegrityError('Business profile changes are only available to buyers and suppliers',403)
       }
-    }
-
-    const updated = await db.users.findUnique({
-      where: { id: auth.user.id },
-      include: { buyerProfile: true, supplierProfile: true },
+      const updated=await tx.users.findUnique({where:{id:actor.id},include:{buyerProfile:true,supplierProfile:true}})
+      return {updated,kycChanged}
     })
+    if(result.kycChanged)invalidateKycCaches()
+    const updated=result.updated
 
     if (!updated) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 })
@@ -166,9 +144,10 @@ async function handleProfileUpdate(request: NextRequest) {
         buyerProfile: updated.buyerProfile,
         supplierProfile: updated.supplierProfile,
       },
-      message: 'Profile updated successfully',
+      message: result.kycChanged?'Profile updated; changed supplier identity requires applicable KYC re-review.':'Profile updated successfully',
     })
   } catch (error) {
+    if(error instanceof ProfileIntegrityError)return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     console.error('Profile update error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

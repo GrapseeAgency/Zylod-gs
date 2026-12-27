@@ -135,9 +135,9 @@ export async function POST(request: NextRequest) {
         code: 'ACCOUNT_SUSPENDED',
         accountStatus: user.accountStatus,
         suspension: {
-          reason: user.suspensionReason || 'Your account activity requires a manual review by our security compliance team.',
-          reference: user.suspensionRef || `BD-${user.id.slice(-6).toUpperCase()}`,
-          suspendedAt: user.suspendedAt,
+          reason: user.isTwoFactorEnabled?null:user.suspensionReason||null,
+          reference:user.isTwoFactorEnabled?null:user.suspensionRef||null,
+          suspendedAt:user.isTwoFactorEnabled?null:user.suspendedAt,
         },
       }, { status: 403 })
     }

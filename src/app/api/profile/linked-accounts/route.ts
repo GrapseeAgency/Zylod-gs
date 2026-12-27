@@ -1,13 +1,12 @@
+import { mutateLinkedAccount } from '@/lib/linked-account-mutation'
+import { ProfileIntegrityError } from '@/lib/profile-identity'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import {
-  auditSettingsChange,
-  LINKED_ACCOUNTS_LIMIT,
   parseLinkedAccounts,
-  serializeLinkedAccounts,
 } from '@/lib/user-settings'
 
 /**
@@ -77,55 +76,10 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const existing = await db.userSettings.findUnique({
-      where: { userId: auth.user.id },
-      select: { id: true, linkedAccounts: true },
-    })
-    const accounts = parseLinkedAccounts(existing?.linkedAccounts)
-
-    if (accounts.length >= LINKED_ACCOUNTS_LIMIT) {
-      return NextResponse.json(
-        { error: `Linked account limit reached (${LINKED_ACCOUNTS_LIMIT})` },
-        { status: 409 }
-      )
-    }
-
-    const duplicate = accounts.find(
-      (a) => a.provider === parsed.data.provider && a.handle === parsed.data.handle
-    )
-    if (duplicate) {
-      return NextResponse.json(
-        { error: `This ${parsed.data.provider} account (${parsed.data.handle}) is already linked` },
-        { status: 409 }
-      )
-    }
-
-    const entry = {
-      id: crypto.randomUUID(),
-      provider: parsed.data.provider,
-      handle: parsed.data.handle,
-      linkedAt: new Date().toISOString(),
-    }
-    const updated = await db.userSettings.upsert({
-      where: { userId: auth.user.id },
-      create: {
-        userId: auth.user.id,
-        linkedAccounts: serializeLinkedAccounts([...accounts, entry]),
-      },
-      update: { linkedAccounts: serializeLinkedAccounts([...accounts, entry]) },
-    })
-
-    await auditSettingsChange(auth.user.id, updated.id, ['linkedAccounts'], {
-      linkedAccountAction: 'linked',
-      provider: entry.provider,
-      handle: entry.handle,
-    })
-
-    return NextResponse.json(
-      { success: true, data: { accounts: parseLinkedAccounts(updated.linkedAccounts) } },
-      { status: 201 }
-    )
+    const accounts=await mutateLinkedAccount(auth.user.id,{type:'add',...parsed.data})
+    return NextResponse.json({success:true,data:{accounts}},{status:201})
   } catch (error) {
+    if(error instanceof ProfileIntegrityError)return NextResponse.json({error:error.message},{status:error.status})
     console.error('Linked accounts POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

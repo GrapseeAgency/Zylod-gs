@@ -1,6 +1,8 @@
+import { z } from 'zod'
+import { assertUnchangedContact,ProfileIntegrityError,updateSupplierIdentity,updateBuyerIdentity } from '@/lib/profile-identity'
+import { invalidateKycCaches } from '@/lib/kyc-private'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
-import { invalidateCacheKeys } from '@/lib/api-cache'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 
@@ -59,66 +61,28 @@ export async function PUT(request: NextRequest) {
 
     const userId = auth.user.id
 
-    const body = await request.json()
-    const updateData = body
-
-    const user = await db.users.findUnique({ where: { id: userId } })
-    if (!user) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 })
-    }
-
-    // Update user fields
-    const userUpdate: Record<string, unknown> = {}
-    if (updateData.email) userUpdate.email = updateData.email
-    if (updateData.phone) userUpdate.phone = updateData.phone
-
-    if (Object.keys(userUpdate).length > 0) {
-      await db.users.update({ where: { id: userId }, data: userUpdate })
-    }
-
-    // Update buyer profile if applicable
-    if (user.userType === 'buyer' && updateData.buyerProfile) {
-      const bp = updateData.buyerProfile as Record<string, unknown>
-      const bpUpdate: Record<string, unknown> = {}
-      if (bp.fullName) bpUpdate.fullName = bp.fullName
-      if (bp.businessName) bpUpdate.businessName = bp.businessName
-      if (bp.businessType) bpUpdate.businessType = bp.businessType
-
-      // Calculate profile completion
-      const totalFields = ['fullName', 'businessName', 'businessType']
-      const filledFields = totalFields.filter(f => bpUpdate[f] || bp[f])
-      bpUpdate.profileCompletionPct = Math.round((filledFields.length / totalFields.length) * 100)
-      bpUpdate.isProfileComplete = filledFields.length === totalFields.length
-
-      if (Object.keys(bpUpdate).length > 0) {
-        await db.buyerProfiles.update({ where: { userId }, data: bpUpdate })
+    const parsed=z.object({
+      email:z.string().trim().max(254).nullable().optional(),phone:z.string().trim().max(32).nullable().optional(),
+      buyerProfile:z.object({fullName:z.string().trim().max(120).optional(),businessName:z.string().trim().max(120).optional(),businessType:z.string().trim().max(80).optional()}).strict().optional(),
+      supplierProfile:z.object({companyName:z.string().trim().max(120).optional(),bankAccountName:z.string().trim().max(120).optional(),bankAccountNumber:z.string().trim().max(60).optional(),bankName:z.string().trim().max(100).optional(),branch:z.string().trim().max(100).optional()}).strict().optional()
+    }).strict().safeParse(await request.json().catch(()=>null))
+    if(!parsed.success)return NextResponse.json({error:'Invalid profile fields',issues:parsed.error.flatten().fieldErrors},{status:400})
+    const body=parsed.data
+    const result=await db.$transaction(async tx=>{
+      const current=await tx.users.findUnique({where:{id:userId},select:{id:true,email:true,phone:true,userType:true}})
+      if(!current)throw new ProfileIntegrityError('User not found',404)
+      assertUnchangedContact(current,body)
+      if((body.buyerProfile&&current.userType!=='buyer')||(body.supplierProfile&&current.userType!=='supplier'))throw new ProfileIntegrityError('This profile type does not belong to your account',403)
+      if(body.buyerProfile)await updateBuyerIdentity(tx,userId,body.buyerProfile,current.email?.split('@')[0]||'Buyer')
+      let kycChanged=false
+      if(body.supplierProfile){
+        const changed=await updateSupplierIdentity(tx,userId,body.supplierProfile)
+        kycChanged=changed.changed
       }
-    }
-
-    // Update supplier profile if applicable
-    if (user.userType === 'supplier' && updateData.supplierProfile) {
-      const sp = updateData.supplierProfile as Record<string, unknown>
-      const spUpdate: Record<string, unknown> = {}
-      if (sp.companyName) spUpdate.companyName = sp.companyName
-      if (sp.bankAccountName) spUpdate.bankAccountName = sp.bankAccountName
-      if (sp.bankAccountNumber) spUpdate.bankAccountNumber = sp.bankAccountNumber
-      if (sp.bankName) spUpdate.bankName = sp.bankName
-      if (sp.branch) spUpdate.branch = sp.branch
-
-      if (Object.keys(spUpdate).length > 0) {
-        await db.supplierProfiles.update({ where: { userId }, data: spUpdate })
-        // Task 113: companyName is list-visible — drop the cached public
-        // suppliers list so a rename shows the moment it saves.
-        if (spUpdate.companyName !== undefined) invalidateCacheKeys('suppliers:list:')
-      }
-    }
-
-    // Fetch updated user — same shape as GET (never return the raw row:
-    // users carries passwordHash / twoFactorSecret)
-    const updatedUser = await db.users.findUnique({
-      where: { id: userId },
-      include: { buyerProfile: true, supplierProfile: true, addresses: true },
+      return {updatedUser:await tx.users.findUnique({where:{id:userId},include:{buyerProfile:true,supplierProfile:true,addresses:true}}),kycChanged}
     })
+    if(result.kycChanged)invalidateKycCaches()
+    const updatedUser=result.updatedUser
 
     return NextResponse.json({
       success: true,
@@ -140,6 +104,7 @@ export async function PUT(request: NextRequest) {
         : null,
     })
   } catch (error) {
+    if(error instanceof ProfileIntegrityError)return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     console.error('Profile PUT error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

@@ -1,3 +1,6 @@
+import {z} from 'zod'
+import {randomUUID} from 'node:crypto'
+import { invalidateKycCaches } from '@/lib/kyc-private'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -94,42 +97,35 @@ export async function PATCH(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const body = await request.json()
-    const { userId, action, reason } = body
-
-    if (!userId || !['suspend', 'activate', 'ban'].includes(action)) {
-      return NextResponse.json({ error: 'userId and valid action are required' }, { status: 400 })
-    }
-
-    const accountStatus = action === 'suspend' ? 'suspended' : action === 'ban' ? 'banned' : 'active'
-
-    // Never echo the raw row: users carries passwordHash and twoFactorSecret.
-    const user = await db.users.update({
-      where: { id: userId },
-      data: { accountStatus },
-      select: {
-        id: true,
-        userType: true,
-        email: true,
-        phone: true,
-        accountStatus: true,
-        suspensionReason: true,
-        suspendedAt: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+    const parsed=z.object({userId:z.string().min(1).max(100),action:z.enum(['suspend','activate','ban']),reason:z.string().trim().max(500).optional()}).strict().safeParse(await request.json().catch(()=>null))
+    if(!parsed.success)return NextResponse.json({error:'A user identifier and valid action are required'},{status:400})
+    const {userId,action,reason}=parsed.data
+    const accountStatus=action==='suspend'?'suspended':action==='ban'?'banned':'active'
+    if(action!=='activate'&&(!reason||reason.length<3))return NextResponse.json({error:'Record a substantive moderation reason'},{status:422})
+    const actorId=auth.user.id
+    const result=await db.$transaction(async tx=>{
+      const current=await tx.users.findUnique({where:{id:userId},select:{id:true,userType:true,accountStatus:true}})
+      if(!current)return {status:404,error:'User not found'}
+      if(current.userType==='admin')return {status:403,error:'Privileged administrator accounts require the dedicated authorized administrator governance process'}
+      if(current.accountStatus===accountStatus)return {status:409,error:'User already has the requested account status'}
+      const now=new Date()
+      const changed=await tx.users.updateMany({where:{id:userId,accountStatus:current.accountStatus},data:{
+        accountStatus,suspensionReason:action==='activate'?null:reason!,
+        suspensionRef:action==='activate'?null:'ACCOUNT-'+randomUUID(),
+        suspendedAt:action==='activate'?null:now,
+      }})
+      if(changed.count!==1)return {status:409,error:'Account status changed; reload before deciding'}
+      // Old sessions must never become usable again after a later reactivation.
+      await tx.sessions.deleteMany({where:{userId}})
+      await tx.otpCodes.updateMany({where:{userId,isUsed:false},data:{isUsed:true}})
+      if(action!=='activate')await tx.pushTokens.deleteMany({where:{userId}})
+      const user=await tx.users.findUniqueOrThrow({where:{id:userId},select:{id:true,userType:true,email:true,phone:true,accountStatus:true,suspensionReason:true,suspensionRef:true,suspendedAt:true,createdAt:true,updatedAt:true}})
+      await tx.auditLogs.create({data:{actorId,action:'user_'+action,entityType:'users',entityId:userId,metadata:JSON.stringify({reason:reason??null,before:current.accountStatus,after:accountStatus})}})
+      return {user,status:200}
     })
-
-    // Log the action
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: `user_${action}`,
-        entityType: 'users',
-        entityId: userId,
-        metadata: JSON.stringify({ reason, accountStatus }),
-      },
-    })
+    if(result.status!==200)return NextResponse.json({error:result.error},{status:result.status})
+    const user=result.user
+    invalidateKycCaches()
 
     return NextResponse.json({ success: true, data: user })
   } catch (error) {

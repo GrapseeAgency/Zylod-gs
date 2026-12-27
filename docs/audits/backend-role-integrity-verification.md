@@ -1,0 +1,14 @@
+# Backend role, identity and ownership verification
+This is a bounded application-integrity pass using disposable synthetic identities, private synthetic document fixtures and localhost handler requests, not a security certification or a production probe.
+
+## Profile, ownership and account state
+- Ordinary profile edits cannot change or clear an account's login/contact identity or inherit an earlier verification decision. A dedicated verified contact-change/recovery workflow is required. Unchanged contact fields and ordinary owned profile edits continue to work.
+- Supplier legal name, license, TIN and bank identity edits atomically audit changed field names, revoke applicable approval, and require review of the relevant verified documents; unrelated supplier records are untouched. Private verification documents are linked through the owner/admin authorized file endpoint, not a storage identifier. TIN and trade license are separate fields; VAT registration has no supported storage/verification and is unavailable rather than overwriting the TIN. Legacy identifiers require review and no tax filing status is inferred from account status.
+- Linked contact handles are owner-scoped transactional settings, not OAuth account links. Old fake connect/customization routes no longer claim success. Legacy unlink delegates to the actual owner-scoped removal.
+- Generic account moderation persists actual reasons and references, guards privileged administrator accounts, and revokes old credentials so later account reactivation cannot revive a prior session. The old public status/reason lookup no longer reveals an account's private moderation information.
+- Self-service account deactivation cannot silently strand pending wholesale obligations, balances, claimed receipts or seller listings. It explicitly retains records for authorized retention review rather than claiming permanent deletion or a nonexistent deletion queue. Empty eligible accounts are deactivated and sessions revoked atomically.
+
+A disposable baseline reproduced a prior verified-contact integrity failure; the corrected fixture passed 60 real role-based API handler calls and additional database, concurrency, privacy and rate-limit assertions. Scoped TypeScript passed. Actual production Next release CI must rerun the same disposable fixture when integrated. No live accounts, credentials or external services were accessed.
+
+## External operations inputs
+Verified-contact migration/recovery and permanent account erasure require an approved operational procedure and actual verification/retention decisions. Operator re-review of changed legal identifiers must compare real evidence; it is not automatically certified by a public profile edit. Deployment-wide identity, proxy/rate-limit, storage and independent privacy/security review remain separate from this local acceptance.

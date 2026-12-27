@@ -1,3 +1,6 @@
+import {z} from 'zod'
+import { ProfileIntegrityError,updateSupplierIdentity,updateBuyerIdentity } from '@/lib/profile-identity'
+import { invalidateKycCaches,reviewDocumentUrl } from '@/lib/kyc-private'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -17,13 +20,6 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
  */
 
 const NON_PERSISTED_ADDRESS_FIELDS = ['streetAddress', 'city', 'postalCode'] as const
-
-function asTrimmedString(value: unknown, max: number): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  if (!trimmed) return undefined
-  return trimmed.slice(0, max)
-}
 
 export async function GET(request: NextRequest) {
   const auth = await authenticateRequest(request)
@@ -58,7 +54,7 @@ export async function GET(request: NextRequest) {
     const profileData = {
       legalEntityName: isSupplier ? user.supplierProfile?.companyName || '' : user.buyerProfile?.businessName || '',
       tradeLicenseNumber: isSupplier ? user.supplierProfile?.tradeLicenseNumber || '' : '',
-      industryCategory: isSupplier ? 'Wholesale & Manufacturing' : user.buyerProfile?.businessType || 'Wholesale',
+      industryCategory: isSupplier ? null : user.buyerProfile?.businessType || null,
       // No address columns exist in the schema — honest nulls, not invented values.
       streetAddress: null,
       city: null,
@@ -67,9 +63,9 @@ export async function GET(request: NextRequest) {
         id: doc.id,
         name: doc.documentType,
         size: doc.fileSize || 'N/A',
-        type: 'pdf',
+        type: doc.documentType,
         status: doc.status,
-        url: doc.fileUrl,
+        url: reviewDocumentUrl(doc.id,doc.fileUrl),
       })),
     }
 
@@ -91,88 +87,37 @@ async function handleBusinessUpdate(request: NextRequest) {
 
   try {
     const userId = auth.user.id
-    const body = await request.json().catch(() => null)
-    if (!body || typeof body !== 'object') {
-      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
-    }
-
-    const legalEntityName = asTrimmedString(body.legalEntityName, 120)
-    const tradeLicenseNumber = asTrimmedString(body.tradeLicenseNumber, 60)
-    const industryCategory = asTrimmedString(body.industryCategory, 80)
-
-    // Fields the caller may send but the schema cannot store — reported back
-    // instead of silently dropped.
-    const notPersisted = NON_PERSISTED_ADDRESS_FIELDS.filter(
-      (f) => asTrimmedString((body as Record<string, unknown>)[f], 200) !== undefined
-    )
-
-    let result: { legalEntityName: string; tradeLicenseNumber: string; industryCategory: string }
-
-    if (auth.user.userType === 'supplier') {
-      const existing = await db.supplierProfiles.findUnique({ where: { userId } })
-      if (!existing) {
-        return NextResponse.json(
-          { error: 'A supplier profile is required before business information can be saved' },
-          { status: 403 }
-        )
+    const parsed=z.object({
+      legalEntityName:z.string().trim().max(120).optional(),
+      tradeLicenseNumber:z.string().trim().max(60).optional(),
+      industryCategory:z.string().trim().max(80).optional(),
+      streetAddress:z.string().trim().max(200).optional(),city:z.string().trim().max(100).optional(),postalCode:z.string().trim().max(20).optional(),
+    }).strict().safeParse(await request.json().catch(()=>null))
+    if(!parsed.success)return NextResponse.json({error:'Invalid business profile fields',issues:parsed.error.flatten().fieldErrors},{status:400})
+    const {legalEntityName,tradeLicenseNumber,industryCategory}=parsed.data
+    const notPersisted:string[]=NON_PERSISTED_ADDRESS_FIELDS.filter(f=>Boolean(parsed.data[f]))
+    const actor=auth.user
+    if(!['buyer','supplier'].includes(actor.userType))return NextResponse.json({error:'Business profile is only available to buyers and suppliers'},{status:403})
+    const {result,kycChanged}=await db.$transaction(async tx=>{
+      if(actor.userType==='supplier'){
+        if(industryCategory)notPersisted.push('industryCategory')
+        const updated=await updateSupplierIdentity(tx,userId,{companyName:legalEntityName||undefined,tradeLicenseNumber:tradeLicenseNumber||undefined})
+        return {result:{legalEntityName:updated.profile.companyName,tradeLicenseNumber:updated.profile.tradeLicenseNumber,industryCategory:null},kycChanged:updated.changed}
       }
-      const updated = await db.supplierProfiles.update({
-        where: { userId },
-        data: {
-          companyName: legalEntityName || undefined,
-          tradeLicenseNumber: tradeLicenseNumber || undefined,
-        },
-      })
-      result = {
-        legalEntityName: updated.companyName,
-        tradeLicenseNumber: updated.tradeLicenseNumber,
-        industryCategory: 'Wholesale & Manufacturing',
-      }
-    } else {
-      const updated = await db.buyerProfiles.upsert({
-        where: { userId },
-        create: {
-          userId,
-          fullName: auth.user.email || 'Buyer',
-          businessName: legalEntityName,
-          businessType: industryCategory || 'wholesaler',
-        },
-        update: {
-          businessName: legalEntityName || undefined,
-          businessType: industryCategory || undefined,
-        },
-      })
-      result = {
-        legalEntityName: updated.businessName || '',
-        tradeLicenseNumber: '',
-        industryCategory: updated.businessType,
-      }
-    }
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'profile_business_updated',
-        entityType: auth.user.userType === 'supplier' ? 'supplierProfiles' : 'buyerProfiles',
-        entityId: userId,
-        metadata: JSON.stringify({
-          keys: [
-            ...(legalEntityName ? ['legalEntityName'] : []),
-            ...(tradeLicenseNumber ? ['tradeLicenseNumber'] : []),
-            ...(industryCategory ? ['industryCategory'] : []),
-          ],
-          notPersisted,
-        }),
-      },
+      if(tradeLicenseNumber)notPersisted.push('tradeLicenseNumber')
+      const updated=await updateBuyerIdentity(tx,userId,{businessName:legalEntityName||undefined,businessType:industryCategory||undefined},actor.email?.split('@')[0]||'Buyer')
+      await tx.auditLogs.create({data:{actorId:userId,action:'profile_business_updated',entityType:'buyerProfiles',entityId:updated.id,metadata:JSON.stringify({keys:Object.keys(parsed.data),notPersisted})}})
+      return {result:{legalEntityName:updated.businessName||'',tradeLicenseNumber:'',industryCategory:updated.businessType},kycChanged:false}
     })
-
+    if(kycChanged)invalidateKycCaches()
     return NextResponse.json({
       success: true,
-      message: 'Business profile updated',
+      message: kycChanged?'Business identity updated; applicable KYC documents require review.':'Business profile updated',
       data: result,
       ...(notPersisted.length > 0 ? { notPersisted } : {}),
     })
   } catch (error) {
+    if(error instanceof ProfileIntegrityError)return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     console.error('Business update error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
