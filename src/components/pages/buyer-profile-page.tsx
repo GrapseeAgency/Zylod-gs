@@ -1,4 +1,7 @@
 'use client'
+import {useBuyerOrderHistory} from '@/components/orders/use-buyer-order-history'
+import {BuyerOrderSearch} from '@/components/orders/buyer-order-search'
+import {formatSettlementBdt} from '@/lib/settlement-display'
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { overallOrderStatus } from '@/lib/order-overall-status'
@@ -138,12 +141,9 @@ export function BuyerProfilePage() {
 
   // Profile Data
   const [profileData, setProfileData] = useState<any>(null)
-  const [orders, setOrders] = useState<Order[]>([])
   const [savedSuppliers, setSavedSuppliers] = useState<SavedSupplier[]>([])
   const [tradeCredit, setTradeCredit] = useState<TradeCredit | null>(null)
   const [completion, setCompletion] = useState<{ overallCompletionPct: number; sections: { name: string; label: string; isComplete: boolean }[] } | null>(null)
-  const [loadingOrders, setLoadingOrders] = useState(false)
-  const [ordersError,setOrdersError]=useState('')
   const [savedError,setSavedError]=useState('')
   const [avatarError,setAvatarError]=useState('')
 
@@ -153,8 +153,12 @@ export function BuyerProfilePage() {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(user?.avatarUrl || null)
 
   // UI
-  const [orderSearch, setOrderSearch] = useState('')
-  const [orderStatus, setOrderStatus] = useState('all')
+  const orderArchive=useBuyerOrderHistory({limit:20,enabled:activeTab==='orders'})
+  const {loading:loadingOrders,error:ordersError,refresh:fetchOrders,status:orderStatus,setStatus:setOrderStatus}=orderArchive
+  const orders:Order[]=orderArchive.rows.map(row=>{
+    const shipments=row.sub_orders??[]
+    return {id:row.id,orderNumber:row.order_number,placedAt:row.placed_at,totalAmount:row.total_amount,status:overallOrderStatus(shipments.map(x=>x.status)),shipmentCount:shipments.length,supplierName:Array.from(new Set(shipments.map(x=>x.supplier?.company_name).filter(Boolean))).join(', ')}
+  })
   const [sessionExpired, setSessionExpired] = useState(false)
   const [gateLoading, setGateLoading] = useState(true)
 
@@ -208,34 +212,6 @@ export function BuyerProfilePage() {
     }
   }, [token,isAuthenticated,user?.id,user?.userType])
 
-  const fetchOrders = useCallback(async () => {
-    if (!isAuthenticated || user?.userType!=='buyer') return
-    setLoadingOrders(true);setOrdersError('')
-    try {
-      const params = new URLSearchParams({
-        limit: '20',
-        ...(orderStatus !== 'all' ? { status: orderStatus } : {}),
-        ...(orderSearch ? { search: orderSearch } : {}),
-      })
-      const res = await fetch(`/api/orders/my-orders?${params.toString()}`, {
-        credentials:'include',
-        ...(token?{headers:{Authorization:`Bearer ${token}`}}:{}),
-      })
-      if (res.ok) {
-        const json = await res.json()
-        if(!Array.isArray(json.data))throw new Error('Could not load your order history.')
-        setOrders(json.data.filter((o:any)=>o.id&&typeof o.total_amount==='number'&&o.placed_at).map((o:any)=>{
-          const shipments=Array.isArray(o.sub_orders)?o.sub_orders:[]
-          const statuses=shipments.map((x:any)=>x.status)
-          const status=overallOrderStatus(statuses)
-          const suppliers=Array.from(new Set(shipments.map((x:any)=>x.supplier?.company_name).filter(Boolean))).join(', ')
-          return {id:o.id,orderNumber:o.order_number,placedAt:o.placed_at,totalAmount:o.total_amount,status,shipmentCount:shipments.length,supplierName:suppliers}
-        }))
-      } else throw new Error(`Could not load your order history (HTTP ${res.status}).`)
-    } catch(e) {setOrders([]);setOrdersError(e instanceof Error?e.message:'Could not load your order history.')}
-    finally {setLoadingOrders(false)}
-  }, [token,isAuthenticated,user?.id,user?.userType,orderStatus,orderSearch])
-
   const fetchSavedSuppliers = useCallback(async () => {
     if(!isAuthenticated||user?.userType!=='buyer')return
     setSavedError('')
@@ -265,11 +241,10 @@ export function BuyerProfilePage() {
 
   useEffect(() => {
     fetchProfile()
-    fetchOrders()
     fetchSavedSuppliers()
     fetchTradeCredit()
     fetchCompletion()
-  }, [fetchProfile, fetchOrders, fetchSavedSuppliers, fetchTradeCredit, fetchCompletion])
+  }, [fetchProfile, fetchSavedSuppliers, fetchTradeCredit, fetchCompletion])
 
   // Avatar Upload
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -627,15 +602,7 @@ export function BuyerProfilePage() {
               {activeTab === 'orders' && (
                 <>
                   <div className="space-y-3">
-                    <div className="relative">
-                      <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400 pointer-events-none" />
-                      <Input
-                        value={orderSearch}
-                        onChange={(e) => setOrderSearch(e.target.value)}
-                        placeholder={t("Search orders...")}
-                        className="h-12 pl-10 rounded-2xl bg-white dark:bg-gray-900 border-slate-200 dark:border-neutral-800 text-xs font-semibold shadow-2xs"
-                      />
-                    </div>
+                    <BuyerOrderSearch {...orderArchive}/>
 
                     <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                       {['all', 'pending', 'confirmed', 'packed', 'shipped', 'delivered', 'partial', 'cancelled', 'returned'].map((s) => (
@@ -655,7 +622,8 @@ export function BuyerProfilePage() {
                     </div>
                   </div>
 
-                  {ordersError ? <div role="alert" className="text-sm text-destructive space-y-2"><p>{t(ordersError)}</p><Button variant="outline" onClick={fetchOrders} className="min-h-11">{t("Retry")}</Button></div> : loadingOrders ? (
+                  {ordersError&&<div role="alert" className="text-sm text-destructive space-y-2"><p>{t(ordersError)}</p><Button variant="outline" onClick={fetchOrders} className="min-h-11">{t("Retry")}</Button></div>}
+                  {loadingOrders&&!orders.length ? (
                     <div className="space-y-3">
                       {Array.from({ length: 3 }).map((_, i) => (
                         <div key={i} className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 animate-pulse space-y-3">
@@ -668,12 +636,12 @@ export function BuyerProfilePage() {
                     <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
                       {orders.map((order) => (
                         <div
-                          key={order.id}
+                          key={order.id} data-buyer-order-id={order.id}
                           className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3 text-left"
                         >
-                          <div className="flex items-start justify-between">
-                            <div>
-                              <h3 className="text-sm font-black text-slate-900 dark:text-neutral-100">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h3 className="text-sm font-semibold text-slate-900 dark:text-neutral-100 break-words">
                                 #{order.orderNumber}
                               </h3>
                               <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
@@ -686,7 +654,7 @@ export function BuyerProfilePage() {
                             <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-mono">
                               {new Date(order.placedAt).toLocaleDateString()}
                             </span>
-                            <span className="font-black text-slate-900 dark:text-neutral-100">{formatPrice(order.totalAmount)}</span>
+                            <span className="font-black text-slate-900 dark:text-neutral-100">{formatSettlementBdt(order.totalAmount)}</span>
                           </div>
                           <div className="flex items-center gap-2 pt-2 border-t border-slate-50">
                             <Button
@@ -705,7 +673,7 @@ export function BuyerProfilePage() {
                         </div>
                       ))}
                     </div>
-                  ) : (
+                  ) : !ordersError ? (
                     <div className="bg-white dark:bg-gray-900 rounded-3xl p-12 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
                       <Package className="h-12 w-12 text-slate-200 mx-auto" />
                       <h3 className="text-sm font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("No orders found")}</h3>
@@ -713,7 +681,8 @@ export function BuyerProfilePage() {
                         {t("Browse Wholesale Catalog")}
                       </Button>
                     </div>
-                  )}
+                  ) : null}
+                  {orderArchive.page?.hasMore&&<Button variant="outline" className="min-h-11 w-full" disabled={orderArchive.loading||orderArchive.loadingMore} onClick={orderArchive.loadMore}>{t(orderArchive.loadingMore?'Loading…':'Load more orders')}</Button>}
                 </>
               )}
 

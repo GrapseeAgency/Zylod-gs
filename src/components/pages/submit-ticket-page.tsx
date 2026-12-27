@@ -1,6 +1,7 @@
 'use client'
+import {BuyerOrderPicker} from '@/components/orders/buyer-order-picker'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -10,20 +11,12 @@ import {
   CheckCircle2, AlertCircle, ShieldAlert
 } from 'lucide-react'
 
-interface UserOrder {
-  id: string
-  orderNumber: string
-  totalAmount: number
-  currency: string
-  status: string
-  createdAt: string
-}
+
 
 export function SubmitTicketPage() {
   const { navigate, goBack, pageParams } = useNavigationStore()
   const { isAuthenticated } = useAuthStore()
   const initialOrderId = pageParams.orderId || pageParams.id || ''
-  const [orders, setOrders] = useState<UserOrder[]>([])
   const [formData, setFormData] = useState({
     category: 'order_issue',
     priority: 'medium',
@@ -31,6 +24,7 @@ export function SubmitTicketPage() {
     description: '',
     relatedOrderId: initialOrderId,
   })
+  const [relatedOrderValid,setRelatedOrderValid]=useState(!initialOrderId)
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
 
@@ -50,24 +44,10 @@ export function SubmitTicketPage() {
     { value: 'urgent', label: 'Urgent', color: 'text-red-600 bg-red-50' },
   ]
 
-  async function fetchOrders() {
-    if (!isAuthenticated) return
-    try {
-      const res = await fetch('/api/orders/my-orders?limit=10')
-      if (res.ok) {
-        const json = await res.json()
-        setOrders(json.data || json.orders || [])
-      }
-    } catch {}
-  }
-
-  useEffect(() => {
-    fetchOrders()
-  }, [isAuthenticated])
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setErrorMsg('')
+    if(formData.relatedOrderId&&!relatedOrderValid){setErrorMsg('Choose a verified related order or remove the attachment.');return}
     setLoading(true)
 
     try {
@@ -121,11 +101,11 @@ export function SubmitTicketPage() {
 
           {/* Category */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">Category *</label>
-            <select
+            <label htmlFor="ticket-category" className="text-sm font-semibold text-gray-700 dark:text-gray-300">Category *</label>
+            <select id="ticket-category"
               value={formData.category}
               onChange={e => setFormData({ ...formData, category: e.target.value })}
-              className="w-full border border-gray-200 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-xs bg-white dark:bg-gray-900 focus:outline-none focus:border-red-500"
+              className="w-full min-h-11 border border-gray-200 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-sm bg-white dark:bg-gray-900 focus:outline-none focus:border-red-500"
             >
               {categories.map(c => (
                 <option key={c.value} value={c.value}>{c.label}</option>
@@ -140,9 +120,9 @@ export function SubmitTicketPage() {
               {priorities.map(p => (
                 <button
                   type="button"
-                  key={p.value}
+                  key={p.value} aria-pressed={formData.priority===p.value}
                   onClick={() => setFormData({ ...formData, priority: p.value })}
-                  className={`py-2 text-xs font-semibold rounded-xl border transition ${
+                  className={`min-h-11 py-2 text-xs font-semibold rounded-xl border transition ${
                     formData.priority === p.value
                       ? 'border-red-600 bg-red-50 text-red-600 shadow-sm'
                       : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'
@@ -154,42 +134,26 @@ export function SubmitTicketPage() {
             </div>
           </div>
 
-          {/* Related Order Selector */}
-          {orders.length > 0 && (
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">Related Order (Optional)</label>
-              <select
-                value={formData.relatedOrderId}
-                onChange={e => setFormData({ ...formData, relatedOrderId: e.target.value })}
-                className="w-full border border-gray-200 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-xs bg-white dark:bg-gray-900 focus:outline-none focus:border-red-500"
-              >
-                <option value="">No specific order attached</option>
-                {orders.map(o => (
-                  <option key={o.id} value={o.id}>
-                    Order #{o.orderNumber || o.id.slice(-8)} — ৳{o.totalAmount.toLocaleString()} ({o.status})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          <BuyerOrderPicker value={formData.relatedOrderId} onChange={id=>setFormData(old=>({...old,relatedOrderId:id}))}
+            onValidityChange={setRelatedOrderValid} disabled={loading} label="Related order (optional)" />
 
           {/* Subject */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">Ticket Subject *</label>
-            <input
+            <label htmlFor="ticket-subject" className="text-sm font-semibold text-gray-700 dark:text-gray-300">Ticket Subject *</label>
+            <input id="ticket-subject"
               type="text"
               required
               placeholder="e.g. Broken angle grinder shipment in batch #8491"
               value={formData.subject}
               onChange={e => setFormData({ ...formData, subject: e.target.value })}
-              className="w-full border border-gray-200 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:border-red-500"
+              className="w-full min-h-11 border border-gray-200 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-red-500"
             />
           </div>
 
           {/* Description */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">Detailed Description *</label>
-            <textarea
+            <label htmlFor="ticket-description" className="text-sm font-semibold text-gray-700 dark:text-gray-300">Detailed Description *</label>
+            <textarea id="ticket-description"
               required
               rows={5}
               placeholder="Provide complete breakdown of the issue, item count, serial numbers, or supplier breach..."
@@ -203,8 +167,8 @@ export function SubmitTicketPage() {
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={loading}
-            className="w-full py-3.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl text-xs shadow-md transition disabled:opacity-50 flex items-center justify-center gap-2"
+            disabled={loading||Boolean(formData.relatedOrderId&&!relatedOrderValid)}
+            className="w-full min-h-11 py-3.5 bg-primary hover:bg-primary/90 text-white font-bold rounded-xl text-xs shadow-md transition disabled:opacity-50 flex items-center justify-center gap-2"
           >
             {loading ? (
               <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />

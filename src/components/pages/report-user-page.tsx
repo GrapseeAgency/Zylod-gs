@@ -1,4 +1,5 @@
 'use client'
+import {BuyerOrderPicker} from '@/components/orders/buyer-order-picker'
 
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -19,13 +20,7 @@ interface SupplierOption {
   ratingAvg?: number
 }
 
-interface UserOrder {
-  id: string
-  orderNumber: string
-  totalAmount: number
-  supplierName?: string
-  supplierId?: string
-}
+
 
 export function ReportUserPage() {
   const { navigate, goBack, pageParams } = useNavigationStore()
@@ -40,9 +35,9 @@ export function ReportUserPage() {
     relatedOrderId: pageParams.orderId || '',
   })
 
+  const [relatedOrderValid,setRelatedOrderValid]=useState(!formData.relatedOrderId)
   const [selectedEntityName, setSelectedEntityName] = useState(targetName)
   const [suppliers, setSuppliers] = useState<SupplierOption[]>([])
-  const [orders, setOrders] = useState<UserOrder[]>([])
   const [supplierSearch, setSupplierSearch] = useState('')
   const [showSupplierDropdown, setShowSupplierDropdown] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -74,21 +69,7 @@ export function ReportUserPage() {
     } catch {}
   }
 
-  async function fetchUserOrders() {
-    if (!isAuthenticated) return
-    try {
-      const res = await fetch('/api/orders/my-orders?limit=10')
-      if (res.ok) {
-        const json = await res.json()
-        setOrders(json.data || json.orders || [])
-      }
-    } catch {}
-  }
-
-  useEffect(() => {
-    fetchRegisteredSuppliers()
-    fetchUserOrders()
-  }, [])
+  useEffect(() => { fetchRegisteredSuppliers() }, [])
 
   function handleSelectSupplier(sup: SupplierOption) {
     setFormData(prev => ({ ...prev, reportedUserId: sup.id }))
@@ -111,6 +92,7 @@ export function ReportUserPage() {
       return
     }
     setErrorMsg('')
+    if(formData.relatedOrderId&&!relatedOrderValid){setErrorMsg('Choose a verified related order or remove the attachment.');return}
     setLoading(true)
 
     try {
@@ -227,8 +209,8 @@ export function ReportUserPage() {
 
               {/* Target Entity Picker */}
               <div className="space-y-1.5 relative">
-                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 flex items-center justify-between">
-                  <span>Reported Supplier / User Entity *</span>
+                <div className="text-sm font-semibold text-gray-700 dark:text-gray-300 flex items-center justify-between">
+                  <label htmlFor="report-target">Reported Supplier / User Entity *</label>
                   {formData.reportedUserId && (
                     <button
                       type="button"
@@ -239,11 +221,11 @@ export function ReportUserPage() {
                       ID: {formData.reportedUserId.slice(0, 14)}...
                     </button>
                   )}
-                </label>
+                </div>
 
                 {/* Search & Select Input */}
                 <div className="relative">
-                  <input
+                  <input id="report-target"
                     type="text"
                     placeholder="Search supplier company name or enter User/Supplier ID..."
                     value={supplierSearch || selectedEntityName || formData.reportedUserId}
@@ -294,11 +276,11 @@ export function ReportUserPage() {
 
               {/* Violation Reason */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">Specific Violation Type *</label>
-                <select
+                <label htmlFor="report-reason" className="text-sm font-semibold text-gray-700 dark:text-gray-300">Specific Violation Type *</label>
+                <select id="report-reason"
                   value={formData.reason}
                   onChange={e => setFormData({ ...formData, reason: e.target.value })}
-                  className="w-full border border-gray-200 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-xs bg-white dark:bg-gray-900 focus:outline-none focus:border-red-500 font-medium"
+                  className="w-full min-h-11 border border-gray-200 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-sm bg-white dark:bg-gray-900 focus:outline-none focus:border-red-500 font-medium"
                 >
                   {reasons.map(r => (
                     <option key={r.value} value={r.value}>{r.label}</option>
@@ -306,29 +288,13 @@ export function ReportUserPage() {
                 </select>
               </div>
 
-              {/* Related Order Selector */}
-              {orders.length > 0 && (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">Attach Related Wholesale Order (Optional)</label>
-                  <select
-                    value={formData.relatedOrderId}
-                    onChange={e => setFormData({ ...formData, relatedOrderId: e.target.value })}
-                    className="w-full border border-gray-200 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-xs bg-white dark:bg-gray-900 focus:outline-none focus:border-red-500"
-                  >
-                    <option value="">No specific order attached</option>
-                    {orders.map(o => (
-                      <option key={o.id} value={o.id}>
-                        Order #{o.orderNumber || o.id.slice(-8)} — ৳{o.totalAmount.toLocaleString()}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+              <BuyerOrderPicker value={formData.relatedOrderId} onChange={id=>setFormData(old=>({...old,relatedOrderId:id}))}
+                onValidityChange={setRelatedOrderValid} disabled={loading} label="Attach related wholesale order (optional)" />
 
               {/* Description & Evidence */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">Evidence & Detailed Report *</label>
-                <textarea
+                <label htmlFor="report-description" className="text-sm font-semibold text-gray-700 dark:text-gray-300">Evidence & Detailed Report *</label>
+                <textarea id="report-description"
                   required
                   rows={5}
                   placeholder="Provide precise details: Did they ask for direct bKash off-platform? Did they send counterfeit replica goods? Include chat excerpts, product serials, or consignment slips..."
@@ -342,13 +308,13 @@ export function ReportUserPage() {
               <div className="bg-slate-50 dark:bg-background border border-gray-200 dark:border-gray-800 rounded-2xl p-3.5 flex items-start gap-2.5">
                 <Lock className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
                 <p className="text-[11px] text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed">
-                  <strong>Reporter Anonymity Protected:</strong> The reported supplier will never see your identity. All claims are independently evaluated by Zylod Trust & Safety Compliance.
+                  <strong>Report for review:</strong> Your report is submitted to Zylod for review. Share only the details needed to assess it, and do not include payment credentials. Submission is not a moderation decision.
                 </p>
               </div>
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading||Boolean(formData.relatedOrderId&&!relatedOrderValid)}
                 className="w-full py-3.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl text-xs shadow-md transition disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {loading ? (

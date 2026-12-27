@@ -2,12 +2,13 @@
 
 import { useWebLocale } from '@/lib/web-locale'
 import {overallOrderStatus} from '@/lib/order-overall-status'
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, {useMemo} from 'react'
+import {useBuyerOrderHistory} from '@/components/orders/use-buyer-order-history'
+import {BuyerOrderSearch} from '@/components/orders/buyer-order-search'
+import {formatSettlementBdt} from '@/lib/settlement-display'
 import { Button } from '@/components/ui/button'
 import { PageLoader } from '@/components/ui/page-loader'
-import { Input } from '@/components/ui/input'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
 import {
   Menu, Search, QrCode, FileText, Truck, RotateCcw,
   MessageSquare, Package, AlertCircle
@@ -30,21 +31,13 @@ interface OrderCardItem {
   status: 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'partial' | 'returned'
   paymentStatus?: string
   supplierName: string
+  addressLabel:string|null
+  addressEvidence?:'order_snapshot'|'live_unverified'|'not_recorded'
 }
 
 interface ApiSubOrder {
   status?: string
   supplier?: { company_name?: string }
-}
-
-interface ApiOrder {
-  id?: string
-  order_number?: string
-  total_amount?: number
-  payment_status?: string
-  placed_at?: string
-  updated_at?: string
-  sub_orders?: ApiSubOrder[]
 }
 
 /** Mirror of the backend's overall-status logic (my-orders route). */
@@ -55,85 +48,16 @@ function deriveStatus(subOrders: ApiSubOrder[]): OrderCardItem['status'] {
 export function OrdersPage() {
   const {t,language}=useWebLocale()
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
-
-  const [searchQuery, setSearchQuery] = useState('')
-  const [activeTab, setActiveTab] = useState<'all' | OrderCardItem['status']>('all')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [orders, setOrders] = useState<OrderCardItem[]>([])
-
-  const loadOrders = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    setNeedsAuth(false)
-    try {
-      const res = await fetch('/api/orders/my-orders', { credentials: 'include' })
-      const json = await res.json().catch(() => null)
-
-      if (res.status === 401) {
-        setNeedsAuth(true)
-        setError(json?.error || 'Please sign in as a buyer to view your orders.')
-        setOrders([])
-        return
-      }
-      if (!res.ok || !json?.success) {
-        setError(json?.error || `Could not load orders (HTTP ${res.status})`)
-        setOrders([])
-        return
-      }
-
-      const data: ApiOrder[] = Array.isArray(json.data) ? json.data : []
-      setOrders(
-        data.map((o) => {
-          const subOrders = Array.isArray(o.sub_orders) ? o.sub_orders : []
-          const supplierNames = Array.from(
-            new Set(
-              subOrders
-                .map((so) => so.supplier?.company_name)
-                .filter((n): n is string => typeof n === 'string' && n.length > 0)
-            )
-          )
-          return {
-            id: o.id || o.order_number || '--',
-            poNumber: o.order_number ? `PO #${o.order_number}` : o.id || '--',
-            date: new Date(o.placed_at || o.updated_at || Date.now()).toLocaleDateString(
-              'en-US', { month: 'short', day: 'numeric', year: 'numeric' }
-            ),
-            subOrderCount: subOrders.length,
-            totalAmount: typeof o.total_amount === 'number' ? o.total_amount : 0,
-            status: deriveStatus(subOrders),
-            paymentStatus: o.payment_status,
-            supplierName: supplierNames.length > 0 ? supplierNames.join(', ') : '--',
-          }
-        })
-      )
-    } catch {
-      setError('Network error while loading your orders. Check your connection and retry.')
-      setOrders([])
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    loadOrders()
-  }, [loadOrders])
-
-  const filteredOrders = useMemo(() => {
-    return orders.filter((o) => {
-      const matchTab = activeTab === 'all' || o.status === activeTab
-      const matchQuery =
-        !searchQuery.trim() ||
-        o.poNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        o.supplierName.toLowerCase().includes(searchQuery.toLowerCase())
-      return matchTab && matchQuery
-    })
-  }, [orders, activeTab, searchQuery])
-
-  const showEmptyState = !loading && !error && orders.length === 0
-  const showNoMatches = !loading && !error && orders.length > 0 && filteredOrders.length === 0
+  const archive=useBuyerOrderHistory({limit:30})
+  const {loading,needsAuth,refresh:loadOrders,status:activeTab,setStatus:setActiveTab}=archive
+  const error=needsAuth?'Please sign in as a buyer to view your orders.':archive.error
+  const filteredOrders=useMemo<OrderCardItem[]>(()=>archive.rows.map(o=>{
+    const subOrders=Array.isArray(o.sub_orders)?o.sub_orders:[]
+    const supplierNames=Array.from(new Set(subOrders.map(s=>s.supplier?.company_name).filter(Boolean)))
+    return {id:o.id,poNumber:o.order_number,date:Number.isFinite(Date.parse(o.placed_at))?new Date(o.placed_at).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'Date not recorded',subOrderCount:subOrders.length,totalAmount:o.total_amount,status:deriveStatus(subOrders),paymentStatus:o.payment_status,supplierName:supplierNames.join(', ')||'Supplier not recorded',addressLabel:o.shipping_address?[o.shipping_address.label,o.shipping_address.city].filter(Boolean).join(', ')||null:null,addressEvidence:o.shipping_address_evidence}
+  }),[archive.rows])
+  const showEmptyState=!loading&&!error&&filteredOrders.length===0&&activeTab==='all'&&!archive.applied
+  const showNoMatches=!loading&&!error&&filteredOrders.length===0&&!showEmptyState
 
   const emptyState = (
     <div className="flex flex-col items-center justify-center text-center py-14 px-6">
@@ -205,17 +129,7 @@ export function OrdersPage() {
 
         {error && errorState}
 
-        {/* Search PO / Supplier Bar */}
-        <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
-          <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label={t('Search PO# or Supplier...')} placeholder={t("Search PO# or Supplier...")}
-            className="h-11 pl-10 pr-10 rounded-2xl bg-white dark:bg-gray-900 border-slate-200 dark:border-neutral-800 text-xs font-semibold text-slate-800 dark:text-neutral-200 placeholder:text-slate-400 dark:text-neutral-500"
-          />
-          <QrCode className="absolute right-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
-        </div>
+        <BuyerOrderSearch {...archive}/>
 
         {/* Filter Pills */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
@@ -230,7 +144,7 @@ export function OrdersPage() {
           ].map((tab) => (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key as any)}
+              onClick={() => setActiveTab(tab.key)}
               aria-pressed={activeTab===tab.key}
               className={`min-h-11 focus-visible:outline-2 focus-visible:outline-primary px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
                 activeTab === tab.key
@@ -247,7 +161,7 @@ export function OrdersPage() {
         {loading && <PageLoader className="md:hidden" />}
 
         {/* Orders List (mobile cards) */}
-        {!loading && !error && (
+        {!loading && (!error || filteredOrders.length>0) && (
           <div className="space-y-3.5 md:hidden">
             {showEmptyState && (
               <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs">
@@ -266,13 +180,13 @@ export function OrdersPage() {
 
               return (
                 <div
-                  key={order.id}
+                  key={order.id} data-buyer-order-id={order.id}
                   className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3"
                 >
                   {/* Header Row */}
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-black text-slate-900 dark:text-neutral-100 block">
+                    <div className="min-w-0">
+                      <span className="text-sm font-semibold text-slate-900 dark:text-neutral-100 block break-words">
                         {order.poNumber}
                       </span>
                       <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 block">
@@ -286,7 +200,7 @@ export function OrdersPage() {
                           {t(order.status)}
                         </span>
                         <span className="text-sm font-black text-primary">
-                          {formatPrice(order.totalAmount)}
+                          {formatSettlementBdt(order.totalAmount)}
                         </span>
                       </div>
                       {order.paymentStatus && order.paymentStatus !== 'paid' && (
@@ -296,6 +210,8 @@ export function OrdersPage() {
                       )}
                     </div>
                   </div>
+
+                  {order.addressLabel&&<p className="text-xs text-muted-foreground break-words">{t(order.addressEvidence==='order_snapshot'?'Recorded delivery':'Current address (order-time not verified)')}: {order.addressLabel}</p>}
 
                   {/* Supplier Summary Row */}
                   <div className="flex gap-3 items-center pt-1">
@@ -372,10 +288,11 @@ export function OrdersPage() {
                   const isDelivered = order.status === 'delivered'
 
                   return (
-                    <tr key={order.id} className="hover:bg-red-50/30">
+                    <tr key={order.id} data-buyer-order-id={order.id} className="hover:bg-red-50/30">
                       <td className="px-4 py-3 font-black text-slate-900 dark:text-neutral-100 whitespace-nowrap">{order.poNumber}</td>
                       <td className="px-4 py-3 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 whitespace-nowrap">
                         {order.date} • {order.subOrderCount} {t(order.subOrderCount===1?'shipment':'shipments')}
+                        {order.addressLabel&&<span className="block max-w-[13rem] whitespace-normal break-words">{t(order.addressEvidence==='order_snapshot'?'Recorded delivery':'Current address (order-time not verified)')}: {order.addressLabel}</span>}
                       </td>
                       <td className="px-4 py-3 min-w-0">
                         <div className="flex items-center gap-3">
@@ -392,7 +309,7 @@ export function OrdersPage() {
                           {t(order.status)}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right font-black text-primary whitespace-nowrap">{formatPrice(order.totalAmount)}</td>
+                      <td className="px-4 py-3 text-right font-black text-primary whitespace-nowrap">{formatSettlementBdt(order.totalAmount)}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="flex flex-wrap items-center justify-end gap-2">
                             <Button variant="outline" className="min-h-11 px-3" onClick={()=>navigate('order-detail',{orderId:order.id})}>{t('View Details')}</Button>
@@ -407,6 +324,7 @@ export function OrdersPage() {
             </tbody>
           </table>
         </div>
+        {archive.page?.hasMore&&<Button variant="outline" className="min-h-11 w-full" disabled={archive.loading||archive.loadingMore} onClick={archive.loadMore}>{t(archive.loadingMore?'Loading…':'Load more orders')}</Button>}
       </main>
     </div>
   )
