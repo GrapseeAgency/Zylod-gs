@@ -305,7 +305,7 @@ export async function PATCH(request: NextRequest) {
           const row = await tx.products.update({
             where: { id: r.id },
             data: {
-              ...(u.newQuantity!==undefined||u.delta!==undefined?{stockQuantity:target}:{}),
+              ...(u.newQuantity!==undefined||u.delta!==undefined?{stockQuantity:target,inventoryRevision:{increment:1}}:{}),
               ...(thresholdTouched ? { stockAlertThreshold: u.stockAlertThreshold } : {}),
             },
             select: { stockQuantity: true, updatedAt: true, stockAlertThreshold: true },
@@ -335,7 +335,7 @@ export async function PATCH(request: NextRequest) {
       for(const parentId of changedParents) {
         const before=await tx.products.findUniqueOrThrow({where:{id:parentId},select:{stockQuantity:true}})
         const sum=await tx.productVariants.aggregate({where:{productId:parentId},_sum:{stockQuantity:true}})
-        const parent=await tx.products.update({where:{id:parentId},data:{stockQuantity:roundQty(sum._sum.stockQuantity??0)},select:{stockQuantity:true,updatedAt:true}})
+        const parent=await tx.products.update({where:{id:parentId},data:{stockQuantity:roundQty(sum._sum.stockQuantity??0),inventoryRevision:{increment:1}},select:{stockQuantity:true,updatedAt:true}})
         applied.push({productId:parentId,before:before.stockQuantity,after:parent.stockQuantity,updatedAt:parent.updatedAt})
       }
       return applied

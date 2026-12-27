@@ -212,6 +212,7 @@ export async function PATCH(
             maxOrderQty: payload.maxOrderQty ?? null,
             basePrice: payload.basePrice,
             currency: payload.currency,
+            inventoryRevision: { increment: 1 },
             stockQuantity: payload.variants?.length ? roundQty(payload.variants.reduce((sum,v)=>sum+roundQty(v.stockQuantity),0)) : roundQty(payload.stockQuantity),
             // Task 57-b: seller-tuned PDP low-stock threshold (null = platform default 5).
             stockAlertThreshold: payload.stockAlertThreshold ?? null,

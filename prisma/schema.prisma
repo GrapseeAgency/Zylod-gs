@@ -343,6 +343,10 @@ model products {
   // currency default BDT
   currency            String   @default("BDT")
   stockQuantity       Float
+  // Monotonic stock-write epoch: every reservation, restock or SKU/stock edit
+  // increments this in the same transaction. Warehouse declarations are only
+  // current for their recorded epoch; returning to the same total is not proof.
+  inventoryRevision   Int      @default(0)
   // Seller-tuned low-stock urgency threshold shown on the PDP ("Only X left").
   // Null = platform default (5). Kept on the product, not per variant —
   // variant stock inherits the parent's threshold.
@@ -365,6 +369,7 @@ model products {
   images          productImages[]
   priceTiers      productPriceTiers[]
   variants        productVariants[]
+  warehouseSkuStocks warehouseSkuStocks[]
   cartItems       cartItems[]
   orderItems      orderItems[]
   reviews         reviews[]
@@ -461,6 +466,7 @@ model productVariants {
   cartItems   cartItems[]
   orderItems  orderItems[]
   stockAlerts stockAlerts[]
+  warehouseSkuStocks warehouseSkuStocks[]
 
   @@index([productId])
 }
@@ -1280,9 +1286,48 @@ model warehouseLocations {
   createdAt    DateTime @default(now())
 
   supplier supplierProfiles @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  skuStocks warehouseSkuLocationStocks[]
 
   @@index([supplierId])
   @@index([district])
+}
+
+// Explicit seller/operator reconciliation of location counts to one existing
+// marketplace SKU. This is a snapshot, not a guessed fulfillment assignment.
+// The aggregate stock remains authoritative and every stock-write epoch makes
+// an older declaration stale, including a net-zero sale/cancellation pair.
+model warehouseSkuStocks {
+  id                  String   @id @default(cuid())
+  productId           String
+  variantId           String?
+  // Non-null key avoids SQLite's nullable unique-pair ambiguity: base or variant:<id>.
+  skuKey              String
+  inventoryRevision   Int
+  aggregateQuantity   Float
+  unallocatedQuantity Float
+  allocationRevision  Int      @default(1)
+  reconciledById      String
+  reconciledAt        DateTime @default(now())
+
+  product products @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant productVariants? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  locations warehouseSkuLocationStocks[]
+
+  @@unique([productId, skuKey])
+  @@index([variantId])
+}
+
+model warehouseSkuLocationStocks {
+  id         String @id @default(cuid())
+  skuStockId String
+  warehouseId String
+  quantity   Float
+
+  skuStock warehouseSkuStocks @relation(fields: [skuStockId], references: [id], onDelete: Cascade)
+  warehouse warehouseLocations @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  @@unique([skuStockId, warehouseId])
+  @@index([warehouseId])
 }
 
 // ============================================================

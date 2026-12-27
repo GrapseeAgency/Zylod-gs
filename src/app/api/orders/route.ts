@@ -914,7 +914,7 @@ export async function POST(request: NextRequest) {
             // sequential, so the last write per product wins the map entry.
             const affectedProduct = await tx.products.updateMany({
               where: { id: item.productId, stockQuantity: { gte: item.quantity } },
-              data: { stockQuantity: { decrement: item.quantity }, soldCount: { increment: item.quantity } },
+              data: { stockQuantity: { decrement: item.quantity }, soldCount: { increment: item.quantity }, inventoryRevision: { increment: 1 } },
             })
             const updatedProduct = await tx.products.findUniqueOrThrow({
               where: { id: item.productId }, select: { stockQuantity: true, soldCount: true },

@@ -504,7 +504,7 @@ export async function POST(request: NextRequest) {
         // Product-level stock decrement + soldCount (existing behaviour kept)
         const updated = await tx.products.updateMany({
           where: { id: productId, stockQuantity: { gte: qty } },
-          data: { stockQuantity: { decrement: qty }, soldCount: { increment: qty } },
+          data: { stockQuantity: { decrement: qty }, soldCount: { increment: qty }, inventoryRevision: { increment: 1 } },
         })
         if (updated.count !== 1) throw new StockError('Insufficient remaining product stock',product.stockQuantity)
 
