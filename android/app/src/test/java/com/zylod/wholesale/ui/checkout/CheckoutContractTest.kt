@@ -63,7 +63,7 @@ class CheckoutContractTest {
         assertNotEquals(checkoutCartFingerprint(chosen.items), checkoutCartFingerprint(chosen.items.map { it.copy(unitPrice = 1.0) }))
     }
 
-    @Test fun exactSavedIntentContainsRealSelectedLineIdsAndExplicitConsentNeverPrices() {
+    @Test fun exactSavedIntentContainsRealSelectedLineIdsAndPricePreconditionsNeverClientCharges() {
         val a = row()
         val b = row(id = "line-b", supplier = "seller-b", quantity = 2.0, price = 100.0, variant = null)
         val choice = CheckoutShippingChoice("seller-a", "actual-method", 21.25)
@@ -78,11 +78,27 @@ class CheckoutContractTest {
         assertTrue(data.getValue("acceptSeparateShipping").jsonPrimitive.boolean)
         assertEquals(21.25, data.getValue("shippingChoices").jsonArray.single().jsonObject.getValue("expectedPrice").jsonPrimitive.double, 0.0)
         assertEquals(.26, data.getValue("items").jsonArray.first().jsonObject.getValue("quantity").jsonPrimitive.double, 0.0)
+        assertEquals(120.0, data.getValue("items").jsonArray.first().jsonObject.getValue("expectedUnitPrice").jsonPrimitive.double, 0.0)
+        assertEquals(100.0, data.getValue("items").jsonArray.last().jsonObject.getValue("expectedUnitPrice").jsonPrimitive.double, 0.0)
         assertEquals("variant-a", data.getValue("items").jsonArray.first().jsonObject.getValue("variantId").jsonPrimitive.content)
         assertFalse(data.getValue("items").jsonArray.last().jsonObject.containsKey("variantId"))
-        assertFalse(intent.body.contains("unitPrice")); assertFalse(intent.body.contains("totalPrice")); assertFalse(intent.body.contains("shippingFee"))
+        for (line in data.getValue("items").jsonArray) {
+            assertFalse(line.jsonObject.containsKey("unitPrice"))
+            assertFalse(line.jsonObject.containsKey("totalPrice"))
+        }
+        assertFalse(data.containsKey("shippingFee"))
         assertEquals(intent, json.decodeFromString<NativeCheckoutAttempt>(json.encodeToString(NativeCheckoutAttempt.serializer(), intent)))
         assertEquals(intent.body, buildCheckoutAttempt(json, listOf(a, b), "actual-address", "bank_transfer", null, listOf(choice), true, key).body)
+    }
+
+    @Test fun expectedUnitPriceUsesLegacyRecordedValueWithoutInventedRoundingAndOldBodyStillDecodes() {
+        val legacy = row(price = 119.751)
+        val attempt = buildCheckoutAttempt(json, listOf(legacy), "actual-address", "bank_transfer", null, emptyList(), true)
+        val data = json.parseToJsonElement(attempt.body).jsonObject
+        assertEquals(119.751, data.getValue("items").jsonArray.single().jsonObject.getValue("expectedUnitPrice").jsonPrimitive.double, 0.0)
+        val old = """{"shippingAddressId":"a","paymentMethod":"bank_transfer","acceptSeparateShipping":true,"cartItemIds":["line-a"],"items":[{"productId":"p","quantity":0.26}]}"""
+        val restored = json.decodeFromString<com.zylod.wholesale.data.api.CheckoutCreatePayload>(old)
+        assertNull(restored.items.single().expectedUnitPrice)
     }
 
     @Test fun pendingAttemptDoesNotCrossBuyerOrServerAndAmbiguousResponsesKeepIt() {

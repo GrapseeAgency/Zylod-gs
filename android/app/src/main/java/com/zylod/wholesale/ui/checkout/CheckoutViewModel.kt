@@ -790,8 +790,16 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
             selectedAddressId = rejectedPayload?.shippingAddressId ?: st.selectedAddressId,
             paymentMethod = if (status == 402) "" else (rejectedPayload?.paymentMethod ?: st.paymentMethod),
             shippingChoices = emptyMap(), separateShippingAccepted = false,
-            error = if (rejection?.code == "SHIPPING_QUOTE_CHANGED") "The courier fee changed. Review the new quote and explicitly confirm again."
-                else message ?: "Order rejected (HTTP $status). Review checkout and try again.") }
+            error = when (rejection?.code) {
+                "SHIPPING_QUOTE_CHANGED" -> "The courier fee changed. Review the new quote and explicitly confirm again."
+                "PRODUCT_PRICE_CHANGED" -> {
+                    val previous = rejection.expectedUnitPrice?.takeIf { it.isFinite() && it > 0.0 }
+                    val current = rejection.currentUnitPrice?.takeIf { it.isFinite() && it > 0.0 }
+                    if (previous != null && current != null) "A product's unit price changed from ৳${BigDecimal.valueOf(previous).stripTrailingZeros().toPlainString()} to ৳${BigDecimal.valueOf(current).stripTrailingZeros().toPlainString()}. Review current goods and shipping before confirming again."
+                    else "A product price changed. Review current goods and shipping before confirming again."
+                }
+                else -> message ?: "Order rejected (HTTP $status). Review checkout and try again."
+            }) }
         val lowered = message.orEmpty().lowercase(Locale.US)
         if (lowered.contains("coupon")) removeCoupon()
         loadSelectedCart(base)

@@ -833,8 +833,16 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
                         if (item.variantName != null && item.variantValue != null) Text("${item.variantName}: ${item.variantValue}",
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(item.supplierName.ifBlank { "Supplier" }, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (checkoutRowEligible(item)) Text("${formatBdt(item.unitPrice)} / ${item.purchaseUnit}",
-                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (checkoutRowEligible(item)) {
+                            // New listings are exact BDT hundredths. A historical
+                            // off-grid price is shown as recorded, matching the
+                            // expected unit-price precondition instead of hiding
+                            // its extra declared digits behind currency format.
+                            val reviewedPrice = if (validCheckoutQuotePrice(item.unitPrice)) formatBdt(item.unitPrice)
+                                else "৳" + com.zylod.wholesale.data.api.exactQuantityText(item.unitPrice)
+                            Text("$reviewedPrice / ${item.purchaseUnit}", fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(

@@ -18,7 +18,8 @@ import retrofit2.http.Query
  *  - POST api/orders — real selected server-cart IDs and exact product/variant
  *    quantities, buyer address, explicit payment method/separate-shipping
  *    acceptance, optional coupon and selected courier method/expected fee.
- *    The fee is only an authoritative-requote precondition, never the charge.
+ *    Reviewed unit price and courier fee are authoritative-requote preconditions,
+ *    never client-chosen charges.
  *    A persisted exact JSON body + Idempotency-Key supports a 201 fresh
  *    receipt or 200 recovery of that same receipt; no price totals are sent.
  *  - GET api/shipping/quote — per-supplier courier options for the selected
@@ -60,12 +61,14 @@ interface CheckoutApi {
 
 /* ─── t273 DTOs — Checkout-prefixed, unique across the codebase ──────────── */
 
-/** One POST api/orders items[] row — the web Zod schema's exact three fields. */
+/** One actual selected purchase line, optionally bound to its reviewed unit price. */
 @Serializable
 data class CheckoutCreateItem(
     val productId: String,
     val variantId: String? = null,
     val quantity: Double,
+    /** Actual reviewed current server unit price; optional for old receipts. */
+    val expectedUnitPrice: Double? = null,
 )
 
 /** One selected shipment's actual courier identity and reviewed fee. */
@@ -264,6 +267,12 @@ data class CheckoutErrorDto(
     val methodId: String? = null,
     val expectedPrice: Double? = null,
     val currentQuote: CheckoutQuoteOption? = null,
+    val productId: String? = null,
+    val variantId: String? = null,
+    val quantity: Double? = null,
+    val expectedUnitPrice: Double? = null,
+    val currentUnitPrice: Double? = null,
+    val priceSource: String? = null,
 )
 
 /**

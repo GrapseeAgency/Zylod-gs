@@ -383,6 +383,54 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     revised_total=scroll_to_tag("checkout-payable",attempts=12)
     assert "253.45" in label(revised_total),"Revised selected goods plus shipping total is incorrect"
     screenshot("22b-real-revised-checkout-consent")
+    # Real ordinary seller edits must not silently change an already-reviewed
+    # product price. Use only the selected disposable nonvariant bundle's
+    # versioned existing listing, preserve every other declared term/image.
+    seller_login=api("/api/auth/login",body={"email":"green.jute@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})
+    assert seller_login.get("success") and seller_login.get("token"),"Disposable seller fixture login failed"
+    seller=seller_login["token"]
+    if os.environ.get("GITHUB_ACTIONS")=="true": print("::add-mask::"+seller,flush=True)
+    path="/api/supplier/products/"+quote(bundle["id"])
+    listing=api(path,seller)["data"]
+    assert listing.get("isApproved") and not listing.get("variants") and listing["bundleSize"]==50
+    body={k:listing[k] for k in ("name","categoryId","description","unit","moq","basePrice","stockQuantity","currency","bundleSize","weightKg","maxOrderQty","stockAlertThreshold","isCustomizable","isActive","thumbnailUrl") if k in listing}
+    for k in ("brand","sku"):
+        if listing.get(k) is not None: body[k]=listing[k]
+    body.update(expectedInventoryRevision=listing["inventoryRevision"],expectedUpdatedAt=listing["updatedAt"],
+        images=[{"imageUrl":x["imageUrl"],"sortOrder":x["sortOrder"]} for x in listing.get("images",[])],
+        variants=[],videos=[{**{"url":x["videoUrl"],"sortOrder":x["sortOrder"]},**({"title":x["title"]} if x.get("title") is not None else {})} for x in listing.get("videos",[])])
+    body["priceTiers"]=[]
+    changed_tier=False
+    for tier in listing["priceTiers"]:
+        row={"minQty":tier["minQty"],"maxQty":tier.get("maxQty"),"pricePerUnit":tier["pricePerUnit"]}
+        if tier["minQty"]<=b["quantity"] and (tier.get("maxQty") is None or b["quantity"]<=tier["maxQty"]):
+            assert tier["pricePerUnit"]==100
+            row["pricePerUnit"]=101; changed_tier=True
+        body["priceTiers"].append(row)
+    assert changed_tier,"Selected bundle did not have its expected recorded tier"
+    req=Request(BASE+path,method="PATCH",headers={"Content-Type":"application/json","Authorization":"Bearer "+seller},data=json.dumps(body).encode())
+    with urlopen(req,timeout=30) as changed:
+        updated=json.load(changed); assert updated.get("success") and updated["data"]["isApproved"],"Disposable price-only edit did not preserve eligibility"
+    latest=cart_lines(token)
+    chosen=[x for x in latest if x["id"] in selected_ids]
+    assert len(chosen)==2
+    edited=next(x for x in chosen if x["id"]==b["id"])
+    assert edited["quantity"]==2 and edited["unitPrice"]==101,"Actual cart did not expose changed supplier unit price"
+    place=scroll_to_tag("checkout-place-order",attempts=12)
+    assert place.get("enabled")=="true"
+    local_endpoint(); tap(place)
+    scroll_to_tag("checkout-error-banner",attempts=14)
+    wait(lambda n:"cart terms changed" in label(n).lower() or "product price changed" in label(n).lower() or "unit price changed" in label(n).lower(),"native revised actual goods price review required",30)
+    assert {x["id"] for x in api("/api/orders?limit=50",token)["data"]}==earlier,"Changed product price created an order before review"
+    scroll_to_tag("checkout-item-"+b["id"],attempts=12)
+    has_text("101 / bundle")
+    tap(scroll_to_tag("checkout-quote-"+measured_supplier+"-"+mid,attempts=12))
+    goods_consent=scroll_to_tag("checkout-separate-shipping-consent",attempts=12)
+    assert not checked_state(goods_consent),"Separate shipping consent was retained across changed goods terms"
+    tap(goods_consent)
+    goods_total=scroll_to_tag("checkout-payable",attempts=12)
+    assert "255.45" in label(goods_total),"Native review did not use the changed actual goods unit price"
+    screenshot("22c-real-revised-goods-consent")
     place=scroll_to_tag("checkout-place-order",attempts=12)
     assert place.get("enabled")=="true"
     local_endpoint(); tap(place)
@@ -395,7 +443,7 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     assert order.get("checkoutKey") and order.get("checkoutExactQuantity") is True,"Native order did not use current keyed exact selected checkout"
     assert order.get("shippingFee")==22.25 and order.get("paymentStatus")!="paid"
     native_lines=[x for g in order["subOrders"] for x in g["items"]]
-    assert {(x["productId"],x.get("variantId"),float(x["quantity"])) for x in native_lines}=={(x["productId"],x.get("variantId"),float(x["quantity"])) for x in chosen}
+    assert {(x["productId"],x.get("variantId"),float(x["quantity"]),float(x["unitPrice"])) for x in native_lines}=={(x["productId"],x.get("variantId"),float(x["quantity"]),float(x["unitPrice"])) for x in chosen}
     measure=next(g for g in order["subOrders"] if g["supplierId"]==measured_supplier)
     unquoted=next(g for g in order["subOrders"] if g["supplierId"]==unquoted_supplier)
     assert measure["shippingMethodId"]==mid and measure["shippingCost"]==22.25
@@ -406,7 +454,7 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     by_id={x["id"]:x for x in chosen}
     retry_items=[]
     for id in shown:
-        x=by_id[id]; line={"productId":x["productId"],"quantity":x["quantity"]}
+        x=by_id[id]; line={"productId":x["productId"],"quantity":x["quantity"],"expectedUnitPrice":x["unitPrice"]}
         if x.get("variantId"): line["variantId"]=x["variantId"]
         retry_items.append(line)
     body={"shippingAddressId":address_id,"paymentMethod":"bank_transfer","shippingChoices":[{"supplierId":measured_supplier,"methodId":mid,"expectedPrice":22.25}],"acceptSeparateShipping":True,"cartItemIds":shown,"items":retry_items}
@@ -419,7 +467,7 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     tap(has_text("Continue Shopping")); home(); tap(by_tag("tab-cart")); has_text("Your Cart")
     for id in remaining: scroll_to_tag("cart-select-"+id,attempts=12)
     screenshot("24-real-unselected-cart-preserved")
-    record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee requires renewed selection/consent, one disposable unpaid keyed order, same-key receipt replay and unselected cart preserved")
+    record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, one disposable unpaid keyed order, same-key receipt replay and unselected cart preserved")
 
 def barcode_manual(code):
     field=scroll_to_tag("barcode-manual-code")

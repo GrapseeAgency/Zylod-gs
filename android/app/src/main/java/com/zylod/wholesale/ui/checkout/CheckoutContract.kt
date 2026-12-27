@@ -142,7 +142,8 @@ internal fun buildCheckoutAttempt(json: Json, rows: List<CartItemData>, addressI
     val ids = rows.map { it.id }
     val payload = CheckoutCreatePayload(shippingAddressId = addressId, paymentMethod = paymentMethod,
         couponCode = coupon, shippingChoices = choices.ifEmpty { null }, acceptSeparateShipping = acceptedSeparateShipping,
-        cartItemIds = ids, items = rows.map { CheckoutCreateItem(it.productId, it.variantId, it.quantity) })
+        cartItemIds = ids, items = rows.map { CheckoutCreateItem(productId = it.productId, variantId = it.variantId,
+            quantity = it.quantity, expectedUnitPrice = it.unitPrice) })
     return NativeCheckoutAttempt(key, json.encodeToString(CheckoutCreatePayload.serializer(), payload), ids)
 }
 
