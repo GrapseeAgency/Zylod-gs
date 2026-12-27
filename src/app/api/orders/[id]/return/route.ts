@@ -4,6 +4,11 @@ import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { getSettingValue, RETURNS_WINDOW_DAYS_DEFAULT } from '@/lib/admin-settings'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { createHash } from 'node:crypto'
+import type { returnRequests, returnRequestItems } from '@prisma/client'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import { roundQty } from '@/lib/product-contract'
 
 class ReturnGuard extends Error { constructor(public status: number, message: string) { super(message) } }
@@ -13,6 +18,25 @@ function generateReturnNumber(): string {
   const ts = Date.now().toString(36).toUpperCase()
   const rnd = Math.random().toString(36).substring(2, 6).toUpperCase()
   return `RTN-${ts}-${rnd}`
+}
+
+function filingReceipt(orderNumber: string, created: returnRequests, items: returnRequestItems[]) {
+  return { success: true, data: { id: created.id, returnNumber: created.returnNumber, orderId: created.orderId, orderNumber,
+    status: created.status, shippingMethod: created.shippingMethod, estimatedRefund: created.estimatedRefund, refundCurrency: 'BDT',
+    items: items.map(i => ({ id: i.id, orderItemId: i.orderItemId, reason: i.reason, quantity: i.quantity, comments: i.comments })),
+    createdAt: created.createdAt.toISOString() },
+    message: 'Return request submitted. It is pending review by the Zylod team — you will see the decision on this order.' }
+}
+type SavedFiling = Pick<returnRequests,'id'|'orderId'|'requestHash'|'requestReceipt'|'status'|'estimatedRefund'>
+function replayFiling(row: SavedFiling, orderId: string, hash: string | null) {
+  if (row.orderId !== orderId || row.requestHash !== hash) throw new ReturnGuard(409, 'This return retry key belongs to a different return intent.')
+  let saved: ReturnType<typeof filingReceipt>
+  try { saved = JSON.parse(row.requestReceipt ?? 'null') } catch { throw new ReturnGuard(409, 'The original filing acknowledgement must be reconciled.') }
+  if (!saved?.success || saved.data?.id !== row.id || saved.data?.orderId !== row.orderId || !Array.isArray(saved.data.items))
+    throw new ReturnGuard(409, 'The original filing acknowledgement must be reconciled.')
+  return NextResponse.json({ success: true, replayed: true,
+    data: { ...saved.data, status: row.status, estimatedRefund: row.estimatedRefund },
+    filingReceipt: saved.data, message: `Existing return request retrieved. Current status: ${row.status}.` })
 }
 
 /**
@@ -38,46 +62,24 @@ export async function POST(
     const rl = checkRateLimit(request, 'return-request', 5, 60 * 1000)
     if (!rl.ok) return rateLimitResponse(rl)
 
-    let body: unknown
-    try {
-      body = await request.json()
-    } catch {
-      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
-    }
-
-    const { items, shippingMethod } = (body ?? {}) as {
-      items?: Array<{
-        itemId?: string
-        reason?: string
-        quantity?: number
-        comments?: string
-      }>
+    const submitted = await readPurchaseInputJson(request).catch(() => null)
+    if (!submitted) return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+    const { items: rawItems, shippingMethod } = (submitted.body ?? {}) as {
+      items?: Array<{ itemId?: string; reason?: string; quantity?: unknown; comments?: string }>
       shippingMethod?: string
     }
-
-    if (!Array.isArray(items) || items.length === 0) {
-      return NextResponse.json({ error: 'Please select at least one item to return' }, { status: 400 })
-    }
-    if (items.length > 50) {
-      return NextResponse.json({ error: 'Too many items in one return request' }, { status: 400 })
-    }
-    for (const item of items) {
-      if (!item?.itemId || typeof item.itemId !== 'string') {
-        return NextResponse.json({ error: 'Each returned item must reference an order item' }, { status: 400 })
-      }
-      if (!item.reason || typeof item.reason !== 'string' || !item.reason.trim()) {
-        return NextResponse.json({ error: 'Please provide a reason for each returned item' }, { status: 400 })
-      }
-      if (item.reason.trim().length > 500) {
-        return NextResponse.json({ error: 'Return reason must be 500 characters or fewer' }, { status: 400 })
-      }
-      if (item.comments != null && typeof item.comments !== 'string') {
-        return NextResponse.json({ error: 'Comments must be text' }, { status: 400 })
-      }
-      const qty = Number(item.quantity ?? 1)
-      if (!Number.isFinite(qty) || qty <= 0 || qty > 100000 || Math.abs(qty - roundQty(qty)) > 1e-8) {
-        return NextResponse.json({ error: 'Return quantity must be positive with at most two decimal places' }, { status: 400 })
-      }
+    if (!Array.isArray(rawItems) || rawItems.length === 0) return NextResponse.json({ error: 'Please select at least one item to return' }, { status: 400 })
+    if (rawItems.length > 50) return NextResponse.json({ error: 'Too many items in one return request' }, { status: 400 })
+    const items: Array<{ itemId: string; reason: string; quantity: number; comments: string | null }> = []
+    for (const [index, item] of rawItems.entries()) {
+      if (!item?.itemId || typeof item.itemId !== 'string') return NextResponse.json({ error: 'Each returned item must reference an order item' }, { status: 400 })
+      if (!item.reason || typeof item.reason !== 'string' || !item.reason.trim()) return NextResponse.json({ error: 'Please provide a reason for each returned item' }, { status: 400 })
+      if (item.reason.trim().length > 500) return NextResponse.json({ error: 'Return reason must be 500 characters or fewer' }, { status: 400 })
+      if (item.comments != null && typeof item.comments !== 'string') return NextResponse.json({ error: 'Comments must be text' }, { status: 400 })
+      // Retain the previous omitted/null quantity default, but do not round an explicitly supplied value.
+      const quantity = exactPurchaseQuantity(submitted.itemQuantities[index] ?? 1)
+      if (quantity === null || quantity > 100000) return NextResponse.json({ error: 'Return quantity must be positive with at most two decimal places' }, { status: 400 })
+      items.push({ itemId: item.itemId, reason: item.reason.trim(), quantity, comments: item.comments?.trim() || null })
     }
     const method = shippingMethod === 'dropoff' ? 'dropoff' : 'pickup'
 
@@ -90,8 +92,27 @@ export async function POST(
       return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
     }
 
+    const actor = auth.user
+    const requestKey = request.headers.get('Idempotency-Key') || null
+    if (requestKey && !/^[A-Za-z0-9_-]{16,100}$/.test(requestKey)) return NextResponse.json({ error: 'Invalid return retry key' }, { status: 400 })
+    const itemIds = [...new Set(items.map(i => i.itemId))]
+    if (itemIds.length !== items.length) return NextResponse.json({ error: 'List each item only once in a return request' }, { status: 400 })
+    // Order-independent exact intent: line IDs are unique and each submitted
+    // quantity, reason, comment and requested method belongs to the same filing.
+    const requestHash = requestKey ? createHash('sha256').update(JSON.stringify({
+      orderId: id, method, items: [...items].sort((a,b)=>a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0),
+    })).digest('hex') : null
+    const retryWhere = requestKey ? { requestActorId_requestKey: { requestActorId: actor.id, requestKey } } : null
+    const saved = async () => {
+      const row = retryWhere ? await db.returnRequests.findUnique({ where: retryWhere }) : null
+      return row ? replayFiling(row, id, requestHash) : null
+    }
+    const existingReceipt = await saved()
+    if (existingReceipt) return existingReceipt
+
     // A return only makes sense for an order that was actually paid.
     if (order.paymentStatus !== 'paid') {
+      const replay = await saved(); if (replay) return replay
       return NextResponse.json(
         { error: `Only paid orders can be returned — this order is ${order.paymentStatus}` },
         { status: 409 }
@@ -104,6 +125,7 @@ export async function POST(
       select: { id: true, returnNumber: true, status: true },
     })
     if (openReturn) {
+      const replay = await saved(); if (replay) return replay
       return NextResponse.json(
         { error: `A return for this order is already ${openReturn.status} (${openReturn.returnNumber})` },
         { status: 409 }
@@ -111,8 +133,6 @@ export async function POST(
     }
 
     // Items must belong to this order, from DELIVERED sub-orders, with sane quantities.
-    const itemIds = [...new Set(items.map(i => i.itemId as string))]
-    if (itemIds.length !== items.length) return NextResponse.json({ error: 'List each item only once in a return request' }, { status: 400 })
     const dbItems = await db.orderItems.findMany({
       where: { id: { in: itemIds }, subOrder: { orderId: id } },
       // supplierId rides along so the affected sellers can be told in real
@@ -126,7 +146,7 @@ export async function POST(
       if (!dbItem) {
         return NextResponse.json({ error: 'One or more selected items do not belong to this order' }, { status: 400 })
       }
-      const qty = Number(item.quantity ?? 1)
+      const qty = item.quantity
       if (qty > dbItem.quantity) {
         return NextResponse.json(
           { error: `Return quantity cannot exceed the ordered quantity (${dbItem.quantity})` },
@@ -134,6 +154,7 @@ export async function POST(
         )
       }
       if (dbItem.subOrder.status !== 'delivered') {
+        const replay = await saved(); if (replay) return replay
         return NextResponse.json(
           { error: `Items can only be returned after delivery — this order is still ${dbItem.subOrder.status}` },
           { status: 409 }
@@ -167,6 +188,7 @@ export async function POST(
       if (latestDelivered) {
         const windowMs = windowDays * 24 * 60 * 60 * 1000
         if (Date.now() - latestDelivered.trackedAt.getTime() > windowMs) {
+          const replay = await saved(); if (replay) return replay
           return NextResponse.json(
             {
               error: `Return window expired — delivered ${latestDelivered.trackedAt.toISOString()}, window is ${windowDays} days`,
@@ -187,13 +209,14 @@ export async function POST(
     const refundEstimate = items.reduce((sum, item) => {
       const dbItem = fullById.get(item.itemId as string)
       if (!dbItem) return sum
-      const qty = Number(item.quantity ?? 1)
+      const qty = item.quantity
       return sum + (dbItem.totalPrice * qty) / dbItem.quantity
     }, 0)
 
     // Recheck quantities, state and previous non-rejected claims inside the same transaction.
-    const actor = auth.user
-    const { created, createdItems } = await db.$transaction(async (tx) => {
+    const result = await checkoutTransaction(Boolean(requestKey), async (tx) => {
+      const replay = retryWhere ? await tx.returnRequests.findUnique({ where: retryWhere }) : null
+      if (replay) return { kind: 'replayed' as const, response: replayFiling(replay, id, requestHash) }
       const prior = await tx.returnRequests.findMany({ where: { orderId: id, status: { not: 'rejected' } }, select: { id: true, status: true } })
       if (prior.some(r => r.status === 'pending' || r.status === 'approved')) throw new ReturnGuard(409, 'An open return already exists for this order')
       const priorItems = await tx.returnRequestItems.findMany({ where: { returnRequestId: { in: prior.map(r => r.id) }, orderItemId: { in: itemIds } } })
@@ -201,7 +224,7 @@ export async function POST(
       for (const item of items) {
         const line = actual.find(l => l.id === item.itemId)
         const previouslyClaimed = priorItems.filter(p => p.orderItemId === item.itemId).reduce((sum, p) => sum + p.quantity, 0)
-        if (!line || line.subOrder.status !== 'delivered' || roundQty(previouslyClaimed + Number(item.quantity ?? 1)) > roundQty(line.quantity)) {
+        if (!line || line.subOrder.status !== 'delivered' || roundQty(previouslyClaimed + item.quantity) > roundQty(line.quantity)) {
           throw new ReturnGuard(409, 'Returned quantity must not exceed delivered quantity remaining after previous return claims')
         }
       }
@@ -216,15 +239,24 @@ export async function POST(
       const created = await tx.returnRequests.create({ data: {
         returnNumber: generateReturnNumber(), orderId: id, buyerId: order.buyerId, status: 'pending', shippingMethod: method,
         estimatedRefund: Math.round(Math.min(refundEstimate, remaining) * 100) / 100,
+        requestActorId: requestKey ? actor.id : null, requestKey, requestHash,
       } })
       const createdItems = await tx.returnRequestItems.createManyAndReturn({ data: items.map(item => ({
-        returnRequestId: created.id, orderItemId: item.itemId as string, reason: (item.reason as string).trim(),
-        quantity: roundQty(Number(item.quantity ?? 1)), comments: item.comments?.trim() || null,
+        returnRequestId: created.id, orderItemId: item.itemId, reason: item.reason,
+        quantity: item.quantity, comments: item.comments,
       })) })
       await tx.auditLogs.create({ data: { actorId: actor.id, action: 'order_return_request', entityType: 'returnRequests', entityId: created.id,
         metadata: JSON.stringify({ orderNumber: order.orderNumber, returnNumber: created.returnNumber, items: items.map(i => ({ itemId: i.itemId, reason: i.reason, quantity: i.quantity })), shippingMethod: method, estimatedRefund: created.estimatedRefund }) } })
-      return { created, createdItems }
+      const receipt = filingReceipt(order.orderNumber, created, createdItems)
+      if (requestKey) await tx.returnRequests.update({ where: { id: created.id }, data: { requestReceipt: JSON.stringify(receipt) } })
+      return { kind: 'created' as const, created, createdItems, receipt }
+    }).catch(async error => {
+      const replay = await saved()
+      if (replay) return { kind: 'replayed' as const, response: replay }
+      throw error
     })
+    if (result.kind === 'replayed') return result.response
+    const { created, createdItems } = result
 
     // Real-time (Task 59-a): every seller whose goods are being returned
     // gets a live return:new push on their seller:<supplierId> room, and
@@ -253,30 +285,10 @@ export async function POST(
       ),
     ])
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        id: created.id,
-        returnNumber: created.returnNumber,
-        orderId: id,
-        orderNumber: order.orderNumber,
-        status: created.status,
-        shippingMethod: created.shippingMethod,
-        estimatedRefund: created.estimatedRefund,
-        refundCurrency: 'BDT',
-        items: createdItems.map(i => ({
-          id: i.id,
-          orderItemId: i.orderItemId,
-          reason: i.reason,
-          quantity: i.quantity,
-          comments: i.comments,
-        })),
-        createdAt: created.createdAt.toISOString(),
-      },
-      message: 'Return request submitted. It is pending review by the Zylod team — you will see the decision on this order.',
-    })
+    return NextResponse.json(result.receipt)
   } catch (error) {
     if (error instanceof ReturnGuard) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (isCheckoutBusy(error)) return NextResponse.json({ error: 'This return filing is temporarily busy. Reload and retry the same request.' }, { status: 503, headers: { 'Retry-After': '2' } })
     console.error('Return request error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

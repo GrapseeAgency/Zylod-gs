@@ -2977,6 +2977,10 @@ model returnRequests {
   returnNumber    String    @unique
   orderId         String
   buyerId         String
+  requestActorId  String?
+  requestKey      String?
+  requestHash     String?
+  requestReceipt  String? // immutable filing acknowledgement; current decision remains on this row
   // status: pending | approved | rejected | refunded
   status          String    @default("pending")
   shippingMethod  String    @default("pickup")
@@ -2990,6 +2994,7 @@ model returnRequests {
   @@index([buyerId])
   @@index([orderId])
   @@index([status])
+  @@unique([requestActorId, requestKey])
 }
 
 model returnRequestItems {
