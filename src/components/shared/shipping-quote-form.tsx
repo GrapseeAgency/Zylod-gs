@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { Calculator, MapPin, PackageSearch } from 'lucide-react'
-import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
+import { explicitWholesaleHundredths, explicitShipmentWeightTicks, SHIPMENT_WEIGHT_TICKS_PER_KG } from '@/lib/explicit-wholesale-decimal'
 import type { QuoteOption } from '@/lib/shipping'
 import { useNavigationStore } from '@/store/navigation-store'
 
@@ -24,7 +24,7 @@ export function ShippingQuoteForm({ districts = [] }: { districts?: string[] }) 
   const [error, setError] = useState('')
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
-  const ticksWeight = explicitWholesaleHundredths(weight, 100_000)
+  const ticksWeight = explicitShipmentWeightTicks(weight)
   // Keep cent-level input and decimal query serialization representable in
   // JS numbers, independently of the configured free-above threshold.
   const ticksSubtotal = subtotal.trim() === '' ? null : explicitWholesaleHundredths(subtotal, Number.MAX_SAFE_INTEGER / 1000)
@@ -37,7 +37,7 @@ export function ShippingQuoteForm({ districts = [] }: { districts?: string[] }) 
     invalidate()
     const controller = new AbortController()
     request.current = controller
-    const lane = district.trim(), weightKg = ticksWeight / 100, value = ticksSubtotal === null ? null : ticksSubtotal / 100
+    const lane = district.trim(), weightKg = ticksWeight / SHIPMENT_WEIGHT_TICKS_PER_KG, value = ticksSubtotal === null ? null : ticksSubtotal / 100
     setLoading(true)
     try {
       const params = new URLSearchParams({ district: lane, weightKg: String(weightKg) })
@@ -63,7 +63,7 @@ export function ShippingQuoteForm({ districts = [] }: { districts?: string[] }) 
 
   return <section className="space-y-4 min-w-0" aria-label="Configured shipping quote">
     <form onSubmit={quote} className="bg-card border border-border rounded-2xl p-4 md:p-5 space-y-4">
-      <p className="text-sm text-muted-foreground">Enter the actual destination and known chargeable weight. Rates are calculated from the operator's active zone book, not from a connected carrier. Bangla and English digits, up to two decimal places, are accepted.</p>
+      <p className="text-sm text-muted-foreground">Enter the actual destination and known chargeable weight. Rates are calculated from the operator's active zone book, not from a connected carrier. Bangla and English digits are accepted. Enter known weight up to five decimal places in kg, and the BDT goods subtotal up to two decimal places.</p>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <label className="block min-w-0 text-sm font-medium">
           Destination district
@@ -72,8 +72,8 @@ export function ShippingQuoteForm({ districts = [] }: { districts?: string[] }) 
         </label>
         <label className="block min-w-0 text-sm font-medium">
           Chargeable weight (kg)
-          <input id={id + '-weight'} className={field + ' mt-1'} type="text" inputMode="decimal" value={weight} required placeholder="e.g. ২.৫০" onChange={e => { invalidate(); setWeight(e.target.value) }} aria-invalid={weight.trim() !== '' && ticksWeight === null} />
-          <span className="block mt-1 text-xs font-normal text-muted-foreground">Known weight from 0 to 100,000 kg. Blank is not zero.</span>
+          <input id={id + '-weight'} className={field + ' mt-1'} type="text" inputMode="decimal" value={weight} required placeholder="e.g. ০.৪২৩" onChange={e => { invalidate(); setWeight(e.target.value) }} aria-invalid={weight.trim() !== '' && ticksWeight === null} />
+          <span className="block mt-1 text-xs font-normal text-muted-foreground">Known weight from 0 to 100,000 kg, up to five decimal places. Blank is not zero.</span>
         </label>
         <label className="block min-w-0 text-sm font-medium">
           Goods subtotal (BDT, optional)

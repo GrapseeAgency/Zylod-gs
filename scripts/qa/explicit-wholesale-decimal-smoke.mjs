@@ -12,3 +12,16 @@ const cases=[
 for(const [raw,max,expected] of cases)assert.equal(parse(raw,max),expected,raw)
 assert.equal(parse('২.২৫',1e9)+parse('১.২৫',1e9)+parse('৯৫.৫০',1e9),parse('৯৯',1e9))
 console.log(`${cases.length} strict explicit decimal input cases passed; integer hundredths preserve exact quantity conservation`)
+
+const weight=explicit.exports.explicitShipmentWeightTicks
+const weights=[
+ ['০',0],['0.00000',0],['০.৪২৩',42300],['০.৪২২৯৯',42299],['0.00001',1],
+ ['1.23456',123456],['১,০০,০০০',10000000000],['100000.00000',10000000000],
+ ['100000.00001',null],['0.000001',null],['০.০০০০০১',null],['',null],[' ',null],
+ ['.423',null],['0.',null],['1.2.3',null],['-1',null],['+1',null],
+ ['1e-3',null],['1,2.3',null],['১,২৩৪.০০০০১',123400001],['1000000',null]
+]
+for(const [raw,expected] of weights)assert.equal(weight(raw),expected,raw)
+assert.equal(weight('০.৪২৩')/explicit.exports.SHIPMENT_WEIGHT_TICKS_PER_KG,.423)
+assert.equal(weight('0.00001')/explicit.exports.SHIPMENT_WEIGHT_TICKS_PER_KG,.00001)
+console.log(`${weights.length} exact manual shipment-weight cases passed; distinct five-place kg ticks retain calculated weights without changing amount grids`)
