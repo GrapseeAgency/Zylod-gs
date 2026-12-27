@@ -1,103 +1,68 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { catalogQuantityTerms } from '@/lib/catalog-quantity-terms'
+import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
+import { isCheckoutBusy } from '@/lib/checkout-write'
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const query = request.nextUrl.searchParams
+  const entered = query.get('quantity')
+  const hundredths = entered === null ? null : explicitWholesaleHundredths(entered, 10000)
+  if (entered !== null && (!hundredths || hundredths <= 0)) {
+    return NextResponse.json({ error: 'Enter a positive quantity up to 10,000, with no more than two decimal places.' }, { status: 400 })
+  }
+  const variantId = query.get('variantId')
+  if (variantId !== null && (!variantId.trim() || variantId.length > 120)) {
+    return NextResponse.json({ error: 'Invalid variant selection.' }, { status: 400 })
+  }
   try {
-    const { id } = await params
-
-    // Try to get product from database
-    const product = await db.products.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        basePrice: true,
-        unit: true,
-        moq: true,
-        stockQuantity: true,
-        thumbnailUrl: true,
-        description: true,
-        supplier: {
-          select: {
-            id: true,
-            companyName: true,
-            verificationStatus: true,
-            ratingAvg: true,
-          },
+    const data = await db.$transaction(async (tx) => {
+      const row = await tx.products.findFirst({
+        where: { id, isActive: true, isApproved: true },
+        select: {
+          id: true, name: true, slug: true, sku: true, basePrice: true, currency: true, unit: true, bundleSize: true,
+          moq: true, maxOrderQty: true, stockQuantity: true, thumbnailUrl: true, description: true,
+          supplier: { select: { id: true, companyName: true, verificationStatus: true, ratingAvg: true } },
+          category: { select: { id: true, name: true, slug: true } },
+          priceTiers: { orderBy: { minQty: 'asc' } },
+          variants: { orderBy: { id: 'asc' }, select: { id: true, productId: true, sku: true,
+            variantName: true, variantValue: true, stockQuantity: true, priceOverride: true } },
         },
-        category: {
-          select: { id: true, name: true, slug: true },
-        },
-        priceTiers: {
-          orderBy: { minQty: 'asc' },
-        },
-      },
-    })
-
-    if (!product) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-    }
-
-    // Map price tiers with computed discount
-    const priceTiers = product.priceTiers.map((tier, idx) => {
-      const discountPercent = product.basePrice > 0
-        ? Math.round(((product.basePrice - tier.pricePerUnit) / product.basePrice) * 100)
-        : 0
-
+      })
+      if (!row) return null
+      const { variants, priceTiers: sourceTiers, ...product } = row
+      const variant = variants.find(v => v.id === variantId) ?? null
+      if (variantId && !variant) return null
+      const needsVariant = !variant && variants.length > 0
+      const quantity = hundredths === null ? product.moq : hundredths / 100
+      const availableStock = Math.min(product.stockQuantity, variant?.stockQuantity ?? product.stockQuantity)
+      const bundleSize = product.bundleSize !== null && product.bundleSize > 1 ? product.bundleSize : null
+      const terms = await catalogQuantityTerms(tx, { productId: id, currency: product.currency, moq: product.moq,
+        maxOrderQty: product.maxOrderQty, availableStock }, quantity, variant, needsVariant)
+      const priceTiers = sourceTiers.map((tier, index) => ({
+        id: tier.id, tier: index + 1, minQty: tier.minQty, maxQty: tier.maxQty, pricePerUnit: tier.pricePerUnit,
+        discountPercent: product.basePrice > 0 ? Math.round((1 - tier.pricePerUnit / product.basePrice) * 100) : 0,
+        label: tier.maxQty === null ? `${tier.minQty}+` : `${tier.minQty}-${tier.maxQty}`,
+        status: 'available' as const, // filed parent price ladder; applicability is in quote/currentTier, not this label
+      }))
       return {
-        tier: idx + 1,
-        minQty: tier.minQty,
-        maxQty: tier.maxQty,
-        pricePerUnit: tier.pricePerUnit,
-        discountPercent,
-        label: tier.maxQty === null
-          ? `${tier.minQty}+`
-          : `${tier.minQty}-${tier.maxQty}`,
-        status: 'available' as const,
+        product, priceTiers, currentTier: terms.appliedTierId ? priceTiers.find(t => t.id === terms.appliedTierId) ?? null : null,
+        variantOptions: variants.map(v => ({ id: v.id, sku: v.sku, variantName: v.variantName, variantValue: v.variantValue,
+          availableStock: Math.min(v.stockQuantity, product.stockQuantity), priceOverride: v.priceOverride })),
+        stockInfo: { inStock: availableStock > 0, quantity: availableStock, shipsBy: null,
+          basis: variant ? 'selected_variant' : needsVariant ? 'product_aggregate' : 'product' },
+        quote: { ...terms, productId: id, variantId: variant?.id ?? null, productSku: product.sku, variantSku: variant?.sku ?? null,
+          supplierId: product.supplier.id, unit: bundleSize ? 'bundle' : product.unit, baseUnit: product.unit, bundleSize,
+          currency: product.currency, pricingBasis: 'catalog_quantity_before_cart_merges_discounts_or_shipping' },
       }
-    })
-
-    // Determine current tier based on a default quantity
-    const defaultQty = product.moq || 50
-    let currentTierIdx = 0
-    for (let i = priceTiers.length - 1; i >= 0; i--) {
-      if (defaultQty >= priceTiers[i].minQty) {
-        currentTierIdx = i
-        break
-      }
-    }
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        product: {
-          id: product.id,
-          name: product.name,
-          slug: product.slug,
-          basePrice: product.basePrice,
-          unit: product.unit,
-          moq: product.moq,
-          stockQuantity: product.stockQuantity,
-          thumbnailUrl: product.thumbnailUrl,
-          description: product.description,
-          supplier: product.supplier,
-          category: product.category,
-        },
-        priceTiers,
-        stockInfo: {
-          inStock: product.stockQuantity > 0,
-          quantity: product.stockQuantity,
-          shipsBy: 'Tomorrow',
-        },
-        currentTier: priceTiers[currentTierIdx] || null,
-      },
-    })
+    }, { maxWait: 5000, timeout: 10000 })
+    if (!data) return NextResponse.json({ error: 'Listed product or selected variant not found.' }, { status: 404 })
+    return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
+    if (isCheckoutBusy(error)) return NextResponse.json({ error: 'Catalog temporarily busy. Retry this lookup.' },
+      { status: 503, headers: { 'Retry-After': '2' } })
     console.error('Bulk pricing error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return NextResponse.json({ error: 'Bulk pricing unavailable.' }, { status: 500 })
   }
 }

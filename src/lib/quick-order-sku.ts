@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
-import { PricingError,resolveUnitPrice } from '@/lib/wholesale-pricing'
+import { catalogQuantityTerms } from '@/lib/catalog-quantity-terms'
 
 const pageSize=25
 
@@ -51,17 +51,7 @@ export async function lookupQuickOrderSku(params:Params){
     const common={querySku:sku,page,pageSize,hasMore:rows.length>pageSize,pricingBasis:'catalog_quantity_before_cart_merges_discounts_or_shipping' as const}
     if(needsChoice)return {...common,state:'choose' as const,options,line:null}
     const current=options[0],qty=quantity??current.moq
-    let issue:string|null=null,unitPrice:number|null=null,priceSource:string|null=null
-    if(current.currency!=='BDT')issue='unsupported_currency'
-    else if(!Number.isFinite(qty)||qty<=0||Math.round(qty*100)/100!==qty)issue='invalid_quantity'
-    else if(qty<current.moq)issue='below_current_moq'
-    else if(qty>10000||(current.maxOrderQty!==null&&qty>current.maxOrderQty))issue='above_current_maximum'
-    else if(qty>current.availableStock)issue='insufficient_stock'
-    else try{
-      const live=await resolveUnitPrice(tx,first.productId,qty,first.variantId?{id:first.variantId,productId:first.productId,priceOverride:first.priceOverride}:null)
-      if(!Number.isFinite(live.unitPrice)||live.unitPrice<=0)issue='pricing_unavailable'
-      else{unitPrice=live.unitPrice;priceSource=live.priceSource}
-    }catch(e){if(!(e instanceof PricingError))throw e;issue='pricing_unavailable'}
-    return {...common,state:'resolved' as const,options:[],line:{...current,quantity:qty,unitPrice,priceSource,lineTotal:unitPrice===null?null:Math.round(unitPrice*qty*100)/100,issue}}
+    const terms=await catalogQuantityTerms(tx,current,qty,first.variantId?{id:first.variantId,productId:first.productId,priceOverride:first.priceOverride}:null)
+    return {...common,state:'resolved' as const,options:[],line:{...current,...terms}}
   },{maxWait:5000,timeout:10000})
 }

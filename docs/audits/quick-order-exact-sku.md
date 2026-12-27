@@ -10,3 +10,11 @@ Optional query fields: `quantity` (positive, at most 10,000, up to two decimal p
 * Add only the reviewed IDs and quantity through the real cart API. For multiple lines `POST /api/cart/bulk` accepts `{items:[{productId,variantId,quantity}]}` and returns independent per-line accepted/merged/rejected results plus the repriced cart. It checks merged quantities against live availability and reads prices itself. Render confirmed server results; a lookup is not a reservation, checkout offer or freight promise.
 
 Launch guard: `scripts/qa/quick-order-sku-smoke.mjs` exercises actual product, variant, supplier, moderation and cart handlers on a fresh disposable loopback marketplace.
+
+## Same catalog terms by product ID
+
+`GET /api/products/{id}/bulk-pricing?quantity=2.01&variantId=…` uses the same canonical quote rule. It also works for catalog listings without a supplier SKU. Quantity is optional (defaults to exact MOQ); selecting an actual variant is mandatory on configurable listings, even if only one variant exists. A stale or unrelated variant, or an unlisted product, returns 404. A malformed quantity returns 400. No lookup records cart adds or orders.
+
+Existing `product,priceTiers,currentTier,stockInfo` response keys remain. `product.unit` is the base unit for compatibility. The filed parent price ladder is informational: `currentTier` is a row only if that specific server-resolved tier actually prices this quantity; it is null for a gap, base, variant override or blocked/unselected line. No first-tier fallback. `stockInfo` includes quantity/inStock and basis `product`, `product_aggregate` (not a variant commitment), or `selected_variant`. `shipsBy` is null: inventory gives no evidence of a dispatch or arrival date.
+
+`variantOptions` contains real IDs, names/values, SKUs, availability and overrides. `quote` includes the selected product/variant/SKU/supplier, `quantity,unit,baseUnit,bundleSize,currency,unitPrice,priceSource,appliedTierId,lineTotal,issue,pricingBasis`. Render the purchasing unit from quote, never multiply a bundle's price by its contents. As with exact-SKU lookup, monetary fields are null when the quote is unavailable, including `variant_required` before selection. Display the confirmed cart results from the cart API after adding.
