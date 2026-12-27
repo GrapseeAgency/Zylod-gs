@@ -9,11 +9,16 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import {CommercialQuantities,type CommercialQuantitySummary} from '@/components/shared/commercial-quantity-summary'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 
 interface Overview {
   gmv: number;
   totalOrders: number;
   unitsSold: number;
+  quantitySummary:CommercialQuantitySummary;
+  grossPaidLineValueBDT:number;
   aov: number;
   conversionRate: number | null;
   pageViews: number | null;
@@ -23,6 +28,8 @@ interface TopProduct {
   id: string;
   name: string;
   unitsSold: number;
+  quantitySummary:CommercialQuantitySummary;
+  grossPaidLineValueBDT:number;
   revenue: number;
 }
 
@@ -139,6 +146,7 @@ export function ProductConversionRatePagePage() {
           </Card>
         ) : data ? (
           <div className="space-y-6">
+            <p className="text-sm text-muted-foreground">All-time currently paid order lines, excluding cancelled or returned shipments. Gross item values before order discounts/refunds; not recognized revenue or cash. Conversion events and impressions are not tracked.</p>
             {/* Honest headline: the platform does not track conversion yet */}
             <Card className="shadow-sm border-l-4 border-l-amber-400 dark:bg-gray-900 dark:border-gray-800">
               <CardHeader className="pb-2">
@@ -169,11 +177,11 @@ export function ProductConversionRatePagePage() {
                 </div>
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3 pt-1">
                   <div className="rounded-lg border border-gray-100 p-3 dark:border-gray-800">
-                    <p className="text-[11px] text-gray-500 uppercase font-medium dark:text-gray-400 dark:text-gray-500">Orders (numerator)</p>
+                    <p className="text-[11px] text-gray-500 uppercase font-medium dark:text-gray-400 dark:text-gray-500">Paid shipments (context)</p>
                     <p className="text-lg font-bold text-gray-900 mt-1 dark:text-gray-100">
                       {data.overview.totalOrders.toLocaleString()}
                     </p>
-                    <p className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400">real, from paid order lines</p>
+                    <p className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400">Current paid non-cancelled/non-returned shipments; conversion events untracked</p>
                   </div>
                   <div className="rounded-lg border border-gray-100 p-3 dark:border-gray-800">
                     <p className="text-[11px] text-gray-500 uppercase font-medium dark:text-gray-400 dark:text-gray-500">Product Views (denominator)</p>
@@ -204,18 +212,18 @@ export function ProductConversionRatePagePage() {
                   <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
                     {data.overview.totalOrders.toLocaleString()}
                   </p>
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">paid, non-reversed</p>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">current paid, non-cancelled/non-returned</p>
                 </CardContent>
               </Card>
               <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
                     <Package className="w-4 h-4" />
-                    <span className="text-xs font-medium">Units Sold</span>
+                    <span className="text-xs font-medium">Recorded quantities</span>
                   </div>
-                  <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
-                    {data.overview.unitsSold.toLocaleString()}
-                  </p>
+                  <div className="mt-2 text-sm font-bold text-gray-900 dark:text-gray-100">
+                    <CommercialQuantities summary={data.overview.quantitySummary}/>
+                  </div>
                   <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">across all paid orders</p>
                 </CardContent>
               </Card>
@@ -230,7 +238,7 @@ export function ProductConversionRatePagePage() {
                   </p>
                   <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">
                     {data.topProducts[0]
-                      ? `${data.topProducts[0].unitsSold} units · ৳${data.topProducts[0].revenue.toLocaleString()}`
+                      ? formatSettlementBdt(data.topProducts[0].grossPaidLineValueBDT)+' paid line value'
                       : 'no sales yet'}
                   </p>
                 </CardContent>
@@ -240,7 +248,7 @@ export function ProductConversionRatePagePage() {
             {/* Per-product "what would feed a real conversion funnel" — units sold */}
             <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
               <CardHeader className="pb-2">
-                <CardTitle className="text-base dark:text-gray-100">Top Products by Units Sold</CardTitle>
+                <CardTitle className="text-base dark:text-gray-100">Top products by paid line value</CardTitle>
                 <CardDescription className="dark:text-gray-400 dark:text-gray-500">
                   The numerator inputs that a real conversion rate would slice by product
                 </CardDescription>
@@ -266,11 +274,11 @@ export function ProductConversionRatePagePage() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <h4 className="text-sm font-medium text-gray-900 truncate dark:text-gray-100">{p.name}</h4>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{p.unitsSold} units sold</p>
+                          <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500"><CommercialQuantities summary={p.quantitySummary}/></div>
                         </div>
                         <div className="text-right shrink-0">
                           <p className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                            ৳{p.revenue.toLocaleString()}
+                            {formatSettlementBdt(p.grossPaidLineValueBDT)}
                           </p>
                         </div>
                       </div>

@@ -10,6 +10,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import {CommercialQuantities,type CommercialQuantitySummary} from '@/components/shared/commercial-quantity-summary'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 import { Badge } from '@/components/ui/badge';
 import { useAuthStore } from '@/store/auth-store';
 import { AccountGate } from '@/components/shared/account-gate';
@@ -18,6 +21,8 @@ interface Overview {
   gmv: number;
   totalOrders: number;
   unitsSold: number;
+  quantitySummary:CommercialQuantitySummary;
+  grossPaidLineValueBDT:number;
   aov: number;
   conversionRate: number | null;
   pageViews: number | null;
@@ -27,6 +32,8 @@ interface TopProduct {
   id: string;
   name: string;
   unitsSold: number;
+  quantitySummary:CommercialQuantitySummary;
+  grossPaidLineValueBDT:number;
   revenue: number;
 }
 
@@ -40,6 +47,7 @@ interface RestockProduct {
   productName: string;
   stockQuantity: number;
   unit: string;
+  bundleSize:number|null;
   isActive: boolean;
   watchers: number;
   variantLabels: string[];
@@ -55,11 +63,10 @@ interface AnalyticsData {
   };
 }
 
-const bdt = (n: number) =>
-  `৳${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const bdt=formatSettlementBdt;
 
 const fmtDay = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric',timeZone:'UTC' });
 
 // Largest bar height (px) used in the 30-day mini chart.
 const MAX_BAR_H = 56;
@@ -183,15 +190,16 @@ export function ProductPerformancePagePage() {
           </Card>
         ) : data ? (
           <div className="space-y-6">
+            <p className="text-sm text-muted-foreground">All-time currently paid order lines, excluding cancelled or returned shipments. Gross item values before order discounts/refunds; not recognized revenue or cash. Chart, where shown, covers the recent 30 UTC placement days.</p>
             {/* Overview cards — all real, server-computed numbers */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <Card className="border-l-4 border-l-primary shadow-sm dark:bg-gray-900 dark:border-gray-800">
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start">
                     <div className="min-w-0">
-                      <p className="text-xs text-gray-500 font-medium uppercase dark:text-gray-400 dark:text-gray-500">GMV</p>
+                      <p className="text-xs text-gray-500 font-medium uppercase dark:text-gray-400 dark:text-gray-500">Paid line value</p>
                       <h3 className="text-lg font-bold text-gray-900 mt-1 dark:text-gray-100">
-                        {bdt(data.overview.gmv)}
+                        {bdt(data.overview.grossPaidLineValueBDT)}
                       </h3>
                     </div>
                     <div className="p-2 bg-red-50 rounded-lg dark:bg-rose-950/40 shrink-0">
@@ -204,7 +212,7 @@ export function ProductPerformancePagePage() {
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start">
                     <div className="min-w-0">
-                      <p className="text-xs text-gray-500 font-medium uppercase dark:text-gray-400 dark:text-gray-500">Orders</p>
+                      <p className="text-xs text-gray-500 font-medium uppercase dark:text-gray-400 dark:text-gray-500">Paid shipments</p>
                       <h3 className="text-lg font-bold text-gray-900 mt-1 dark:text-gray-100">
                         {data.overview.totalOrders.toLocaleString()}
                       </h3>
@@ -219,10 +227,10 @@ export function ProductPerformancePagePage() {
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start">
                     <div className="min-w-0">
-                      <p className="text-xs text-gray-500 font-medium uppercase dark:text-gray-400 dark:text-gray-500">Units Sold</p>
-                      <h3 className="text-lg font-bold text-gray-900 mt-1 dark:text-gray-100">
-                        {data.overview.unitsSold.toLocaleString()}
-                      </h3>
+                      <p className="text-xs text-gray-500 font-medium uppercase dark:text-gray-400 dark:text-gray-500">Recorded quantities</p>
+                      <div className="text-sm font-bold text-gray-900 mt-1 dark:text-gray-100">
+                        <CommercialQuantities summary={data.overview.quantitySummary}/>
+                      </div>
                     </div>
                     <div className="p-2 bg-amber-50 rounded-lg dark:bg-amber-950/40 shrink-0">
                       <Package className="h-4 w-4 text-amber-600 dark:text-amber-400" />
@@ -283,19 +291,19 @@ export function ProductPerformancePagePage() {
               </Card>
             </div>
 
-            {/* 30-day sales performance — real daily revenue from paid orders */}
+            {/* 30-day paid line value — real daily revenue from paid orders */}
             <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
               <CardHeader className="pb-2">
                 <CardTitle className="text-base dark:text-gray-100">Sales — last 30 days</CardTitle>
                 <CardDescription className="dark:text-gray-400 dark:text-gray-500">
-                  Daily gross from paid, non-reversed order lines
+                  Gross paid item values by recorded UTC placement date
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <div
                   className="flex items-end gap-[2px] overflow-x-auto no-scrollbar"
                   role="img"
-                  aria-label="Daily revenue for the last 30 days"
+                  aria-label="Recorded paid line values by UTC placement day for the last 30 days"
                 >
                   {data.salesPerformance.map((p) => {
                     const h = Math.round((p.bdt / peakBdt) * MAX_BAR_H);
@@ -307,7 +315,7 @@ export function ProductPerformancePagePage() {
                       >
                         <div
                           className="w-2 rounded-sm bg-primary/80"
-                          style={{ height: Math.max(2, h) }}
+                          style={{ height: p.bdt>0?Math.max(2,h):0 }}
                         />
                       </div>
                     );
@@ -325,7 +333,7 @@ export function ProductPerformancePagePage() {
               <CardHeader className="pb-2">
                 <CardTitle className="text-base dark:text-gray-100">Top Products</CardTitle>
                 <CardDescription className="dark:text-gray-400 dark:text-gray-500">
-                  By recognized revenue — your best sellers first
+                  By gross paid line value, before order discounts and later refunds
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -349,10 +357,10 @@ export function ProductPerformancePagePage() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <h4 className="text-sm font-medium text-gray-900 truncate dark:text-gray-100">{p.name}</h4>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{p.unitsSold} units sold</p>
+                          <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500"><CommercialQuantities summary={p.quantitySummary}/></div>
                         </div>
                         <div className="text-right shrink-0">
-                          <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{bdt(p.revenue)}</p>
+                          <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{bdt(p.grossPaidLineValueBDT)}</p>
                         </div>
                       </div>
                     ))}
@@ -371,7 +379,7 @@ export function ProductPerformancePagePage() {
                   </span>
                   {data.restockDemand.totalWatchers > 0 && (
                     <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">
-                      {data.restockDemand.totalWatchers} buyer{data.restockDemand.totalWatchers === 1 ? '' : 's'} waiting
+                      {data.restockDemand.totalWatchers} active watch{data.restockDemand.totalWatchers===1?'':'es'}
                     </Badge>
                   )}
                 </CardTitle>
@@ -398,7 +406,7 @@ export function ProductPerformancePagePage() {
                             {p.isActive
                               ? p.stockQuantity <= 0
                                 ? 'Out of stock'
-                                : `${p.stockQuantity} ${p.unit} in stock`
+                                : `${p.stockQuantity} ${reviewedPurchaseUnitLabel(p)} in stock`
                               : 'Listing hidden'}
                             {p.variantLabels.length > 0 && (
                               <span className="ml-1">· waiting on {p.variantLabels.join(', ')}</span>

@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
+import {effectiveInventoryAlertThreshold,inventoryAlertState} from '@/lib/inventory-alert-policy'
+import {monthKey,utcMonthStart} from '@/lib/commercial-report-window'
+import {currentlyPaidBooking,supplierPaidCommercialLines,summarizeSupplierCommercialLines,supplierCommercialLineScope} from '@/lib/supplier-commercial-report'
+import {parseAddressSnapshot} from '@/lib/addresses'
 
 /**
  * GET /api/supplier/dashboard
@@ -16,7 +20,8 @@ export async function GET(request: NextRequest) {
   try {
     const supplierId = auth.user.id
     const now = new Date()
-    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1)
+    const sixMonthsAgo = utcMonthStart(now,-5)
+    const currentMonth=utcMonthStart(now),nextMonth=utcMonthStart(now,1)
 
     const supplierProfile = await db.supplierProfiles.findUnique({
       where: { userId: supplierId },
@@ -34,10 +39,9 @@ export async function GET(request: NextRequest) {
 
     const [
       productsCount,
-      lowStockProducts,
+      inventoryProducts,
       allSubOrders,
-      topProducts,
-      productPerformance,
+      paidItems,
       revenueByMonthRaw,
       verificationDocs,
       buyerRegionsRaw,
@@ -51,9 +55,9 @@ export async function GET(request: NextRequest) {
     ] = await Promise.all([
       db.products.count({ where: { supplierId: { in: supplierScopeIds } } }),
       db.products.findMany({
-        where: { supplierId: { in: supplierScopeIds }, stockQuantity: { lte: 10 } },
-        select: { id: true, name: true, stockQuantity: true, moq: true },
-        take: 10,
+        where: { supplierId: { in: supplierScopeIds } },
+        select: { id: true, name: true, stockQuantity: true, stockAlertThreshold:true, unit:true,bundleSize:true },
+        orderBy:[{stockQuantity:'asc'},{id:'asc'}],
       }),
       db.subOrders.findMany({
         where: { supplierId: { in: supplierScopeIds } },
@@ -68,29 +72,9 @@ export async function GET(request: NextRequest) {
           },
         },
       }),
-      db.products.findMany({
-        where: { supplierId: { in: supplierScopeIds } },
-        orderBy: { soldCount: 'desc' },
-        take: 5,
-        select: { id: true, name: true, basePrice: true, stockQuantity: true, soldCount: true, categoryId: true, category: { select: { name: true } } },
-      }),
-      db.products.findMany({
-        where: { supplierId: { in: supplierScopeIds } },
-        orderBy: { soldCount: 'desc' },
-        take: 5,
-        select: {
-          id: true,
-          name: true,
-          soldCount: true,
-          ratingAvg: true,
-          category: { select: { name: true } },
-          orderItems: {
-            select: { quantity: true, unitPrice: true, totalPrice: true },
-          },
-        },
-      }),
+      supplierPaidCommercialLines(supplierScopeIds),
       db.subOrders.findMany({
-        where: { supplierId: { in: supplierScopeIds }, createdAt: { gte: sixMonthsAgo }, status: { notIn: ['cancelled', 'returned'] }, order: { paymentStatus: 'paid' } },
+        where: { supplierId: { in: supplierScopeIds }, createdAt: { gte: sixMonthsAgo,lt:nextMonth }, ...currentlyPaidBooking },
         select: { createdAt: true, subtotal: true, shippingCost: true },
       }),
       db.sellerVerificationDocuments.findMany({
@@ -102,12 +86,11 @@ export async function GET(request: NextRequest) {
         select: {
           order: {
             select: {
+              id:true,buyerId:true,shippingAddressSnapshot:true,
               shippingAddress: { select: { city: true } },
-              buyer: { select: { id: true, createdAt: true } },
             },
           },
         },
-        take: 200,
       }),
       /* RFQ truth: rfqRequests is the real chain (quoteRequests model was dead
          and purged in Task 52). Count = RFQs this supplier has quoted on. */
@@ -128,15 +111,15 @@ export async function GET(request: NextRequest) {
          Booked-but-unpaid volume is reported separately as pendingPaymentBDT
          so the seller sees both numbers honestly. */
       db.subOrders.aggregate({
-        where: { supplierId: { in: supplierScopeIds }, status: { notIn: ['cancelled', 'returned'] }, order: { paymentStatus: 'paid' } },
+        where: { supplierId: { in: supplierScopeIds }, ...currentlyPaidBooking },
         _sum: { subtotal: true, shippingCost: true },
       }),
       db.subOrders.aggregate({
-        where: { supplierId: { in: supplierScopeIds }, status: { notIn: ['cancelled', 'returned'] }, order: { paymentStatus: { not: 'paid' } } },
+        where: { supplierId: { in: supplierScopeIds }, status: { notIn: ['cancelled', 'returned'] }, order: { paymentStatus: { in: ['unpaid','partial'] } } },
         _sum: { subtotal: true, shippingCost: true },
       }),
       db.subOrders.aggregate({
-        where: { supplierId: { in: supplierScopeIds }, status: { notIn: ['cancelled', 'returned'] }, order: { paymentStatus: 'paid' }, createdAt: { gte: new Date(now.getFullYear(), now.getMonth(), 1) } },
+        where: { supplierId: { in: supplierScopeIds }, ...currentlyPaidBooking, createdAt: { gte: currentMonth,lt:nextMonth } },
         _sum: { subtotal: true, shippingCost: true },
       }),
       db.subOrders.count({ where: { supplierId: { in: supplierScopeIds }, status: { notIn: ['cancelled', 'returned'] } } }),
@@ -150,29 +133,18 @@ export async function GET(request: NextRequest) {
     const thisMonthRevenue = (paidMonthAgg._sum.subtotal || 0) + (paidMonthAgg._sum.shippingCost || 0)
     const pendingOrdersCount = pendingOrdersCountReal
 
-    const productPerf = productPerformance.map((p) => {
-      const revenue = p.orderItems.reduce((sum, oi) => sum + oi.totalPrice, 0)
-      return {
-        id: p.id,
-        name: p.name,
-        sales: p.soldCount,
-        revenue,
-        rating: p.ratingAvg,
-        category: p.category?.name || 'General',
-      }
-    })
-
-    const monthLabels: string[] = []
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-      monthLabels.push(d.toLocaleString('en-US', { month: 'short' }))
+    const productPerf=summarizeSupplierCommercialLines(paidItems,[]).products.slice(0,5)
+    const lowStock=inventoryProducts.filter(p=>inventoryAlertState(p.stockQuantity,p.stockAlertThreshold)==='low')
+    const outOfStock=inventoryProducts.filter(p=>inventoryAlertState(p.stockQuantity,p.stockAlertThreshold)==='out')
+    const alertRows=[...outOfStock,...lowStock]
+    const months=Array.from({length:6},(_,i)=>utcMonthStart(now,i-5))
+    const monthTotals=new Map(months.map(d=>[monthKey(d),0]))
+    for(const row of revenueByMonthRaw){
+      const key=monthKey(row.createdAt)
+      if(monthTotals.has(key))monthTotals.set(key,monthTotals.get(key)!+row.subtotal+(row.shippingCost??0))
     }
-    const revTally = new Array(6).fill(0)
-    for (const r of revenueByMonthRaw) {
-      const mIdx = (r.createdAt.getFullYear() - sixMonthsAgo.getFullYear()) * 12 + (r.createdAt.getMonth() - sixMonthsAgo.getMonth())
-      if (mIdx >= 0 && mIdx < 6) revTally[mIdx] += (r.subtotal || 0) + (r.shippingCost || 0)
-    }
-    const monthlyRevenue = monthLabels.map((month, i) => ({ month, revenue: Math.round(revTally[i]) }))
+    const monthlyRevenue=months.map(d=>({month:d.toLocaleString('en-US',{month:'short',timeZone:'UTC'}),monthKey:monthKey(d),revenue:monthTotals.get(monthKey(d))??0}))
+    const sixMonthPaidBookedBDT=monthlyRevenue.reduce((sum,m)=>sum+m.revenue,0)
 
     const pendingVerifications = verificationDocs
       .filter((d) => d.status === 'pending' || d.status === 'under_review')
@@ -184,26 +156,20 @@ export async function GET(request: NextRequest) {
       }))
 
     const regionMap = new Map<string, number>()
-    const buyerSet = new Set<string>()
-    let newBuyers = 0
-    let repeatBuyers = 0
-    const buyerOrderCount = new Map<string, number>()
-    for (const so of buyerRegionsRaw) {
-      const buyerId = so.order.buyer?.id
-      if (!buyerId) continue
-      buyerSet.add(buyerId)
-      buyerOrderCount.set(buyerId, (buyerOrderCount.get(buyerId) || 0) + 1)
-      const city = so.order.shippingAddress?.city
-      if (city) regionMap.set(city, (regionMap.get(city) || 0) + 1)
+    const buyerOrderCount = new Map<string,number>()
+    // Count every distinct booked parent for the seller, not just its latest
+    // 200 shipment rows. A buyer with two shipments in one parent is not
+    // thereby a repeat-order buyer.
+    const distinctOrders=new Map(buyerRegionsRaw.map(so=>[so.order.id,so.order]))
+    for(const order of distinctOrders.values()){
+      buyerOrderCount.set(order.buyerId,(buyerOrderCount.get(order.buyerId)??0)+1)
+      const city=parseAddressSnapshot(order.shippingAddressSnapshot)?.city||order.shippingAddress?.city
+      if(city)regionMap.set(city,(regionMap.get(city)??0)+1)
     }
-    for (const [, count] of buyerOrderCount) {
-      if (count === 1) newBuyers++
-      else repeatBuyers++
-    }
-    const topRegions = Array.from(regionMap.entries())
-      .map(([region, orders]) => ({ region, orders, percentage: Math.round((orders / (buyerRegionsRaw.length || 1)) * 100) }))
-      .sort((a, b) => b.orders - a.orders)
-      .slice(0, 5)
+    const singleOrderBuyers=[...buyerOrderCount.values()].filter(n=>n===1).length
+    const repeatBuyers=buyerOrderCount.size-singleOrderBuyers
+    const addressedOrderCount=[...regionMap.values()].reduce((n,c)=>n+c,0)
+    const topRegions=Array.from(regionMap.entries()).map(([region,orders])=>({region,orders,percentage:addressedOrderCount?Math.round(orders/addressedOrderCount*100):0})).sort((a,b)=>b.orders-a.orders||a.region.localeCompare(b.region)).slice(0,5)
 
     return NextResponse.json({
       success: true,
@@ -212,11 +178,17 @@ export async function GET(request: NextRequest) {
           totalProducts: productsCount,
           totalOrders: totalOrdersCount,
           pendingOrders: pendingOrdersCount,
-          lowStockCount: lowStockProducts.length,
+          lowStockCount:lowStock.length,
+          outOfStockCount:outOfStock.length,
+          inventoryAlertCount:alertRows.length,
           totalRevenueBDT,
           pendingPaymentBDT,
           thisMonthRevenue,
-          totalBuyers: buyerSet.size,
+          grossPaidBookedBDT:totalRevenueBDT,
+          grossUnpaidOrPartialBookedBDT:pendingPaymentBDT,
+          currentMonthPaidBookedBDT:thisMonthRevenue,
+          sixMonthPaidBookedBDT,
+          totalBuyers:buyerOrderCount.size,
         },
         supplier: {
           companyName: supplierProfile?.companyName || 'Your Store',
@@ -235,28 +207,19 @@ export async function GET(request: NextRequest) {
           itemCount: so.items.length,
           primaryItemName: so.items[0]?.product.name || 'Products',
         })),
-        topProducts: topProducts.map((p) => ({
-          id: p.id,
-          name: p.name,
-          basePrice: p.basePrice,
-          stockQuantity: p.stockQuantity,
-          soldCount: p.soldCount,
-          category: p.category?.name || 'General',
-        })),
-        productPerformance: productPerf,
-        inventoryAlerts: lowStockProducts.map((p) => ({
-          id: p.id,
-          name: p.name,
-          currentStock: p.stockQuantity,
-          threshold: p.moq,
-          severity: p.stockQuantity === 0 ? 'critical' : 'warning',
-        })),
+        topProducts:productPerf.map(p=>({id:p.id,name:p.name,basePrice:p.basePrice,stockQuantity:p.stockQuantity,soldCount:p.unitsSold,category:p.category,quantitySummary:p.quantitySummary,lineCount:p.lineCount,grossPaidLineValueBDT:p.grossPaidLineValueBDT})),
+        productPerformance:productPerf.map(p=>({...p,sales:p.unitsSold})),
+        inventoryAlerts:alertRows.slice(0,10).map(p=>({id:p.id,name:p.name,currentStock:p.stockQuantity,threshold:effectiveInventoryAlertThreshold(p.stockAlertThreshold),severity:p.stockQuantity<=0?'critical':'warning',unit:p.unit,bundleSize:p.bundleSize})),
+        metricNotes:['Currently paid non-cancelled/non-returned booked shipment goods plus recorded quoted shipping, before later refunds; not recognized revenue, net earnings or available cash. Unpaid/partial booked value is not the outstanding cash balance.','Month groups use recorded shipment placement UTC calendar dates.',supplierCommercialLineScope,'Buyer counts use distinct recorded parent orders, including all fulfillment states. Region share uses orders with a recorded city.'],
         monthlyRevenue,
         pendingVerifications,
         customerInsights: {
-          newBuyers,
+          newBuyers:singleOrderBuyers, // legacy name: one recorded order, not recent registrations
+          singleOrderBuyers,
           repeatBuyers,
           topRegions,
+          distinctBookedOrders:distinctOrders.size,
+          addressedOrderCount,
         },
         storeStats: {
           messages: messageCount,

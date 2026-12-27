@@ -46,7 +46,8 @@ interface DashboardData {
   revenueChart: { day: string; value: number }[]
   verifiedReceiptChart:{day:string;value:number}[]
   categoryBreakdown: { category: string; products: number }[]
-  topRegions: { region: string; users: number; percentage: number }[]
+  topRegions: { region: string; users: number; addressCount:number;percentage: number }[]
+  buyerAddressCount:number;reportTimezone:string
 }
 
 // ─── Animated Counter ─────────────────────────────────────────
@@ -328,7 +329,7 @@ export function AdminDashboardPage() {
                 </div>
               </div>
               <div>
-                <p className="text-xs font-semibold text-muted-foreground mb-2">Verified receipt trends</p>
+                <p className="text-xs font-semibold text-muted-foreground mb-2">Verified receipt trends (UTC)</p>
                 <div className="h-[160px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={data?.growthData ?? []}>
@@ -418,9 +419,10 @@ export function AdminDashboardPage() {
         {/* Top Regions */}
         <Card className="border-red-100">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" />{" "}{t("Active Regions")}</CardTitle>
+            <CardTitle className="flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" />{" "}{t("Buyer address records by city")}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
+            {!loading&&data&&<p className="text-xs text-muted-foreground">{t("Share of all buyer address records:")} {data.buyerAddressCount.toLocaleString()}</p>}
             {loading ? (
               <div className="space-y-3">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-8" />)}</div>
             ) : data?.topRegions.length === 0 ? (
@@ -433,7 +435,7 @@ export function AdminDashboardPage() {
                   <div className="flex-1 bg-gray-100 dark:bg-gray-900 rounded-full h-3 overflow-hidden">
                     <motion.div initial={{ width: 0 }} animate={{ width: `${region.percentage}%` }} transition={{ duration: 0.8 }} className="h-full bg-primary rounded-full" />
                   </div>
-                  <span className="text-sm font-semibold text-primary w-16 text-right">{region.users.toLocaleString()}</span>
+                  <span className="text-sm font-semibold text-primary w-16 text-right">{region.addressCount.toLocaleString()}</span>
                 </div>
               ))
             )}

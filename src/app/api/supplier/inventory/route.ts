@@ -10,6 +10,7 @@ import { acquireSellerUpload } from '@/lib/seller-upload-intent'
 import type { supplierInventoryEditReceipts } from '@prisma/client'
 import { z } from 'zod'
 import { invalidateCacheKeys } from '@/lib/api-cache'
+import {inventoryAlertState,LOW_STOCK_FALLBACK} from '@/lib/inventory-alert-policy'
 
 /**
  * GET  /api/supplier/inventory — the session supplier's REAL stock levels with
@@ -46,7 +47,7 @@ const MAX_UPDATES_PER_REQUEST = 50
  * seller console, admin audit, PDP urgency (PDP default is 5 for display
  * urgency; inventory surfaces use 20 to mirror the historical summary math).
  */
-export const LOW_STOCK_FALLBACK = 20
+export {LOW_STOCK_FALLBACK}
 
 const stockUpdateSchema = z
   .object({
@@ -174,9 +175,9 @@ export async function GET(request: NextRequest) {
       totalSkus: products.length,
       totalVariantSkus: products.reduce((acc, p) => acc + p.variants.length, 0),
       lowStockCount: products.filter(
-        (p) => p.stockQuantity > 0 && p.stockQuantity <= (p.stockAlertThreshold ?? LOW_STOCK_FALLBACK)
+        (p) => inventoryAlertState(p.stockQuantity,p.stockAlertThreshold)==='low'
       ).length,
-      outOfStockCount: products.filter((p) => p.stockQuantity <= 0).length,
+      outOfStockCount: products.filter((p) => inventoryAlertState(p.stockQuantity,p.stockAlertThreshold)==='out').length,
       totalInventoryUnits: products.reduce((acc, p) => acc + p.stockQuantity, 0),
     }
 

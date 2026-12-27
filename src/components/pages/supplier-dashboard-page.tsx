@@ -9,7 +9,9 @@ import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Separator } from '@/components/ui/separator'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
+import {CommercialQuantities,type CommercialQuantitySummary} from '@/components/shared/commercial-quantity-summary'
 import { useAuthStore } from '@/store/auth-store'
 import { AccountGate } from '@/components/shared/account-gate'
 import {
@@ -26,6 +28,11 @@ interface DashboardData {
     totalOrders: number
     pendingOrders: number
     lowStockCount: number
+    outOfStockCount:number
+    inventoryAlertCount:number
+    grossPaidBookedBDT:number
+    currentMonthPaidBookedBDT:number
+    sixMonthPaidBookedBDT:number
     totalRevenueBDT: number
     thisMonthRevenue: number
     totalBuyers: number
@@ -33,11 +40,11 @@ interface DashboardData {
   supplier: { companyName: string; verificationStatus: string; ratingAvg: number; city: string }
   recentSubOrders: { id: string; orderNumber: string; date: string; status: string; totalAmount: number; itemCount: number; primaryItemName: string }[]
   topProducts: { id: string; name: string; basePrice: number; stockQuantity: number; soldCount: number; category: string }[]
-  productPerformance: { id: string; name: string; sales: number; revenue: number; rating: number; category: string }[]
-  inventoryAlerts: { id: string; name: string; currentStock: number; threshold: number; severity: string }[]
+  productPerformance: { id: string; name: string; sales: number; revenue: number; rating: number; category: string;quantitySummary:CommercialQuantitySummary;grossPaidLineValueBDT:number }[]
+  inventoryAlerts: { id: string; name: string; currentStock: number; threshold: number; severity: string;unit:string;bundleSize:number|null }[]
   monthlyRevenue: { month: string; revenue: number }[]
   pendingVerifications: { id: string; type: string; status: string; date: string }[]
-  customerInsights: { newBuyers: number; repeatBuyers: number; topRegions: { region: string; orders: number; percentage: number }[] }
+  customerInsights: { newBuyers: number; singleOrderBuyers:number;repeatBuyers: number; addressedOrderCount:number;distinctBookedOrders:number; topRegions: { region: string; orders: number; percentage: number }[] }
   storeStats: { messages: number; quotes: number }
 }
 
@@ -61,7 +68,7 @@ function useAnimatedCounter(target: number, duration = 1200) {
 
 function AnimatedStat({ value, isCurrency = false }: { value: number; isCurrency?: boolean }) {
   const animated = useAnimatedCounter(value)
-  const { formatPrice } = useCurrencyStore()
+  const formatPrice=formatSettlementBdt
   if (isCurrency) return <span>{formatPrice(value)}</span>
   return <span>{animated.toLocaleString('en-BD')}</span>
 }
@@ -96,7 +103,7 @@ const QUICK_ACTIONS = [
 // ─── Component ────────────────────────────────────────────────
 export function SupplierDashboardPage() {
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
+  const formatPrice=formatSettlementBdt
   const { token, isAuthenticated, user } = useAuthStore()
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -170,10 +177,10 @@ export function SupplierDashboardPage() {
   }
 
   const revenueCards = data ? [
-    { title: 'Total Revenue', value: data.stats.totalRevenueBDT, isCurrency: true, icon: DollarSign, color: 'text-primary', bg: 'bg-red-50' },
+    { title: 'Paid booked shipment value (all time)', value: data.stats.grossPaidBookedBDT, isCurrency: true, icon: DollarSign, color: 'text-primary', bg: 'bg-red-50' },
     { title: 'Pending Orders', value: data.stats.pendingOrders, icon: Clock, color: 'text-amber-600', bg: 'bg-amber-50' },
-    { title: 'This Month', value: data.stats.thisMonthRevenue, isCurrency: true, icon: TrendingUp, color: 'text-green-600', bg: 'bg-green-50' },
-    { title: 'Total Buyers', value: data.stats.totalBuyers, icon: Users, color: 'text-primary', bg: 'bg-red-50' },
+    { title: 'Paid booked value this month', value: data.stats.currentMonthPaidBookedBDT, isCurrency: true, icon: TrendingUp, color: 'text-green-600', bg: 'bg-green-50' },
+    { title: 'Distinct buyers with booked orders', value: data.stats.totalBuyers, icon: Users, color: 'text-primary', bg: 'bg-red-50' },
   ] : []
 
   return (
@@ -201,6 +208,7 @@ export function SupplierDashboardPage() {
         </div>
       </div>
 
+      <p className="text-sm text-muted-foreground">Current paid non-cancelled/non-returned booked goods and quoted shipping, before later refunds. These figures are not recognized revenue, net earnings or available cash.</p>
       {/* Revenue Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {loading ? (
@@ -252,7 +260,7 @@ export function SupplierDashboardPage() {
         <Card className="lg:col-span-2 border-red-100">
           <CardHeader>
             <div className="flex items-center justify-between">
-              <CardTitle className="flex items-center gap-2"><TrendingUp className="h-5 w-5 text-primary" /> Revenue Trend</CardTitle>
+              <CardTitle className="flex items-center gap-2"><TrendingUp className="h-5 w-5 text-primary" /> Paid booked value trend (UTC)</CardTitle>
               <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-red-50" onClick={() => navigate('supplier-analytics')}>View Analytics</Button>
             </div>
           </CardHeader>
@@ -267,14 +275,14 @@ export function SupplierDashboardPage() {
                       <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                       <XAxis dataKey="month" stroke="#999" fontSize={12} />
                       <YAxis stroke="#999" fontSize={12} tickFormatter={(v) => formatPrice(v)} />
-                      <Tooltip formatter={(value: number) => [formatPrice(value), 'Revenue']} contentStyle={{ borderRadius: '8px', border: '1px solid #E5393520' }} />
+                      <Tooltip formatter={(value: number) => [formatPrice(value), 'Paid booked value']} contentStyle={{ borderRadius: '8px', border: '1px solid #E5393520' }} />
                       <Bar dataKey="revenue" fill="#E53935" radius={[6, 6, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
                 <div className="mt-4 pt-4 border-t flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">Total 6-month revenue</span>
-                  <span className="text-lg font-bold text-primary">{formatPrice(data?.stats.totalRevenueBDT || 0)}</span>
+                  <span className="text-sm text-muted-foreground">Six-month paid booked value</span>
+                  <span className="text-lg font-bold text-primary">{formatPrice(data.stats.sixMonthPaidBookedBDT)}</span>
                 </div>
               </>
             )}
@@ -286,10 +294,11 @@ export function SupplierDashboardPage() {
             <CardTitle className="flex items-center gap-2"><AlertTriangle className="h-5 w-5 text-primary" /> Inventory Alerts</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
+            {!loading&&data&&<p className="text-sm text-muted-foreground">{data.stats.lowStockCount} low · {data.stats.outOfStockCount} out of stock · showing up to 5 of {data.stats.inventoryAlertCount} alerts. <Button variant="link" className="p-0" onClick={()=>navigate("inventory-management")}>View inventory</Button></p>}
             {loading ? (
               <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-16 rounded-lg" />)}</div>
             ) : data?.inventoryAlerts.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">All products well stocked</p>
+              <p className="text-sm text-muted-foreground text-center py-8">No low or out-of-stock listings against recorded thresholds</p>
             ) : (
               data?.inventoryAlerts.slice(0, 5).map((alert) => (
                 <div key={alert.id} className="p-3 rounded-lg border hover:bg-red-50/20 transition-colors cursor-pointer" onClick={() => navigate('product-detail', { productId: alert.id })}>
@@ -299,13 +308,13 @@ export function SupplierDashboardPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <Progress value={alert.threshold > 0 ? Math.min(100, (alert.currentStock / alert.threshold) * 100) : 0} className="h-2" />
-                    <span className="text-xs text-muted-foreground whitespace-nowrap">{alert.currentStock}/{alert.threshold}</span>
+                    <span className="text-xs text-muted-foreground break-words">{alert.currentStock}/{alert.threshold} {reviewedPurchaseUnitLabel(alert)}</span>
                   </div>
                 </div>
               ))
             )}
             <Separator />
-            <Button variant="outline" size="sm" className="w-full border-primary text-primary hover:bg-red-50" onClick={() => navigate('supplier-warehouse')}>Manage Inventory</Button>
+            <Button variant="outline" size="sm" className="w-full border-primary text-primary hover:bg-red-50" onClick={() => navigate('inventory-management')}>Manage Inventory</Button>
           </CardContent>
         </Card>
       </div>
@@ -359,7 +368,7 @@ export function SupplierDashboardPage() {
         <Card className="border-red-100">
           <CardHeader>
             <div className="flex items-center justify-between">
-              <CardTitle className="flex items-center gap-2"><BarChart3 className="h-5 w-5 text-primary" /> Top Products</CardTitle>
+              <CardTitle className="flex items-center gap-2"><BarChart3 className="h-5 w-5 text-primary" /> Top products by paid line value</CardTitle>
               <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-red-50" onClick={() => navigate('supplier-products')}>View All</Button>
             </div>
           </CardHeader>
@@ -367,17 +376,17 @@ export function SupplierDashboardPage() {
             {loading ? (
               <div className="space-y-2">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-14 rounded-lg" />)}</div>
             ) : data?.productPerformance.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">No product performance data yet</p>
+              <p className="text-sm text-muted-foreground text-center py-8">No paid product lines yet</p>
             ) : (
               data?.productPerformance.map((product, index) => (
                 <motion.div key={product.id} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: index * 0.05 }} className="flex items-center gap-3 p-3 rounded-lg border hover:border-primary/30 hover:bg-red-50/20 transition-all cursor-pointer" onClick={() => navigate('product-detail', { productId: product.id })}>
                   <div className="h-10 w-10 rounded-lg bg-gradient-to-br from-[#E53935] to-[#C62828] flex items-center justify-center shrink-0 text-white text-sm font-bold">#{index + 1}</div>
                   <div className="flex-1 min-w-0">
                     <p className="font-medium text-sm truncate">{product.name}</p>
-                    <p className="text-xs text-muted-foreground">{product.category} • {product.sales} sold</p>
+                    <p className="text-xs text-muted-foreground">{product.category}</p><div className="text-xs text-muted-foreground"><CommercialQuantities summary={product.quantitySummary}/></div>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="text-sm font-semibold text-primary">{formatPrice(product.revenue)}</p>
+                    <p className="text-sm font-semibold text-primary">{formatPrice(product.grossPaidLineValueBDT)}</p>
                     {product.rating > 0 && (
                       <p className="text-xs text-muted-foreground flex items-center gap-0.5 justify-end"><Star className="h-3 w-3 text-amber-500 fill-amber-500" />{product.rating.toFixed(1)}</p>
                     )}
@@ -397,19 +406,19 @@ export function SupplierDashboardPage() {
               <div className="grid grid-cols-2 gap-4">
                 <div className="p-4 rounded-xl bg-gradient-to-br from-red-50 to-red-100/50 border border-red-200 text-center">
                   <Users className="h-6 w-6 text-primary mx-auto mb-2" />
-                  <p className="text-2xl font-bold"><AnimatedStat value={data?.customerInsights.newBuyers || 0} /></p>
-                  <p className="text-xs text-muted-foreground mt-1">New Buyers</p>
+                  <p className="text-2xl font-bold"><AnimatedStat value={data?.customerInsights.singleOrderBuyers || 0} /></p>
+                  <p className="text-xs text-muted-foreground mt-1">One booked order</p>
                 </div>
                 <div className="p-4 rounded-xl bg-gradient-to-br from-green-50 to-green-100/50 border border-green-200 text-center">
                   <Award className="h-6 w-6 text-green-600 mx-auto mb-2" />
                   <p className="text-2xl font-bold"><AnimatedStat value={data?.customerInsights.repeatBuyers || 0} /></p>
-                  <p className="text-xs text-muted-foreground mt-1">Repeat Buyers</p>
+                  <p className="text-xs text-muted-foreground mt-1">Repeat-order buyers</p>
                 </div>
               </div>
             )}
             <Separator />
             <div>
-              <p className="text-sm font-semibold mb-3">Top Buyer Regions</p>
+              <p className="text-sm font-semibold mb-1">Orders by recorded destination city</p><p className="text-xs text-muted-foreground mb-3">Share of {data?.customerInsights.addressedOrderCount??0} booked orders with recorded cities.</p>
               {loading ? (
                 <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-8" />)}</div>
               ) : data?.customerInsights.topRegions.length === 0 ? (

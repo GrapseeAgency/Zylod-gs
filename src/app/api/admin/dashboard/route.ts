@@ -2,6 +2,7 @@ import { platformFinanceTotals } from '@/lib/platform-finance-totals'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
+import {utcDay,utcDayStart,utcMonthStart,utcOffsetDays,monthKey} from '@/lib/commercial-report-window'
 
 /**
  * GET /api/admin/dashboard
@@ -16,8 +17,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const now = new Date()
-    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1)
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+    const sixMonthsAgo=utcMonthStart(now,-5), nextMonth=utcMonthStart(now,1)
+    const today=utcDayStart(now),sevenDaysAgo=utcOffsetDays(today,-6),tomorrow=utcOffsetDays(today,1)
 
     // Run all independent queries in parallel
     const [
@@ -43,6 +44,7 @@ export async function GET(request: NextRequest) {
       categoriesWithCounts,
       // Top regions (buyer addresses grouped by city)
       topRegionsRaw,
+      buyerAddressCount,
     ] = await Promise.all([
       db.users.count(),
       db.supplierProfiles.count({where:{verificationStatus:'approved',user:{accountStatus:'active'}}}),
@@ -65,30 +67,30 @@ export async function GET(request: NextRequest) {
       // users by month (last 6)
       db.users.groupBy({
         by: ['createdAt'],
-        where: { createdAt: { gte: sixMonthsAgo } },
+        where: { createdAt: { gte: sixMonthsAgo,lt:nextMonth } },
         _count: { _all: true },
       }),
       db.orders.groupBy({
         by: ['placedAt'],
-        where: { placedAt: { gte: sixMonthsAgo } },
+        where: { placedAt: { gte: sixMonthsAgo,lt:nextMonth } },
         _count: { _all: true },
       }),
       db.payments.groupBy({
         by: ['paidAt'],
-        where: {status:'success',paidAt: { gte: sixMonthsAgo } },
+        where: {status:'success',paidAt: { gte: sixMonthsAgo,lt:nextMonth } },
         _sum: { amount: true },
       }),
       // 7-day charts
       db.users.findMany({
-        where: { createdAt: { gte: sevenDaysAgo } },
+        where: { createdAt: { gte: sevenDaysAgo,lt:tomorrow } },
         select: { createdAt: true },
       }),
       db.orders.findMany({
-        where: { placedAt: { gte: sevenDaysAgo } },
+        where: { placedAt: { gte: sevenDaysAgo,lt:tomorrow } },
         select: { placedAt: true },
       }),
       db.payments.findMany({
-        where: {status:'success',paidAt:{gte:sevenDaysAgo}},
+        where: {status:'success',paidAt:{gte:sevenDaysAgo,lt:tomorrow}},
         select: {paidAt:true,amount:true},
       }),
       // Category counts
@@ -104,63 +106,30 @@ export async function GET(request: NextRequest) {
       // Top regions — group buyer addresses by city
       db.addresses.groupBy({
         by: ['city'],
+        where:{user:{userType:'buyer'}},
         _count: { _all: true },
-        orderBy: { _count: { id: 'desc' } },
+        orderBy:[{_count:{id:'desc'}},{city:'asc'}],
         take: 8,
       }),
+      db.addresses.count({where:{user:{userType:'buyer'}}}),
     ])
 
-    // Build month labels for growth charts
-    const monthLabels: string[] = []
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-      monthLabels.push(d.toLocaleString('en-US', { month: 'short' }))
-    }
-
-    // Tally users/orders/revenue per month
-    const usersByMonthTally = new Array(6).fill(0)
-    const ordersByMonthTally = new Array(6).fill(0)
-    const revenueByMonthTally = new Array(6).fill(0)
-
-    for (const u of usersByMonth) {
-      const mIdx = (u.createdAt.getFullYear() - sixMonthsAgo.getFullYear()) * 12 + (u.createdAt.getMonth() - sixMonthsAgo.getMonth())
-      if (mIdx >= 0 && mIdx < 6) usersByMonthTally[mIdx] += u._count._all
-    }
-    for (const o of ordersByMonth) {
-      const mIdx = (o.placedAt.getFullYear() - sixMonthsAgo.getFullYear()) * 12 + (o.placedAt.getMonth() - sixMonthsAgo.getMonth())
-      if (mIdx >= 0 && mIdx < 6) ordersByMonthTally[mIdx] += o._count._all
-    }
-    for (const r of revenueByMonth) {
-      if(!r.paidAt) continue
-      const mIdx = (r.paidAt.getFullYear() - sixMonthsAgo.getFullYear()) * 12 + (r.paidAt.getMonth() - sixMonthsAgo.getMonth())
-      if (mIdx >= 0 && mIdx < 6) revenueByMonthTally[mIdx] += r._sum.amount || 0
-    }
-
-    // 7-day chart data
-    const dayLabels: string[] = []
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000)
-      dayLabels.push(d.toLocaleString('en-US', { weekday: 'short' }))
-    }
-    const reg7 = new Array(7).fill(0)
-    const ord7 = new Array(7).fill(0)
-    const rev7 = new Array(7).fill(0)
-    for (const u of last7DaysUsers) {
-      const dayDiff = Math.floor((now.getTime() - u.createdAt.getTime()) / (24 * 60 * 60 * 1000))
-      const idx = 6 - dayDiff
-      if (idx >= 0 && idx < 7) reg7[idx]++
-    }
-    for (const o of last7DaysOrders) {
-      const dayDiff = Math.floor((now.getTime() - o.placedAt.getTime()) / (24 * 60 * 60 * 1000))
-      const idx = 6 - dayDiff
-      if (idx >= 0 && idx < 7) ord7[idx]++
-    }
-    for (const o of last7DaysRevenue) {
-      if(!o.paidAt) continue
-      const dayDiff = Math.floor((now.getTime() - o.paidAt.getTime()) / (24 * 60 * 60 * 1000))
-      const idx = 6 - dayDiff
-      if (idx >= 0 && idx < 7) rev7[idx] += o.amount
-    }
+    // Calendar intervals and chart labels share explicit UTC boundaries.
+    // Successful payment dates remain the actual paidAt, never order dates.
+    const months=Array.from({length:6},(_,i)=>utcMonthStart(now,i-5))
+    const monthLabels=months.map(d=>d.toLocaleString('en-US',{month:'short',timeZone:'UTC'}))
+    const monthIndices=new Map(months.map((d,i)=>[monthKey(d),i]))
+    const usersByMonthTally=new Array(6).fill(0),ordersByMonthTally=new Array(6).fill(0),revenueByMonthTally=new Array(6).fill(0)
+    for(const u of usersByMonth){const idx=monthIndices.get(monthKey(u.createdAt));if(idx!==undefined)usersByMonthTally[idx]+=u._count._all}
+    for(const o of ordersByMonth){const idx=monthIndices.get(monthKey(o.placedAt));if(idx!==undefined)ordersByMonthTally[idx]+=o._count._all}
+    for(const r of revenueByMonth){if(r.paidAt){const idx=monthIndices.get(monthKey(r.paidAt));if(idx!==undefined)revenueByMonthTally[idx]+=r._sum.amount??0}}
+    const days=Array.from({length:7},(_,i)=>utcOffsetDays(sevenDaysAgo,i))
+    const dayLabels=days.map(d=>d.toLocaleString('en-US',{weekday:'short',timeZone:'UTC'}))
+    const dayIndices=new Map(days.map((d,i)=>[utcDay(d),i]))
+    const reg7=new Array(7).fill(0),ord7=new Array(7).fill(0),rev7=new Array(7).fill(0)
+    for(const u of last7DaysUsers){const idx=dayIndices.get(utcDay(u.createdAt));if(idx!==undefined)reg7[idx]++}
+    for(const o of last7DaysOrders){const idx=dayIndices.get(utcDay(o.placedAt));if(idx!==undefined)ord7[idx]++}
+    for(const p of last7DaysRevenue){if(p.paidAt){const idx=dayIndices.get(utcDay(p.paidAt));if(idx!==undefined)rev7[idx]+=p.amount}}
 
     // Recent activity feed (combine users + orders)
     const recentActivity = [
@@ -187,13 +156,9 @@ export async function GET(request: NextRequest) {
         products: c._count.products,
       }))
 
-    // Top regions
-    const totalAddresses = topRegionsRaw.reduce((sum, r) => sum + r._count._all, 0) || 1
-    const topRegions = topRegionsRaw.map((r) => ({
-      region: r.city,
-      users: r._count._all,
-      percentage: Math.round((r._count._all / totalAddresses) * 100),
-    }))
+    // Count actual buyer address records, not users or supplier warehouse
+    // addresses. Percentages use the full archive, not just the visible top 8.
+    const topRegions=topRegionsRaw.map(r=>({region:r.city,users:r._count._all,addressCount:r._count._all,percentage:buyerAddressCount?Math.round(r._count._all/buyerAddressCount*100):0}))
 
     return NextResponse.json({
       success: true,
@@ -230,18 +195,18 @@ export async function GET(request: NextRequest) {
           placedAt: o.placedAt.toISOString(),
         })),
         growthData: monthLabels.map((month, i) => ({
-          month,
+          month,monthKey:monthKey(months[i]),
           registrations: usersByMonthTally[i],
           orders: ordersByMonthTally[i],
           revenue:null,verifiedReceipts:Math.round(revenueByMonthTally[i]*100)/100,
         })),
-        registrationsChart: dayLabels.map((day, i) => ({ day, value: reg7[i] })),
-        orderVolumeChart: dayLabels.map((day, i) => ({ day, value: ord7[i] })),
+        registrationsChart: dayLabels.map((day, i) => ({ day,date:utcDay(days[i]), value: reg7[i] })),
+        orderVolumeChart: dayLabels.map((day, i) => ({ day,date:utcDay(days[i]), value: ord7[i] })),
         revenueChart:[], // Platform revenue time series is not available.
-        verifiedReceiptChart:dayLabels.map((day,i)=>({day,value:Math.round(rev7[i]*100)/100})),
+        verifiedReceiptChart:dayLabels.map((day,i)=>({day,date:utcDay(days[i]),value:Math.round(rev7[i]*100)/100})),
         financeNotes:['Order consideration is not platform revenue or cash available.','Dated receipt charts include successful payment records with actual paidAt timestamps. Historical undated receipts are not assigned a fictitious date.','Net recorded order consideration deducts recorded external buyer refunds; it is not platform profit.'],
         categoryBreakdown,
-        topRegions,
+        topRegions,buyerAddressCount,reportTimezone:'UTC',
       },
     })
   } catch (error) {

@@ -458,4 +458,13 @@ export const bnMessages: Record<string, string> = {
   "revised": "সংশোধিত",
   "closed": "বন্ধ",
   "days": "দিন",
+  "Paid booked value (all time)": "পরিশোধিত বুকিংয়ের মোট মূল্য",
+  "Unpaid / partial booked value": "অপরিশোধিত / আংশিক পরিশোধিত বুকিংয়ের মূল্য",
+  "Out of stock listings": "মজুতহীন তালিকা",
+  "Booked values are before refunds, not net earnings or outstanding cash.": "বুকিংয়ের মূল্য ফেরতের আগে; এটি নিট আয় বা বাকি নগদ অর্থ নয়।",
+  "Paid booked value by month (UTC)": "মাস অনুযায়ী পরিশোধিত বুকিংয়ের মূল্য (UTC)",
+  "No eligible paid bookings in this period": "এই সময়ে উপযুক্ত পরিশোধিত বুকিং নেই",
+  "active watches": "সক্রিয় মজুত সতর্কতা",
+  "Buyer address records by city": "শহর অনুযায়ী ক্রেতার ঠিকানার রেকর্ড",
+  "Share of all buyer address records:": "সব ক্রেতার ঠিকানার রেকর্ডের অনুপাত:",
 }

@@ -10,19 +10,26 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageLoader } from '@/components/ui/page-loader'
+import {CommercialQuantities,type CommercialQuantitySummary} from '@/components/shared/commercial-quantity-summary'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 
 interface AnalyticsData {
   overview: {
     gmv: number;
     totalOrders: number;
     unitsSold: number;
+    grossPaidLineValueBDT:number;
+    quantitySummary:CommercialQuantitySummary;
+    lineCount:number;
     aov: number;
     conversionRate: number | null;
     pageViews: number | null;
   };
+  period:{range:string;startDate:string|null;endDate:string|null;timezone:'UTC'};
   salesPerformance: { date: string; bdt: number }[];
   trafficSources: { source: string; percentage: number }[];
-  topProducts: { id: string; name: string; unitsSold: number; revenue: number }[];
+  topProducts: { id: string; name: string; unitsSold: number; revenue: number;grossPaidLineValueBDT:number;quantitySummary:CommercialQuantitySummary }[];
   restockDemand: {
     totalWatchers: number;
     products: {
@@ -30,6 +37,7 @@ interface AnalyticsData {
       productName: string;
       stockQuantity: number;
       unit: string;
+      bundleSize:number|null;
       isActive: boolean;
       watchers: number;
       variantLabels: string[];
@@ -47,7 +55,10 @@ export function SellerAnalyticsPage() {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [timeRange, setTimeRange] = useState('7D');
+  const [timeRange,setTimeRange]=useState('7d');
+  const [customStart,setCustomStart]=useState(''),[customEnd,setCustomEnd]=useState('');
+  const [appliedCustom,setAppliedCustom]=useState<{start:string;end:string}|null>(null);
+  const query=timeRange==='custom'?(appliedCustom?'range=custom&'+new URLSearchParams(appliedCustom).toString():null):'range='+timeRange;
   const [authRequired, setAuthRequired] = useState(false);
 
   // Deep links can mount before the boot session probe settles.
@@ -58,34 +69,24 @@ export function SellerAnalyticsPage() {
   }, [isAuthenticated]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
-    const fetchAnalytics = async () => {
-      try {
-        setLoading(true);
-        const res = await fetch('/api/supplier/analytics');
-        const json = await res.json().catch(() => null);
-        if (res.status === 401 || res.status === 403) {
-          setAuthRequired(true);
-          setData(null);
-          return;
-        }
-        if (res.ok && json?.success && json?.data) {
-          setData(json.data);
-          setError('');
-        } else {
-          setError(json?.error || 'Failed to fetch analytics');
-          setData(null);
-        }
-      } catch (error) {
-        console.error(error);
-        setError('Could not reach the analytics service');
-        setData(null);
-      } finally {
-        setLoading(false);
-      }
+    if(!isAuthenticated)return;
+    if(!query){setData(null);setError('');setLoading(false);return;}
+    const controller=new AbortController();let alive=true;
+    const fetchAnalytics=async()=>{
+      try{
+        setLoading(true);setError('');setData(null);
+        const res=await fetch('/api/supplier/analytics?'+query,{signal:controller.signal});
+        const json=await res.json().catch(()=>null);
+        if(!alive)return;
+        if(res.status===401||res.status===403){setAuthRequired(true);return;}
+        setAuthRequired(false);
+        if(res.ok&&json?.success&&json?.data)setData(json.data);
+        else setError(json?.error||'Failed to fetch analytics');
+      }catch(e){if(alive&&!controller.signal.aborted)setError('Could not reach the analytics service');}
+      finally{if(alive)setLoading(false);}
     };
-    fetchAnalytics();
-  }, [isAuthenticated, timeRange]);
+    fetchAnalytics();return()=>{alive=false;controller.abort()};
+  },[isAuthenticated,user?.id,query]);
 
   const wrongRoleGate = (
     <AccountGate
@@ -126,16 +127,22 @@ export function SellerAnalyticsPage() {
 
       <main className="p-4 space-y-6 md:p-6 md:max-w-5xl md:mx-auto md:pt-6">
         <h1 className="hidden md:block text-2xl font-semibold text-gray-900 dark:text-gray-100">Seller Analytics</h1>
-        <Tabs defaultValue="7D" onValueChange={setTimeRange} className="w-full">
+        <Tabs value={timeRange} onValueChange={value=>{setTimeRange(value);if(value==='custom')setAppliedCustom(null);}} className="w-full">
           <TabsList className="w-full grid grid-cols-4 bg-gray-200">
-            <TabsTrigger value="Today">Today</TabsTrigger>
-            <TabsTrigger value="7D">7 Days</TabsTrigger>
-            <TabsTrigger value="30D">30 Days</TabsTrigger>
-            <TabsTrigger value="Custom">Custom</TabsTrigger>
+            <TabsTrigger value="today">Today</TabsTrigger>
+            <TabsTrigger value="7d">7 Days</TabsTrigger>
+            <TabsTrigger value="30d">30 Days</TabsTrigger>
+            <TabsTrigger value="custom">Custom</TabsTrigger>
           </TabsList>
         </Tabs>
-
-        {loading || !data ? (
+        {timeRange==='custom'&&<form className="grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={e=>{e.preventDefault();setAppliedCustom({start:customStart,end:customEnd})}}>
+          <label className="min-w-0 text-sm">From (UTC)<input className="block w-full min-w-0 border rounded-md bg-background p-2" aria-label="Report start date" type="date" required value={customStart} onChange={e=>setCustomStart(e.target.value)}/></label>
+          <label className="min-w-0 text-sm">Through (UTC)<input className="block w-full min-w-0 border rounded-md bg-background p-2" aria-label="Report end date" type="date" required min={customStart||undefined} value={customEnd} onChange={e=>setCustomEnd(e.target.value)}/></label>
+          <Button type="submit" className="self-end min-h-11">Apply dates</Button>
+          <p className="text-xs text-muted-foreground sm:col-span-3">Choose 1 to 366 calendar days, inclusive.</p>
+        </form>}
+        <p className="text-sm text-muted-foreground">Currently paid, non-cancelled/non-returned order-line values, grouped by recorded shipment placement in UTC. Before order discounts/refunds; not net earnings or cash.</p>
+        {!query ? <p className="text-sm text-muted-foreground">Choose and apply a date range to view results.</p> : loading || !data ? (
           error ? (
             <div className="text-center py-14">
               <p className="text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500">{error}</p>
@@ -145,14 +152,15 @@ export function SellerAnalyticsPage() {
           )
         ) : (
           <div className="space-y-6">
+            <p className="text-sm font-medium">Report period: {data.period.startDate??"All time"}{data.period.endDate?" through "+data.period.endDate+" (UTC)":""}</p>
             <div className="grid grid-cols-2 gap-3">
               <Card className="border-l-4 border-l-primary shadow-sm">
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium uppercase">GMV</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium uppercase">Paid line value</p>
                       <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 mt-1">
-                        ৳{data.overview.gmv.toLocaleString()}
+                        {formatSettlementBdt(data.overview.grossPaidLineValueBDT)}
                       </h3>
                     </div>
                     <div className="p-2 bg-red-50 rounded-lg">
@@ -166,7 +174,7 @@ export function SellerAnalyticsPage() {
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium uppercase">Orders</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium uppercase">Paid shipments</p>
                       <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 mt-1">
                         {data.overview.totalOrders.toLocaleString()}
                       </h3>
@@ -182,10 +190,10 @@ export function SellerAnalyticsPage() {
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium uppercase">Units Sold</p>
-                      <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 mt-1">
-                        {data.overview.unitsSold.toLocaleString()}
-                      </h3>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium uppercase">Recorded quantities</p>
+                      <div className="text-sm font-bold text-gray-900 dark:text-gray-100 mt-1">
+                        <CommercialQuantities summary={data.overview.quantitySummary}/>
+                      </div>
                     </div>
                     <div className="p-2 bg-green-50 rounded-lg">
                       <Activity className="h-4 w-4 text-green-600" />
@@ -198,9 +206,9 @@ export function SellerAnalyticsPage() {
                 <CardContent className="p-4">
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium uppercase">Avg. Order Value</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium uppercase">Avg. paid line value per shipment</p>
                       <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 mt-1">
-                        ৳{data.overview.aov.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        {formatSettlementBdt(data.overview.aov)}
                       </h3>
                     </div>
                     <div className="p-2 bg-amber-50 rounded-lg">
@@ -254,12 +262,12 @@ export function SellerAnalyticsPage() {
                   </span>
                   {data.restockDemand.totalWatchers > 0 && (
                     <span className="px-2 py-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-full">
-                      {data.restockDemand.totalWatchers} buyer{data.restockDemand.totalWatchers === 1 ? '' : 's'} waiting
+                      {data.restockDemand.totalWatchers} active watch{data.restockDemand.totalWatchers===1?'':'es'}
                     </span>
                   )}
                 </CardTitle>
                 <CardDescription>
-                  Buyers who set a restock watch on your sold-out goods — real rows, not estimates
+                  Current active restock watches, independent of report period
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -281,7 +289,7 @@ export function SellerAnalyticsPage() {
                             {p.isActive
                               ? p.stockQuantity <= 0
                                 ? 'Out of stock'
-                                : `${p.stockQuantity} ${p.unit} in stock`
+                                : `${p.stockQuantity} ${reviewedPurchaseUnitLabel(p)} in stock`
                               : 'Listing hidden'}
                             {p.variantLabels.length > 0 && (
                               <span className="ml-1">
@@ -340,14 +348,14 @@ export function SellerAnalyticsPage() {
                 <CardTitle className="text-base flex justify-between items-center">
                   <span>Top Products</span>
                   <Button variant="link" className="text-primary p-0 h-auto text-sm" onClick={() => navigate('product-performance')}>
-                    View All
+                    Product report
                   </Button>
                 </CardTitle>
               </CardHeader>
               <CardContent>
                 {data.topProducts.length === 0 ? (
                   <p className="text-sm text-gray-400 dark:text-gray-500 py-3 text-center">
-                    No sales yet — your top products will appear here once paid orders come in.
+                    No paid product lines in this selected period.
                   </p>
                 ) : (
                   <div className="space-y-4">
@@ -358,10 +366,10 @@ export function SellerAnalyticsPage() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{product.name}</h4>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{product.unitsSold} units sold</p>
+                          <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500"><CommercialQuantities summary={product.quantitySummary}/></div>
                         </div>
                         <div className="text-right">
-                          <p className="text-sm font-bold text-gray-900 dark:text-gray-100">৳{product.revenue.toLocaleString()}</p>
+                          <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{formatSettlementBdt(product.grossPaidLineValueBDT)}</p>
                         </div>
                       </div>
                     ))}

@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useRealtimeRoom } from '@/hooks/use-realtime-room';
+import {formatSettlementBdt} from '@/lib/settlement-display';
 
 /* Data comes from the REAL GET /api/supplier/dashboard (per-supplier stats,
  * monthly revenue, recent sub-orders). Every number is a real aggregate —
@@ -29,6 +30,9 @@ interface DashboardData {
     totalOrders: number;
     pendingOrders: number;
     lowStockCount: number;
+    outOfStockCount:number;
+    grossPaidBookedBDT:number;
+    grossUnpaidOrPartialBookedBDT:number;
     totalRevenueBDT: number;
     pendingPaymentBDT: number;
     thisMonthRevenue: number;
@@ -205,10 +209,11 @@ export const SellerDashboardPage = () => {
   });
 
   const stats = [
-    { label: "Paid Revenue (all time)", value: data ? `৳${data.stats.totalRevenueBDT.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : '0', icon: DollarSign, color: "text-green-600" },
-    { label: "Awaiting Payment", value: data ? `৳${data.stats.pendingPaymentBDT.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : '0', icon: AlertTriangle, color: "text-orange-600" },
+    { label: "Paid booked value (all time)", value: data ? formatSettlementBdt(data.stats.grossPaidBookedBDT) : '0', icon: DollarSign, color: "text-green-600" },
+    { label: "Unpaid / partial booked value", value: data ? formatSettlementBdt(data.stats.grossUnpaidOrPartialBookedBDT) : '0', icon: AlertTriangle, color: "text-orange-600" },
     { label: "Pending Orders", value: data ? data.stats.pendingOrders : 0, icon: ShoppingCart, color: "text-primary" },
     { label: "Low Stock Alerts", value: data ? data.stats.lowStockCount : 0, icon: AlertTriangle, color: "text-red-600" },
+    {label:"Out of stock listings",value:data?data.stats.outOfStockCount:0,icon:PackageSearch,color:"text-red-600"},
     { label: "Unread Messages", value: data ? data.storeStats.messages : 0, icon: MessageCircle, color: "text-yellow-600", page: 'chat-list' as string | undefined },
   ];
 
@@ -282,6 +287,7 @@ export const SellerDashboardPage = () => {
           </Card>
         ) : (
           <>
+            <p className="text-xs text-muted-foreground">{t("Booked values are before refunds, not net earnings or outstanding cash.")}</p>
             {/* Overview Metrics — real aggregates */}
             <div className="grid grid-cols-2 gap-4">
               {stats.map((stat, idx) => {
@@ -323,7 +329,7 @@ export const SellerDashboardPage = () => {
                     {demandPulse === 'restock' && <span className="text-[10px] font-medium text-emerald-600">{t("stock updated")}</span>}
                   </span>
                   {totalWatchers > 0 && (
-                    <Badge variant="outline" className="text-[10px]">{totalWatchers}{" "}{t("buyer")}{totalWatchers !== 1 ? 's' : ''}{" "}{t("waiting")}</Badge>
+                    <Badge variant="outline" className="text-[10px]">{totalWatchers}{" "}{t("active watches")}</Badge>
                   )}
                 </CardTitle>
               </CardHeader>
@@ -360,7 +366,7 @@ export const SellerDashboardPage = () => {
             <Card className="border-none shadow-sm dark:bg-gray-800">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm font-semibold flex items-center justify-between">
-                  <span>{t("Revenue Trend (last 6 months)")}</span>
+                  <span>{t("Paid booked value by month (UTC)")}</span>
                   <BarChart3 className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
                 </CardTitle>
               </CardHeader>
@@ -370,19 +376,19 @@ export const SellerDashboardPage = () => {
                 ) : maxRevenue === 0 ? (
                   <div className="h-40 w-full bg-gray-100 dark:bg-gray-900 dark:bg-gray-700 rounded-lg flex flex-col items-center justify-center gap-1">
                     <BarChart3 className="w-6 h-6 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-                    <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500">{t("No revenue yet — your sales will chart here")}</p>
+                    <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500">{t("No eligible paid bookings in this period")}</p>
                   </div>
                 ) : (
-                  <div className="h-40 w-full flex items-end justify-between gap-2 px-1">
+                  <div className="h-40 w-full flex items-end justify-between gap-2 px-1 overflow-x-auto">
                     {data?.monthlyRevenue.map((point) => (
-                      <div key={point.month} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                      <div key={point.month} className="min-w-[70px] flex-1 flex flex-col items-center gap-1 h-full justify-end">
                         <span className="text-[9px] font-semibold text-gray-500 dark:text-gray-400 dark:text-gray-500 tabular-nums">
-                          {point.revenue > 0 ? `৳${point.revenue >= 1000 ? `${Math.round(point.revenue / 1000)}k` : point.revenue}` : ''}
+                          {point.revenue > 0 ? formatSettlementBdt(point.revenue) : ''}
                         </span>
                         <div
                           className="w-full max-w-[36px] rounded-t-md bg-primary/80"
-                          style={{ height: `${Math.max(2, Math.round((point.revenue / maxRevenue) * 100))}%` }}
-                          title={`${point.month}: ৳${point.revenue.toLocaleString()}`}
+                          style={{ height: `${point.revenue>0?Math.max(2, Math.round((point.revenue / maxRevenue) * 100)):0}%` }}
+                          title={`${point.month}: ${formatSettlementBdt(point.revenue)}`}
                         />
                         <span className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500">{point.month}</span>
                       </div>

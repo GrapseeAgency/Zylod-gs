@@ -255,7 +255,7 @@ export function AdminAnalyticsPage() {
               </div>
               <p className="text-2xl font-black tabular-nums text-slate-800 dark:text-neutral-200 mt-1">{c.totalProducts.toLocaleString('en-BD')}</p>
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">
-                {c.productsByApproval.approved} approved · {c.productsByApproval.unapproved} pending
+                {c.productsByApproval.approved} approved · {c.productsByApproval.unapproved} unapproved
               </p>
             </div>
             <div className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 p-4">
@@ -264,7 +264,7 @@ export function AdminAnalyticsPage() {
                 <ShoppingCart className="h-4 w-4 text-slate-300 dark:text-neutral-600 dark:text-neutral-400 dark:text-neutral-500" />
               </div>
               <p className="text-2xl font-black tabular-nums text-slate-800 dark:text-neutral-200 mt-1">{c.totalOrders.toLocaleString('en-BD')}</p>
-              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">GMV {formatSettlementBdt(c.gmvSum)}</p>
+              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">Booked order value {formatSettlementBdt(c.gmvSum)}</p>
             </div>
             <div className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 p-4">
               <div className="flex items-center justify-between">
