@@ -1,25 +1,23 @@
 package com.zylod.wholesale.ui.home
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zylod.wholesale.data.api.ApiClient
-import com.zylod.wholesale.data.api.ApiEnvelope
 import com.zylod.wholesale.data.api.BannerDto
-import com.zylod.wholesale.data.api.BannersData
 import com.zylod.wholesale.data.api.CategoryDto
-import com.zylod.wholesale.data.api.DealsData
 import com.zylod.wholesale.data.api.ProductDto
-import com.zylod.wholesale.data.api.SearchSuggestionsApi
 import com.zylod.wholesale.data.api.ServerConfig
 import com.zylod.wholesale.data.api.StatsDto
-import com.zylod.wholesale.data.api.ZylodApi
 import com.zylod.wholesale.data.api.WishlistAddRequest
+import com.zylod.wholesale.data.api.WishlistApi
 import com.zylod.wholesale.data.session.SessionManager
 import com.zylod.wholesale.ui.notifications.NotificationsApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -30,6 +28,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import okhttp3.Authenticator
+import okhttp3.MediaType.Companion.toMediaType
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 /**
  * t233 — the NATIVE Home ViewModel (owner directive: every SPA page becomes
@@ -45,7 +47,7 @@ import kotlinx.serialization.Serializable
  *
  * OFFLINE (DealsViewModel degrade convention): on failure renderable data
  * survives — in-memory first, then the device-saved [HomeSnapshot] under
- * prefs "zylod_config"/"native_home_cache" — and the state flips `offline`
+ * an origin-scoped public cache — and the state flips `offline`
  * so the screen shows its saved banner. Nothing renderable at all → honest
  * error + Retry. Never a white screen.
  *
@@ -62,6 +64,7 @@ import kotlinx.serialization.Serializable
 data class HomeUiState(
     val loading: Boolean = true,
     val error: String? = null,
+    val catalogOrigin: String? = null,
     val banners: List<BannerDto> = emptyList(),
     val categories: List<CategoryDto> = emptyList(),
     val deals: List<ProductDto> = emptyList(),
@@ -85,7 +88,7 @@ data class HomeUiState(
 )
 
 @Serializable
-private data class HomeSnapshot(
+internal data class HomeSnapshot(
     val banners: List<BannerDto> = emptyList(),
     val categories: List<CategoryDto> = emptyList(),
     val dealsRaw: List<com.zylod.wholesale.data.api.DealDto> = emptyList(),
@@ -98,38 +101,92 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
-    private var api: ZylodApi? = null
-    private var suggestionsApi: SearchSuggestionsApi? = null
+    private val origin = HomeOriginScope()
+    private var resolvedBase: String? = null
+    private var productsKnown = false
+    private var categoriesKnown = false
     private var page = 0
     private var totalPages = 1
 
-    private var refreshJob: kotlinx.coroutines.Job? = null
-    private var paginationJob: kotlinx.coroutines.Job? = null
-    private var suggestionsJob: kotlinx.coroutines.Job? = null
-    private var accountJob: kotlinx.coroutines.Job? = null
+    private var refreshJob: Job? = null
+    private var paginationJob: Job? = null
+    private var suggestionsJob: Job? = null
+    private var accountJob: Job? = null
     private var accountGeneration = 0
-
-    /** Entry pull / retry. Silent refresh when data is already on screen.
-     *  t279 — the fetch job is tracked: rotation re-entry (LaunchedEffect
-     *  fires again while the first 6-call fan-out is still in flight) used to
-     *  spawn a SECOND full fan-out; one job, relaunch cancels it. */
-    fun refresh() {
-        val hasData = _state.value.products.isNotEmpty() || _state.value.categories.isNotEmpty()
-        _state.update { it.copy(loading = !hasData, loadingMore = false, error = null, canLoadMore = false) }
-        paginationJob?.cancel()
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch { fetchFirstPage() }
-        refreshAccount()
+    private var accountToken: String? = null
+    private val catalogPrefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val originListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        // No independent endpoint selection: observe a real change made by
+        // ServerConfig itself, including while Home is already on screen.
+        viewModelScope.launch {
+            val bound = resolvedBase ?: return@launch
+            if (ServerConfig.cached(appContext)?.let(::normalizeHomeOrigin) != normalizeHomeOrigin(bound)) refresh()
+        }
     }
 
-    /** Account-only data is never written to the public/offline catalog cache. */
-    private fun refreshAccount() {
-        val generation = ++accountGeneration
+    init { catalogPrefs.registerOnSharedPreferenceChangeListener(originListener) }
+
+    override fun onCleared() {
+        catalogPrefs.unregisterOnSharedPreferenceChangeListener(originListener)
+        super.onCleared()
+    }
+
+    /** Home and its ancillary requests use one resolved catalog origin per
+     * refresh. The shared ApiClient already memoizes individual host clients. */
+    fun refresh() {
+        val attempt = origin.begin()
+        refreshJob?.cancel()
+        paginationJob?.cancel()
+        suggestionsJob?.cancel()
+        clearAccount()
+        resolvedBase = null
+        bindOrigin(attempt, ServerConfig.cached(appContext))
+        _state.update { it.copy(loading = !productsKnown && !categoriesKnown, loadingMore = false,
+            error = null, canLoadMore = false, suggestions = emptyList(), suggestionsLoading = false) }
+        refreshJob = viewModelScope.launch { fetchFirstPage(attempt) }
+    }
+
+    private fun bindOrigin(attempt: Int, base: String?): Boolean {
+        val previous = origin.base
+        if (!origin.bind(attempt, base)) return false
+        if (previous != origin.base) {
+            productsKnown = false
+            categoriesKnown = false
+            page = 0
+            totalPages = 1
+            _state.value = HomeUiState(catalogOrigin = origin.base, searchQuery = _state.value.searchQuery)
+        }
+        return true
+    }
+
+    /** Another app screen may have resolved a new host while Home was
+     * suspended. Never accept or start a request against the former host. */
+    private fun current(attempt: Int, base: String): Boolean {
+        if (!origin.accepts(attempt, base)) return false
+        val configured = ServerConfig.cached(appContext)?.let(::normalizeHomeOrigin)
+        if (configured != normalizeHomeOrigin(base)) {
+            refresh()
+            return false
+        }
+        return true
+    }
+
+    private fun clearAccount() {
+        ++accountGeneration
         accountJob?.cancel()
-        _state.update { it.copy(deliveryLocation = null, wishedIds = emptySet(), wishesReady = false, savingIds = emptySet()) }
-        if (SessionManager.token() == null) return
+        accountToken = null
+        _state.update { it.copy(deliveryLocation = null, wishedIds = emptySet(), wishesReady = false,
+            savingIds = emptySet(), unreadNotifications = 0, feedback = null) }
+    }
+
+    /** Account-only data is never written to the public/offline catalog cache.
+     * Retain a response only for the account and origin that requested it. */
+    private fun refreshAccount(base: String, attempt: Int) {
+        clearAccount()
+        val token = SessionManager.token() ?: return
+        accountToken = token
+        val generation = accountGeneration
         accountJob = viewModelScope.launch {
-            val base = safeCall { ServerConfig.resolve(appContext) } ?: return@launch
             coroutineScope {
                 val address = async {
                     safeCall { ApiClient.addressesApi(base).list() }?.body()
@@ -142,16 +199,30 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
                         }
                 }
                 val wishes = async { safeCall { fetchWishes(base) } }
+                val notifications = async {
+                    safeCall { ApiClient.retrofit(base).create(NotificationsApi::class.java).notifications(limit = 1) }
+                        ?.takeIf { it.isSuccessful }?.body()?.unreadCount ?: 0
+                }
                 val location = address.await()
-                if (generation == accountGeneration && SessionManager.token() != null) {
-                    _state.update { it.copy(deliveryLocation = location) }
-                }
+                if (accountCurrent(attempt, base, generation, token)) _state.update { it.copy(deliveryLocation = location) }
                 val ids = wishes.await()
-                if (generation == accountGeneration && SessionManager.token() != null) {
-                    _state.update { it.copy(wishedIds = ids.orEmpty(), wishesReady = ids != null) }
-                }
+                if (accountCurrent(attempt, base, generation, token)) _state.update { it.copy(wishedIds = ids.orEmpty(), wishesReady = ids != null) }
+                val unread = notifications.await()
+                if (accountCurrent(attempt, base, generation, token)) _state.update { it.copy(unreadNotifications = unread) }
             }
         }
+    }
+
+    private fun accountCurrent(attempt: Int, base: String, generation: Int, token: String): Boolean {
+        if (!current(attempt, base) || generation != accountGeneration) return false
+        if (token != SessionManager.token()) {
+            // Legitimate token rotation can happen inside the shared client.
+            // Re-fetch private rows under that credential, never publish a
+            // response whose account credential changed in flight.
+            refreshAccount(base, attempt)
+            return false
+        }
+        return true
     }
 
     /** The API is cursor-paginated: a first-page-only set gives false empty hearts. */
@@ -171,22 +242,35 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun toggleWishlist(productId: String) {
+        val token = SessionManager.token() ?: return
+        val base = resolvedBase ?: return
+        val attempt = origin.generation
+        if (!current(attempt, base)) return
         val snapshot = _state.value
-        if (SessionManager.token() == null || productId in snapshot.savingIds) return
-        if (!snapshot.wishesReady) {
+        if (productId in snapshot.savingIds) return
+        if (!snapshot.wishesReady || token != accountToken) {
             _state.update { it.copy(feedback = "Wishlist is not available yet. Try again shortly.") }
-            if (accountJob?.isActive != true) refreshAccount()
+            if (accountJob?.isActive != true || token != accountToken) refreshAccount(base, attempt)
             return
         }
         val generation = accountGeneration
         val had = productId in snapshot.wishedIds
         _state.update { it.copy(savingIds = it.savingIds + productId) }
         viewModelScope.launch {
+            if (!accountCurrent(attempt, base, generation, token)) return@launch
+            // Pin the actual mutation to the credential which reviewed the
+            // heart. A concurrent account switch can no longer redirect it
+            // through the shared client's late-bound bearer or authenticator.
             val response = safeCall {
-                val client = ApiClient.wishlistApi(ServerConfig.resolve(appContext))
+                val client = pinnedWishlist(base, token)
                 if (had) client.remove(productId) else client.add(WishlistAddRequest(productId))
             }
-            if (generation != accountGeneration || SessionManager.token() == null) return@launch
+            if (!accountCurrent(attempt, base, generation, token)) return@launch
+            if (response?.code() == 401) {
+                refreshAccount(base, attempt) // read-only shared auth refresh; never automatically replay a write
+                _state.update { it.copy(feedback = "Your wishlist session changed. Retry after it reloads.") }
+                return@launch
+            }
             val ok = response?.isSuccessful == true && response.body()?.success == true
             _state.update {
                 it.copy(
@@ -198,6 +282,17 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 
+    private fun pinnedWishlist(base: String, token: String): WishlistApi {
+        val client = ApiClient.okHttpClient().newBuilder().apply {
+            interceptors().clear()
+            authenticator(Authenticator.NONE)
+            addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $token").build()) }
+        }.build()
+        return Retrofit.Builder().baseUrl(normalizeHomeOrigin(base) + "/").client(client)
+            .addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType()))
+            .build().create(WishlistApi::class.java)
+    }
+
     fun dismissFeedback() { _state.update { it.copy(feedback = null) } }
 
     /** Auto-append (guarded: one fetch in flight, in-range pages only). */
@@ -205,8 +300,12 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         val s = _state.value
         if (s.loading || s.loadingMore || s.error != null || !s.canLoadMore) return
         if (page == 0 || page >= totalPages) return
+        val base = resolvedBase ?: return
+        val attempt = origin.generation
+        if (!current(attempt, base)) return
+        val next = page + 1
         _state.update { it.copy(loadingMore = true) }
-        paginationJob = viewModelScope.launch { fetchPage(page + 1, replace = false) }
+        paginationJob = viewModelScope.launch { fetchPage(attempt, base, next) }
     }
 
     /**
@@ -217,25 +316,28 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
      */
     fun onHomeSearchQueryChange(query: String) {
         _state.update { it.copy(searchQuery = query, suggestions = emptyList(), suggestionsLoading = false) }
+        scheduleSuggestions()
+    }
+
+    private fun scheduleSuggestions() {
         suggestionsJob?.cancel()
-        if (query.isBlank()) {
-            _state.update { it.copy(suggestions = emptyList(), suggestionsLoading = false) }
-            return
-        }
+        val query = _state.value.searchQuery.trim()
+        val base = resolvedBase ?: return
+        val attempt = origin.generation
+        if (query.isBlank() || !current(attempt, base)) return
         suggestionsJob = viewModelScope.launch {
             delay(300)
-            fetchSuggestions(query.trim())
+            fetchSuggestions(attempt, base, query)
         }
     }
 
-    private suspend fun fetchSuggestions(query: String) {
+    private suspend fun fetchSuggestions(attempt: Int, base: String, query: String) {
+        if (!current(attempt, base) || _state.value.searchQuery.trim() != query) return
         _state.update { it.copy(suggestionsLoading = true) }
         try {
-            val baseUrl = ServerConfig.resolve(appContext)
-            val client = suggestionsApi
-                ?: ApiClient.searchSuggestionsApi(baseUrl).also { suggestionsApi = it }
-            val response = client.suggestions(query, limit = 8)
-            val data = response.body()?.takeIf { it.success }?.data
+            val response = ApiClient.searchSuggestionsApi(base).suggestions(query, limit = 8)
+            if (!current(attempt, base) || _state.value.searchQuery.trim() != query) return
+            val data = response.body()?.takeIf { response.isSuccessful && it.success }?.data
             if (data == null) {
                 _state.update { it.copy(suggestionsLoading = false) }
                 return
@@ -262,13 +364,14 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
             }.take(12)
             // Stale-answer guard: a slower earlier answer must never paint
             // over the rows the LATEST field text asked for.
-            if (_state.value.searchQuery.trim() != query) return
+            if (!current(attempt, base) || _state.value.searchQuery.trim() != query) return
             _state.update { it.copy(suggestions = mapped, suggestionsLoading = false) }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             Log.w(TAG, "home suggestions failed: ${e.message}")
-            _state.update { it.copy(suggestionsLoading = false) }
+            if (current(attempt, base) && _state.value.searchQuery.trim() == query)
+                _state.update { it.copy(suggestionsLoading = false) }
         }
     }
 
@@ -282,131 +385,115 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
             null
         }
 
-    private suspend fun fetchFirstPage() {
+    private suspend fun fetchFirstPage(attempt: Int) {
         try {
-            val baseUrl = ServerConfig.resolve(appContext)
-            val client = api ?: ApiClient.create(baseUrl, appContext).also { api = it }
+            origin.base?.let { restoreSnapshot(attempt, it) }
+            if (attempt != origin.generation) return
+            val base = ServerConfig.resolve(appContext)
+            if (!bindOrigin(attempt, base) || !current(attempt, base)) return
+            restoreSnapshot(attempt, base)
+            if (!current(attempt, base)) return
+            resolvedBase = base
+            refreshAccount(base, attempt)
+            scheduleSuggestions()
+            val client = ApiClient.create(base, appContext)
 
-            // Render the essential catalog independently of optional promos,
-            // notification metadata and account lookups. A failed optional
-            // section may be absent, never block browsing of actual products.
+            // Essential catalog renders independently of optional promotions
+            // and account lookups. Missing or unsuccessful data isn't empty.
             coroutineScope {
                 val b = async { safeCall { client.banners() } }
                 val c = async { safeCall { client.categories() } }
                 val d = async { safeCall { client.flashDeals() } }
                 val p = async { safeCall { client.products(page = 1) } }
-                val notif = if (SessionManager.token() != null) async {
-                    safeCall { ApiClient.retrofit(baseUrl).create(NotificationsApi::class.java).notifications(limit = 1) }
-                } else null
-                val categories = c.await()?.takeIf { it.success }
-                val products = p.await()?.takeIf { it.success }
+                val categories = knownHomeRows(c.await()) { it.id to it.name }?.take(12)
+                val productEnvelope = p.await()
+                val products = knownHomeRows(productEnvelope) { it.id to it.name }
+                if (!current(attempt, base)) return@coroutineScope
                 if (categories == null && products == null) {
-                    degrade("Can't reach Zylod servers. Check your connection and retry.")
+                    degrade(attempt, "Can't reach Zylod servers. Check your connection and retry.")
                     return@coroutineScope
                 }
-                products?.pagination?.let { page = it.page; totalPages = it.totalPages }
-                val previous = _state.value
-                val freshProducts = products?.data?.filter { it.id.isNotBlank() }?.distinctBy { it.id } ?: previous.products
-                val freshCategories = categories?.data?.filter { it.id.isNotBlank() }?.distinctBy { it.id }?.take(12) ?: previous.categories
+                if (categories != null) categoriesKnown = true
+                if (products != null) {
+                    productsKnown = true
+                    page = productEnvelope?.pagination?.page?.takeIf { it == 1 } ?: 1
+                    totalPages = productEnvelope?.pagination?.takeIf { it.page == page }?.totalPages?.coerceAtLeast(page) ?: page
+                }
                 _state.update { it.copy(
-                    loading = false, categories = freshCategories, products = freshProducts,
+                    loading = false, categories = categories ?: it.categories,
+                    products = products ?: it.products,
                     canLoadMore = products != null && page < totalPages,
                     offline = products == null || categories == null,
-                    error = if (products == null && freshProducts.isEmpty()) "Products could not load. Try again." else null,
+                    error = if (products == null && !productsKnown) "Products could not load. Try again." else null,
                 ) }
                 val freshDeals = d.await()?.takeIf { it.success }?.data?.all.orEmpty().take(8)
                 val freshBanners = b.await()?.takeIf { it.success }?.data?.banners.orEmpty()
-                val unread = notif?.await()?.body()?.unreadCount ?: 0
-                _state.update { it.copy(banners = freshBanners, dealsRaw = freshDeals, unreadNotifications = unread) }
+                if (!current(attempt, base)) return@coroutineScope
+                _state.update { it.copy(banners = freshBanners, dealsRaw = freshDeals) }
                 if (products != null && categories != null) {
-                    persistSnapshot(freshBanners, freshCategories, freshDeals, freshProducts, StatsDto())
+                    persistSnapshot(attempt, base, HomeSnapshot(freshBanners, categories, freshDeals, products))
                 }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             Log.w(TAG, "home refresh failed: ${e.message}")
-            degrade("Network error while loading Home. Check your connection and retry.")
+            degrade(attempt, "Network error while loading Home. Check your connection and retry.")
         }
     }
 
-    private suspend fun fetchPage(pageNumber: Int, replace: Boolean) {
+    private suspend fun fetchPage(attempt: Int, base: String, pageNumber: Int) {
         try {
-            val client = api ?: return
-            // Non-2xx throws (bare ApiEnvelope return) — the catch below turns
-            // it into the offline degrade, keeping visible rows mounted.
-            val envelope = client.products(page = pageNumber)
-            envelope.pagination?.let {
-                page = it.page
-                totalPages = it.totalPages
-            }
-            val incoming = envelope.data.orEmpty().filter { fresh -> fresh.id.isNotBlank() }
-            // Append with key-dedup — server reshuffles can repeat an id and a
-            // duplicate LazyColumn key is a hard crash (DealsViewModel rule).
-            val merged = if (replace) incoming else {
-                val seen = _state.value.products.mapTo(HashSet()) { it.id }
-                _state.value.products + incoming.filter { seen.add(it.id) }
-            }
-            _state.value = _state.value.copy(
-                loading = false,
-                loadingMore = false,
-                products = merged,
-                canLoadMore = page < totalPages,
-                offline = false,
-            )
+            val envelope = ApiClient.create(base, appContext).products(page = pageNumber)
+            if (!current(attempt, base)) return
+            val incoming = knownHomeRows(envelope) { it.id to it.name } ?: error("Catalog page unavailable")
+            val pagination = envelope.pagination?.takeIf { it.page == pageNumber && it.totalPages >= it.page }
+                ?: error("Catalog page number unavailable")
+            page = pagination.page
+            totalPages = pagination.totalPages
+            val seen = _state.value.products.mapTo(HashSet()) { it.id }
+            val merged = _state.value.products + incoming.filter { seen.add(it.id) }
+            _state.update { it.copy(loadingMore = false, products = merged, canLoadMore = page < totalPages) }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
-            _state.update { it.copy(loadingMore = false, offline = true, canLoadMore = false) }
+            if (current(attempt, base)) _state.update { it.copy(loadingMore = false, offline = true, canLoadMore = false) }
         }
     }
 
-    private suspend fun degrade(message: String) {
-        val snapshot = _state.value
-        if (snapshot.products.isNotEmpty() || snapshot.categories.isNotEmpty()) {
-            _state.value = snapshot.copy(loading = false, loadingMore = false, offline = true, canLoadMore = false)
-            return
-        }
-        val saved = withContext(Dispatchers.IO) { readSnapshot() }
-        if (saved != null && (saved.products.isNotEmpty() || saved.categories.isNotEmpty())) {
-            page = 1
-            totalPages = 1
-            _state.update { it.copy(
-                loading = false,
-                banners = saved.banners,
-                categories = saved.categories,
-                dealsRaw = saved.dealsRaw,
-                products = saved.products,
-                stats = saved.stats,
-                canLoadMore = false,
-                offline = true,
-            ) }
-        } else {
-            _state.update { it.copy(loading = false, error = message) }
-        }
+    /** A successful empty catalog is still known. A miss is not. */
+    private fun degrade(attempt: Int, message: String) {
+        if (attempt != origin.generation) return
+        val known = productsKnown || categoriesKnown
+        _state.update { it.copy(loading = false, loadingMore = false, offline = known, canLoadMore = false,
+            error = if (productsKnown) null else message) }
     }
 
-    private fun persistSnapshot(
-        banners: List<BannerDto>,
-        categories: List<CategoryDto>,
-        deals: List<com.zylod.wholesale.data.api.DealDto>,
-        products: List<ProductDto>,
-        stats: StatsDto,
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val raw = ApiClient.json.encodeToString(
-                    HomeSnapshot.serializer(),
-                    HomeSnapshot(banners, categories, deals, products, stats),
-                )
-                appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().putString(KEY, raw).apply()
-            }.onFailure { Log.w(TAG, "home cache write failed: ${it.message}") }
-        }
+    private suspend fun restoreSnapshot(attempt: Int, base: String) {
+        if (productsKnown && categoriesKnown) return
+        val saved = withContext(Dispatchers.IO) { readSnapshot(base) } ?: return
+        if (!origin.accepts(attempt, base)) return
+        val previous = _state.value
+        _state.value = previous.copy(
+            loading = false, offline = true, canLoadMore = false,
+            categories = if (categoriesKnown) previous.categories else saved.categories,
+            products = if (productsKnown) previous.products else saved.products,
+            banners = saved.banners, dealsRaw = saved.dealsRaw, stats = saved.stats,
+        )
+        categoriesKnown = true
+        productsKnown = true
     }
 
-    private fun readSnapshot(): HomeSnapshot? = runCatching {
-        val raw = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+    private suspend fun persistSnapshot(attempt: Int, base: String, snapshot: HomeSnapshot) = withContext(Dispatchers.IO) {
+        if (!origin.accepts(attempt, base)) return@withContext
+        runCatching {
+            val raw = ApiClient.json.encodeToString(HomeSnapshot.serializer(), snapshot)
+            if (origin.accepts(attempt, base)) catalogPrefs.edit().putString(homeCacheKey(base), raw).apply()
+        }.onFailure { Log.w(TAG, "home cache write failed: ${it.message}") }
+    }
+
+    private fun readSnapshot(base: String): HomeSnapshot? = runCatching {
+        val raw = catalogPrefs.getString(homeCacheKey(base), null)
             ?: return null
         ApiClient.json.decodeFromString(HomeSnapshot.serializer(), raw)
     }.onFailure { Log.w(TAG, "home cache read failed: ${it.message}") }.getOrNull()
@@ -414,6 +501,5 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
     private companion object {
         const val TAG = "ZylodHome"
         const val PREFS = "zylod_config"
-        const val KEY = "native_home_cache"
     }
 }

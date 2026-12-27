@@ -124,14 +124,20 @@ internal fun HomeContent(
             verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)) {
             item(key = "brand") { HomeHeaderRow(state.unreadNotifications, openPage, narrow) }
             item(key = "delivery") { DeliveryWholesaleRow(state.deliveryLocation, openPage, narrow) }
-            item(key = "search") { HomeSearchSection(state.searchQuery, state.suggestions, state.suggestionsLoading, onSearchQueryChange, openPage, narrow) }
+            item(key = "search") { HomeSearchSection(state.searchQuery, state.suggestions, state.suggestionsLoading, onSearchQueryChange, openPage, narrow, state.catalogOrigin) }
             if (state.offline) item(key = "offline") {
                 Surface(color = p.pink, shape = RoundedCornerShape(10.dp)) {
-                    Text("Offline · showing saved catalog", color = p.ink, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(10.dp))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Catalog may be out of date", color = p.ink, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Box(Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).testTag("home-offline-retry")
+                            .clickable(role = Role.Button, onClick = onRetry), contentAlignment = Alignment.Center) {
+                            Text("Retry", color = p.red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
             if (state.categories.isNotEmpty()) item(key = "categories") { HomeCategoryRail(state.categories, openPage, narrow) }
-            if (!state.offline && (state.banners.isNotEmpty() || state.dealsRaw.isNotEmpty())) item(key = "hero") { HomeHero(state.banners, state.dealsRaw.isNotEmpty(), openPage) }
+            if (!state.offline && (state.banners.isNotEmpty() || state.dealsRaw.isNotEmpty())) item(key = "hero") { HomeHero(state.banners, state.dealsRaw.isNotEmpty(), state.catalogOrigin, openPage) }
             when {
                 state.loading -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().height(130.dp), contentAlignment = Alignment.Center) {
@@ -150,7 +156,7 @@ internal fun HomeContent(
                             }
                         }
                     }
-                    if (state.products.isEmpty()) item(key = "empty") { CatalogError("No products are available right now.", onRetry) }
+                    if (state.products.isEmpty()) item(key = "empty") { CatalogError(if (state.offline) "No products to display. Try again." else "No products are available right now.", onRetry) }
                     val first = state.products.take(columns * 4)
                     productGrid(first, columns, state, onToggleWish, openPage, narrow)
                     // Specialist tools stay discoverable without preceding products.
@@ -311,7 +317,7 @@ private fun CategoryRailLabel(name: String, width: Dp, color: Color, weight: Fon
 
 private data class HeroSlide(val key: String, val title: String, val subtitle: String?, val image: String?, val pageId: String?, val query: String, val deals: Boolean = false)
 @Composable
-private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, openPage: (String, String) -> Unit) {
+private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, catalogOrigin: String?, openPage: (String, String) -> Unit) {
     val p = homePalette()
     val slides = remember(banners, hasDeals) {
         buildList {
@@ -327,7 +333,7 @@ private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, openPage: (Str
         Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(15.dp)).background(p.hero)) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
                 val slide = slides.getOrNull(index) ?: return@HorizontalPager
-                HeroSlideCard(slide, compact, openPage)
+                HeroSlideCard(slide, compact, catalogOrigin, openPage)
             }
             if (slides.size > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 repeat(slides.size) { index ->
@@ -339,10 +345,10 @@ private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, openPage: (Str
     }
 }
 @Composable
-private fun HeroSlideCard(slide: HeroSlide, compact: Boolean, openPage: (String, String) -> Unit) {
+private fun HeroSlideCard(slide: HeroSlide, compact: Boolean, catalogOrigin: String?, openPage: (String, String) -> Unit) {
     val p = homePalette()
     val context = LocalContext.current
-    val url = remember(slide.image) { resolveUrl(slide.image) }
+    val url = remember(catalogOrigin, slide.image) { resolveHomeImage(slide.image, catalogOrigin) }
     val target = slide.pageId?.takeIf(String::isNotBlank)
     // The real linked banner is the full accessible touch target; the
     // reference's small visual Shop Now capsule does not shrink the hit area.
@@ -386,7 +392,7 @@ private fun LazyListScope.productGrid(products: List<ProductDto>, columns: Int, 
         item(key = "product-row-" + row.first().id, contentType = "product-row") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 row.forEach { product ->
-                    FeaturedCard(product, product.id in state.wishedIds, product.id in state.savingIds, { onToggleWish(product.id) }, openPage, Modifier.weight(1f), narrow)
+                    FeaturedCard(product, state.catalogOrigin, product.id in state.wishedIds, product.id in state.savingIds, { onToggleWish(product.id) }, openPage, Modifier.weight(1f), narrow)
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -395,10 +401,10 @@ private fun LazyListScope.productGrid(products: List<ProductDto>, columns: Int, 
 }
 
 @Composable
-private fun FeaturedCard(product: ProductDto, wished: Boolean, saving: Boolean, onToggleWish: () -> Unit, openPage: (String, String) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false) {
+private fun FeaturedCard(product: ProductDto, catalogOrigin: String?, wished: Boolean, saving: Boolean, onToggleWish: () -> Unit, openPage: (String, String) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false) {
     val p = homePalette()
     val context = LocalContext.current
-    val url = remember(product.firstImage) { resolveUrl(product.firstImage) }
+    val url = remember(catalogOrigin, product.firstImage) { resolveHomeImage(product.firstImage, catalogOrigin) }
     val open = { openPage("product-detail", "productId=" + Uri.encode(product.id)) }
     val offer = remember(product) { homeOffer(product) }
     val price = offer.price
@@ -464,9 +470,5 @@ private fun CatalogError(message: String, onRetry: () -> Unit) {
     }
 }
 
-internal fun resolveUrl(raw: String?): String? {
-    if (raw.isNullOrBlank()) return null
-    if (raw.startsWith("http")) return raw
-    val base = com.zylod.wholesale.data.api.ServerConfig.cached(com.zylod.wholesale.ZylodApp.instance) ?: return null
-    return base.trimEnd('/') + "/" + raw.trimStart('/')
-}
+internal fun resolveUrl(raw: String?): String? = resolveHomeImage(raw,
+    com.zylod.wholesale.data.api.ServerConfig.cached(com.zylod.wholesale.ZylodApp.instance))

@@ -210,6 +210,7 @@ fun HomeSearchSection(
     onQueryChange: (String) -> Unit,
     openPage: (pageId: String, query: String) -> Unit,
     narrow: Boolean = false,
+    catalogOrigin: String? = null,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -320,7 +321,7 @@ fun HomeSearchSection(
                         }
                     } else {
                         suggestions.forEach { suggestion ->
-                            SuggestionRow(suggestion) { page, params ->
+                            SuggestionRow(suggestion, catalogOrigin) { page, params ->
                                 keyboard?.hide()
                                 focusManager.clearFocus()
                                 openPage(page, params)
@@ -359,7 +360,7 @@ internal fun HomeSearchTools(openPage: (pageId: String, query: String) -> Unit) 
 }
 
 @Composable
-private fun SuggestionRow(suggestion: HomeSuggestion, openPage: (pageId: String, query: String) -> Unit) {
+private fun SuggestionRow(suggestion: HomeSuggestion, catalogOrigin: String?, openPage: (pageId: String, query: String) -> Unit) {
     val context = LocalContext.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -383,7 +384,7 @@ private fun SuggestionRow(suggestion: HomeSuggestion, openPage: (pageId: String,
             }
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        SuggestionLeading(suggestion, context)
+        SuggestionLeading(suggestion, context, catalogOrigin)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -431,7 +432,7 @@ private fun SuggestionRow(suggestion: HomeSuggestion, openPage: (pageId: String,
 }
 
 @Composable
-private fun SuggestionLeading(suggestion: HomeSuggestion, context: android.content.Context) {
+private fun SuggestionLeading(suggestion: HomeSuggestion, context: android.content.Context, catalogOrigin: String?) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -440,7 +441,7 @@ private fun SuggestionLeading(suggestion: HomeSuggestion, context: android.conte
     ) {
         when (suggestion) {
             is HomeSuggestion.Product -> {
-                val url = remember(suggestion.thumbnailUrl) { resolveUrl(suggestion.thumbnailUrl) }
+                val url = remember(catalogOrigin, suggestion.thumbnailUrl) { resolveHomeImage(suggestion.thumbnailUrl, catalogOrigin) }
                 if (url != null) {
                     val placeholderColor = MaterialTheme.colorScheme.surfaceVariant
                     val placeholder = remember(placeholderColor) { ColorPainter(placeholderColor) }
