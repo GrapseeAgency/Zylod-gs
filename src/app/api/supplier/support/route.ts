@@ -4,6 +4,8 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { existingSupportFiling, recordSupportFiling, supportRequestHash, validSupportRequestKey, SupportFilingConflict } from '@/lib/support-ticket-filing-receipt'
 
 /**
  * GET  /api/supplier/support — REAL sellerSupportTickets for the signed-in
@@ -114,29 +116,33 @@ export async function POST(request: NextRequest) {
     }
     const body = parsed.data
 
-    const ticket = await db.sellerSupportTickets.create({
-      data: {
-        supplierId: profile.id,
-        category: body.category,
-        subject: body.subject,
-        description: body.description,
-        priority: body.priority,
-        status: 'open',
-      },
+    const key = request.headers.get('Idempotency-Key') || null
+    if (key && !validSupportRequestKey(key)) return NextResponse.json({ error: 'Use a valid support ticket retry key.' }, { status: 400 })
+    const actorId = auth.user.id, hash = key ? supportRequestHash({ supplierId:profile.id,...body }) : null
+    const result = await checkoutTransaction(Boolean(key), async tx => {
+      if (key && hash) {
+        const receipt = await existingSupportFiling(tx,'seller',actorId,key,hash)
+        if (receipt) {
+          const ticket = await tx.sellerSupportTickets.findFirst({ where:{id:receipt.id,supplierId:profile.id} })
+          if (!ticket) throw new SupportFilingConflict('Earlier ticket is unavailable. Review your actual ticket history.',receipt.id)
+          return { ticket,receipt,replayed:true }
+        }
+      }
+      const ticket = await tx.sellerSupportTickets.create({
+        data: { supplierId:profile.id,category:body.category,subject:body.subject,description:body.description,priority:body.priority,status:'open' },
+      })
+      // Existing seller creation audit now commits atomically with its
+      // actual ticket; keyed requests also contain the immutable receipt.
+      const receipt = await recordSupportFiling(tx,'seller',actorId,ticket,key,hash,
+        { supplierId:profile.id,category:ticket.category,priority:ticket.priority })
+      return { ticket,receipt:key?receipt:null,replayed:false }
     })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'seller_support_ticket_created',
-        entityType: 'sellerSupportTickets',
-        entityId: ticket.id,
-        metadata: JSON.stringify({ supplierId: profile.id, category: ticket.category, priority: ticket.priority }),
-      },
-    })
-
-    return NextResponse.json({ success: true, data: ticket }, { status: 201 })
+    return NextResponse.json({ success:true,data:result.ticket,
+      ...(result.receipt ? { filingReceipt:result.receipt,replayed:result.replayed } : {}) },
+      { status:result.replayed?200:201 })
   } catch (error) {
+    if (error instanceof SupportFilingConflict) return NextResponse.json({ error:error.message,existingTicketId:error.existingTicketId }, { status:409 })
+    if (isCheckoutBusy(error)) return NextResponse.json({ error:'Ticket filing is temporarily busy. Check your existing ticket history before retrying.' }, { status:503,headers:{'Retry-After':'2'} })
     console.error('Supplier support POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
