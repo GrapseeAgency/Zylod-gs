@@ -52,6 +52,7 @@ interface ApiAdminReturnOrder {
   orderNumber: string | null
   /** Derived from sub-order statuses server-side (orders has no status column). */
   status: string | null
+  fulfillmentStatus?:string|null
   paymentStatus: string | null
 }
 
@@ -593,8 +594,8 @@ export function AdminReturnsPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className={`text-[10px] font-bold border rounded-lg px-2 py-0.5 ${r.order?.status ? (orderStatusChip[r.order.status] || chipClass) : chipClass}`}>
-                    {r.order?.status ?? 'no order'}
+                  <span className={`text-[10px] font-bold border rounded-lg px-2 py-0.5 ${r.order?.fulfillmentStatus ? (orderStatusChip[r.order.fulfillmentStatus] || chipClass) : chipClass}`}>
+                    Order fulfillment: {r.order?.fulfillmentStatus==='partial'?'partial (mixed shipments)':r.order?.fulfillmentStatus??'not recorded'}
                   </span>
                   <span className={`text-[10px] font-bold border rounded-lg px-2 py-0.5 ${r.order?.paymentStatus ? (orderStatusChip[r.order.paymentStatus] || chipClass) : chipClass}`}>
                     {r.order?.paymentStatus ?? 'no order'}

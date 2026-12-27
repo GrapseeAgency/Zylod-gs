@@ -59,4 +59,8 @@ export const bnServiceMessages:Record<string,string>={
  "No samples yet":"এখনো নমুনা নেই",
  "Review your recorded sample requests and supplier shipment status":"রেকর্ডকৃত নমুনার অনুরোধ ও সরবরাহকারীর প্রেরণের অবস্থা দেখুন",
  "Confirm delivery":"নমুনা গ্রহণ নিশ্চিত করুন",
+ 'Declared value (BDT, optional)':'ঘোষিত মূল্য (টাকা, ঐচ্ছিক)',
+ 'Leave blank if not declared':'মূল্য ঘোষণা না হলে ফাঁকা রাখুন',
+ 'Leave blank if no value was declared. Enter zero only for an actual declared zero. This does not record payment, mean a free sample or book a courier.':'মূল্য ঘোষণা না হলে ফাঁকা রাখুন। শুধু সত্যিই শূন্য ঘোষণা করা হলে শূন্য লিখুন। এটি পেমেন্ট রেকর্ড করে না, বিনামূল্যের নমুনা বোঝায় না বা কুরিয়ার বুক করে না।',
+ 'No declared value was recorded at shipment':'চালানের সময় ঘোষিত মূল্য রেকর্ড করা হয়নি',
 }

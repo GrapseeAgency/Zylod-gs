@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { PageLoader } from '@/components/ui/page-loader'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { formatSettlementBdt } from '@/lib/settlement-display'
 import {
   BarChart3, Users, Package, ShoppingCart, Wallet, RefreshCw, AlertTriangle,
   ScrollText, ShieldCheck, Clock,
@@ -20,6 +20,7 @@ interface AnalyticsCounts {
   totalCategories: number
   totalOrders: number
   ordersByStatus: Record<string, number>
+  ordersByFulfillmentStatus?:Record<string,number>
   totalSubOrders: number
   subOrdersByStatus: Record<string, number>
   totalPayments: number
@@ -43,7 +44,7 @@ interface AnalyticsCounts {
 interface ApiAnalytics {
   counts: AnalyticsCounts
   recentAuditLogs: { id: string; action: string; createdAt: string; actorId: string | null }[]
-  recentOrders: { id: string; orderNumber: string; status: string; paymentStatus: string; totalAmount: number; placedAt: string }[]
+  recentOrders: { id: string; orderNumber: string; status: string; fulfillmentStatus?:string; paymentStatus: string; totalAmount: number; placedAt: string }[]
   dataNotes: string[]
 }
 
@@ -81,7 +82,7 @@ function BreakdownCard({ title, rows }: { title: string; rows: { label: string; 
         {rows.map((row) => (
           <div key={row.label} className="flex items-center justify-between py-1.5">
             <span className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 flex items-center gap-1.5">
-              {row.value === null && <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-300 dark:bg-gray-600" title="No module in the database yet" />}
+              {row.value === null && <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-300 dark:bg-gray-600" title="Not returned by this view" />}
               {row.label}
             </span>
             <span className={`text-xs font-black tabular-nums ${row.value === null ? 'text-slate-300 dark:text-neutral-600' : 'text-slate-800 dark:text-neutral-200'}`}>
@@ -109,7 +110,6 @@ function MiniStat({ label, value, sub }: { label: string; value: number | null; 
 
 export function AdminAnalyticsPage() {
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
 
   const [data, setData] = useState<ApiAnalytics | null>(null)
   const [loading, setLoading] = useState(true)      // initial load → skeleton
@@ -264,15 +264,15 @@ export function AdminAnalyticsPage() {
                 <ShoppingCart className="h-4 w-4 text-slate-300 dark:text-neutral-600 dark:text-neutral-400 dark:text-neutral-500" />
               </div>
               <p className="text-2xl font-black tabular-nums text-slate-800 dark:text-neutral-200 mt-1">{c.totalOrders.toLocaleString('en-BD')}</p>
-              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">GMV {formatPrice(c.gmvSum)}</p>
+              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">GMV {formatSettlementBdt(c.gmvSum)}</p>
             </div>
             <div className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 p-4">
               <div className="flex items-center justify-between">
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Net order consideration</p>
                 <Wallet className="h-4 w-4 text-slate-300 dark:text-neutral-600 dark:text-neutral-400 dark:text-neutral-500" />
               </div>
-              <p className="text-2xl font-black tabular-nums text-primary mt-1">{formatPrice(c.netRecordedOrderConsiderationBDT)}</p>
-              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">Gross {formatPrice(c.verifiedGrossOrderReceiptsBDT)} · recorded refunds {formatPrice(c.recordedRefundsBDT)}</p>
+              <p className="text-2xl font-black tabular-nums text-primary mt-1">{formatSettlementBdt(c.netRecordedOrderConsiderationBDT)}</p>
+              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">Gross {formatSettlementBdt(c.verifiedGrossOrderReceiptsBDT)} · recorded refunds {formatSettlementBdt(c.recordedRefundsBDT)}</p>
             </div>
           </div>
 
@@ -309,11 +309,15 @@ export function AdminAnalyticsPage() {
                 { label: 'Approved', value: c.productsByApproval.approved },
                 { label: 'Pending approval', value: c.productsByApproval.unapproved },
               ]} />
-              <BreakdownCard title="Orders by status" rows={[
-                { label: 'Processing', value: c.ordersByStatus.processing },
-                { label: 'Shipped', value: c.ordersByStatus.shipped },
-                { label: 'Delivered', value: c.ordersByStatus.delivered },
-                { label: 'Cancelled', value: c.ordersByStatus.cancelled },
+              <BreakdownCard title="Orders by overall fulfillment state" rows={[
+                { label:'Pending', value:c.ordersByFulfillmentStatus?.pending??null },
+                { label:'Confirmed', value:c.ordersByFulfillmentStatus?.confirmed??null },
+                { label:'Packed', value:c.ordersByFulfillmentStatus?.packed??null },
+                { label:'Shipped', value:c.ordersByFulfillmentStatus?.shipped??null },
+                { label:'Delivered', value:c.ordersByFulfillmentStatus?.delivered??null },
+                { label:'Cancelled', value:c.ordersByFulfillmentStatus?.cancelled??null },
+                { label:'Returned', value:c.ordersByFulfillmentStatus?.returned??null },
+                { label:'Partial (mixed shipments)', value:c.ordersByFulfillmentStatus?.partial??null },
               ]} />
               <BreakdownCard title="Sub-orders by status" rows={[
                 { label: 'Pending', value: c.subOrdersByStatus.pending },
@@ -377,20 +381,20 @@ export function AdminAnalyticsPage() {
               ) : (
                 <div className="max-h-80 overflow-y-auto scrollbar-thin divide-y divide-slate-100 dark:divide-neutral-800">
                   {data.recentOrders.map((o) => (
-                    <div key={o.id} className="py-2 flex items-center justify-between gap-3">
+                    <div key={o.id} data-analytics-order-id={o.id} className="py-2 flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-slate-800 dark:text-neutral-200 truncate">{o.orderNumber}</p>
                         <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                          <span className={`text-[10px] font-bold border rounded-lg px-2 py-0.5 ${statusChip[o.status] || chipClass}`}>
-                            {o.status}
+                          <span className={`text-[10px] font-bold border rounded-lg px-2 py-0.5 ${statusChip[o.fulfillmentStatus??''] || chipClass}`}>
+                            Fulfillment: {o.fulfillmentStatus==='partial'?'partial (mixed shipments)':o.fulfillmentStatus??'not recorded'}
                           </span>
                           <span className={`text-[10px] font-bold border rounded-lg px-2 py-0.5 ${statusChip[o.paymentStatus] || chipClass}`}>
-                            {o.paymentStatus}
+                            Payment: {o.paymentStatus}
                           </span>
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className="text-xs font-black text-primary tabular-nums">{formatPrice(o.totalAmount)}</p>
+                        <p className="text-xs font-black text-primary tabular-nums">{formatSettlementBdt(o.totalAmount)}</p>
                         <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">{formatTimestamp(o.placedAt)}</p>
                       </div>
                     </div>

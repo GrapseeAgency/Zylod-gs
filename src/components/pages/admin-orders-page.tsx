@@ -28,7 +28,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { toast } from 'sonner'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { formatSettlementBdt } from '@/lib/settlement-display'
 import {
   ShieldCheck, Search, RefreshCw, AlertTriangle, CheckCircle2, Package,
   ShoppingBag, Truck, Boxes, ChevronDown, ChevronUp, Ban, BadgeCheck,
@@ -49,6 +49,7 @@ interface ApiOrder {
   paymentStatus: string
   payments?:{status:string;amount:number;transactionId:string|null}[]
   status: string
+  fulfillmentStatus?:string
   placedAt: string
   buyer: { id: string; email: string | null; name: string | null; userType: string } | null
   subOrderCount: number
@@ -105,7 +106,6 @@ const PAGE_SIZE = 20
 
 export function AdminOrdersPage() {
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -294,13 +294,14 @@ export function AdminOrdersPage() {
         </Button>
       </div>
 
+      <p className="text-sm text-muted-foreground">Filter orders that contain at least one shipment in the selected state. Each row separately shows its overall fulfillment state.</p>
       {/* Status tabs (REAL subOrders.status values) + search */}
       <div className="flex flex-wrap items-center gap-2">
         {ORDER_STATUS_TABS.map((t) => (
           <button
             key={t.key}
-            onClick={() => switchStatus(t.key)}
-            className={`h-9 px-4 rounded-xl text-xs font-bold transition ${statusTab === t.key ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300'}`}
+            onClick={() => switchStatus(t.key)} aria-pressed={statusTab===t.key}
+            className={`min-h-11 px-4 rounded-xl text-xs font-bold transition ${statusTab === t.key ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300'}`}
           >
             {t.label}
           </button>
@@ -361,7 +362,7 @@ export function AdminOrdersPage() {
             const isExpanded = expandedId === o.id
             const subOrders = Array.isArray(o.subOrders) ? o.subOrders : []
             return (
-              <div key={o.id} className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 overflow-hidden">
+              <div key={o.id} data-admin-order-id={o.id} className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 overflow-hidden">
                 {/* Row */}
                 <div className="p-4 flex flex-wrap items-center gap-3">
                   <div className="flex items-center gap-2 min-w-[160px]">
@@ -373,12 +374,13 @@ export function AdminOrdersPage() {
                     <p className="truncate">{o.buyer?.email || 'no email on account'}</p>
                   </div>
                   <div className="text-right min-w-[110px] ml-auto">
-                    <p className="text-sm font-black text-primary">{formatPrice(o.totalAmount)}</p>
+                    <p className="text-sm font-black text-primary">{formatSettlementBdt(o.totalAmount)}</p>
                     <PaymentChip status={o.paymentStatus} />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 min-w-[130px]">
                     <span className={chipClass}>{o.itemCount} item{o.itemCount === 1 ? '' : 's'}</span>
                     <span className={chipClass}>{o.subOrderCount} shipment{o.subOrderCount === 1 ? '' : 's'}</span>
+                    <span data-fulfillment-status={o.fulfillmentStatus??"unknown"} className={`text-xs font-semibold rounded-md border px-2 py-1 ${subOrderStatusChip[o.fulfillmentStatus??""]??chipClass}`}>Overall fulfillment: {o.fulfillmentStatus==="partial"?"partial (mixed shipments)":o.fulfillmentStatus??"not recorded"}</span>
                   </div>
                   <div className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 min-w-[90px]">
                     {new Date(o.placedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
@@ -469,7 +471,7 @@ export function AdminOrdersPage() {
                 {forceBlockedShipment&&<p className="text-destructive">A shipment is past the pre-fulfillment stage; use return/dispute handling.</p>}
                 {forcePendingClaim&&<p className="text-destructive">A claimed transfer is awaiting verification.</p>}
                 {forceHasMoney&&<>
-                  <p>Verified receipts to reconcile: {formatPrice(forcePaid)}. Do not claim an unexecuted refund.</p>
+                  <p>Verified receipts to reconcile: {formatSettlementBdt(forcePaid)}. Do not claim an unexecuted refund.</p>
                   <label className="block">Actual external refund method<select className="w-full border rounded p-2 bg-background" value={forceMethod} onChange={e=>setForceMethod(e.target.value as typeof forceMethod)}><option value="">Select method</option><option value="bank_transfer">Bank transfer</option><option value="mobile_banking">Mobile banking</option><option value="cash">Cash</option></select></label>
                   <label className="block">Actual refund reference<Input value={forceReference} maxLength={120} onChange={e=>setForceReference(e.target.value)}/></label>
                   <ExternalTransferEvidence value={forceEvidence} onChange={setForceEvidence} expected={forcePaid}/>
@@ -509,7 +511,7 @@ export function AdminOrdersPage() {
           <div className="space-y-3">
             <div className="bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-2xl px-4 py-3 flex items-center justify-between">
               <span className="text-[11px] font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Order total (recorded amount must match exactly)</span>
-              <span className="text-lg font-black text-primary">{formatPrice(verifyTarget?.totalAmount ?? 0)}</span>
+              <span className="text-lg font-black text-primary">{formatSettlementBdt(verifyTarget?.totalAmount ?? 0)}</span>
             </div>
 
             <div className="space-y-1">

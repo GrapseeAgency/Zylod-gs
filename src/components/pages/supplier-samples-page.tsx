@@ -184,14 +184,15 @@ export function SupplierSamplesPage() {
 
   const openShip = (s: SupplierSampleRow) => {
     setShipDialog(s)
-    setShipPrice("0")
+    setShipPrice("")
     setShipError('')
   }
 
   const submitShip = async () => {
     if (!shipDialog) return
-    const price=exactNonNegativePurchaseQuantity(shipPrice)
-    if(price===null||price>100000){
+    const entered=shipPrice.trim().length>0
+    const price=entered?exactNonNegativePurchaseQuantity(shipPrice):null
+    if(entered&&(price===null||price>100000)){
       setShipError(t('Enter an exact non-negative BDT declared value, up to 100000.'))
       return
     }
@@ -199,7 +200,7 @@ export function SupplierSamplesPage() {
     setShipError('')
     try {
       const body: Record<string, unknown> = { action: 'ship' }
-      body.samplePrice=price
+      if(price!==null)body.samplePrice=price
       const res = await fetch(`/api/samples/${shipDialog.id}`, {
         method: 'PATCH',
         credentials: 'include',
@@ -348,9 +349,9 @@ export function SupplierSamplesPage() {
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid gap-1.5">
-              <Label htmlFor="ship-price">{t("Declared value (BDT)")}</Label>
-              <Input id="ship-price" inputMode="decimal" value={shipPrice} onChange={(e) => setShipPrice(e.target.value)} placeholder="0.00" />
-              <p className="text-xs text-muted-foreground">{t("Record the actual declared value, including zero if appropriate. This does not record payment or book a courier.")}</p>
+              <Label htmlFor="ship-price">{t("Declared value (BDT, optional)")}</Label>
+              <Input id="ship-price" inputMode="decimal" value={shipPrice} onChange={(e) => setShipPrice(e.target.value)} placeholder={t("Leave blank if not declared")} aria-describedby="sample-ship-value-help" aria-invalid={Boolean(shipPrice.trim()) && (exactNonNegativePurchaseQuantity(shipPrice)===null || (exactNonNegativePurchaseQuantity(shipPrice)??0)>100000)} />
+              <p id="sample-ship-value-help" className="text-xs text-muted-foreground">{t("Leave blank if no value was declared. Enter zero only for an actual declared zero. This does not record payment, mean a free sample or book a courier.")}</p>
             </div>
             {shipError && <p className="text-sm text-red-600" role="alert">{shipError}</p>}
           </div>

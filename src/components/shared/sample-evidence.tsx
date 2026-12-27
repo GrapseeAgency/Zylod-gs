@@ -9,6 +9,7 @@ export interface SampleEvidenceData{
  itemEvidence?:'request_snapshot'|'legacy_unknown'
  addressEvidence?:'request_snapshot'|'live_unverified'|'not_recorded'
  declaredValueStatus?:'not_declared'|'declared'|'legacy_value'
+ valueDeclarationEvidence?:'explicit'|'omitted'|'legacy_unknown'|'not_declared'
  samplePrice:number
 }
 export function sampleQuantityLabel(row:SampleEvidenceData){
@@ -24,7 +25,7 @@ export function SampleEvidence({sample}:{sample:SampleEvidenceData}){
     {i.selection==='variant'&&<p className="break-words">{i.variantName}: {i.variantValue}{i.variantSku?' · '+i.variantSku:''}</p>}
     {i.selection==='listing_with_options'&&<p>{t('Listing-level sample; coordinate the exact product option with the supplier.')}</p>}
    </>:<p>{t('Recorded quantity')}: {sample.quantity}. {t('Original sample SKU and purchasing unit were not recorded.')}</p>}
-   {sample.declaredValueStatus==='declared'?<p>{t('Recorded declared value (not payment)')}: <strong>{formatSettlementBdt(sample.samplePrice)}</strong></p>:sample.declaredValueStatus==='legacy_value'?<p>{t('Legacy value (declaration evidence unavailable)')}: {formatSettlementBdt(sample.samplePrice)}</p>:<p>{t('Declared value not yet recorded')}</p>}
+   {sample.declaredValueStatus==='declared'?<p>{t('Recorded declared value (not payment)')}: <strong>{formatSettlementBdt(sample.samplePrice)}</strong></p>:sample.declaredValueStatus==='legacy_value'?<p>{t('Legacy value (declaration evidence unavailable)')}: {formatSettlementBdt(sample.samplePrice)}</p>:<p>{t(sample.valueDeclarationEvidence==='omitted'?'No declared value was recorded at shipment':'Declared value not yet recorded')}</p>}
  </div>
 }
 export function sampleAddressEvidenceText(evidence:SampleEvidenceData['addressEvidence']){
