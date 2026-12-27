@@ -3,6 +3,9 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { realRescheduleCalendarDate, rescheduleCalendarEvidence } from '@/lib/order-reschedule-date'
+import type { orderReschedules } from '@prisma/client'
 
 /**
  * The delivery-reschedule circuit (audit unit 20).
@@ -17,9 +20,11 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
  *      (delivered / cancelled / returned are final) → ONE pending request
  *      per order (409 — honest friction beats ambiguous duplicates) →
  *      Zod strict body.
- *      Persisted: orderReschedules row (status pending) + auditLogs row +
+ *      Persisted atomically: orderReschedules row (status pending) + auditLogs row +
  *      a durable notifications row per supplier feed (the seller side of
  *      the circuit — the subOrders' suppliers' users in one findMany).
+ *      This records a request only; no delivery date or seller/carrier
+ *      confirmation is applied by this existing endpoint.
  *
  * GET /api/orders/[id]/reschedule — the owner (or admin) lists the
  *      reschedule requests for the order, newest first.
@@ -34,6 +39,17 @@ const rescheduleSchema = z
     instructions: z.string().trim().max(500, 'Instructions are limited to 500 characters').optional().nullable(),
   })
   .strict()
+
+class RescheduleProblem extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
+function requestView(row: orderReschedules, evidence: ReturnType<typeof rescheduleCalendarEvidence>) {
+  return { id: row.id, requestedDate: row.requestedDate.toISOString(), ...evidence,
+    window: row.window, instructions: row.instructions, status: row.status,
+    confirmationStatus: row.status === 'pending' ? 'not_confirmed' : null,
+    createdAt: row.createdAt.toISOString() }
+}
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireUserType(request, ['buyer'])
@@ -54,112 +70,82 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       )
     }
 
-    const order = await db.orders.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        orderNumber: true,
-        buyerId: true,
-        subOrders: { select: { supplierId: true, status: true } },
-      },
-    })
-    // Foreign and phantom are the SAME 404 (no existence games).
-    if (!order || order.buyerId !== userId) {
-      return NextResponse.json({ error: 'Order not found' }, { status: 404 })
-    }
-    // A reschedule needs something still moving: an order whose EVERY slice
-    // is delivered/cancelled/returned is final (status lives on subOrders —
-    // the per-shipment slices ARE the delivery).
-    const FINAL = ['delivered', 'cancelled', 'returned']
-    const allFinal = order.subOrders.length > 0 && order.subOrders.every((s) => FINAL.includes(s.status))
-    if (allFinal) {
-      return NextResponse.json(
-        { error: 'Every shipment on this order is already delivered/closed — there is no delivery left to reschedule.' },
-        { status: 409 }
-      )
-    }
-
-    // The requested date must be a real future day (not today-or-past).
-    const requested = new Date(`${parsed.data.requestedDate}T00:00:00`)
-    if (Number.isNaN(requested.getTime())) {
-      return NextResponse.json({ error: 'requestedDate is not a valid date' }, { status: 400 })
-    }
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-    if (requested.getTime() <= today.getTime()) {
-      return NextResponse.json(
-        { error: 'Pick a future date — the delivery cannot move into the past.' },
-        { status: 400 }
-      )
-    }
-
-    // One open request per order — a second pending would be ambiguous noise.
-    const existingPending = await db.orderReschedules.findFirst({
-      where: { orderId: order.id, status: 'pending' },
-      select: { id: true },
-    })
-    if (existingPending) {
-      return NextResponse.json(
-        { error: 'This order already has a pending reschedule request — wait for the seller to respond or track it from the order page.' },
-        { status: 409 }
-      )
-    }
-
-    const created = await db.$transaction(async (tx) => {
-      const row = await tx.orderReschedules.create({
-        data: {
-          orderId: order.id,
-          buyerId: userId,
-          requestedDate: requested,
-          window: parsed.data.window,
-          instructions: parsed.data.instructions?.trim() || null,
-        },
+    const { requestedDate, window } = parsed.data
+    const instructions = parsed.data.instructions?.trim() || null
+    const result = await checkoutTransaction(true, async tx => {
+      const order = await tx.orders.findUnique({
+        where: { id },
+        select: { id: true, orderNumber: true, buyerId: true, subOrders: { select: { supplierId: true, status: true } } },
       })
-      await tx.auditLogs.create({
-        data: {
-          actorId: userId,
-          action: 'delivery_reschedule_requested',
-          entityType: 'orderReschedules',
-          entityId: row.id,
-          metadata: JSON.stringify({
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            requestedDate: parsed.data.requestedDate,
-            window: parsed.data.window,
-          }),
-        },
-      })
-      return row
-    })
-
-    // Durable seller-side signal (cohesion): one row per supplier feed, the
-    // supplier userIds resolved in ONE pass (subOrders carry supplierId; the
-    // profiles map to users — same pattern as the order-created feed).
-    const supplierIds = [...new Set(order.subOrders.map((s) => s.supplierId))]
-    if (supplierIds.length > 0) {
-      const sellerUsers = await db.supplierProfiles.findMany({
-        where: { id: { in: supplierIds } },
-        select: { id: true, userId: true },
-      })
-      const userIds = [...new Set(sellerUsers.map((s) => s.userId).filter((v): v is string => Boolean(v)))]
-      if (userIds.length > 0) {
-        await db.notifications.createMany({
-          data: userIds.map((su) => ({
-            userId: su,
-            type: 'order',
-            title: `Reschedule request — ${order.orderNumber}`,
-            body: `The buyer asked to move delivery to ${parsed.data.requestedDate} (${parsed.data.window === 'morning' ? '8:00 AM–12:00 PM' : '12:00 PM–4:00 PM'}).${parsed.data.instructions ? ` Note: ${parsed.data.instructions.slice(0, 140)}` : ''}`,
-            relatedEntityId: order.id,
-          })),
-        })
+      if (!order || order.buyerId !== userId) throw new RescheduleProblem('Order not found', 404)
+      const FINAL = ['delivered', 'cancelled', 'returned']
+      if (order.subOrders.length > 0 && order.subOrders.every(s => FINAL.includes(s.status))) {
+        throw new RescheduleProblem('Every shipment on this order is already delivered/closed — there is no delivery left to reschedule.', 409)
       }
-    }
 
-    return NextResponse.json(
-      { success: true, data: { id: created.id, orderId: order.id, orderNumber: order.orderNumber, requestedDate: created.requestedDate.toISOString(), window: created.window, status: created.status }, message: 'Reschedule request sent — the supplier sees it now.' },
-      { status: 201 }
-    )
+      // A date-only request is not permission to silently roll February 30
+      // into March. Retain the existing server-local future-day policy.
+      if (!realRescheduleCalendarDate(requestedDate)) throw new RescheduleProblem('Enter an actual calendar date (YYYY-MM-DD).', 400)
+      const requested = new Date(`${requestedDate}T00:00:00`)
+      if (Number.isNaN(requested.getTime())) throw new RescheduleProblem('requestedDate is not a valid date', 400)
+      const today = new Date(); today.setHours(0, 0, 0, 0)
+      if (requested.getTime() <= today.getTime()) throw new RescheduleProblem('Pick a future date — the delivery cannot move into the past.', 400)
+
+      // Existing one-pending policy must be checked within the SAME
+      // transaction as the request, audit and durable supplier notices.
+      const pending = await tx.orderReschedules.findMany({
+        where: { orderId: order.id, status: 'pending' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 2,
+      })
+      if (pending.length) {
+        const row = pending[0]
+        const logs = await tx.auditLogs.findMany({ where: { entityType: 'orderReschedules', action: 'delivery_reschedule_requested', entityId: row.id, actorId: userId },
+          select: { metadata: true } })
+        const evidence = rescheduleCalendarEvidence(logs.map(l => l.metadata))
+        const sameIntent = pending.length === 1 && evidence.requestedCalendarDate === requestedDate
+          && row.window === window && row.instructions === instructions
+        return { order, row, evidence, existing: true as const, sameIntent, multiplePending: pending.length > 1 }
+      }
+
+      const row = await tx.orderReschedules.create({
+        data: { orderId: order.id, buyerId: userId, requestedDate: requested, window, instructions },
+      })
+      const metadata = JSON.stringify({ orderId: order.id, orderNumber: order.orderNumber, requestedDate, window })
+      await tx.auditLogs.create({ data: { actorId: userId, action: 'delivery_reschedule_requested',
+        entityType: 'orderReschedules', entityId: row.id, metadata } })
+
+      // Same existing supplier feed audience, one durable notice per actual
+      // supplier user. A committed pending request cannot lose this record
+      // due to a separate post-commit notification creation failure.
+      const supplierIds = [...new Set(order.subOrders.map(s => s.supplierId))]
+      const sellerUsers = supplierIds.length ? await tx.supplierProfiles.findMany({
+        where: { id: { in: supplierIds } }, select: { userId: true },
+      }) : []
+      const userIds = [...new Set(sellerUsers.map(s => s.userId).filter((v): v is string => Boolean(v)))]
+      const noticeCount = userIds.length ? (await tx.notifications.createMany({
+        data: userIds.map(userId => ({
+          userId, type: 'order', title: `Reschedule request — ${order.orderNumber}`,
+          body: `The buyer requested ${requestedDate} (${window === 'morning' ? '8:00 AM–12:00 PM' : '12:00 PM–4:00 PM'}). This is a pending request, not a confirmed delivery date.${instructions ? ` Note: ${instructions.slice(0, 140)}` : ''}`,
+          relatedEntityId: order.id,
+        })),
+      })).count : 0
+      return { order, row, evidence: rescheduleCalendarEvidence([metadata]), existing: false as const, noticeCount }
+    })
+
+    const data = { ...requestView(result.row, result.evidence), orderId: result.order.id, orderNumber: result.order.orderNumber }
+    if (result.existing) {
+      return NextResponse.json({
+        error: result.multiplePending ? 'This order has multiple earlier pending requests. Review the recorded history before requesting another date.'
+          : result.sameIntent ? 'This exact request is already pending; no new request was recorded.'
+          : 'This order already has a pending reschedule request — track it from the order page.',
+        existingRequestId: result.row.id, sameIntent: result.sameIntent, multiplePending: result.multiplePending, data,
+      }, { status: 409 })
+    }
+    return NextResponse.json({ success: true, data, noticeCount: result.noticeCount,
+      message: 'Reschedule request recorded and pending. The delivery date has not been changed or confirmed.' }, { status: 201 })
   } catch (error) {
+    if (error instanceof RescheduleProblem) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (isCheckoutBusy(error)) return NextResponse.json({ error: 'The request is temporarily busy. Reload the existing request history before retrying.' }, { status: 503, headers: { 'Retry-After': '2' } })
     console.error('Order reschedule POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
@@ -184,19 +170,20 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
     const rows = await db.orderReschedules.findMany({
       where: { orderId: order.id },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20,
     })
-    return NextResponse.json({
-      success: true,
-      data: rows.map((r) => ({
-        id: r.id,
-        requestedDate: r.requestedDate.toISOString(),
-        window: r.window,
-        instructions: r.instructions,
-        status: r.status,
-        createdAt: r.createdAt.toISOString(),
-      })),
+    const logs = rows.length ? await db.auditLogs.findMany({
+      where: { entityType: 'orderReschedules', action: 'delivery_reschedule_requested',
+        entityId: { in: rows.map(r => r.id) }, actorId: order.buyerId },
+      select: { entityId: true, metadata: true },
+    }) : []
+    const byRequest = new Map<string, (string | null)[]>()
+    for (const log of logs) if (log.entityId) {
+      const list = byRequest.get(log.entityId) ?? []
+      list.push(log.metadata); byRequest.set(log.entityId, list)
+    }
+    return NextResponse.json({ success: true,
+      data: rows.map(r => requestView(r, rescheduleCalendarEvidence(byRequest.get(r.id) ?? []))),
     })
   } catch (error) {
     console.error('Order reschedule GET error:', error)
