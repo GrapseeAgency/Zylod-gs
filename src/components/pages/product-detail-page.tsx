@@ -35,6 +35,7 @@ import { recordProductView } from '@/hooks/use-recently-viewed'
 import { RecentlyViewedRail } from '@/components/home/recently-viewed-rail'
 import { SizeGuideButton } from '@/components/shared/size-guide-dialog'
 import { SampleRequestDialog } from '@/components/product/sample-request-dialog'
+import {useServiceRequestAttempt} from '@/components/shared/service-request-attempt'
 import {InquiryRequestDialog} from '@/components/inquiry/inquiry-request-dialog'
 import { ProductCertifications } from '@/components/product/product-certifications'
 import { ProductQas } from '@/components/product/product-qas'
@@ -242,6 +243,8 @@ function DesktopProductDetailPage() {
   // State
   const [loading, setLoading] = useState(true)
   const [product, setProduct] = useState<ProductData | null>(null)
+  const sampleOwner=useAuthStore(s=>s.user?.userType==='buyer'?s.user.id:null)
+  const sampleRecovery=useServiceRequestAttempt(sampleOwner,'sample',product?.id??'')
   const [specifications, setSpecifications] = useState<Record<string, Array<{ specName: string; specValue: string }>>>({})
   // Task 92: real certification count for the trust tab (null = not loaded yet)
   const [certCount, setCertCount] = useState<number | null>(null)
@@ -768,7 +771,7 @@ function DesktopProductDetailPage() {
               <ProductShareDialog productId={product?.id || ''} productName={productName} productPrice={basisUsable?basePrice:undefined} />
               {product && (
                 <SampleRequestDialog
-                  open={sampleOpen&&basisUsable}
+                  open={sampleOpen}
                   onOpenChange={setSampleOpen}
                   productId={product.id}
                   productName={productName}
@@ -1051,11 +1054,11 @@ function DesktopProductDetailPage() {
             <Button
               variant="outline"
               className="w-full h-11"
-              disabled={!basisUsable}
+              disabled={!basisUsable&&!sampleRecovery.attempt}
               onClick={() => setSampleOpen(true)}
             >
               <PackageOpen className="h-4 w-4 mr-2 text-primary" />
-              {t("Request a sample first")}
+              {t(sampleRecovery.attempt?"Recover earlier sample request":"Request a sample first")}
             </Button>
             <BackInStockButton
               productId={product.id}

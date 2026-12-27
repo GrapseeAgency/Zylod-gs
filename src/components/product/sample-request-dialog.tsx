@@ -13,12 +13,12 @@
 import { useEffect, useState } from 'react'
 import {useWebLocale} from '@/lib/web-locale'
 import {exactPurchaseQuantity,purchaseQuantityMessage} from '@/lib/purchase-quantity'
-import {purchasableUnitLabel} from '@/lib/settlement-display'
+import {isUsableReviewedPurchaseBasis,reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
+import {useServiceRequestAttempt,ServiceAttemptReview,ServiceReceiptPanel,serviceReceiptFromResponse,type ServiceAttempt,type RecordedServiceReceipt} from '@/components/shared/service-request-attempt'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { toast } from 'sonner'
 import { PackageOpen, Loader2 } from 'lucide-react'
 import { useAuthStore } from '@/store/auth-store'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -33,17 +33,7 @@ interface AddressRow {
   isDefault: boolean
 }
 
-export function SampleRequestDialog({
-  open,
-  onOpenChange,
-  productId,
-  productName,
-  unit,
-  moq,
-  bundleSize,
-  variants=[],
-  selectedVariantId,
-}: {
+type SampleRequestDialogProps={
   open: boolean
   onOpenChange: (v: boolean) => void
   productId: string
@@ -53,16 +43,37 @@ export function SampleRequestDialog({
   bundleSize?:number|null
   variants?:{id:string;variantName:string;variantValue:string;sku?:string|null}[]
   selectedVariantId?:string|null
-}) {
+}
+
+export function SampleRequestDialog(props:SampleRequestDialogProps){
+  const owner=useAuthStore(s=>s.user?.userType==='buyer'?s.user.id:null)
+  return <SampleRequestDialogContent key={String(owner)+':'+props.productId} {...props} owner={owner}/>
+}
+
+function SampleRequestDialogContent({
+  open,
+  onOpenChange,
+  productId,
+  productName,
+  unit,
+  moq,
+  bundleSize,
+  variants=[],
+  selectedVariantId,
+  owner,
+}:SampleRequestDialogProps&{owner:string|null}) {
   const {t}=useWebLocale()
   const navigate = useNavigationStore((s) => s.navigate)
-  const user = useAuthStore((s) => s.user)
   const [quantityText,setQuantityText]=useState("1")
   const quantity=exactPurchaseQuantity(quantityText)
   const validQuantity=quantity!==null&&quantity>=1&&quantity<=100
   const [variantId,setVariantId]=useState("")
-  const purchasingUnit=purchasableUnitLabel(unit,bundleSize)
-  const isBuyer=user?.userType==="buyer"
+  const basis={unit,bundleSize}
+  const basisUsable=isUsableReviewedPurchaseBasis(basis)
+  const purchasingUnit=t(reviewedPurchaseUnitLabel(basis))
+  const isBuyer=!!owner
+  const recovery=useServiceRequestAttempt(owner,'sample',productId)
+  const [receipt,setReceipt]=useState<RecordedServiceReceipt|null>(null)
   const [addresses, setAddresses] = useState<AddressRow[]>([])
   const [addressId, setAddressId] = useState('')
   const [loadingAddresses, setLoadingAddresses] = useState(false)
@@ -70,11 +81,11 @@ export function SampleRequestDialog({
   const [error, setError] = useState('')
   const [addressError,setAddressError]=useState('')
   const [existingSampleId,setExistingSampleId]=useState<string|null>(null)
-  const [uncertain,setUncertain]=useState(false)
+
 
   useEffect(()=>{
     if(!open)return
-    setError('');setAddressError('');setQuantityText('1');setExistingSampleId(null);setUncertain(false)
+    setError('');setAddressError('');setQuantityText('1');setExistingSampleId(null);setReceipt(null)
     // Only the actual PDP option chosen by the buyer can be preselected.
     setVariantId(selectedVariantId&&variants.some(v=>v.id===selectedVariantId)?selectedVariantId:'')
     setAddresses([]);setAddressId('')
@@ -93,38 +104,43 @@ export function SampleRequestDialog({
       .finally(()=>{if(!controller.signal.aborted)setLoadingAddresses(false)})
     return()=>controller.abort()
   // Opened dialog preserves the buyer's explicit choice thereafter.
-  },[open,productId,user?.id,selectedVariantId,isBuyer])
+  },[open,productId,owner,selectedVariantId,isBuyer])
 
-  const submit = async () => {
-    if(!validQuantity||quantity===null||!isBuyer)return
-    setError('');setExistingSampleId(null);setUncertain(false)
-    setSubmitting(true)
-    try {
-      const body: Record<string, unknown> = { productId, quantity }
-      if (addressId) body.shippingAddressId = addressId
-      if(variantId)body.variantId=variantId
-      const res = await fetch('/api/samples', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        const details = json?.details ? Object.values(json.details).flat().join(' ') : ''
-        setError((json?.error || `Failed to request sample (HTTP ${res.status})`) + (details ? ` — ${details}` : ''))
-        if(res.status===409&&typeof json?.sampleId==='string')setExistingSampleId(json.sampleId)
-        else if(res.status>=500)setUncertain(true)
-        return
-      }
-      toast.success(t('Sample request recorded'),{description:t('No order, payment or delivery booking was made.')})
-      onOpenChange(false)
-      navigate('my-samples')
-    } catch {
-      setError(t('Sample request not confirmed. Review My Samples before requesting again.'));setUncertain(true)
-    } finally {
-      setSubmitting(false)
-    }
+  const send=async(attempt:ServiceAttempt)=>{
+    setError('');setExistingSampleId(null);setSubmitting(true)
+    try{
+      const res=await fetch('/api/samples',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':attempt.key},body:JSON.stringify(attempt.payload)})
+      const json=await res.json().catch(()=>null)
+      const actual=res.ok?serviceReceiptFromResponse(json,'sample'):null
+      if(actual)recovery.clear(attempt.key)
+      if(!recovery.isCurrent())return
+      if(actual){setReceipt(actual);return}
+      const details=json?.details?Object.values(json.details).flat().join(' '):''
+      setError((json?.error||t('Could not verify the request response. Recover the exact earlier request.'))+(details?' — '+details:''))
+      if(res.status===409&&typeof json?.sampleId==='string')setExistingSampleId(json.sampleId)
+    }catch{
+      if(recovery.isCurrent())setError(t('Could not verify the request response. Recover the exact earlier request.'))
+    }finally{if(recovery.isCurrent())setSubmitting(false)}
+  }
+  const submit=()=>{
+    if(!validQuantity||quantity===null||!isBuyer||!basisUsable||loadingAddresses||recovery.attempt||recovery.needsReview||!recovery.ready)return
+    const variant=variants.find(v=>v.id===variantId)
+    const address=addresses.find(a=>a.id===addressId)
+    if((variantId&&!variant)||(addressId&&!address)){setError(t('Review the current option and address before requesting.'));return}
+    const body={productId,quantity,...(variantId?{variantId}:{}),...(addressId?{shippingAddressId:addressId}:{})}
+    const attempt=recovery.reserve(body,[
+      {label:'Product',value:productName},
+      {label:'Quantity',value:quantity+' '+purchasingUnit},
+      {label:'Requested product option',value:variant?variant.variantName+': '+variant.variantValue+(variant.sku?' · '+variant.sku:''):t('Listing-level request (supplier to confirm option)')},
+      {label:'Ship to',value:address?address.label+' — '+address.addressLine1+', '+address.city:t('No address attached — agree delivery separately')},
+    ])
+    if(attempt)void send(attempt)
+  }
+  const discard=()=>{
+    recovery.discard();setError('');setExistingSampleId(null);setReceipt(null)
+    setQuantityText('1')
+    setVariantId(selectedVariantId&&variants.some(v=>v.id===selectedVariantId)?selectedVariantId:'')
+    setAddressId(addresses.find(a=>a.isDefault)?.id??addresses[0]?.id??'')
   }
 
   return (
@@ -140,6 +156,8 @@ export function SampleRequestDialog({
         </DialogHeader>
         {isBuyer ? (
           <div className="grid gap-3">
+            {receipt?<ServiceReceiptPanel receipt={receipt}/>:recovery.attempt?<ServiceAttemptReview attempt={recovery.attempt} storageError={recovery.storageError}/>:recovery.needsReview?<p role="alert" className="text-sm text-destructive">{t('Earlier recovery details cannot be read. Check request history before you explicitly start another.')}</p>:!basisUsable?<p role="alert" className="text-sm text-destructive">{t('Recorded purchase basis is unavailable. A new sample request cannot be made.')}</p>:<>
+            {recovery.storageError&&<p role="status" className="text-sm text-muted-foreground">{t('Could not save recovery details for a reload. Keep this page open to retry.')}</p>}
             <div className="grid gap-1.5">
               <Label htmlFor="sample-qty">{t('Quantity')} ({purchasingUnit})</Label>
               <Input id="sample-qty" inputMode="decimal" value={quantityText} onChange={e=>setQuantityText(e.target.value)} className="min-h-11" aria-invalid={!validQuantity} aria-describedby="sample-qty-hint"/>
@@ -164,8 +182,10 @@ export function SampleRequestDialog({
                 <p className="text-xs text-muted-foreground">{t('The selected address is recorded at request time.')}</p>
               </>}
             </div>
-            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-            {(existingSampleId||uncertain)&&<Button type="button" variant="outline" className="min-h-11" onClick={()=>{onOpenChange(false);navigate('my-samples',existingSampleId?{sampleId:existingSampleId}:{})}}>{t(existingSampleId?"View existing sample":"Review My Samples")}</Button>}
+            </>}
+            {error&&<p className="text-sm text-destructive break-words" role="alert">{error}</p>}
+            {(receipt||recovery.attempt||existingSampleId||recovery.needsReview)&&<Button type="button" variant="outline" className="min-h-11" disabled={submitting} onClick={()=>{onOpenChange(false);const id=receipt?.id??existingSampleId;navigate('my-samples',id?{sampleId:id}:{})}}>{t(receipt?'View recorded sample':existingSampleId?'View existing sample':'Review My Samples')}</Button>}
+            {!receipt&&(recovery.attempt||recovery.needsReview)&&<Button type="button" variant="ghost" className="min-h-11 whitespace-normal h-auto" disabled={submitting} onClick={discard}>{t('Start a new request instead')}</Button>}
           </div>
         ) : (
           <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -173,10 +193,10 @@ export function SampleRequestDialog({
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" className="min-h-11" disabled={submitting} onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
-          <Button onClick={() => void submit()} className="min-h-11" disabled={submitting||!isBuyer||!validQuantity||loadingAddresses}>
-            {submitting ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />{t("Requesting…")}</> : t('Request sample')}
-          </Button>
+          <Button variant="outline" className="min-h-11" disabled={submitting} onClick={()=>onOpenChange(false)}>{t(receipt?'Close':'Cancel')}</Button>
+          {!receipt&&<Button onClick={()=>recovery.attempt?void send(recovery.attempt):submit()} className="min-h-11 whitespace-normal h-auto" disabled={submitting||!isBuyer||!recovery.ready||recovery.needsReview||(!recovery.attempt&&(!basisUsable||!validQuantity||loadingAddresses))}>
+            {submitting?<><Loader2 className="h-4 w-4 mr-1.5 animate-spin"/>{t("Requesting…")}</>:t(recovery.attempt?'Recover previous request':'Request sample')}
+          </Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

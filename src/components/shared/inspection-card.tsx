@@ -14,7 +14,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { toast } from 'sonner'
+import {useAuthStore} from '@/store/auth-store'
+import {useServiceRequestAttempt,ServiceAttemptReview,ServiceReceiptPanel,serviceReceiptFromResponse,type ServiceAttempt,type RecordedServiceReceipt} from '@/components/shared/service-request-attempt'
 import {InspectionEvidence,inspectionLocalTime,validReportLocation,type InspectionEvidenceData} from '@/components/shared/inspection-evidence'
 import {useWebLocale} from '@/lib/web-locale'
 import { ClipboardCheck, Loader2, FileText, ExternalLink } from 'lucide-react'
@@ -39,8 +40,16 @@ const STATUS_STYLES: Record<string, string> = {
 }
 
 
-export function InspectionCard({ orderId, orderNumber }: { orderId: string; orderNumber: string }) {
+export function InspectionCard(props:{orderId:string;orderNumber:string}){
+  const owner=useAuthStore(s=>s.user?.userType==='buyer'?s.user.id:null)
+  return <InspectionCardContent key={String(owner)+':'+props.orderId} {...props} owner={owner}/>
+}
+
+function InspectionCardContent({orderId,orderNumber,owner}:{orderId:string;orderNumber:string;owner:string|null}){
   const {t}=useWebLocale()
+  const recovery=useServiceRequestAttempt(owner,'inspection',orderId)
+  const [receipt,setReceipt]=useState<RecordedServiceReceipt|null>(null)
+  const [existingInspectionId,setExistingInspectionId]=useState<string|null>(null)
   const [rows, setRows] = useState<InspectionRow[]>([])
   const [loading, setLoading] = useState(true)
   const [signedIn, setSignedIn] = useState(true)
@@ -84,49 +93,48 @@ export function InspectionCard({ orderId, orderNumber }: { orderId: string; orde
 
   const inProgress = rows.some((r) => r.status === 'pending' || r.status === 'scheduled')
 
-  const submit = async () => {
-    setError('')
-    setSubmitting(true)
-    try {
-      const body: Record<string, unknown> = { orderId, inspectorType }
-      if (note.trim()) body.note = note.trim()
-      const res = await fetch('/api/inspections', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        setError(json?.error || `Failed to request inspection (HTTP ${res.status})`)
-        return
-      }
-      toast.success(t('Inspection request recorded'))
-      setDialogOpen(false)
-      setNote('')
-      void load()
-    } catch {
-      setError('Network error while requesting the inspection')
-    } finally {
-      setSubmitting(false)
-    }
+  const send=async(attempt:ServiceAttempt)=>{
+    setError('');setExistingInspectionId(null);setSubmitting(true)
+    try{
+      const res=await fetch('/api/inspections',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':attempt.key},body:JSON.stringify(attempt.payload)})
+      const json=await res.json().catch(()=>null)
+      const actual=res.ok?serviceReceiptFromResponse(json,'inspection'):null
+      if(actual)recovery.clear(attempt.key)
+      if(!recovery.isCurrent())return
+      if(actual){setReceipt(actual);setNote('');void load();return}
+      setError(json?.error||t('Could not verify the request response. Recover the exact earlier request.'))
+      if(res.status===409&&typeof json?.inspectionId==='string'){setExistingInspectionId(json.inspectionId);void load()}
+    }catch{if(recovery.isCurrent())setError(t('Could not verify the request response. Recover the exact earlier request.'))}
+    finally{if(recovery.isCurrent())setSubmitting(false)}
   }
+  const submit=()=>{
+    if(!owner||!signedIn||inProgress||loading||!!readError||!recovery.ready||recovery.attempt||recovery.needsReview)return
+    const trimmed=note.trim()
+    const body={orderId,inspectorType,...(trimmed?{note:trimmed}:{})}
+    const attempt=recovery.reserve(body,[
+      {label:'Order reference',value:orderNumber||orderId},
+      {label:'Requested type',value:t(inspectorType==='self'?'Self inspection':'Third-party inspection')},
+      {label:'Buyer request note',value:trimmed||t('No note attached')},
+    ])
+    if(attempt)void send(attempt)
+  }
+  const discard=()=>{recovery.discard();setError('');setExistingInspectionId(null);setReceipt(null);setNote('');setInspectorType('third_party')}
 
   return (
     <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center gap-2 text-xs font-bold">
           <ClipboardCheck className="h-4 w-4 text-slate-600 dark:text-neutral-400 dark:text-neutral-500" />
-          <span>Quality Inspection</span>
+          <span>{t("Quality Inspection")}</span>
         </div>
         <Button
           variant="outline"
           size="sm"
           className="min-h-11 text-xs"
-          disabled={inProgress || !signedIn || loading || !!readError}
-          onClick={() => { setError(''); setDialogOpen(true) }}
+          disabled={!owner||!recovery.ready||(!recovery.attempt&&!recovery.needsReview&&(inProgress||!signedIn||loading||!!readError))}
+          onClick={()=>{setError('');setReceipt(null);setExistingInspectionId(null);setDialogOpen(true)}}
         >
-          {inProgress ? 'Inspection in progress' : 'Request inspection'}
+          {t(recovery.attempt?'Recover earlier inspection request':recovery.needsReview?'Review earlier request':inProgress?'Inspection in progress':'Request inspection')}
         </Button>
       </div>
 
@@ -140,7 +148,7 @@ export function InspectionCard({ orderId, orderNumber }: { orderId: string; orde
       {signedIn&&!readError&&(loading ? (
         <div className="h-10 rounded-lg bg-muted animate-pulse mt-3" role="status" aria-label={t("Loading inspection records…")} />
       ) : rows.length === 0 ? (
-        <p className="text-[11px] text-slate-600 dark:text-neutral-300 mt-3">No inspections requested for this order yet.</p>
+        <p className="text-[11px] text-slate-600 dark:text-neutral-300 mt-3">{t("No inspections requested for this order yet.")}</p>
       ) : (
         <div className="mt-3 space-y-2">
           {rows.map((r) => (
@@ -174,13 +182,15 @@ export function InspectionCard({ orderId, orderNumber }: { orderId: string; orde
         <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <ClipboardCheck className="h-5 w-5 text-primary" /> Request inspection
+              <ClipboardCheck className="h-5 w-5 text-primary" /> {t("Request inspection")}
             </DialogTitle>
             <DialogDescription>
               {orderNumber?`#${orderNumber}`:null} {t('This records your request only; no provider, payment or appointment is confirmed.')}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
+            {receipt?<ServiceReceiptPanel receipt={receipt}/>:recovery.attempt?<ServiceAttemptReview attempt={recovery.attempt} storageError={recovery.storageError}/>:recovery.needsReview?<p role="alert" className="text-sm text-destructive">{t('Earlier recovery details cannot be read. Check request history before you explicitly start another.')}</p>:inProgress?<p role="status" className="text-sm">{t('Inspection in progress')}</p>:<>
+            {recovery.storageError&&<p role="status" className="text-sm text-muted-foreground">{t('Could not save recovery details for a reload. Keep this page open to retry.')}</p>}
             <div className="grid grid-cols-2 gap-2">
               <Button type="button" variant={inspectorType === 'third_party' ? 'default' : 'outline'} size="sm"
                 className="min-h-11" aria-pressed={inspectorType==='third_party'} onClick={() => setInspectorType('third_party')}>
@@ -200,13 +210,17 @@ export function InspectionCard({ orderId, orderNumber }: { orderId: string; orde
               placeholder="What should the inspector focus on? (optional)"
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
             />
-            {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+            </>}
+            {error&&<p className="text-sm text-destructive break-words" role="alert">{error}</p>}
+            {existingInspectionId&&<p className="text-xs break-all">{t('Existing request reference')}: {existingInspectionId}</p>}
+            {!receipt&&(recovery.attempt||recovery.needsReview)&&<Button type="button" variant="ghost" className="min-h-11 whitespace-normal h-auto" disabled={submitting} onClick={discard}>{t('Start a new request instead')}</Button>}
+            {(receipt||existingInspectionId||recovery.attempt||recovery.needsReview)&&<Button type="button" variant="outline" className="min-h-11" disabled={submitting} onClick={()=>{setDialogOpen(false);void load()}}>{t('Review inspection history')}</Button>}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={() => void submit()} disabled={submitting}>
-              {submitting ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />Requesting…</> : 'Request inspection'}
-            </Button>
+            <Button variant="outline" className="min-h-11" disabled={submitting} onClick={()=>setDialogOpen(false)}>{t(receipt?'Close':'Cancel')}</Button>
+            {!receipt&&<Button className="min-h-11 whitespace-normal h-auto" onClick={()=>recovery.attempt?void send(recovery.attempt):submit()} disabled={submitting||!recovery.ready||recovery.needsReview||(!recovery.attempt&&(!signedIn||loading||!!readError||inProgress))}>
+              {submitting?<><Loader2 className="h-4 w-4 mr-1.5 animate-spin"/>{t('Requesting…')}</>:t(recovery.attempt?'Recover previous request':'Request inspection')}
+            </Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

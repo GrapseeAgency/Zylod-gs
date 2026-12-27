@@ -1,7 +1,8 @@
 'use client'
 
 import type {SampleItem} from '@/lib/sample-request-terms'
-import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 import {useWebLocale} from '@/lib/web-locale'
 
 export interface SampleEvidenceData{
@@ -14,7 +15,7 @@ export interface SampleEvidenceData{
 }
 export function sampleQuantityLabel(row:SampleEvidenceData){
  const i=row.requestedItem
- return i?row.quantity+' '+purchasableUnitLabel(i.baseUnit??i.unit,i.bundleSize):String(row.quantity)
+ return i?row.quantity+' '+reviewedPurchaseUnitLabel({unit:i.baseUnit??i.unit,bundleSize:i.bundleSize}):String(row.quantity)
 }
 export function SampleEvidence({sample}:{sample:SampleEvidenceData}){
  const {t}=useWebLocale(),i=sample.requestedItem

@@ -29,6 +29,7 @@ import { recordProductView } from '@/hooks/use-recently-viewed'
 import { RecentlyViewedRail } from '@/components/home/recently-viewed-rail'
 import { SizeGuideButton } from '@/components/shared/size-guide-dialog'
 import { SampleRequestDialog } from '@/components/product/sample-request-dialog'
+import {useServiceRequestAttempt} from '@/components/shared/service-request-attempt'
 import {InquiryRequestDialog} from '@/components/inquiry/inquiry-request-dialog'
 import { ProductCertifications } from '@/components/product/product-certifications'
 import { ProductQas } from '@/components/product/product-qas'
@@ -115,6 +116,8 @@ export function MobileProductDetailPage() {
   const quantity=parsedQuantity??0
   const [loading, setLoading] = useState(true)
   const [product, setProduct] = useState<ApiProduct | null>(null)
+  const sampleOwner=useAuthStore(s=>s.user?.userType==='buyer'?s.user.id:null)
+  const sampleRecovery=useServiceRequestAttempt(sampleOwner,'sample',product?.id??'')
   const [specifications, setSpecifications] = useState<Record<string, string>>({})
   // Task 92: real certification count for the trust tab (null = not loaded yet)
   const [certCount, setCertCount] = useState<number | null>(null)
@@ -734,11 +737,11 @@ export function MobileProductDetailPage() {
         <Button
           variant="outline"
           className="w-full h-11 mt-3 text-sm"
-          disabled={!basisUsable}
+          disabled={!basisUsable&&!sampleRecovery.attempt}
           onClick={() => setSampleOpen(true)}
         >
           <PackageOpen className="w-4 h-4 mr-1.5 text-primary" />
-          {t("Request a sample first")}
+          {t(sampleRecovery.attempt?"Recover earlier sample request":"Request a sample first")}
         </Button>
 
         <Button variant="outline" className="w-full min-h-11 mt-2 text-sm" disabled={!canRequestQuote} onClick={()=>navigate('quote-request',{productId:product.id,quantity:String(quantity),...(selectedVariantId?{variantId:selectedVariantId}:{})})}>
@@ -1103,7 +1106,7 @@ export function MobileProductDetailPage() {
           desktop PDP; the CTA button above toggles it) */}
       <InquiryRequestDialog open={inquiryOpen} onOpenChange={setInquiryOpen} supplierName={product.supplier?.companyName} product={{id:product.id,name:product.name,unit:product.unit,bundleSize:product.bundleSize}}/>
       <SampleRequestDialog
-        open={sampleOpen&&basisUsable}
+        open={sampleOpen}
         onOpenChange={setSampleOpen}
         productId={product.id}
         productName={product.name}
