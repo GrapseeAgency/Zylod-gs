@@ -2,7 +2,8 @@
 
 import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useMemo } from 'react'
-import { motion } from 'framer-motion'
+import { Button } from '@/components/ui/button'
+import { ChevronRight } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { ArrowLeft, HelpCircle, Smartphone, Shirt, HeartPulse, Wrench, Armchair, Package, Car, Sprout, HardHat, Sparkles, Search, AlertTriangle, Layers } from 'lucide-react'
 import { PageLoader } from '@/components/ui/page-loader'
@@ -11,7 +12,7 @@ interface CategoryNode {
   name: string
   slug: string
   iconUrl: string | null
-  _count?: { products: number }
+  productCount?: number
   children?: CategoryNode[]
 }
 
@@ -42,165 +43,60 @@ function categoryIcon(slug: string) {
 }
 
 export function CategoryBrowserPage() {
-  const { t } = useWebLocale()
-  const { navigate, goBack } = useNavigationStore()
-  const [search, setSearch] = useState('')
-  const [categories, setCategories] = useState<CategoryNode[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-
-    const load = async () => {
-      try {
-        const res = await fetch('/api/categories/tree')
-        const json = await res.json()
-        if (!cancelled && res.ok && json.success) {
-          setCategories(json.data)
-        } else if (!cancelled) {
-          setLoadError('Categories are unavailable right now.')
-        }
-      } catch {
-        if (!cancelled) setLoadError('Network error. Please try again.')
-      } finally {
-        if (!cancelled) setIsLoading(false)
-      }
-    }
-
-    load()
-    return () => { cancelled = true }
-  }, [])
-
-  // Subcategory names come from the real tree children
-  const filteredCategories = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    if (!q) return categories
-    return categories.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        (c.children ?? []).some((s) => s.name.toLowerCase().includes(q))
-    )
-  }, [categories, search])
-
-  const totalProducts = useMemo(
-    () => categories.reduce((s, c) => s + (c._count?.products ?? 0), 0),
-    [categories]
-  )
-
-  return (
-    <div className="min-h-screen bg-[#F8F9FA] dark:bg-gray-950 pb-24 md:pb-8">
-      {/* ─── Top Header ─── */}
-      <header className="sticky top-0 z-40 bg-white dark:bg-gray-900 border-b border-[#E0E0E0] dark:border-gray-800 h-14 flex items-center justify-between px-4 md:hidden">
-        <button
-          onClick={goBack}
-          className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-          aria-label={t("Go back")}
-        >
-          <ArrowLeft className="h-5 w-5 text-primary" />
-        </button>
-        <span className="text-lg font-bold text-primary">Zylod</span>
-        <button
-          onClick={() => navigate('help-center')}
-          className="p-2 -mr-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-          aria-label={t("Help")}
-        >
-          <HelpCircle className="h-5 w-5 text-[#6B7280] dark:text-gray-400" />
-        </button>
-      </header>
-
-      <div className="max-w-md mx-auto px-4 pt-5 md:px-6 md:pt-6 space-y-4 md:space-y-6 lg:max-w-5xl">
-        {/* ─── Title & Subtitle ─── */}
-        <div className="text-center">
-          <h1 className="text-2xl font-black text-[#1A1A1A] dark:text-white tracking-tight">
-            {t("Explore Categories")}
-          </h1>
-          <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">
-            {categories.length > 0
-              ? `${categories.length} industries · ${totalProducts.toLocaleString()} wholesale products.`
-              : 'Discover premium wholesale products across industries.'}
-          </p>
-        </div>
-
-        {/* ─── Search Bar ─── */}
-        <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-          <input
-            type="text"
-            placeholder={t("Search wholesale categories...")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full h-10 pl-10 pr-4 bg-white dark:bg-gray-900 border border-[#E0E0E0] dark:border-gray-800 rounded-xl text-xs text-[#1A1A1A] dark:text-white placeholder:text-[#9CA3AF] dark:text-gray-500 focus:outline-none focus:ring-2 focus:ring-[#C8102E]/20 focus:border-primary shadow-sm"
-          />
-        </div>
-
-        {/* ─── Loading / Error / Empty States ─── */}
-        {isLoading && (
-          <PageLoader label={t("Loading categories…")} />
-        )}
-        {!isLoading && loadError && (
-          <div className="flex flex-col items-center gap-3 py-14">
-            <AlertTriangle className="w-8 h-8 text-primary" />
-            <p className="text-sm text-[#4B5563] dark:text-gray-300">{loadError}</p>
-          </div>
-        )}
-        {!isLoading && !loadError && filteredCategories.length === 0 && (
-          <div className="flex flex-col items-center gap-3 py-14 text-center">
-            <Layers className="w-8 h-8 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-            <p className="text-sm text-[#6B7280] dark:text-gray-400 max-w-[260px]">
-              No categories match &ldquo;{search}&rdquo;.
-            </p>
-          </div>
-        )}
-
-        {/* ─── 2-Column Category Grid with Visual Backgrounds ─── */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 pt-1">
-          {filteredCategories.map((cat, idx) => {
-            const Icon = categoryIcon(cat.slug)
-            const subNames = (cat.children ?? []).slice(0, 2).map((c) => c.name)
-            return (
-              <motion.div
-                key={cat.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: Math.min(idx * 0.03, 0.3) }}
-                onClick={() => navigate('category-products', { category: cat.slug })}
-                className="relative rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-all cursor-pointer group min-h-[160px] md:min-h-[180px] flex flex-col justify-end p-3 border border-black/5 bg-gradient-to-br from-[#3A3A3A] to-[#1A1A1A]"
-              >
-                {/* Decorative pattern backdrop */}
-                <div className="absolute inset-0 opacity-20 pointer-events-none">
-                  <Icon className="absolute -right-3 -top-3 h-24 w-24 text-white/20 rotate-12" />
-                </div>
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/50 to-black/20" />
-
-                {/* Content */}
-                <div className="relative z-10 text-white">
-                  <div className="w-7 h-7 rounded-lg bg-white dark:bg-gray-900/20 backdrop-blur-md flex items-center justify-center mb-1.5 border border-white/20">
-                    <Icon className="h-4 w-4 text-white" />
-                  </div>
-
-                  <h3 className="font-bold text-xs leading-snug line-clamp-1 text-white">
-                    {cat.name}
-                  </h3>
-
-                  <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                    {(subNames.length > 0 ? subNames : [`${cat._count?.products ?? 0} products`]).slice(0, 2).map((sub, i) => (
-                      <span
-                        key={i}
-                        className="bg-black/50 backdrop-blur-sm text-white/90 text-[9px] font-medium px-1.5 py-0.5 rounded border border-white/10"
-                      >
-                        {sub}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </motion.div>
-            )
-          })}
-        </div>
+  const {t}=useWebLocale()
+  const {navigate,goBack}=useNavigationStore()
+  const [search,setSearch]=useState('')
+  const [categories,setCategories]=useState<CategoryNode[]>([])
+  const [isLoading,setIsLoading]=useState(true)
+  const [loadError,setLoadError]=useState('')
+  const [retry,setRetry]=useState(0)
+  useEffect(()=>{
+    const controller=new AbortController()
+    setIsLoading(true);setLoadError('');setCategories([])
+    fetch('/api/categories',{signal:controller.signal}).then(async res=>{
+      const json=await res.json().catch(()=>null)
+      if(!res.ok||!json?.success||!Array.isArray(json.data))throw Error('Categories are unavailable right now.')
+      if(!controller.signal.aborted)setCategories(json.data)
+    }).catch(()=>{if(!controller.signal.aborted)setLoadError('Categories are unavailable right now.')}).finally(()=>{if(!controller.signal.aborted)setIsLoading(false)})
+    return()=>controller.abort()
+  },[retry])
+  const filteredCategories=useMemo(()=>{
+    const q=search.trim().toLowerCase()
+    if(!q)return categories
+    const flat:CategoryNode[]=[]
+    const flatten=(rows:CategoryNode[])=>rows.forEach(c=>{flat.push(c);if(c.children)flatten(c.children)})
+    flatten(categories)
+    return flat.filter(c=>c.name.toLowerCase().includes(q)||c.slug.toLowerCase().includes(q))
+  },[categories,search])
+  return <div className="min-h-screen bg-background pb-24 md:pb-8 text-foreground">
+    <header className="sticky top-0 z-40 bg-card border-b border-border h-14 flex items-center justify-between px-4 md:hidden">
+      <Button variant="ghost" size="icon" className="size-11" onClick={goBack} aria-label={t('Go back')}><ArrowLeft className="size-5"/></Button>
+      <span className="text-lg font-bold text-primary">Zylod</span>
+      <Button variant="ghost" size="icon" className="size-11" onClick={()=>navigate('help-center')} aria-label={t('Help')}><HelpCircle className="size-5"/></Button>
+    </header>
+    <div className="max-w-6xl mx-auto px-3 sm:px-5 py-5 md:py-7 space-y-5">
+      <div className="space-y-1">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{t('Explore Categories')}</h1>
+        <p className="text-sm text-muted-foreground">{t('Browse real wholesale categories and find the products you need.')}</p>
       </div>
+      <div className="relative max-w-lg">
+        <Search className="absolute left-3 top-3.5 size-4 text-muted-foreground pointer-events-none" aria-hidden/>
+        <input type="search" aria-label={t('Search wholesale categories...')} placeholder={t('Search wholesale categories...')} value={search} onChange={e=>setSearch(e.target.value)} className="w-full h-12 pl-10 pr-3 bg-card border border-border rounded-xl text-sm focus-visible:outline-2 focus-visible:outline-primary"/>
+      </div>
+      {isLoading&&<PageLoader label={t('Loading categories…')}/>}
+      {!isLoading&&loadError&&<div role="alert" className="border border-border rounded-xl p-5 space-y-3"><p>{t(loadError)}</p><Button variant="outline" className="min-h-11" onClick={()=>setRetry(v=>v+1)}>{t('Retry')}</Button></div>}
+      {!isLoading&&!loadError&&filteredCategories.length===0&&<div className="border border-border rounded-xl p-5 text-center space-y-3"><Layers className="size-9 mx-auto text-muted-foreground"/><p className="text-sm">{search.trim()?t('No categories match your search.'):t('No categories are available yet.')}</p>{search.trim()&&<Button variant="outline" className="min-h-11" onClick={()=>setSearch('')}>{t('Clear search')}</Button>}</div>}
+      {!isLoading&&!loadError&&filteredCategories.length>0&&<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3" aria-label={t('Categories')}>
+        {filteredCategories.map(cat=>{
+          const Icon=categoryIcon(cat.slug),children=cat.children||[]
+          return <a key={cat.id} href={'/?page=category-products&category='+encodeURIComponent(cat.slug)} onClick={e=>{if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){e.preventDefault();navigate('category-products',{category:cat.slug})}}} className="min-w-0 min-h-28 sm:min-h-32 rounded-2xl border border-border bg-card p-3 sm:p-4 space-y-2 hover:border-primary/50 hover:bg-primary/[0.025] focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 transition-colors">
+            <div className="flex items-center justify-between gap-2"><span className="size-10 rounded-xl bg-primary/10 text-primary grid place-items-center shrink-0"><Icon className="size-5" aria-hidden/></span><ChevronRight className="size-4 text-muted-foreground shrink-0" aria-hidden/></div>
+            <h2 className="text-sm sm:text-base font-semibold break-words [overflow-wrap:anywhere] leading-snug">{cat.name}</h2>
+            {children.length>0?<><p className="text-xs text-muted-foreground">{children.length} {t('subcategories')}</p><p className="text-xs text-muted-foreground break-words">{children.slice(0,2).map(c=>c.name).join(' · ')}</p></>:cat.productCount!==undefined?<p className="text-xs text-muted-foreground">{cat.productCount} {t('listed products')}</p>:<p className="text-xs text-muted-foreground">{t('Browse Products')}</p>}
+          </a>
+        })}
+      </div>}
     </div>
-  )
+  </div>
 }
-
 export default CategoryBrowserPage

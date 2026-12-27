@@ -48,7 +48,7 @@ export function MobileBottomNav() {
     if (['flash-sale', 'flash-deals', 'daily-deals', 'deals'].includes(currentPage)) return 'deals'
     if (['cart', 'checkout'].includes(currentPage)) return 'cart'
     if (['profile', 'buyer-dashboard', 'buyer-orders', 'buyer-wishlist', 'buyer-settings', 'buyer-profile', 'supplier-dashboard', 'supplier-profile', 'admin-dashboard', 'notification-preferences', 'privacy-settings', 'language-settings', 'theme-settings', 'linked-accounts', 'business-profile'].includes(currentPage)) return 'profile'
-    return 'home'
+    return ''
   }
 
   const activeId = getActiveId()
@@ -71,7 +71,7 @@ export function MobileBottomNav() {
     // to hide this bar at document-start when the page is hosted inside the
     // app's WebView (the app renders its own bottom bar — duplicate chrome
     // otherwise). Browsers never receive that injected CSS and are unaffected.
-    <nav data-zylod-mobile-nav="" className="fixed bottom-0 left-0 w-full z-50 bg-background border-t border-border/50 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
+    <nav data-zylod-mobile-nav="" aria-label={t("Main navigation")} className="fixed bottom-0 left-0 w-full z-50 bg-background border-t border-border/50 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
       <div className="flex justify-around items-center px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
         {NAV_ITEMS.map((item) => {
           const isActive = activeId === item.id
@@ -81,8 +81,11 @@ export function MobileBottomNav() {
             <button
               key={item.id}
               onClick={() => handleNavClick(item)}
+              aria-current={isActive?'page':undefined}
+              aria-label={item.id==='cart'&&cartCount>0?`${t(item.label)}, ${cartCount} ${t("items")}`:t(item.label)}
+              type="button"
               className={`
-                flex flex-col items-center justify-center flex-1 py-1 rounded-lg transition-all active:scale-95 relative
+                flex flex-col items-center justify-center flex-1 min-w-0 min-h-11 py-1 rounded-lg focus-visible:outline-2 focus-visible:outline-primary transition-all active:scale-95 relative
                 ${isActive ? 'text-primary' : 'text-muted-foreground'}
               `}
             >
@@ -94,7 +97,7 @@ export function MobileBottomNav() {
                 <Icon className={`w-5 h-5 transition-all ${isActive ? 'scale-110' : ''}`} />
                 {/* Cart badge */}
                 {item.id === 'cart' && cartCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 bg-primary text-primary-foreground text-[9px] font-bold rounded-full flex items-center justify-center px-1">
+                  <span aria-hidden="true" className="absolute -top-1.5 -right-2 min-w-[16px] h-4 bg-primary text-primary-foreground text-[9px] font-bold rounded-full flex items-center justify-center px-1">
                     {cartCount > 99 ? '99+' : cartCount}
                   </span>
                 )}

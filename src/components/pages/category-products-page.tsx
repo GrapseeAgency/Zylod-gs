@@ -12,7 +12,8 @@ import { PageLoader } from '@/components/ui/page-loader'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCategoryName } from '@/hooks/use-category-name'
 import { useCurrencyStore } from '@/store/currency-store'
-import { useCartStore } from '@/store/cart-store'
+import { useCartStore, resolveClientUnitPrice, type ClientPriceTier } from '@/store/cart-store'
+import { ProductCard } from '@/components/home/product-card'
 import { useAuthStore } from '@/store/auth-store'
 import { toast } from 'sonner'
 import {
@@ -44,10 +45,15 @@ interface CategoryProduct {
   supplier_verified: boolean
   images: { url: string }[]
   requiresVariant?: boolean
+  bundleSize?: number | null
+  maxOrderQty: number | null
+  weightKg: number | null
+  priceTiers: ClientPriceTier[]
+  reviewCount?: number | null
 }
 
 function normalizeApiProduct(raw: Record<string, unknown>): CategoryProduct {
-  const supplier = raw.supplier as { companyName?: string; slug?: string; verified?: boolean } | undefined
+  const supplier = raw.supplier as { companyName?: string; slug?: string; verificationStatus?: string } | undefined
   // t229g IMAGE FIX: /api/products image rows carry `imageUrl` (Prisma
   // ProductImage), never `url` — the old passthrough left every card on the
   // placeholder Package icon (owner's #1 complaint: broken product pictures).
@@ -75,8 +81,13 @@ function normalizeApiProduct(raw: Record<string, unknown>): CategoryProduct {
     supplier_id: (raw.supplier_id as string) ?? (raw.supplierId as string) ?? '',
     supplier_name: (raw.supplier_name as string) ?? (supplier?.companyName ?? ''),
     supplier_slug: (raw.supplier_slug as string) ?? (supplier?.slug ?? ''),
-    supplier_verified: (raw.supplier_verified as boolean) ?? (supplier?.verified ?? false),
-    images,
+    supplier_verified: (raw.supplier_verified as boolean) ?? (supplier?.verificationStatus === 'approved' || supplier?.verificationStatus === 'verified'),
+    images: images.length ? images : typeof raw.thumbnailUrl === 'string' && raw.thumbnailUrl ? [{url:raw.thumbnailUrl}] : [],
+    bundleSize: typeof raw.bundleSize === 'number' ? raw.bundleSize : null,
+    maxOrderQty: typeof raw.maxOrderQty === 'number' ? raw.maxOrderQty : null,
+    weightKg: typeof raw.weightKg === 'number' ? raw.weightKg : null,
+    priceTiers: Array.isArray(raw.priceTiers) ? raw.priceTiers as ClientPriceTier[] : [],
+    reviewCount: typeof raw.reviewCount === 'number' ? raw.reviewCount : null,
   }
 }
 
@@ -102,54 +113,6 @@ const CATEGORY_NAME_MAP: Record<string, string> = {
   'medical-supplies': 'Medical Supplies',
   'furniture': 'Furniture',
   'industrial-parts': 'Industrial Parts',
-}
-
-const SUBCATEGORY_MAP: Record<string, string[]> = {
-  'textiles-fabrics': ['All Parts', 'Cotton', 'Denim', 'Jute', 'Muslin', 'Terry Towels'],
-  'agriculture-food': ['All Parts', 'Rice', 'Spices', 'Tea & Coffee', 'Frozen Fish', 'Honey'],
-  'electronics': ['All Parts', 'Home Appliances', 'LED TVs', 'Solar Systems', 'Small Appliances'],
-  'construction': ['All Parts', 'Cement', 'Steel', 'Tiles', 'Paint', 'Sanitary Ware'],
-  'packaging': ['All Parts', 'Jute Bags', 'Cartons', 'Plastic Packaging', 'Glass Bottles'],
-  'home-garden': ['All Parts', 'Ceramic Tiles', 'Toiletries', 'Plastic Products', 'Garden Tools'],
-  'gifts-crafts': ['All Parts', 'Handicrafts', 'Jute Products', 'Embroidered Goods'],
-  'beauty-personal-care': ['All Parts', 'Soap', 'Skincare', 'Hair Care', 'Fragrances'],
-  'garments': ['All Parts', 'T-Shirts', 'Denim', 'Knitwear', 'Hoodies', 'Sportswear'],
-  'automotive': ['All Parts', 'Parts', 'Accessories', 'Batteries', 'Tires'],
-  'spices': ['All Parts', 'Turmeric', 'Chili', 'Ginger', 'Garam Masala', 'Herbal'],
-  'mobile-accessories': ['All Parts', 'Phone Cases', 'Chargers', 'Cables', 'Earbuds'],
-  'led-lighting': ['All Parts', 'LED Bulbs', 'Tube Lights', 'Panels', 'Street Lights'],
-  'sports-fitness': ['All Parts', 'Equipment', 'Apparel', 'Footwear', 'Accessories'],
-  'books-stationery': ['All Parts', 'Books', 'Notebooks', 'Pens', 'Office Supplies'],
-  'toys': ['All Parts', 'Educational', 'Plush', 'Action Figures', 'Board Games'],
-  'jewelry': ['All Parts', 'Gold', 'Silver', 'Pearl', 'Fashion', 'Handmade'],
-  'medical-supplies': ['All Parts', 'Instruments', 'Disposables', 'Equipment', 'PPE'],
-  'furniture': ['All Parts', 'Office', 'Home', 'Outdoor', 'Industrial', 'Custom'],
-  'promotional-items': ['All Parts', 'Pens', 'Bags', 'Mugs', 'T-Shirts', 'Lanyards'],
-  'industrial-parts': ['All Parts', 'Bearings & Bushings', 'Hydraulics', 'Pneumatics', 'Fasteners', 'Gear Systems'],
-}
-
-const CATEGORY_DESCRIPTIONS: Record<string, string> = {
-  'textiles-fabrics': 'Premium Bangladeshi textiles — from heritage muslin to industrial denim and jute. Direct from mills across Dhaka, Narayanganj, and Khulna.',
-  'agriculture-food': 'Farm-fresh agriculture and food products from Bangladesh — spices, rice, tea, frozen seafood, and honey, packed for export.',
-  'electronics': 'Quality electronics and home appliances at wholesale prices — LED TVs, solar systems, small appliances, and accessories.',
-  'construction': 'Building materials for every project — cement, steel, tiles, paint, sanitary ware, and more, direct from manufacturers.',
-  'packaging': 'Complete packaging solutions — jute bags, cartons, plastic packaging, glass bottles, and labels for every industry.',
-  'home-garden': 'Home and garden essentials — ceramic tiles, toiletries, plastic products, and garden tools at wholesale rates.',
-  'gifts-crafts': 'Authentic Bangladeshi handicrafts — jute goods, embroidery, and seasonal decor that tell a story of heritage.',
-  'beauty-personal-care': 'Personal care and beauty products — soap, skincare, hair care, and fragrances made with natural ingredients.',
-  'garments': "Ready-made garments from Bangladesh — the world's second-largest garment exporter. Apparel at factory prices.",
-  'automotive': 'Automotive parts and accessories for cars, bikes, and commercial vehicles, sourced from trusted suppliers.',
-  'spices': 'Aromatic Bangladeshi spices — turmeric, chili, ginger, and blended masalas, milled and packed for export.',
-  'mobile-accessories': 'Mobile accessories that move fast — cases, chargers, cables, earbuds, and power banks at bulk prices.',
-  'led-lighting': 'Energy-efficient LED lighting — bulbs, tubes, panels, street lights, and decorative lighting for every space.',
-  'sports-fitness': 'Sports and fitness equipment, apparel, and accessories for retailers, gyms, and clubs.',
-  'books-stationery': 'Books, notebooks, pens, and office supplies — everything a stationery retailer needs, in one place.',
-  'toys': 'Educational toys, plush, action figures, and outdoor play for retailers and distributors.',
-  'jewelry': 'Fine and fashion jewelry — gold, silver, pearl, and handmade pieces with authentic craftsmanship.',
-  'medical-supplies': 'Medical supplies and instruments — disposables, equipment, diagnostics, and PPE from verified suppliers.',
-  'furniture': 'Furniture for office, home, and industry — made in Bangladesh, ready to ship.',
-  'promotional-items': 'Promotional products for branding — pens, bags, mugs, t-shirts, and lanyards, customizable at scale.',
-  'industrial-parts': 'Heavy-duty components and specialized machinery parts sourced directly from verified manufacturers. Designed for rigorous industrial applications with guaranteed quality standards.',
 }
 
 /* ─── Filter Sheet Component ─── */
@@ -248,12 +211,13 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
             <div className="px-4 py-4 space-y-6 pb-28">
               {/* Price Range */}
               <div>
-                <h4 className="text-sm font-bold mb-3">{t("Price Range (USD)")}</h4>
+                <h4 className="text-sm font-bold mb-3">{t("Price Range (BDT)")}</h4>
                 <div className="flex items-center gap-3 mb-3">
                   <div className="flex-1">
                     <label className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-1 block">{t("Min")}</label>
                     <input
                       type="number"
+                      aria-label={t("Minimum price (BDT)")}
                       value={priceMin}
                       onChange={(e) => setPriceMin(Number(e.target.value))}
                       className="w-full border border-gray-200 dark:border-gray-800 rounded-lg px-3 py-2 text-sm font-medium"
@@ -264,6 +228,7 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
                     <label className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-1 block">{t("Max")}</label>
                     <input
                       type="number"
+                      aria-label={t("Maximum price (BDT)")}
                       value={priceMax}
                       onChange={(e) => setPriceMax(Number(e.target.value))}
                       className="w-full border border-gray-200 dark:border-gray-800 rounded-lg px-3 py-2 text-sm font-medium"
@@ -288,6 +253,7 @@ function FilterSheet({ open, onClose, onApply, initialFilters, products }: Filte
                     <button
                       key={cert}
                       onClick={() => toggleCert(cert)}
+                      aria-pressed={certifications.includes(cert)}
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                         certifications.includes(cert)
                           ? 'bg-primary text-white border-primary'
@@ -332,7 +298,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
   const { addItem } = useCartStore()
-  const { isAuthenticated } = useAuthStore()
+  const [addingId, setAddingId] = useState<string | null>(null)
 
   const pageParams = _pageParams || storeParams || {}
   const categorySlug = pageParams.category === 'all' ? '' : (pageParams.category || '')
@@ -360,9 +326,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
     }).catch(()=>{})
     return ()=>c.abort()
   }, [categorySlug])
-  const categoryDescription =
-    CATEGORY_DESCRIPTIONS[categorySlug] ||
-    'Explore wholesale products and compare supplier offers.'
+  const categoryDescription = t('Explore wholesale products and compare supplier offers.')
 
   const [searchQuery, setSearchQuery] = useState<string>(saved?.search || '')
   const [sortBy, setSortBy] = useState<string>(saved?.sort || 'popular')
@@ -500,7 +464,10 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
         return
       }
       if (product.requiresVariant) { navigate('product-detail',{productId:product.id});return }
-      if (!(await addItem({
+      if (addingId || product.stock < product.moq) return
+      setAddingId(product.id)
+      const unitPrice = resolveClientUnitPrice({basePrice:product.base_price,priceTiers:product.priceTiers,quantity:product.moq})
+      try { await addItem({
         id: `cart-${product.id}-${Date.now()}`,
         productId: product.id,
         productName: product.name,
@@ -510,26 +477,22 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
         variantName: null,
         variantValue: null,
         quantity: product.moq,
-        unitPrice: product.base_price,
-        totalPrice: product.base_price * product.moq,
+        unitPrice,
+        totalPrice: unitPrice * product.moq,
+        basePrice: product.base_price,
         moq: product.moq,
-        maxOrderQty: null,
+        maxOrderQty: product.maxOrderQty,
         supplierId: product.supplier_id,
         supplierName: product.supplier_name,
         supplierSlug: product.supplier_slug,
         unit: product.unit,
-        weightKg: (product as { weightKg?: number | null }).weightKg ?? null,
-        priceTiers: [],
-      }))) return
+        weightKg: product.weightKg,
+        bundleSize: product.bundleSize,
+        priceTiers: product.priceTiers,
+      }) } finally { setAddingId(null) }
     },
-    [addItem]
+    [addItem, addingId, navigate]
   )
-
-  // Featured product = highest rated
-  const featuredProduct = useMemo(() => {
-    if (allProducts.length === 0) return null
-    return [...allProducts].sort((a, b) => b.rating_avg - a.rating_avg)[0]
-  }, [allProducts])
 
   return (
     <motion.div
@@ -540,17 +503,17 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
       {/* Header */}
       <div className="bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 sticky top-0 z-30">
         <div className="flex items-center gap-3 px-4 md:px-6 py-3 max-w-7xl mx-auto">
-          <button onClick={goBack} className="p-1.5 rounded-lg hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors md:hidden">
+          <button onClick={goBack} aria-label={t("Back")} className="min-h-11 min-w-11 grid place-items-center rounded-lg hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors md:hidden">
             <ArrowLeft className="h-5 w-5 text-gray-700 dark:text-gray-300" />
           </button>
           <div className="flex-1 min-w-0">
             {/* Breadcrumb */}
-            <div className="flex items-center gap-1 text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
-              <span>{t("Home")}</span>
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <button onClick={()=>navigate("home")} className="min-h-11 px-1">{t("Home")}</button>
               <ChevronRight className="h-3 w-3" />
-              <span>{t("Categories")}</span>
+              <button onClick={()=>navigate("category-browser")} className="min-h-11 px-1">{t("Categories")}</button>
               <ChevronRight className="h-3 w-3" />
-              <span className="text-gray-600 dark:text-gray-400 dark:text-gray-500 font-medium truncate">{categoryName}</span>
+              <span className="text-foreground font-medium truncate">{categoryName}</span>
             </div>
           </div>
         </div>
@@ -562,8 +525,9 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={`Search in ${categoryName}...`}
-              className="pl-9 h-10 text-sm rounded-xl border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950"
+              placeholder={t("Search products")}
+              aria-label={t("Search products")}
+              className="pl-9 h-11 text-sm rounded-xl border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950"
             />
           </div>
         </div>
@@ -573,7 +537,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
         {/* Category title + description */}
         <div className="mb-4">
           <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-gray-100">{categoryName}</h1>
-          <p className="text-xs md:text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1 leading-relaxed">{categoryDescription}</p>
+          <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{categoryDescription}</p>
         </div>
 
         {/* Subcategory filter pills */}
@@ -582,7 +546,8 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
             <button
               key={sub}
               onClick={() => setActiveSubFilter(i)}
-              className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors flex-shrink-0 ${
+              aria-pressed={i === activeSubFilter}
+              className={`min-h-11 px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors flex-shrink-0 ${
                 i === activeSubFilter
                   ? 'bg-primary text-white'
                   : 'bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-800'
@@ -593,81 +558,14 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
           ))}
         </div>
 
-        {/* Featured product hero card */}
-        {!loading && featuredProduct && (
-          <div className="mb-4 rounded-2xl overflow-hidden border border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm md:flex">
-            <div className="relative md:w-1/2">
-              <Badge className="absolute top-3 left-3 bg-amber-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-md z-10">
-                {t("★ Featured")}
-              </Badge>
-              <div className="h-44 md:h-full bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center">
-                {featuredProduct.images[0]?.url ? (
-                  <img
-                    src={featuredProduct.images[0].url}
-                    alt={featuredProduct.name}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <Package className="h-16 w-16 text-gray-300" />
-                )}
-              </div>
-            </div>
-            <div className="p-4 md:w-1/2 md:p-6">
-              <p className="text-[10px] font-bold text-primary uppercase tracking-wider mb-1">
-                {activeSubFilter > 0 ? subcategories[activeSubFilter] : categoryName}
-              </p>
-              <h2 className="text-base font-bold text-gray-900 dark:text-gray-100 leading-snug mb-1">
-                {featuredProduct.name}
-              </h2>
-              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 line-clamp-2 mb-3">{featuredProduct.description}</p>
-              <div className="text-xl font-bold text-primary mb-3">
-                {formatPrice(featuredProduct.base_price)}
-                <span className="text-sm font-normal text-gray-500 dark:text-gray-400 dark:text-gray-500 ml-1">/ {featuredProduct.unit}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2 mb-3 text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500">
-                <div className="flex items-center gap-1.5">
-                  <Package className="h-3.5 w-3.5 text-orange-500" />
-                  <span>{t("MOQ:")}{" "}{featuredProduct.moq} {featuredProduct.unit}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5 text-primary/80" />
-                  <span>{t("Delivery quoted at checkout")}</span>
-                </div>
-              </div>
-              <Button
-                onClick={() => {
-                  if (!isAuthenticated) {
-                    navigate('login')
-                    return
-                  }
-                  navigate('product-detail', { productId: featuredProduct.id })
-                }}
-                className="w-full bg-primary text-white font-bold h-11 rounded-xl text-sm"
-              >
-                <MessageSquare className="h-4 w-4 mr-2" />
-                {t("Request Quote")}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Loading state for featured */}
-        {loading && <PageLoader />}
-
         {/* Sort bar */}
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-            {t("All Products")}
-            {!loading && (
-              <span className="ml-2 text-gray-400 dark:text-gray-500 dark:text-gray-400 font-normal text-xs">
-                {t("Sort by: Popular ↓")}
-              </span>
-            )}
-          </h3>
+          <h2 className="text-sm font-bold text-foreground">{t("All Products")}</h2>
           <select
+            aria-label={t("Sort products")}
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
-            className="text-xs border border-gray-200 dark:border-gray-800 rounded-lg px-2 py-1 bg-white dark:bg-gray-900"
+            className="min-h-11 text-xs border border-gray-200 dark:border-gray-800 rounded-lg px-2 py-1 bg-white dark:bg-gray-900"
           >
             <option value="popular">{t("Popular")}</option>
             <option value="price_low">{t("Price: Low–High")}</option>
@@ -686,7 +584,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
           <div className="flex flex-col items-center justify-center py-16 text-center">
             <Package className="h-12 w-12 text-gray-300 mb-3" />
             <h3 className="text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">{t("No products found")}</h3>
-            <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 mb-4">{t("Try adjusting your filters or search term")}</p>
+            <p className="text-xs text-muted-foreground mb-4">{t("Try adjusting your filters or search term")}</p>
             <Button
               variant="outline"
               size="sm"
@@ -702,73 +600,13 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
           </div>
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-            {visibleProducts.map((product, idx) => (
-              <motion.div
-                key={product.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: idx * 0.03 }}
-              >
-                <Card
-                  className="overflow-hidden border border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 cursor-pointer hover:shadow-md transition-shadow"
-                  onClick={() => navigate('product-detail', { productId: product.id })}
-                >
-                  <CardContent className="p-0">
-                    {/* Image */}
-                    <div className="relative aspect-square bg-gray-100 dark:bg-gray-900 flex items-center justify-center">
-                      {product.images[0]?.url ? (
-                        <img
-                          src={product.images[0].url}
-                          alt={product.name}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <Package className="h-8 w-8 text-gray-300" />
-                      )}
-                      {product.discount_percent > 0 && (
-                        <div className="absolute top-1.5 left-1.5 bg-primary text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
-                          -{product.discount_percent}%
-                        </div>
-                      )}
-                    </div>
-                    {/* Info */}
-                    <div className="p-2.5">
-                      <h3 className="text-xs font-semibold text-gray-900 dark:text-gray-100 line-clamp-2 leading-snug mb-1">
-                        {product.name}
-                      </h3>
-                      <p className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400 mb-1">
-                        {t("MOQ:")}{" "}{product.moq} {product.unit}
-                      </p>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-bold text-primary">
-                          {formatPrice(product.base_price)} / {product.unit}
-                        </span>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleAddToCart(product)
-                          }}
-                          className="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-900 hover:bg-primary hover:text-white transition-colors"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          navigate('product-detail', { productId: product.id })
-                        }}
-                        className="mt-2 w-full text-center text-xs font-semibold text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-800 rounded-lg py-1.5 hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 transition-colors flex items-center justify-center gap-1"
-                      >
-                        {t("MOQ")}
-                        <span className="text-primary font-bold">{product.moq}</span>
-                        <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">{t("View")}</span>
-                      </button>
-                    </div>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            ))}
+            {visibleProducts.map(product => <ProductCard key={product.id} product={{
+              id:product.id,name:product.name,price:product.base_price,moq:product.moq,unit:product.unit,bundleSize:product.bundleSize,
+              stockQuantity:product.stock,minimumUnitPrice:product.requiresVariant ? null : resolveClientUnitPrice({basePrice:product.base_price,priceTiers:product.priceTiers,quantity:product.moq}),
+              ratingAvg:product.rating_avg,reviewCount:product.reviewCount,thumbnailUrl:product.images[0]?.url,supplierName:product.supplier_name,supplierVerified:product.supplier_verified,
+            }} action={!product.requiresVariant && product.stock >= product.moq ? <Button variant="outline" className="w-full min-h-11" disabled={addingId!==null} onClick={()=>handleAddToCart(product)} aria-label={t("Add minimum order to cart")+": "+product.name}>
+              <ShoppingCart className="h-4 w-4 shrink-0" aria-hidden/>{t("Add MOQ")}
+            </Button>:undefined}/>)}
           </div>
         )}
 
@@ -795,7 +633,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
         <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-30">
           <button
             onClick={() => setFilterOpen(true)}
-            className="flex items-center gap-2 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 font-semibold text-sm px-5 py-2.5 rounded-full shadow-lg border border-gray-200 dark:border-gray-800"
+            className="flex items-center gap-2 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 font-semibold text-sm min-h-11 px-5 py-2.5 rounded-full shadow-lg border border-gray-200 dark:border-gray-800"
           >
             <SlidersHorizontal className="h-4 w-4" />
             {t("Filters")}

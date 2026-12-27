@@ -26,7 +26,7 @@ export interface HomeProduct {
   isFavorited?: boolean
 }
 
-export function ProductCard({ product }: { product: HomeProduct }) {
+export function ProductCard({ product, action }: { product: HomeProduct; action?: React.ReactNode }) {
   const { t } = useWebLocale()
   const { navigate } = useNavigationStore()
   const { isAuthenticated } = useAuthStore()
@@ -63,7 +63,7 @@ export function ProductCard({ product }: { product: HomeProduct }) {
         if (e.button===0 && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
           e.preventDefault(); navigate('product-detail',{productId:product.id})
         }
-      }} className="block h-full rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary">
+      }} className="block rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary">
         <div className="relative aspect-[5/4] bg-muted/40 overflow-hidden grid place-items-center p-2 sm:p-3">
           {product.thumbnailUrl && !imageFailed
             ? <img src={product.thumbnailUrl} alt={product.name} loading="lazy" onError={() => setImageFailed(true)} className="h-full w-full object-contain group-hover:scale-[1.02] motion-safe:transition-transform" />
@@ -90,6 +90,7 @@ export function ProductCard({ product }: { product: HomeProduct }) {
           <span className="text-xs font-semibold text-primary inline-flex items-center gap-1 min-h-8">{t("View buying options")}{" "}<ArrowUpRight className="h-3.5 w-3.5" /></span>
         </div>
       </a>
+      {action && <div className="px-3 pb-3 sm:px-4">{action}</div>}
       <button type="button" className="absolute top-2 right-2 h-11 w-11 grid place-items-center bg-card text-primary border border-border rounded-full shadow-sm focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
         onClick={toggle} disabled={toggling} aria-label={t(wished ? 'Remove from wishlist' : 'Save to wishlist')} aria-pressed={wished}>
         <Heart className={'h-5 w-5 '+(wished ? 'fill-current' : '')} aria-hidden />

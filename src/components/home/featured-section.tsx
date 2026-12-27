@@ -236,8 +236,7 @@ export function FeaturedSection() {
         </div>
         <button
           onClick={() => navigate('category-products', { category: 'all' })}
-          className="group inline-flex items-center gap-1 text-sm font-semibold hover:gap-2 transition-all"
-          style={{ color: '#E31C3D' }}
+          className="group min-h-11 inline-flex items-center gap-1 text-sm text-primary font-semibold hover:gap-2 transition-all focus-visible:outline-2 focus-visible:outline-primary rounded-lg"
         >
           {t("View All")}{" "}<ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
         </button>

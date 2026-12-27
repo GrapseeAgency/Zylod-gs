@@ -248,12 +248,12 @@ export function HeroIntelligentSearch() {
   }
 
   return (
-    <div ref={containerRef} className="relative w-full max-w-[540px] mb-2.5">
+    <div ref={containerRef} className="relative w-full min-w-0 mb-2.5">
       {/* Search Input Container */}
       <form
         role="search"
         onSubmit={handleSubmit}
-        className="relative flex items-stretch w-full h-11 bg-white rounded-xl shadow-[0_2px_10px_rgba(227,28,61,0.10)] ring-1 ring-black/[0.04] focus-within:ring-2 focus-within:ring-red-300/70 transition-shadow"
+        className="relative flex items-stretch w-full h-12 bg-white rounded-xl shadow-[0_2px_10px_rgba(227,28,61,0.10)] ring-1 ring-black/[0.04] focus-within:ring-2 focus-within:ring-red-300/70 transition-shadow"
       >
         <div className="relative flex-1 min-w-0 flex items-center">
           <Search
@@ -274,11 +274,11 @@ export function HeroIntelligentSearch() {
             onKeyDown={handleKeyDown}
             placeholder={t("Search wholesale products")}
             aria-label={t("Search wholesale products")}
-            className="w-full h-full pl-9 sm:pl-11 pr-24 sm:pr-32 rounded-l-xl bg-transparent text-[12.5px] sm:text-[13.5px] text-gray-900 placeholder:text-gray-400 focus:outline-none"
+            className="flex-1 min-w-0 h-full pl-9 sm:pl-11 pr-2 rounded-l-xl bg-transparent text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none"
           />
 
           {/* Action Icons inside input (Clear, Photo Scan, QR Code, Voice Search) */}
-          <div className="absolute right-1.5 sm:right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 sm:gap-1 text-gray-400">
+          <div className="flex items-center gap-0.5 shrink-0 pr-1 text-gray-600">
             {query.length > 0 && (
               <button
                 type="button"
@@ -289,7 +289,7 @@ export function HeroIntelligentSearch() {
                 }}
                 title={t("Clear search")}
                 aria-label={t("Clear search")}
-                className="p-1 rounded-full hover:text-gray-700 hover:bg-gray-100 transition-colors"
+                className="size-11 inline-flex items-center justify-center rounded-lg hover:text-gray-700 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-primary transition-colors"
               >
                 <X className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
               </button>
@@ -300,7 +300,7 @@ export function HeroIntelligentSearch() {
               onClick={() => navigate('image-search')}
               title={t("Photo Scan")}
               aria-label={t("Photo Scan")}
-              className="p-1 sm:p-1.5 rounded-lg hover:text-[#E31C3D] hover:bg-red-50 transition-colors"
+              className="hidden sm:inline-flex size-11 items-center justify-center rounded-lg hover:text-primary hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-primary transition-colors"
             >
               <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
@@ -310,7 +310,7 @@ export function HeroIntelligentSearch() {
               onClick={() => navigate('barcode-scanner')}
               title={t("Scan QR Code")}
               aria-label={t("Scan QR Code")}
-              className="p-1 sm:p-1.5 rounded-lg hover:text-[#E31C3D] hover:bg-red-50 transition-colors"
+              className="hidden sm:inline-flex size-11 items-center justify-center rounded-lg hover:text-primary hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-primary transition-colors"
             >
               <QrCode className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
@@ -320,7 +320,7 @@ export function HeroIntelligentSearch() {
               onClick={() => navigate('voice-search')}
               title={t("Voice Search")}
               aria-label={t("Voice Search")}
-              className="p-1 sm:p-1.5 rounded-lg hover:text-[#E31C3D] hover:bg-red-50 transition-colors"
+              className="hidden sm:inline-flex size-11 items-center justify-center rounded-lg hover:text-primary hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-primary transition-colors"
             >
               <Mic className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
@@ -330,12 +330,22 @@ export function HeroIntelligentSearch() {
         {/* Attached Red Search Button */}
         <button
           type="submit"
-          className="h-full px-4 sm:px-7 lg:px-9 rounded-r-xl text-white text-xs sm:text-sm font-semibold hover:brightness-95 active:brightness-90 transition-all shrink-0 flex items-center justify-center gap-1.5"
+          className="min-w-11 h-full px-4 sm:px-7 lg:px-9 rounded-r-xl text-white text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-white hover:brightness-95 active:brightness-90 transition-all shrink-0 flex items-center justify-center gap-1.5"
           style={{ background: RED }}
         >
           <span>{t("Search")}</span>
         </button>
       </form>
+      {/* Compact layouts preserve a genuinely readable search input and
+          independent, reachable scan controls instead of tiny input overlays. */}
+      <div className="sm:hidden grid grid-cols-3 gap-1 mt-1" role="group" aria-label={t('Search tools')}>
+        <button type="button" onClick={()=>navigate('image-search')} aria-label={t("Photo Scan")} className="min-w-0 min-h-11 px-1 inline-flex items-center justify-center gap-1 text-xs font-medium text-primary rounded-lg focus-visible:outline-2 focus-visible:outline-primary"><Camera className="size-4" aria-hidden/>{t("Photo")}</button>
+        <button type="button" onClick={()=>navigate('barcode-scanner')} aria-label={t("Scan QR Code")} className="min-w-0 min-h-11 px-1 inline-flex items-center justify-center gap-1 text-xs font-medium text-primary rounded-lg focus-visible:outline-2 focus-visible:outline-primary"><QrCode className="size-4" aria-hidden/>{t("QR")}</button>
+        <button type="button" onClick={()=>navigate('voice-search')} aria-label={t("Voice Search")} className="min-w-0 min-h-11 px-1 inline-flex items-center justify-center gap-1 text-xs font-medium text-primary rounded-lg focus-visible:outline-2 focus-visible:outline-primary"><Mic className="size-4" aria-hidden/>{t("Voice")}</button>
+      </div>
+      <span className="sr-only" role="status" aria-live="polite">
+        {isOpen&&query.trim()?(isLoading?t('Searching catalog...'):activeIndex>=0&&suggestions[activeIndex]?suggestions[activeIndex].name:`${suggestions.length} ${t('Wholesale Products')}`):''}
+      </span>
 
       {/* Real-time Parsed Intent Preview Pills (Under input when user types constraints) */}
       {parsedQuery.badges.length > 0 && (

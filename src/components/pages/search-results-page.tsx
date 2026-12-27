@@ -33,6 +33,8 @@ interface Product {
   maxOrderQty: number | null
   basePrice: number
   stockQuantity: number
+  bundleSize: number | null
+  weightKg: number | null
   soldCount: number
   thumbnailUrl: string | null
   supplierId: string
@@ -56,6 +58,8 @@ function normalizeProduct(raw: Record<string, unknown>): Product {
     maxOrderQty: (raw.maxOrderQty as number | null) ?? null,
     basePrice: (raw.basePrice as number) ?? 0,
     stockQuantity: (raw.stockQuantity as number) ?? 0,
+    bundleSize: typeof raw.bundleSize === 'number' ? raw.bundleSize : null,
+    weightKg: typeof raw.weightKg === 'number' ? raw.weightKg : null,
     requiresVariant: Array.isArray(raw.variants) && raw.variants.length > 0,
     soldCount: (raw.soldCount as number) ?? 0,
     thumbnailUrl: (raw.thumbnailUrl as string | null) ?? null,
@@ -307,6 +311,8 @@ export function SearchResultsPage() {
         // supplierProfiles has no slug column — honest empty, never invented.
         supplierSlug: '',
         unit: product.unit,
+        bundleSize: product.bundleSize,
+        weightKg: product.weightKg,
         priceTiers: product.priceTiers,
         basePrice: product.basePrice,
         variantPriceOverride: null,
@@ -319,11 +325,9 @@ export function SearchResultsPage() {
       const buyerId = authStorage?.state?.user?.id
       if (buyerId) void syncWithApi(buyerId)
       toast.success('Added to cart', {
-        description: `${product.moq.toLocaleString()} ${product.unit} of ${product.name} at ${formatPrice(unitPrice)}/${product.unit}`,
+        description: `${product.moq.toLocaleString()} ${product.bundleSize && product.bundleSize > 1 ? "bundle" : product.unit} of ${product.name} at ${formatPrice(unitPrice)}`,
       })
-    } finally {
-      setAddingId(null)
-    }
+    } finally { setAddingId(null) }
   }, [addItem, addingId, formatPrice, syncWithApi])
 
   const handleToggleWishlist = useCallback((e: React.MouseEvent, product: Product) => {
@@ -348,10 +352,11 @@ export function SearchResultsPage() {
 
   return (
     <div className="min-h-screen bg-background pb-24 md:pb-10 text-slate-900 dark:text-neutral-100">
+      <h1 className="sr-only">{t("Search wholesale products")}</h1>
       {/* Search Header */}
       <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs md:px-6">
         <form onSubmit={handleSearchSubmit} className="relative flex items-center md:max-w-3xl md:mx-auto">
-          <Search className="absolute left-3.5 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400 pointer-events-none" />
+          <Search className="absolute left-3.5 h-4 w-4 text-muted-foreground pointer-events-none" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -370,9 +375,9 @@ export function SearchResultsPage() {
       {/* Related Categories — real counts from GET /api/categories */}
       {categories.length > 0 && (
         <section className="px-4 py-4 md:px-6 md:max-w-5xl mx-auto">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-neutral-300 mb-3">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-neutral-300 mb-3">
             {t("Browse Categories")}
-          </h3>
+          </h2>
           <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
             {categories.slice(0, 8).map((c, i) => (
               <button
@@ -380,10 +385,10 @@ export function SearchResultsPage() {
                 onClick={() => navigate('category-products', { category: c.slug })}
                 className="flex flex-col items-center justify-center min-h-11 p-3 bg-white dark:bg-gray-900 rounded-2xl border border-slate-100 dark:border-neutral-800 shadow-2xs hover:shadow-md transition-all min-w-[96px] shrink-0"
               >
-                <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300 text-center line-clamp-1">
+                <span className="text-sm font-semibold text-slate-700 dark:text-neutral-300 text-center">
                   {c.name}
                 </span>
-                <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
+                <span className="text-xs text-muted-foreground mt-0.5">
                   {c.productCount.toLocaleString()}{" "}{t("products")}
                 </span>
               </button>
@@ -393,13 +398,13 @@ export function SearchResultsPage() {
       )}
 
       {/* Results */}
-      <main className="px-4 pt-2 md:px-6 md:max-w-5xl md:mx-auto md:w-full md:pt-4">
+      <div className="px-4 pt-2 md:px-6 md:max-w-5xl md:mx-auto md:w-full md:pt-4">
         {hasQuery && !loading && !loadError && (
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100 tracking-tight">
               {t("Products (")}{products.length})
             </h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
+            <p className="text-xs text-muted-foreground">
               {activeSearch.trim()?<>for &ldquo;<span className="font-semibold text-slate-800 dark:text-neutral-200">{activeSearch}</span>&rdquo;</>:t('Matching your filters')}
             </p>
           </div>
@@ -410,8 +415,8 @@ export function SearchResultsPage() {
           <div className="text-center py-16 px-4 bg-white dark:bg-gray-900 rounded-2xl border border-slate-100 dark:border-neutral-800">
             <Search className="h-12 w-12 mx-auto text-slate-300 mb-3" />
             <h3 className="text-base font-bold text-slate-800 dark:text-neutral-200">{t("Search wholesale products")}</h3>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 max-w-xs mx-auto">
-              {t("Type a product, brand, or SKU above. Every result shows unit, MOQ, and volume-tier savings.")}
+            <p className="text-xs text-muted-foreground mt-1 max-w-xs mx-auto">
+              {t("Search by product, brand or SKU. Compare prices, minimum quantities and buying options.")}
             </p>
           </div>
         ) : loading ? (
@@ -432,7 +437,7 @@ export function SearchResultsPage() {
             <AlertTriangle className="h-12 w-12 mx-auto text-primary mb-3" />
             <h3 className="text-base font-bold text-slate-800 dark:text-neutral-200">{loadError}</h3>
             {errorStatus ? (
-              <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-1">HTTP {errorStatus} from /api/products</p>
+              <p className="text-xs text-muted-foreground mt-1">HTTP {errorStatus} from /api/products</p>
             ) : null}
             <Button
               variant="outline"
@@ -447,7 +452,7 @@ export function SearchResultsPage() {
           <div className="text-center py-16 px-4 bg-white dark:bg-gray-900 rounded-2xl border border-slate-100 dark:border-neutral-800">
             <Package className="h-12 w-12 mx-auto text-slate-300 mb-3" />
             <h3 className="text-base font-bold text-slate-800 dark:text-neutral-200">{t("No results found")}</h3>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 max-w-xs mx-auto">
+            <p className="text-xs text-muted-foreground mt-1 max-w-xs mx-auto">
               {activeSearch.trim()?<>We couldn&apos;t find any products matching &ldquo;{activeSearch}&rdquo;. Try another term or browse categories.</>:t('No products match these filters.')}
             </p>
             <Button
@@ -471,23 +476,25 @@ export function SearchResultsPage() {
               const savingsPercent = bestTier && product.basePrice > 0
                 ? Math.round(((product.basePrice - bestTier.pricePerUnit) / product.basePrice) * 100)
                 : 0
-              const outOfStock = product.stockQuantity <= 0
+              const outOfStock = product.stockQuantity < product.moq
+              const unit = product.bundleSize && product.bundleSize > 1 ? "bundle" : product.unit
+              const minimumUnitPrice = resolveClientUnitPrice({basePrice:product.basePrice,priceTiers:product.priceTiers,quantity:product.moq})
 
               return (
                 <motion.div
                   key={product.id}
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
-                  onClick={() => navigate('product-detail', { productId: product.id })}
-                  className="relative bg-white dark:bg-gray-900 rounded-2xl border border-slate-100 dark:border-neutral-800 p-3 shadow-2xs hover:shadow-md transition-all flex gap-3.5 cursor-pointer items-start"
+                  className="relative bg-card rounded-2xl border border-border p-3 shadow-2xs hover:border-primary/25 transition-all"
                 >
+                  <a href={'/?page=product-detail&productId='+encodeURIComponent(product.id)} onClick={e=>{if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){e.preventDefault();navigate('product-detail',{productId:product.id})}}} className="flex gap-3 items-start rounded-lg focus-visible:outline-2 focus-visible:outline-primary">
                   {/* Thumbnail */}
                   <div className="relative w-24 h-24 rounded-xl bg-slate-100 dark:bg-card shrink-0 overflow-hidden">
                     {product.imageUrls[0] || product.thumbnailUrl ? (
                       <img
                         src={product.imageUrls[0] || product.thumbnailUrl || ''}
                         alt={product.name}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-slate-300">
@@ -496,44 +503,44 @@ export function SearchResultsPage() {
                     )}
                     {outOfStock && (
                       <div className="absolute inset-x-0 bottom-0 bg-neutral-900/80 text-white text-[9px] font-black uppercase tracking-wider text-center py-0.5">
-                        {t("Out of stock")}
+                        {t("Minimum unavailable")}
                       </div>
                     )}
                   </div>
 
                   {/* Details */}
                   <div className="flex-1 min-w-0 pr-14">
-                    <h4 className="text-xs font-bold text-slate-800 dark:text-neutral-200 line-clamp-2 leading-snug">
+                    <h3 className="text-sm font-bold text-slate-800 dark:text-neutral-200 line-clamp-2 leading-snug">
                       {product.name}
-                    </h4>
+                    </h3>
                     {product.sku ? (
-                      <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">{t("SKU:")}{" "}{product.sku}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">{t("SKU:")}{" "}{product.sku}</p>
                     ) : null}
                     {product.supplierName ? (
-                      <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 line-clamp-1">
+                      <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">
                         {product.supplierName}
                       </p>
                     ) : null}
 
                     <div className="mt-2">
                       <div className="text-sm font-black text-primary">
-                        {bestTier && savingsPercent > 0
-                          ? `${formatPrice(lowPrice)} – ${formatPrice(product.basePrice)}`
-                          : formatPrice(product.basePrice)}
-                        <span className="text-[10px] font-medium text-slate-400 dark:text-neutral-500 dark:text-neutral-400"> /{product.unit}</span>
+                        {formatPrice(product.requiresVariant ? product.basePrice : minimumUnitPrice)}
+                        <span className="text-[10px] font-medium text-muted-foreground"> /{unit}</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                        <span className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium bg-slate-100 dark:bg-card rounded-md px-1.5 py-0.5">
-                          {t("MOQ")}{" "}{product.moq.toLocaleString()} {product.unit}
+                        <span className="text-xs text-muted-foreground font-medium bg-slate-100 dark:bg-card rounded-md px-1.5 py-0.5">
+                          {t("MOQ")}{" "}{product.moq.toLocaleString()} {unit}
                         </span>
-                        {bestTier && savingsPercent > 0 && (
+                        {product.bundleSize && product.bundleSize>1 && <span className="text-xs text-muted-foreground">{product.bundleSize} {product.unit} {t("per bundle")}</span>}
+                        {!product.requiresVariant && !outOfStock && <span className="text-xs text-muted-foreground">{formatPrice(minimumUnitPrice*product.moq)} {t("min. before delivery")}</span>}
+                        {!product.requiresVariant && bestTier && savingsPercent > 0 && (
                           <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 rounded-md px-1.5 py-0.5">
                             <Tag className="h-2.5 w-2.5" />
-                            {t("Save")}{" "}{savingsPercent}% at {bestTier.minQty.toLocaleString()}+ {product.unit}
+                            {t("Save")}{" "}{savingsPercent}% at {bestTier.minQty.toLocaleString()}+ {unit}
                           </span>
                         )}
                         {product.soldCount > 0 && (
-                          <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
+                          <span className="text-xs text-muted-foreground">
                             {product.soldCount.toLocaleString()}{" "}{t("sold")}
                           </span>
                         )}
@@ -541,20 +548,22 @@ export function SearchResultsPage() {
                     </div>
                   </div>
 
+                  </a>
                   {/* Actions — 44px touch targets */}
                   <button
                     onClick={(e) => handleToggleWishlist(e, product)}
-                    aria-label={inWish ? 'Remove from wishlist' : 'Add to wishlist'}
-                    className="absolute top-2 right-2 h-11 w-11 flex items-center justify-center text-slate-400 dark:text-neutral-500 dark:text-neutral-400 hover:text-primary transition-colors"
+                    aria-pressed={inWish}
+                    aria-label={t(inWish ? "Remove from wishlist" : "Add to wishlist")+": "+product.name}
+                    className="absolute top-2 right-2 h-11 w-11 flex items-center justify-center text-muted-foreground hover:text-primary transition-colors"
                   >
                     <Heart className={`h-4 w-4 ${inWish ? 'fill-primary text-primary' : ''}`} />
                   </button>
 
                   <button
                     onClick={(e) => handleAddToCart(e, product)}
-                    disabled={addingId === product.id || outOfStock}
-                    aria-label={product.requiresVariant ? 'Choose buying options' : `Add ${product.moq} ${product.unit} to cart`}
-                    title={outOfStock ? 'Out of stock' : `Add MOQ (${product.moq} ${product.unit}) to cart`}
+                    disabled={addingId!==null || outOfStock}
+                    aria-label={(product.requiresVariant ? t("Choose buying options") : t("Add minimum order to cart"))+": "+product.name}
+                    title={outOfStock ? t("Minimum unavailable") : product.requiresVariant ? t("Choose buying options") : t("Add minimum order to cart")}
                     className="absolute bottom-2 right-2 h-11 w-11 flex items-center justify-center rounded-full bg-red-50 text-primary hover:bg-primary hover:text-white transition-colors disabled:opacity-40 disabled:pointer-events-none"
                   >
                     <ShoppingCart className="h-4 w-4" />
@@ -587,13 +596,13 @@ export function SearchResultsPage() {
         )}
 
         {/* Sign-in hint for cart sync — cart persistence requires a buyer account */}
-        {!loading && !loadError && products.length > 0 && (
-          <div className="mt-6 flex items-center justify-center gap-2 text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
+        {!loading && !loadError && products.length > 0 && !useAuthStore.getState().isAuthenticated && (
+          <div className="mt-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
             <LogIn className="h-3 w-3" />
             Sign in as a buyer to keep your cart across devices.
           </div>
         )}
-      </main>
+      </div>
     </div>
   )
 }

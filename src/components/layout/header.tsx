@@ -1,7 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
-import { useState, useEffect, useSyncExternalStore, useCallback, Suspense, lazy } from 'react'
+import { useState, useEffect, useSyncExternalStore, useCallback, useRef, Suspense, lazy } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -127,6 +127,7 @@ function timeAgo(ts: string) {
 interface DropdownOverlayProps {
   isOpen: boolean
   onClose: () => void
+  label: string
   children: React.ReactNode
   /** Position from the right edge of viewport (px) */
   right?: number
@@ -139,6 +140,7 @@ interface DropdownOverlayProps {
 function DropdownOverlay({
   isOpen,
   onClose,
+  label,
   children,
   right = 16,
   top = 68,
@@ -152,6 +154,8 @@ function DropdownOverlay({
     () => false,
   )
 
+  const panelRef=useRef<HTMLDivElement>(null)
+
   /* Lock body scroll while open */
   useEffect(() => {
     if (isOpen) {
@@ -163,17 +167,25 @@ function DropdownOverlay({
     }
   }, [isOpen])
 
-  /* Close on Escape key */
-  useEffect(() => {
-    if (!isOpen) return
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+  /* Modal keyboard entry/containment and restore the invoking control. */
+  useEffect(()=>{
+    if(!isOpen)return
+    const opener=document.activeElement as HTMLElement|null
+    const focusable=()=>Array.from(panelRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')||[]).filter(e=>e.getClientRects().length>0)
+    const id=requestAnimationFrame(()=>{(focusable()[0]||panelRef.current)?.focus()})
+    const handler=(e:KeyboardEvent)=>{
+      if(e.key==='Escape'){e.preventDefault();onClose();return}
+      if(e.key!=='Tab')return
+      const controls=focusable(),first=controls[0],last=controls[controls.length-1]
+      if(!first){e.preventDefault();return}
+      if(e.shiftKey&&(document.activeElement===first||!panelRef.current?.contains(document.activeElement))){e.preventDefault();last.focus()}
+      else if(!e.shiftKey&&(document.activeElement===last||!panelRef.current?.contains(document.activeElement))){e.preventDefault();first.focus()}
     }
-    document.addEventListener('keydown', handler)
-    return () => document.removeEventListener('keydown', handler)
-  }, [isOpen, onClose])
+    document.addEventListener('keydown',handler)
+    return()=>{cancelAnimationFrame(id);document.removeEventListener('keydown',handler);if(opener?.isConnected)opener.focus()}
+  },[isOpen,onClose])
 
-  if (!mounted) return null
+  if(!mounted||!isOpen)return null
 
   return createPortal(
     <div
@@ -181,9 +193,9 @@ function DropdownOverlay({
         'fixed inset-0 z-[9999] transition-opacity duration-200',
         isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
       )}
-      aria-modal={isOpen || undefined}
-      role={isOpen ? 'dialog' : undefined}
-      aria-hidden={!isOpen}
+      aria-modal="true"
+      role="dialog"
+      aria-label={label}
     >
       {/* Semi-transparent backdrop */}
       <div
@@ -197,6 +209,7 @@ function DropdownOverlay({
 
       {/* Dropdown panel */}
       <div
+        ref={panelRef} tabIndex={-1}
         className={cn(
           'absolute bg-popover shadow-2xl rounded-lg border border-border overflow-hidden',
           'transition-all duration-200',
@@ -308,15 +321,16 @@ export function Header() {
           {/* -------------------------------------------------------- */}
           {/*  CENTER: Navigation Links (Desktop) — text-only per mockup  */}
           {/* -------------------------------------------------------- */}
-          <nav className="hidden lg:flex items-center gap-0 xl:gap-0.5 ml-auto mr-auto">
+          <nav aria-label={t("Main navigation")} className="hidden lg:flex items-center gap-0 xl:gap-0.5 ml-auto mr-auto">
             {mainNavItems.map((item) => {
               const active = isPageActive(item.page)
               return (
                 <button
                   key={item.page}
+                  aria-current={active?'page':undefined}
                   onClick={() => handleNavClick(item.page)}
                   className={cn(
-                    'relative px-1.5 xl:px-3 py-2 text-[13px] xl:text-sm font-medium rounded-md transition-colors whitespace-nowrap',
+                    'relative min-h-11 px-1.5 xl:px-3 py-2 focus-visible:outline-2 focus-visible:outline-primary text-[13px] xl:text-sm font-medium rounded-md transition-colors whitespace-nowrap',
                     active
                       ? 'text-primary font-semibold'
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted'
@@ -522,6 +536,7 @@ export function Header() {
       <DropdownOverlay
         isOpen={notifOpen}
         onClose={closeNotif}
+        label={t("Notifications")}
         right={16}
         top={68}
         widthClass="w-[calc(100vw-2rem)] sm:w-[360px]"
@@ -611,6 +626,7 @@ export function Header() {
       <DropdownOverlay
         isOpen={currencyOpen}
         onClose={closeCurrency}
+        label={t("Currency selector")}
         right={16}
         top={68}
         widthClass="w-[calc(100vw-2rem)] sm:w-[240px]"

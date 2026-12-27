@@ -96,7 +96,7 @@ export function Footer() {
                 <p className="font-bold text-lg text-primary-foreground">
                   Get wholesale deals & market updates
                 </p>
-                <p className="text-sm text-primary-foreground/80">
+                <p className="text-sm text-primary-foreground">
                   Subscribe to our newsletter for exclusive offers, new supplier listings, and market insights.
                 </p>
               </div>
@@ -452,7 +452,7 @@ export function Footer() {
                   value={currentCurrency}
                   onValueChange={(val) => setCurrency(val as CurrencyCode)}
                 >
-                  <SelectTrigger className="w-[200px] h-10">
+                  <SelectTrigger aria-label="Display currency" className="w-[200px] min-h-11">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

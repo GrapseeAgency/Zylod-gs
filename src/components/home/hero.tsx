@@ -31,10 +31,13 @@ export function Hero() {
         <div className="relative z-10 flex flex-col justify-center w-full max-w-none py-3 sm:py-4 px-3 sm:px-5">
           {/* Mobile Home does not render the desktop account menu. Keep a
               compact real language-settings entry point beside discovery. */}
-          <button type="button" onClick={() => navigate('language-settings')} aria-label={t('Language & Currency')}
-            className="self-end md:hidden min-h-11 inline-flex items-center gap-1.5 px-2 text-xs font-semibold text-primary">
-            <Globe className="h-4 w-4" aria-hidden /> <span lang="bn">বাংলা</span><span aria-hidden>/</span><span lang="en">English</span>
-          </button>
+          <div className="flex items-center justify-between gap-2 mb-1 md:contents">
+            <h1 className="text-base font-bold tracking-tight text-foreground md:sr-only">{t("Zylod Wholesale")}</h1>
+            <button type="button" onClick={() => navigate('language-settings')} aria-label={t('Language & Currency')}
+              className="md:hidden min-h-11 inline-flex items-center gap-1.5 px-2 text-xs font-semibold text-primary focus-visible:outline-2 focus-visible:outline-primary rounded-lg">
+              <Globe className="h-4 w-4" aria-hidden /> <span lang="bn">বাংলা</span><span aria-hidden>/</span><span lang="en">English</span>
+            </button>
+          </div>
           {/* Most Advanced Intelligent Search for Products Only */}
           <HeroIntelligentSearch />
 
@@ -46,7 +49,7 @@ export function Hero() {
                 key={tag}
                 type="button"
                 onClick={() => navigate('search-results', { query: tag })}
-                className="px-3 py-1.5 rounded-full text-xs font-medium text-gray-700 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.05)] hover:shadow-md hover:text-[#E31C3D] hover:border-red-200 active:scale-95 transition-all whitespace-nowrap border border-transparent"
+                className="min-h-11 px-3 py-1.5 rounded-full text-xs focus-visible:outline-2 focus-visible:outline-primary font-medium text-gray-700 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.05)] hover:shadow-md hover:text-[#E31C3D] hover:border-red-200 active:scale-95 transition-all whitespace-nowrap border border-transparent"
               >
                 {tag}
               </button>

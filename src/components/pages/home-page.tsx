@@ -11,7 +11,7 @@ import { RecentlyViewedRail } from '@/components/home/recently-viewed-rail'
  * Optional service or seller information belongs below the shopping surface. */
 export function HomePage() {
   const { t } = useWebLocale()
-  return <main className="bg-background text-foreground min-w-0">
+  return <div className="bg-background text-foreground min-w-0">
     <div className="mx-auto max-w-[1520px] px-3 sm:px-5 lg:px-8 py-3 sm:py-5">
       <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-4 lg:gap-6 items-start">
         <div className="lg:col-start-2 lg:row-start-1 min-w-0"><Hero /></div>
@@ -22,6 +22,6 @@ export function HomePage() {
         </div>
       </div>
     </div>
-  </main>
+  </div>
 }
 export default HomePage
