@@ -31,7 +31,7 @@ function isCustomHeaderPage(page: string): boolean {
     page.includes('-products') || page.includes('-orders') || page.includes('-reviews') ||
     page.includes('-dashboard') || page.includes('-profile') || page.includes('-settings') ||
     ['cart', 'wishlist', 'notifications', 'addresses', 'profile', 'explore',
-     'category-products', 'search-results', 'compare', 'orders', 'checkout'].includes(page)
+     'category-products', 'search-results', 'compare', 'orders', 'checkout', 'product-detail'].includes(page)
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {

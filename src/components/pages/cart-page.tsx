@@ -1,6 +1,9 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
+import { purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity } from '@/lib/purchase-display'
+import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
 import React, { useState, useMemo, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -27,7 +30,9 @@ export function CartPage() {
   const { language, t } = useWebLocale()
   const { navigate, goBack } = useNavigationStore()
   const { items, removeItem, updateQuantity, syncing, isSynced, syncError } = useCartStore()
-  const { formatPrice } = useCurrencyStore()
+  const { getCurrencyInfo } = useCurrencyStore()
+  const currency = getCurrencyInfo()
+  const formatPrice = (n:number) => formatPurchaseDisplay(n,currency)
 
   /* ─── Server-cart hydration on mount ───
      The cart STORE is client-local (persisted per device); the SERVER cart is
@@ -51,6 +56,7 @@ export function CartPage() {
 
   /* ─── Selection state: everything selected by default ─── */
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null)
+  const [drafts,setDrafts]=useState<Record<string,string>>({})
 
   const isSelected = (id: string) =>
     selectedIds === null || selectedIds.has(id)
@@ -80,31 +86,31 @@ export function CartPage() {
     () => selectedItems.reduce((acc, i) => acc + i.totalPrice, 0),
     [selectedItems]
   )
-  const totalUnits = useMemo(
-    () => selectedItems.reduce((acc, i) => acc + i.quantity, 0),
-    [selectedItems]
-  )
-
-  const handleQtyChange = (item: CartItemData, delta: number) => {
-    // kg lines step in 0.5 kg; discrete units keep the MOQ-derived integer step.
+  const clearDraft=(id:string)=>setDrafts(prev=>{const next={...prev};delete next[id];return next})
+  const hasUnreviewed=(item:CartItemData)=>drafts[item.id]!==undefined&&exactPurchaseQuantity(drafts[item.id])!==item.quantity
+  const blockedLine=(item:CartItemData)=>!!item.pricingIssue||hasUnreviewed(item)
+  const selectedBlocked=selectedItems.some(blockedLine)
+  const inputName=(item:CartItemData)=>[item.productName,item.variantName,item.variantValue].filter(Boolean).join(' · ')
+  const handleQtyChange = async (item: CartItemData, delta: number) => {
     const stepSize = item.unit === 'kg' ? 0.5 : Math.max(1, Math.round(item.moq / 5))
-    const step = delta < 0 ? -stepSize : stepSize
-    const newQty = Math.max(item.moq || 1, Math.round((item.quantity + step) * 100) / 100)
-    updateQuantity(item.id, newQty)
+    const newQty = stepPurchaseQuantity(item.quantity,delta<0?-stepSize:stepSize)
+    if(purchaseDraftIssue(newQty,item.moq,item.maxOrderQty)||useCartStore.getState().syncing)return
+    if(await updateQuantity(item.id,newQty))clearDraft(item.id)
   }
 
-  const handleQtyInput = (item: CartItemData, value: string) => {
-    // Unit-bearing decimal input: keep digits and ONE dot ("2.5 kg" is valid).
-    const cleaned = value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
-    const parsed = parseFloat(cleaned)
-    if (!isNaN(parsed)) updateQuantity(item.id, Math.max(item.moq || 1, Math.round(parsed * 100) / 100))
+  const handleQtyInput = async (item: CartItemData, value: string) => {
+    const parsed=exactPurchaseQuantity(value)
+    if(purchaseDraftIssue(value,item.moq,item.maxOrderQty)||parsed===null)return
+    if(parsed===item.quantity){clearDraft(item.id);return}
+    if(useCartStore.getState().syncing)return
+    if(await updateQuantity(item.id,parsed))clearDraft(item.id)
   }
 
   const handleRemove = async (item: CartItemData) => {
     if (await removeItem(item.id)) toast.success('Removed from cart', { description: item.productName })
   }
   const beginCheckout = (lines: CartItemData[]) => {
-    if (!isSynced || syncing || !lines.length) return
+    if (!isSynced || useCartStore.getState().syncing || !lines.length || lines.some(blockedLine)) return
     navigate('checkout', { cartItems: lines.map(i => i.id).join(','), attempt: crypto.randomUUID() })
   }
 
@@ -129,16 +135,16 @@ export function CartPage() {
     return (
       <div className="min-h-screen bg-background text-foreground">
         <header className="sticky top-0 z-30 bg-card border-b border-border px-4 py-3 flex items-center gap-3 md:hidden">
-          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title={t("Back")}>
+          <button onClick={goBack} className="h-11 w-11 grid place-items-center text-muted-foreground hover:text-foreground" title={t("Back")} aria-label={t("Back")}>
             <ArrowLeft className="h-6 w-6" />
           </button>
           <span className="text-lg font-black tracking-tight text-primary">{t("Your Cart")}</span>
         </header>
-        <main className="max-w-lg mx-auto px-4 py-16 md:py-24 text-center">
+        <div className="max-w-lg mx-auto px-4 py-16 md:py-24 text-center">
           <div className="w-20 h-20 mx-auto rounded-full bg-muted flex items-center justify-center mb-4">
             <ShoppingBag className="h-9 w-9 text-muted-foreground" />
           </div>
-          <h2 className="text-base font-black">{t("Sign in to use your cart")}</h2>
+          <h1 className="text-base font-black">{t("Sign in to use your cart")}</h1>
           <p className="text-xs text-muted-foreground mt-1 mb-6 max-w-xs mx-auto">
             {t("Your cart, addresses and checkout live in your Zylod account — sign in or create one to continue.")}
           </p>
@@ -157,7 +163,7 @@ export function CartPage() {
               {t("Create Account")}
             </Button>
           </div>
-        </main>
+        </div>
       </div>
     )
   }
@@ -175,16 +181,16 @@ export function CartPage() {
     return (
       <div className="min-h-screen bg-background text-foreground">
         <header className="sticky top-0 z-30 bg-card border-b border-border px-4 py-3 flex items-center gap-3 md:hidden">
-          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title={t("Back")}>
+          <button onClick={goBack} className="h-11 w-11 grid place-items-center text-muted-foreground hover:text-foreground" title={t("Back")} aria-label={t("Back")}>
             <ArrowLeft className="h-6 w-6" />
           </button>
           <span className="text-lg font-black tracking-tight text-primary">{t("Your Cart")}</span>
         </header>
-        <main className="max-w-lg mx-auto px-4 py-16 md:py-24 text-center">
+        <div className="max-w-lg mx-auto px-4 py-16 md:py-24 text-center">
           <div className="w-20 h-20 mx-auto rounded-full bg-muted flex items-center justify-center mb-4">
             <ShoppingBag className="h-9 w-9 text-muted-foreground" />
           </div>
-          <h2 className="text-base font-black">{t("Your cart is empty")}</h2>
+          <h1 className="text-base font-black">{t("Your cart is empty")}</h1>
           <p className="text-xs text-muted-foreground mt-1 mb-6">{t("Browse wholesale deals and add products to get started.")}</p>
           <Button
             onClick={() => navigate('home')}
@@ -192,7 +198,7 @@ export function CartPage() {
           >
             {t("Start Shopping")}
           </Button>
-        </main>
+        </div>
       </div>
     )
   }
@@ -202,14 +208,15 @@ export function CartPage() {
       {/* Header */}
       <header className="sticky top-0 z-30 bg-card border-b border-border px-4 py-3 md:hidden">
         <div className="flex items-center justify-between max-w-lg mx-auto">
-          <button onClick={goBack} className="p-1 text-muted-foreground hover:text-foreground" title={t("Back")}>
+          <button onClick={goBack} className="h-11 w-11 grid place-items-center text-muted-foreground hover:text-foreground" title={t("Back")} aria-label={t("Back")}>
             <ArrowLeft className="h-6 w-6" />
           </button>
           <span className="text-lg font-black tracking-tight text-primary">{t("Your Cart")}</span>
           {/* Select all */}
           <button
             onClick={toggleAll}
-            className="flex items-center gap-1.5 text-[11px] font-bold text-primary active:scale-95 transition-transform"
+            role="checkbox" aria-checked={allSelected?true:selectedItems.length?"mixed":false} aria-label={t("Select all for checkout")}
+            className="min-h-11 px-2 flex items-center gap-1.5 text-[11px] font-bold text-primary active:scale-95 transition-transform"
           >
             {allSelected ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
             {t('All')}
@@ -217,8 +224,9 @@ export function CartPage() {
         </div>
       </header>
 
-      <main className="px-4 py-4 md:px-6 md:py-6 space-y-3 max-w-lg mx-auto lg:max-w-5xl lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0 lg:items-start">
+      <div className="px-4 py-4 md:px-6 md:py-6 space-y-3 max-w-lg mx-auto lg:max-w-5xl lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0 lg:items-start">
         <div className="space-y-3 lg:col-span-2">
+        <h1 className="text-lg font-bold">{t("Your Cart")}</h1>
         {/* Title row */}
         <div className="flex items-baseline justify-between">
           <p className="text-xs md:text-sm text-muted-foreground">
@@ -239,6 +247,10 @@ export function CartPage() {
           <AnimatePresence initial={false}>
             {items.map((item) => {
               const checked = isSelected(item.id)
+              const draft=drafts[item.id]??String(item.quantity)
+              const issue=purchaseDraftIssue(draft,item.moq,item.maxOrderQty)
+              const unresolved=hasUnreviewed(item)
+              const stepSize=item.unit==="kg"?0.5:Math.max(1,Math.round(item.moq/5))
               return (
                 <motion.div
                   key={item.id}
@@ -258,7 +270,7 @@ export function CartPage() {
                       className={`w-11 shrink-0 flex items-start justify-center pt-4 transition-colors ${
                         checked ? 'text-primary' : 'text-muted-foreground'
                       }`}
-                      aria-label={checked ? 'Deselect item' : 'Select item'}
+                      role="checkbox" aria-checked={checked} aria-label={t("Select item")+": "+inputName(item)}
                     >
                       {checked ? <CheckCircle2 className="h-5 w-5" /> : <Circle className="h-5 w-5" />}
                     </button>
@@ -267,8 +279,9 @@ export function CartPage() {
                       {/* Product row */}
                       <div className="flex gap-3">
                         <button
-                          onClick={() => navigate('product-detail', { productId: item.productId })}
-                          className="w-20 h-20 rounded-xl overflow-hidden bg-muted shrink-0"
+                          onClick={() => navigate('product-detail', { productId: item.productId, ...(item.variantId ? {variantId:item.variantId}:{}) })}
+                          aria-label={item.productName}
+                          className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-muted shrink-0"
                         >
                           {item.productImage ? (
                             <img src={item.productImage} alt={item.productName} className="w-full h-full object-cover" />
@@ -280,44 +293,47 @@ export function CartPage() {
                         </button>
 
                         <div className="min-w-0 flex-1">
-                          <h3 className="text-xs font-bold line-clamp-2 leading-snug">{item.productName}</h3>
-                          <p className="text-[10px] text-muted-foreground mt-0.5 truncate">
-                            {item.supplierName}{" "}{t("· MOQ")}{" "}{item.moq} {item.unit || 'units'}
+                          <h3 className="text-sm font-bold leading-snug break-words">{item.productName}</h3>
+                          <p className="text-xs text-muted-foreground mt-0.5 break-words">
+                            {item.supplierName}{" "}{t("· MOQ")}{" "}{item.moq} {purchasableUnitLabel(item.unit,item.bundleSize)}
                           </p>
-                          <div className="mt-1.5 flex items-baseline gap-1.5">
-                            <span className="text-sm font-black text-primary">{formatPrice(item.unitPrice)}</span>
-                            <span className="text-[10px] text-muted-foreground">/ {item.unit || 'unit'}</span>
+                          {item.variantId&&<p className="text-xs text-muted-foreground break-words">{[item.variantName,item.variantValue].filter(Boolean).join(": ")}</p>}
+                          <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5">
+                            <span className="text-sm font-black text-primary">{item.pricingIssue?"—":formatPrice(item.unitPrice)}</span>
+                            <span className="text-[10px] text-muted-foreground">/ {purchasableUnitLabel(item.unit,item.bundleSize)}</span>
                           </div>
                         </div>
                       </div>
 
                       {/* Controls: qty stepper · line total · actions */}
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         {/* Stepper */}
                         <div className="flex items-center border border-border rounded-xl bg-background p-1">
                           <button
-                            disabled={syncing || item.quantity <= item.moq}
+                            disabled={syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,-stepSize),item.moq,item.maxOrderQty)}
                             onClick={() => handleQtyChange(item, -1)}
-                            className="w-7 h-7 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
-                            aria-label={t("Decrease quantity")}
+                            className="w-11 h-11 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
+                            aria-label={t("Decrease quantity")+": "+inputName(item)}
                           >
                             <Minus className="h-3 w-3" />
                           </button>
                           <input
-                            defaultValue={item.quantity}
-                            key={item.id + ":" + item.quantity}
+                            value={draft}
                             disabled={syncing}
-                            onBlur={(e) => { if (Number(e.target.value) !== item.quantity) handleQtyInput(item, e.target.value) }}
-                            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }}
+                            onChange={e=>setDrafts(prev=>({...prev,[item.id]:e.target.value}))}
+                            onBlur={e=>void handleQtyInput(item,e.target.value)}
+                            onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.currentTarget.blur()}}}
                             inputMode="decimal"
-                            className="w-12 text-center text-xs font-bold tabular-nums bg-transparent outline-none"
-                            aria-label={t("Quantity")}
+                            className="w-16 min-h-11 text-center text-sm font-bold tabular-nums bg-transparent focus-visible:ring-2 focus-visible:ring-primary"
+                            aria-label={t("Quantity")+": "+inputName(item)}
+                            aria-invalid={!!issue}
+                            aria-describedby={issue?"cart-qty-"+item.id:undefined}
                           />
                           <button
-                            disabled={syncing || (item.maxOrderQty != null && item.quantity >= item.maxOrderQty)}
+                            disabled={syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,stepSize),item.moq,item.maxOrderQty)}
                             onClick={() => handleQtyChange(item, 1)}
-                            className="w-7 h-7 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
-                            aria-label={t("Increase quantity")}
+                            className="w-11 h-11 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
+                            aria-label={t("Increase quantity")+": "+inputName(item)}
                           >
                             <Plus className="h-3 w-3" />
                           </button>
@@ -325,23 +341,28 @@ export function CartPage() {
 
                         {/* Line total — tier priced */}
                         <div className="text-right">
-                          <div className="text-sm font-black">{formatPrice(item.totalPrice)}</div>
+                          <div className="text-sm font-black">{item.pricingIssue?"—":formatPrice(item.totalPrice)}</div>
                           <div className="text-[10px] text-muted-foreground">{lineQtyLabel(item)}</div>
                         </div>
                       </div>
 
-                      {/* Actions: cancel + buy this only */}
+                      {issue&&<p id={"cart-qty-"+item.id} role="alert" className="text-xs text-destructive">{t(issue)}</p>}
+                      {unresolved&&<button type="button" className="min-h-11 text-xs underline text-primary" onClick={()=>clearDraft(item.id)}>{t("Use recorded cart quantity")}</button>}
+                      {item.pricingIssue&&<p role="alert" className="text-xs text-destructive">{item.pricingIssue}</p>}
+
+                      {/* Actions: remove + buy this only */}
                       <div className="flex items-center gap-2 pt-1">
                         <button
                           onClick={() => handleRemove(item)}
-                          className="flex items-center gap-1 h-8 px-3 rounded-lg border border-destructive/30 text-destructive text-[11px] font-bold hover:bg-destructive/10 transition-colors active:scale-95"
+                          className="flex items-center gap-1 min-h-11 px-3 rounded-lg border border-destructive/30 text-destructive text-[11px] font-bold hover:bg-destructive/10 transition-colors active:scale-95"
                         >
                           <Trash2 className="h-3 w-3" />
-                          {t("Cancel")}
+                          {t("Remove")}
                         </button>
                         <button
                           onClick={() => buyThisOnly(item)}
-                          className="flex-1 flex items-center justify-center gap-1 h-8 rounded-lg border border-primary/40 text-primary text-[11px] font-bold hover:bg-primary/5 transition-colors active:scale-95"
+                          disabled={syncing||blockedLine(item)}
+                          className="flex-1 flex items-center justify-center gap-1 min-h-11 rounded-lg border border-primary/40 text-primary text-[11px] font-bold hover:bg-primary/5 transition-colors active:scale-95"
                         >
                           <Zap className="h-3 w-3" />
                           {t("Buy This Only")}
@@ -362,8 +383,8 @@ export function CartPage() {
             <h2 className="text-sm font-bold">{t("Order Summary")}</h2>
             <div className="space-y-1 text-xs">
               <div className="flex justify-between text-muted-foreground">
-                <span>{t("Subtotal (")}{selectedItems.length}{" "}{t("product")}{language === 'en' && selectedItems.length !== 1 ? 's' : ''}, {totalUnits}{" "}{t("units)")}</span>
-                <span className="font-semibold text-foreground">{formatPrice(subtotal)}</span>
+                <span>{t("Goods subtotal")} · {selectedItems.length} {t("selected")}</span>
+                <span className="font-semibold text-foreground">{selectedBlocked?"—":formatPrice(subtotal)}</span>
               </div>
               {items.length !== selectedItems.length && (
                 <div className="flex justify-between text-[10px] text-muted-foreground">
@@ -373,17 +394,19 @@ export function CartPage() {
               )}
               <div className="flex justify-between text-muted-foreground">
                 <span>{t("Shipping")}</span>
-                <span>{t("Calculated at checkout")}</span>
+                <span>{t("Quote or separate agreement")}</span>
               </div>
             </div>
+            {selectedBlocked&&<p role="status" className="text-xs text-destructive">{t("Resolve selected cart lines before checkout.")}</p>}
+            {currency.code!=="BDT"&&!selectedBlocked&&<p className="text-xs text-muted-foreground">{t("Actual goods amount (BDT)")}: {formatSettlementBdt(subtotal)}</p>}
             <div className="pt-2 border-t border-border flex items-center gap-3">
               <div className="min-w-0">
                 <div className="text-[10px] text-muted-foreground font-medium">{t("Total")}</div>
-                <div className="text-lg font-black text-primary leading-none">{formatPrice(subtotal)}</div>
+                <div className="text-lg font-black text-primary leading-none">{selectedBlocked?"—":formatPrice(subtotal)}</div>
               </div>
               <Button
                 onClick={() => beginCheckout(selectedItems)}
-                disabled={selectedItems.length === 0 || syncing || !isSynced}
+                disabled={selectedItems.length === 0 || syncing || !isSynced || selectedBlocked}
                 className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs flex items-center justify-center gap-2"
               >
                 <Lock className="h-4 w-4" />
@@ -392,7 +415,7 @@ export function CartPage() {
             </div>
           </div>
         </aside>
-      </main>
+      </div>
 
       {/* ─── Sticky Order Summary (selected items only) ─── */}
       <motion.div
@@ -403,8 +426,8 @@ export function CartPage() {
           {/* Summary lines */}
           <div className="space-y-1 text-xs">
             <div className="flex justify-between text-muted-foreground">
-              <span>{t("Subtotal (")}{selectedItems.length}{" "}{t("product")}{language === 'en' && selectedItems.length !== 1 ? 's' : ''}, {totalUnits}{" "}{t("units)")}</span>
-              <span className="font-semibold text-foreground">{formatPrice(subtotal)}</span>
+              <span>{t("Goods subtotal")} · {selectedItems.length} {t("selected")}</span>
+              <span className="font-semibold text-foreground">{selectedBlocked?"—":formatPrice(subtotal)}</span>
             </div>
             {items.length !== selectedItems.length && (
               <div className="flex justify-between text-[10px] text-muted-foreground">
@@ -414,19 +437,21 @@ export function CartPage() {
             )}
             <div className="flex justify-between text-muted-foreground">
               <span>{t("Shipping")}</span>
-              <span>{t("Calculated at checkout")}</span>
+              <span>{t("Quote or separate agreement")}</span>
             </div>
           </div>
 
+          {selectedBlocked&&<p className="text-xs text-destructive">{t("Resolve selected cart lines before checkout.")}</p>}
+          {currency.code!=="BDT"&&!selectedBlocked&&<p className="text-xs text-muted-foreground">{t("Actual goods amount (BDT)")}: {formatSettlementBdt(subtotal)}</p>}
           {/* Total + CTA */}
           <div className="flex items-center gap-3 pt-1">
             <div className="min-w-0">
               <div className="text-[10px] text-muted-foreground font-medium">{t("Total")}</div>
-              <div className="text-lg font-black text-primary leading-none">{formatPrice(subtotal)}</div>
+              <div className="text-lg font-black text-primary leading-none">{selectedBlocked?"—":formatPrice(subtotal)}</div>
             </div>
             <Button
               onClick={() => beginCheckout(selectedItems)}
-              disabled={selectedItems.length === 0 || syncing || !isSynced}
+              disabled={selectedItems.length === 0 || syncing || !isSynced || selectedBlocked}
               className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-md"
             >
               <Lock className="h-4 w-4" />

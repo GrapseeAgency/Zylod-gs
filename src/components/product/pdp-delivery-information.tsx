@@ -8,7 +8,7 @@ import {useNavigationStore} from '@/store/navigation-store'
 type DeliveryMethod={id:string;name:string;description?:string|null}
 interface Props{
  productId:string; supplierName?:string|null; weightKg?:number|null
- bundleSize?:number|null; unit:string; quantity:number; variantId?:string|null
+ bundleSize?:number|null; unit:string; quantity?:number; variantId?:string|null
 }
 
 /** Product discovery never represents generic method settings as a booked
@@ -28,7 +28,7 @@ export function PdpDeliveryInformation(p:Props){
   return()=>controller.abort()
  },[retry])
  const hasWeight=typeof p.weightKg==='number'&&Number.isFinite(p.weightKg)&&p.weightKg>0
- const requestQuote=()=>navigate('quote-request',{productId:p.productId,quantity:String(p.quantity),...(p.variantId?{variantId:p.variantId}:{})})
+ const requestQuote=()=>{if(p.quantity!==undefined)navigate('quote-request',{productId:p.productId,quantity:String(p.quantity),...(p.variantId?{variantId:p.variantId}:{})})}
  return <section className="space-y-4 min-w-0" aria-labelledby="pdp-delivery-title">
   <div className="rounded-2xl bg-muted/50 border border-border p-4 sm:p-5 space-y-3">
    <h3 id="pdp-delivery-title" className="font-semibold flex items-center gap-2"><Truck className="size-5 shrink-0 text-primary"/>{t('Shipping & delivery')}</h3>
@@ -39,7 +39,7 @@ export function PdpDeliveryInformation(p:Props){
     <div className="flex flex-wrap gap-x-4 gap-y-1 justify-between"><dt className="text-muted-foreground flex items-center gap-1.5"><Package className="size-4 shrink-0"/>{t('Recorded shipping weight')}</dt><dd className="font-medium">{hasWeight?<>{p.weightKg} {t('kg per purchasable unit')}{p.bundleSize&&p.bundleSize>1?` (${p.bundleSize} ${p.unit})`:''}</>:t('Not provided')}</dd></div>
    </dl>
    {!hasWeight&&<p className="text-xs text-muted-foreground">{t('Shipping weight is not recorded. Request a supplier delivery quote rather than assuming a rate.')}</p>}
-   <Button type="button" variant="outline" className="min-h-11 w-full sm:w-auto text-primary border-primary/40" onClick={requestQuote}><MessageSquare className="size-4 mr-1"/>{t('Request Quote')}</Button>
+   <Button type="button" variant="outline" className="min-h-11 w-full sm:w-auto text-primary border-primary/40" disabled={p.quantity===undefined} onClick={requestQuote}><MessageSquare className="size-4 mr-1"/>{t('Request Quote')}</Button>
   </div>
   <div className="rounded-2xl border border-border p-4 sm:p-5 space-y-3">
    <h3 className="font-semibold">{t('Configured delivery options')}</h3>

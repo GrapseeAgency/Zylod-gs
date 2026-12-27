@@ -1,6 +1,9 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
+import {purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity} from '@/lib/purchase-display'
+import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
 import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import Image from 'next/image'
@@ -47,12 +50,6 @@ function formatQty(n: number): string {
   return n.toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
 
-/** Money with visible decimals: formatPrice rounds BDT to whole takas — a real ≈৳8.5/pc must not become ৳9. */
-function formatMoneyPrecise(amountBDT: number, formatPrice: (n: number) => string, currencySymbol: string): string {
-  const rounded = Math.round(amountBDT * 100) / 100
-  if (Number.isInteger(rounded)) return formatPrice(rounded)
-  return `${currencySymbol}${rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
 
 /* ─── Types matching GET /api/products/[id] ─── */
 interface ApiProduct {
@@ -97,7 +94,9 @@ export function MobileProductDetailPage() {
   const { t } = useWebLocale()
   const { pageParams, goBack, navigate } = useNavigationStore()
   const { addItem, getItemCount } = useCartStore()
-  const { formatPrice, getCurrencyInfo } = useCurrencyStore()
+  const { getCurrencyInfo } = useCurrencyStore()
+  const currency=getCurrencyInfo()
+  const formatPrice=(amount:number)=>formatPurchaseDisplay(amount,currency)
   const { toggleItem, isInWishlist } = useWishlistStore()
 
   const [activeTab, setActiveTab] = useState<TabId>('details')
@@ -105,7 +104,9 @@ export function MobileProductDetailPage() {
   const [sampleOpen, setSampleOpen] = useState(false)
   const [currentImageIndex, setCurrentImageIndex] = useState(0)
   const [heroImageLoaded, setHeroImageLoaded] = useState(false)
-  const [quantity, setQuantity] = useState(50)
+  const [quantityText,setQuantityText]=useState("")
+  const parsedQuantity=exactPurchaseQuantity(quantityText)
+  const quantity=parsedQuantity??0
   const [loading, setLoading] = useState(true)
   const [product, setProduct] = useState<ApiProduct | null>(null)
   const [specifications, setSpecifications] = useState<Record<string, string>>({})
@@ -153,14 +154,15 @@ export function MobileProductDetailPage() {
       return
     }
     setLoading(true)
+    setProduct(null)
     ;(async () => {
       try {
         const res = await fetch(`/api/products/${productId}`)
         const json = await res.json()
         if (json.success && json.data) {
           setProduct(json.data as ApiProduct)
-          setQuantity(json.data.moq || 50)
-          setSelectedVariantId(null) // a fresh product load resets the choice
+          setQuantityText(String(json.data.moq || 1))
+          setSelectedVariantId(json.data.variants?.some((v:ApiProduct["variants"][number])=>v.id===pageParams?.variantId)?pageParams.variantId:null)
           // Task 104 parity (t291): record the view server-side too — the
           // desktop PDP already does this fire-and-forget; the mobile PDP
           // silently skipped it, so buyers who only shop on their phone had
@@ -277,11 +279,7 @@ export function MobileProductDetailPage() {
   // Determine the active price tier
   const activeTier = useMemo(() => {
     if (!product || !product.priceTiers?.length) return null
-    const tiers = product.priceTiers
-    for (let i = tiers.length - 1; i >= 0; i--) {
-      if (quantity >= tiers[i].minQty) return tiers[i]
-    }
-    return tiers[0]
+    return product.priceTiers.find(tier=>quantity>=tier.minQty&&(tier.maxQty===null||quantity<=tier.maxQty))??null
   }, [quantity, product])
 
   const isWishlisted = product ? isInWishlist(product.id) : false
@@ -299,7 +297,7 @@ export function MobileProductDetailPage() {
   const currentVariantStock = useMemo(() => {
     if (selectedVariantId && product?.variants) {
       const variant = product.variants.find(v => v.id === selectedVariantId)
-      if (variant) return variant.stockQuantity
+      if (variant) return Math.min(variant.stockQuantity,product.stockQuantity)
     }
     return product?.stockQuantity || 0
   }, [product, selectedVariantId])
@@ -308,18 +306,25 @@ export function MobileProductDetailPage() {
   const bundleSize = product?.bundleSize ?? null
   const isBundle = bundleSize != null && bundleSize > 1
   const priceUnitLabel = isBundle ? 'bundle' : (product?.unit || 'pcs')
+  const purchasingUnit=purchasableUnitLabel(product?.unit,bundleSize)
+  const moq=product?.moq||1
+  const qtyStep=product?.unit==='kg'?0.5:1
+  const quantityIssue=purchaseDraftIssue(quantityText,moq,product?.maxOrderQty,currentVariantStock)
+  const variantRequired=!!product?.variants?.length&&!selectedVariant
+  const canPurchase=!quantityIssue&&!variantRequired
+  const canRequestQuote=parsedQuantity!==null&&!variantRequired
   // CANONICAL WHOLESALE PRICING RULE (same as desktop): a variant with
   // priceOverride is priced individually (tiers do NOT apply); otherwise the
   // tier matching the current quantity applies; otherwise base price.
   const currentPrice = selectedVariant?.priceOverride != null
     ? selectedVariant.priceOverride
-    : (activeTier?.pricePerUnit || product?.basePrice || 0)
+    : (activeTier?.pricePerUnit ?? product?.basePrice ?? 0)
   const effectivePerUnit = isBundle && bundleSize ? currentPrice / bundleSize : currentPrice
   // The strip's urgency thresholds ride the product's own setting.
   const stockAlertThreshold = product?.stockAlertThreshold ?? LOW_STOCK_THRESHOLD_DEFAULT
 
   const handleAddToCart = useCallback(async () => {
-    if (!product) return
+    if (!product || !canPurchase) return
     // t195 ACCOUNT WALL: guests cannot build a cart. Sign-in nudge, no item
     // stored — the cart is account-scoped (server sync, MOQ, checkout).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -374,15 +379,12 @@ export function MobileProductDetailPage() {
     } else {
       toast.success('Added to cart', { description: selectedVariantLabel ? `${product.name} — ${selectedVariantLabel}` : product.name })
     }
-  }, [product, quantity, selectedVariantId, selectedVariant, selectedVariantLabel, currentPrice, currentVariantStock, activeTier, addItem])
+  }, [product, quantity, selectedVariantId, selectedVariant, selectedVariantLabel, currentPrice, currentVariantStock, activeTier, addItem,canPurchase])
 
-  const handleBuyNow = useCallback(() => {
-    if (!product || currentVariantStock === 0 || quantity < product.moq ||
-        quantity > currentVariantStock || (product.maxOrderQty != null && quantity > product.maxOrderQty)) return
-    if (!useAuthStore.getState().isAuthenticated) { toast.error('Sign in to buy this product');navigate('login');return }
-    if (product.variants?.length && !selectedVariantId) { toast.error('Choose a product option first');return }
+  const handleBuyNow=useCallback(()=>{
+    if(!product||!canPurchase)return
     navigate('buy-now',{productId:product.id,quantity:String(quantity),...(selectedVariantId?{variantId:selectedVariantId}:{})})
-  }, [navigate,currentVariantStock,quantity,product,selectedVariantId])
+  },[navigate,canPurchase,quantity,product,selectedVariantId])
 
   const handleToggleWishlist = useCallback(async () => {
     if (!product) return
@@ -417,10 +419,6 @@ export function MobileProductDetailPage() {
     }
   }, [product, toggleItem, isInWishlist])
 
-  const handleQuantityChange = useCallback((delta: number) => {
-    setQuantity(prev => Math.max(product?.moq || 50, prev + delta))
-  }, [product])
-
   if (loading) {
     return <PageLoader />
   }
@@ -454,10 +452,10 @@ export function MobileProductDetailPage() {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950 pb-4">
       {/* ─── 1. Fixed Header ─── */}
       <header className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-3 h-12 bg-white dark:bg-gray-900 shadow-[0_1px_4px_rgba(0,0,0,0.08)]">
-        <button onClick={goBack} className="flex items-center justify-center w-9 h-9 rounded-full active:bg-gray-100 dark:bg-gray-900 transition-colors" aria-label={t("Go back")}>
+        <button onClick={goBack} className="flex items-center justify-center w-11 h-11 rounded-full active:bg-gray-100 dark:bg-gray-900 transition-colors" aria-label={t("Go back")}>
           <ChevronLeft className="w-5 h-5 text-foreground" />
         </button>
-        <h1 className="text-sm font-semibold text-foreground">{t("Product Details")}</h1>
+        <span className="text-sm font-semibold text-foreground">{t("Product Details")}</span>
         <div className="flex items-center gap-0.5">
           <button
             onClick={async () => {
@@ -543,7 +541,7 @@ export function MobileProductDetailPage() {
       {/* ─── 3. Product Info ─── */}
       <div className="bg-white dark:bg-gray-900 mt-2 px-4 pt-4 pb-4">
         <div className="flex items-start gap-2">
-          <h2 className="flex-1 text-lg font-bold text-foreground leading-snug">{product.name}</h2>
+          <h1 className="flex-1 text-lg font-bold text-foreground leading-snug break-words">{product.name}</h1>
           <button onClick={handleToggleWishlist} className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-full active:scale-95 transition-transform" aria-label={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}>
             <Heart className={`w-5 h-5 transition-colors ${isWishlisted ? 'fill-[#E53935] text-primary' : 'text-gray-400'}`} />
           </button>
@@ -563,7 +561,7 @@ export function MobileProductDetailPage() {
         {/* Task 55-c: main price + bundle semantics (the mobile page previously had no main price row) */}
         <div className="mt-3">
           <div className="flex items-baseline gap-1.5 flex-wrap">
-            <span className="text-xl font-bold text-primary">{formatPrice(currentPrice)}</span>
+            <span className="text-xl font-bold text-primary" data-testid="pdp-unit-price">{variantRequired?"—":formatPrice(currentPrice)}</span>
             <span className="text-xs text-muted-foreground">/ {priceUnitLabel}</span>
             {isBundle && (
               <span className="text-[10px] font-medium text-primary bg-primary/5 border border-primary/30 rounded px-1.5 py-0.5">
@@ -571,9 +569,9 @@ export function MobileProductDetailPage() {
               </span>
             )}
           </div>
-          {isBundle && (
+          {isBundle && !variantRequired && (
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              ≈ {formatMoneyPrecise(effectivePerUnit, formatPrice, getCurrencyInfo().symbol)} / {product.unit === 'bundle' ? 'pc' : product.unit} — you pay per bundle of {formatQty(bundleSize ?? 0)}
+              ≈ {formatPrice(effectivePerUnit)} / {product.unit === 'bundle' ? 'pc' : product.unit} — you pay per bundle of {formatQty(bundleSize ?? 0)}
             </p>
           )}
         </div>
@@ -606,12 +604,12 @@ export function MobileProductDetailPage() {
           ) : currentVariantStock <= stockAlertThreshold ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 animate-pulse">
               <AlertCircle className="w-3 h-3" />
-              Only {formatQty(currentVariantStock)} {product.unit} left{selectedVariant ? ` (${selectedVariantLabel})` : ''}
+              Only {formatQty(currentVariantStock)} {purchasingUnit} left{selectedVariant ? ` (${selectedVariantLabel})` : ''}
             </span>
           ) : selectedVariant ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 px-2 py-0.5 text-[10px] font-medium text-foreground">
               <Package className="w-3 h-3" />
-              {selectedVariantLabel}: {formatQty(currentVariantStock)} {product.unit} available
+              {selectedVariantLabel}: {formatQty(currentVariantStock)} {purchasingUnit} available
             </span>
           ) : null}
         </div>
@@ -634,8 +632,8 @@ export function MobileProductDetailPage() {
                  scroll affordance. Few variants keep the wrap layout. */
               <div
                 className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 snap-x [&::-webkit-scrollbar]:hidden [scrollbar-width:none] [-ms-overflow-style:none]"
-                role="listbox"
-                aria-label="Product variants"
+                role="group"
+                aria-label={t("Select Variant")}
               >
                 {product.variants.map((variant) => {
                   const isSelected = selectedVariantId === variant.id
@@ -644,10 +642,9 @@ export function MobileProductDetailPage() {
                     <button
                       key={variant.id}
                       type="button"
-                      onClick={() => setSelectedVariantId(isSelected ? null : variant.id)}
-                      role="option"
-                      aria-selected={isSelected}
-                      className={`shrink-0 snap-start whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
+                      onClick={() => setSelectedVariantId(variant.id)}
+                      aria-pressed={isSelected}
+                      className={`shrink-0 snap-start whitespace-nowrap min-h-11 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
                         isSelected
                           ? 'border-primary bg-primary text-white'
                           : 'border-gray-300 bg-white dark:bg-gray-900 text-foreground active:bg-gray-50 dark:bg-gray-950'
@@ -668,7 +665,7 @@ export function MobileProductDetailPage() {
                 })}
               </div>
             ) : (
-              <div className="flex flex-wrap gap-2" role="listbox" aria-label="Product variants">
+              <div className="flex flex-wrap gap-2" role="group" aria-label={t("Select Variant")}>
                 {product.variants.map((variant) => {
                   const isSelected = selectedVariantId === variant.id
                   const label = `${variant.variantName}: ${variant.variantValue}`.replace(/\s+/g, ' ').trim()
@@ -676,10 +673,9 @@ export function MobileProductDetailPage() {
                     <button
                       key={variant.id}
                       type="button"
-                      onClick={() => setSelectedVariantId(isSelected ? null : variant.id)}
-                      role="option"
-                      aria-selected={isSelected}
-                      className={`max-w-full rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
+                      onClick={() => setSelectedVariantId(variant.id)}
+                      aria-pressed={isSelected}
+                      className={`max-w-full min-h-11 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
                         isSelected
                           ? 'border-primary bg-primary text-white'
                           : 'border-gray-300 bg-white dark:bg-gray-900 text-foreground active:bg-gray-50 dark:bg-gray-950'
@@ -736,7 +732,7 @@ export function MobileProductDetailPage() {
           {t("Order a sample first")}
         </Button>
 
-        <Button variant="outline" className="w-full min-h-11 mt-2 text-sm" onClick={()=>navigate('quote-request',{productId:product.id,quantity:String(quantity),...(selectedVariantId?{variantId:selectedVariantId}:{})})}>
+        <Button variant="outline" className="w-full min-h-11 mt-2 text-sm" disabled={!canRequestQuote} onClick={()=>navigate('quote-request',{productId:product.id,quantity:String(quantity),...(selectedVariantId?{variantId:selectedVariantId}:{})})}>
           <MessageCircle className="w-4 h-4 mr-1.5 text-primary" />{t("Request Quote")}
         </Button>
 
@@ -754,7 +750,7 @@ export function MobileProductDetailPage() {
                 </thead>
                 <tbody>
                   {product.priceTiers.map((tier, i) => {
-                    const isActive = quantity >= tier.minQty && (tier.maxQty === null || quantity <= tier.maxQty)
+                    const isActive=parsedQuantity!==null&&!variantRequired&&selectedVariant?.priceOverride==null&&quantity>=tier.minQty&&(tier.maxQty===null||quantity<=tier.maxQty)
                     const discountPercent = product.basePrice > 0
                       ? Math.round((1 - tier.pricePerUnit / product.basePrice) * 100)
                       : 0
@@ -824,24 +820,36 @@ export function MobileProductDetailPage() {
           </div>
         )}
 
-        {/* Quantity Selector */}
-        <div className="mt-4 flex items-center gap-3">
-          <span className="text-xs text-muted-foreground">Quantity (MOQ: {formatQty(product.moq)})</span>
-          <div className="flex items-center border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden ml-auto">
-            <button onClick={() => handleQuantityChange(-10)} className="w-8 h-8 flex items-center justify-center text-foreground active:bg-gray-100 dark:bg-gray-900 transition-colors" aria-label="Decrease">
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <span className="w-12 h-8 flex items-center justify-center text-sm font-semibold text-foreground border-x border-gray-200 dark:border-gray-800">{quantity}</span>
-            <button onClick={() => handleQuantityChange(10)} className="w-8 h-8 flex items-center justify-center text-foreground active:bg-gray-100 dark:bg-gray-900 transition-colors" aria-label="Increase">
-              <Plus className="w-3.5 h-3.5" />
-            </button>
+        {/* Exact amount in the actual purchasing unit, with a raw Bengali or Latin input. */}
+        <div className="mt-4 space-y-2">
+          <label htmlFor="pdp-mobile-purchase-qty" className="text-sm font-semibold block">{t("Quantity")} ({purchasingUnit}) · {t("MOQ:")} {formatQty(moq)}</label>
+          <div className="flex flex-wrap items-center gap-2 justify-between">
+            <div className="flex items-center border border-border rounded-lg overflow-hidden">
+              <button type="button" disabled={parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,-qtyStep),moq,product.maxOrderQty,currentVariantStock)}
+                onClick={()=>setQuantityText(String(stepPurchaseQuantity(quantity,-qtyStep)))} className="w-11 h-11 grid place-items-center text-foreground disabled:opacity-40" aria-label={t("Decrease quantity")}>
+                <Minus className="w-4 h-4" />
+              </button>
+              <input id="pdp-mobile-purchase-qty" inputMode="decimal" value={quantityText} onChange={e=>setQuantityText(e.target.value)}
+                className="w-20 h-11 text-center font-semibold text-foreground border-x border-border bg-background focus-visible:ring-2 focus-visible:ring-primary"
+                aria-invalid={!!quantityIssue} aria-describedby={quantityIssue?"pdp-mobile-qty-error":undefined}/>
+              <button type="button" disabled={parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,qtyStep),moq,product.maxOrderQty,currentVariantStock)}
+                onClick={()=>setQuantityText(String(stepPurchaseQuantity(quantity,qtyStep)))} className="w-11 h-11 grid place-items-center text-foreground disabled:opacity-40" aria-label={t("Increase quantity")}>
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-muted-foreground">{t("Goods subtotal")}</p>
+              <p data-testid="pdp-goods-total" className="font-bold text-base">{canPurchase?formatPrice(currentPrice*quantity):"—"}</p>
+            </div>
           </div>
-          <span className="text-xs text-muted-foreground">{product.unit}</span>
+          {canPurchase&&currency.code!=="BDT"&&<p className="text-xs text-muted-foreground">{t("Actual goods amount (BDT)")}: {formatSettlementBdt(currentPrice*quantity)}</p>}
+          {quantityIssue&&<p id="pdp-mobile-qty-error" role="alert" className="text-sm text-destructive">{t(quantityIssue)}</p>}
+          {variantRequired&&<p className="text-sm text-muted-foreground">{t("Choose a specific product option before purchasing.")}</p>}
         </div>
 
         {/* Task 129: real size reference — lazy dialog from the live endpoint */}
         <div className="mt-2 flex justify-end">
-          <SizeGuideButton productId={productId} className="h-8 px-2.5" />
+          <SizeGuideButton productId={productId} className="min-h-11 px-2.5" />
         </div>
 
         {/* Action Buttons */}
@@ -859,7 +867,7 @@ export function MobileProductDetailPage() {
                 productId: product.id,
                 supplierName: product.supplier.companyName,
               })}
-              className="w-full h-9 flex items-center justify-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 text-xs font-semibold text-primary active:bg-primary/10 transition-colors"
+              className="w-full min-h-11 flex items-center justify-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 text-xs font-semibold text-primary active:bg-primary/10 transition-colors"
               data-testid="mobile-message-supplier"
             >
               <MessageCircle className="w-3.5 h-3.5" />
@@ -869,9 +877,9 @@ export function MobileProductDetailPage() {
           <div className="flex items-center gap-3">
             <Button
               variant="outline"
-              className="flex-1 h-10 border-primary text-primary hover:bg-primary/5 text-sm font-semibold disabled:opacity-50"
+              className="flex-1 min-h-11 border-primary text-primary hover:bg-primary/5 text-sm font-semibold disabled:opacity-50"
               onClick={handleAddToCart}
-              disabled={currentVariantStock === 0}
+              disabled={!canPurchase}
             >
               {justAdded ? (
                 <><CheckCircle2 className="w-4 h-4 mr-1.5" />In Cart ✓</>
@@ -880,9 +888,9 @@ export function MobileProductDetailPage() {
               )}
             </Button>
             <Button
-              className="flex-[1.5] h-10 bg-primary hover:bg-primary/90 text-white text-sm font-semibold disabled:opacity-50"
+              className="flex-[1.5] min-h-11 bg-primary hover:bg-primary/90 text-white text-sm font-semibold disabled:opacity-50"
               onClick={handleBuyNow}
-              disabled={currentVariantStock === 0 || quantity < product.moq}
+              disabled={!canPurchase}
             >
               {t("Buy Now")}
             </Button>
@@ -970,7 +978,7 @@ export function MobileProductDetailPage() {
 
             {activeTab === 'shipping' && (
               <motion.div key="shipping" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
-                <PdpDeliveryInformation productId={product.id} supplierName={product.supplier?.companyName} weightKg={product.weightKg} bundleSize={product.bundleSize} unit={product.unit} quantity={quantity} variantId={selectedVariantId}/>
+                <PdpDeliveryInformation productId={product.id} supplierName={product.supplier?.companyName} weightKg={product.weightKg} bundleSize={product.bundleSize} unit={product.unit} quantity={canRequestQuote?quantity:undefined} variantId={selectedVariantId}/>
               </motion.div>
             )}
 

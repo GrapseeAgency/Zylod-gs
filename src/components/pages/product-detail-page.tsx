@@ -1,6 +1,9 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
+import {purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity} from '@/lib/purchase-display'
+import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
 import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
@@ -203,16 +206,6 @@ function formatQty(n: number): string {
   return n.toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
 
-/**
- * Money with visible decimals: formatPrice rounds BDT to whole takas, which
- * would turn a real ≈৳8.5/pc into ৳9. Integer amounts keep formatPrice;
- * fractional amounts show 2dp with the currency symbol.
- */
-function formatMoneyPrecise(amountBDT: number, formatPrice: (n: number) => string, currencySymbol: string): string {
-  const rounded = Math.round(amountBDT * 100) / 100
-  if (Number.isInteger(rounded)) return formatPrice(rounded)
-  return `${currencySymbol}${rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
 
 /* ─── Main Component ─── */
 
@@ -236,7 +229,9 @@ function DesktopProductDetailPage() {
   const { t } = useWebLocale()
   const { navigate, pageParams } = useNavigationStore()
   const { addItem } = useCartStore()
-  const { formatPrice, getCurrencyInfo } = useCurrencyStore()
+  const { getCurrencyInfo } = useCurrencyStore()
+  const currency=getCurrencyInfo()
+  const formatPrice=(amount:number)=>formatPurchaseDisplay(amount,currency)
   const { toast } = useToast()
 
   // State
@@ -247,13 +242,14 @@ function DesktopProductDetailPage() {
   const [certCount, setCertCount] = useState<number | null>(null)
   // Task 93: real Q&A count for the ask-a-question tab (null = not loaded yet)
   const [qaCount, setQaCount] = useState<number | null>(null)
-  const [quantity, setQuantity] = useState(50)
+  const [quantityText,setQuantityText]=useState("")
+  const parsedQuantity=exactPurchaseQuantity(quantityText)
+  const quantity=parsedQuantity??0
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState('details')
   const [addedToCart, setAddedToCart] = useState(false)
   const [wishlist, setWishlist] = useState(false)
   const [wishlistLoading, setWishlistLoading] = useState(false)
-  const [quantityError, setQuantityError] = useState(false)
 
   // Task 90: sample rail dialog
   const [sampleOpen, setSampleOpen] = useState(false)
@@ -272,6 +268,7 @@ function DesktopProductDetailPage() {
       }
 
       setLoading(true)
+      setProduct(null)
       try {
         const res = await fetch(`/api/products/${productId}`)
         if (!res.ok) throw new Error('Failed to load product')
@@ -279,7 +276,8 @@ function DesktopProductDetailPage() {
         if (!result.success || !result.data) throw new Error('Product not found')
 
         setProduct(result.data as ProductData)
-        setQuantity(result.data.moq || 1)
+        setQuantityText(String(result.data.moq || 1))
+        setSelectedVariantId(result.data.variants?.some((v:ProductVariant)=>v.id===pageParams.variantId)?pageParams.variantId:null)
 
         // Task 104: record the view server-side (browsingHistory) so the
         // Recently Viewed page reflects real browsing. Fire-and-forget: a
@@ -323,13 +321,8 @@ function DesktopProductDetailPage() {
     fetchProduct()
   }, [productId])
 
-  // Sync quantity with MOQ when product changes
   const moq = product?.moq || 1
-  // kg products order in 1-kg increments (min-clamped to MOQ); discrete units step by MOQ.
-  const qtyStep = product?.unit === 'kg' ? 1 : moq
-  useEffect(() => {
-    setQuantity(moq)
-  }, [moq])
+  const qtyStep = product?.unit === "kg" ? 0.5 : 1
 
   // ─── Recently Viewed (t291): record this product into the visitor's
   // device-local browsing history once the real product row resolves.
@@ -468,7 +461,7 @@ function DesktopProductDetailPage() {
   const currentVariantStock = useMemo(() => {
     if (selectedVariantId && product?.variants) {
       const variant = product.variants.find(v => v.id === selectedVariantId)
-      if (variant) return variant.stockQuantity
+      if (variant) return Math.min(variant.stockQuantity,product.stockQuantity)
     }
     return product?.stockQuantity || 0
   }, [product, selectedVariantId])
@@ -532,6 +525,11 @@ function DesktopProductDetailPage() {
   const bundleSize = product?.bundleSize ?? null
   const isBundle = bundleSize != null && bundleSize > 1
   const priceUnitLabel = isBundle ? 'bundle' : unit
+  const purchasingUnit=purchasableUnitLabel(unit,bundleSize)
+  const quantityIssue=purchaseDraftIssue(quantityText,moq,product?.maxOrderQty,currentVariantStock)
+  const variantRequired=!!product?.variants?.length&&!selectedVariant
+  const canPurchase=!quantityIssue&&!variantRequired
+  const canRequestQuote=parsedQuantity!==null&&!variantRequired
   const effectivePerUnit = isBundle && bundleSize ? applicablePrice / bundleSize : applicablePrice
   const maxStock = product?.stockQuantity || 0
   // Task 57-b: the seller's own threshold drives the urgent state; the
@@ -541,7 +539,7 @@ function DesktopProductDetailPage() {
   const deliveryDays = null
 
   const handleAddToCart = async () => {
-    if (!product) return
+    if (!product || !canPurchase) return
     // t195 ACCOUNT WALL: the cart is account-scoped (server-synced, MOQ
     // enforcement, order history). A guest tapping Add to Cart gets the
     // sign-in nudge — the item is NOT stored, so no ghost cart survives a
@@ -587,7 +585,7 @@ function DesktopProductDetailPage() {
     })
     if (!added) return
     setAddedToCart(true)
-    toast({ title: 'Added to Cart', description: `${quantity} ${unit} of ${productName} added` })
+    toast({ title: 'Added to Cart', description: `${quantity} ${purchasingUnit} of ${productName} added` })
     setTimeout(() => setAddedToCart(false), 2000)
   }
 
@@ -633,13 +631,9 @@ function DesktopProductDetailPage() {
   // collects a real shipping address, and lets the server price the order
   // (client-sent prices are ignored by the API contract).
   const handleBuyNow = useCallback(() => {
-    if (!product || currentVariantStock === 0 || quantity < moq || quantity > currentVariantStock ||
-        (product.maxOrderQty != null && quantity > product.maxOrderQty)) return
-    if (product.variants?.length && !selectedVariantId) { toast({title:'Choose a product option first'});return }
-    navigate('buy-now', {
-      productId: product.id, quantity: String(quantity), ...(selectedVariantId ? {variantId:selectedVariantId}:{}),
-    })
-  }, [product, quantity, moq, currentVariantStock, selectedVariantId, navigate, toast])
+    if (!product || !canPurchase) return
+    navigate('buy-now',{productId:product.id,quantity:String(quantity),...(selectedVariantId?{variantId:selectedVariantId}:{})})
+  },[product,canPurchase,quantity,selectedVariantId,navigate])
 
   // ─── Loading State — the standard page loader ───
   if (loading) {
@@ -756,7 +750,7 @@ function DesktopProductDetailPage() {
               <h1 className="text-2xl font-bold leading-tight">{productName}</h1>
               <button
                 onClick={() => navigate('seller-storefront', { supplierId: product?.supplierId || productSupplier?.id || '' })}
-                className="text-sm text-muted-foreground mt-1 hover:text-[primary] transition-colors"
+                className="text-sm text-muted-foreground mt-1 hover:text-primary transition-colors"
               >
                 Visit store: by {productSupplier?.companyName || product?.supplier?.companyName || 'Unknown Supplier'}
               </button>
@@ -799,7 +793,7 @@ function DesktopProductDetailPage() {
                 exist with zero reviews (seed rows like "4.6 (0 reviews)"). */}
             {productReviewCount > 0 ? (
               <div className="flex items-center gap-1 text-sm">
-                <Star className="h-4 w-4 fill-[primary] text-[primary]" />
+                <Star className="h-4 w-4 fill-[primary] text-primary" />
                 <span className="font-medium">{productRating.toFixed(1)}</span>
                 <span className="text-muted-foreground">({productReviewCount} reviews)</span>
               </div>
@@ -865,8 +859,8 @@ function DesktopProductDetailPage() {
           {/* ─── Product Variants ─── */}
           {product?.variants && product.variants.length > 0 && (
             <div className="space-y-2">
-              <Label className="text-sm font-medium">{t("Select Variant")}</Label>
-              <div className="flex flex-wrap gap-2">
+              <p className="text-sm font-medium" id="pdp-variant-label">{t("Select Variant")}</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-labelledby="pdp-variant-label">
                 {product.variants.map((variant) => (
                   <Button
                     key={variant.id}
@@ -874,7 +868,7 @@ function DesktopProductDetailPage() {
                     size="sm"
                     onClick={() => setSelectedVariantId(variant.id)}
                     aria-pressed={selectedVariantId === variant.id}
-                    className={`text-sm ${selectedVariantId === variant.id ? 'bg-[primary] hover:bg-[#C62828] dark:hover:bg-primary/90' : 'hover:border-[primary] hover:text-[primary]'} ${variant.stockQuantity === 0 ? 'opacity-80' : ''}`}
+                    className={`min-h-11 whitespace-normal text-sm ${selectedVariantId === variant.id ? 'bg-primary hover:bg-[#C62828] dark:hover:bg-primary/90' : 'hover:border-primary hover:text-primary'} ${variant.stockQuantity === 0 ? 'opacity-80' : ''}`}
                   >
                     {variant.variantName}: {variant.variantValue}
                     {variant.priceOverride != null && (
@@ -907,15 +901,15 @@ function DesktopProductDetailPage() {
               <CardContent className="px-4 pb-4">
                 <div className="space-y-1.5">
                   {product.priceTiers.map((tier) => {
-                    const isActive = quantity >= tier.minQty && (tier.maxQty === null || quantity <= tier.maxQty)
+                    const isActive = parsedQuantity!==null&&!variantRequired&&selectedVariant?.priceOverride==null&&quantity >= tier.minQty && (tier.maxQty === null || quantity <= tier.maxQty)
                     return (
                       <div key={tier.id} className={`flex items-center justify-between p-2.5 rounded-lg text-sm ${
-                        isActive ? 'bg-[primary]/10 border border-[primary]/30 font-medium' : 'bg-gray-50 dark:bg-gray-950'
+                        isActive ? 'bg-primary/10 border border-primary/30 font-medium' : 'bg-gray-50 dark:bg-gray-950'
                       }`}>
-                        <span className={isActive ? 'text-[primary]' : 'text-muted-foreground'}>
+                        <span className={isActive ? 'text-primary' : 'text-muted-foreground'}>
                           {formatQty(tier.minQty)} - {tier.maxQty === null ? '∞' : formatQty(tier.maxQty)} {isBundle ? 'bundles' : unit}
                         </span>
-                        <span className={`font-semibold ${isActive ? 'text-[primary]' : 'text-foreground'}`}>
+                        <span className={`font-semibold ${isActive ? 'text-primary' : 'text-foreground'}`}>
                           {formatPrice(tier.pricePerUnit)}/{priceUnitLabel}
                         </span>
                       </div>
@@ -927,13 +921,13 @@ function DesktopProductDetailPage() {
           )}
 
           {/* ─── Current Price Display ─── */}
-          <div className="p-4 rounded-xl bg-gradient-to-r from-[primary]/5 to-[primary]/10 border border-[primary]/20">
+          <div className="p-4 rounded-xl bg-gradient-to-r from-primary/5 to-primary/10 border border-primary/20">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-muted-foreground mb-1">{t("Your price per")}{" "}{priceUnitLabel}</p>
                 <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-bold text-[primary]">{formatPrice(applicablePrice)}</span>
-                  {savingsPercent > 0 && (
+                  <span className="text-3xl font-bold text-primary">{variantRequired?"—":formatPrice(applicablePrice)}</span>
+                  {!variantRequired&&savingsPercent > 0 && (
                     <Badge className="bg-green-100 text-green-700 text-xs">
                       <TrendingDown className="h-3 w-3 mr-0.5" />{" "}{t("Save")}{" "}{savingsPercent}%
                     </Badge>
@@ -942,15 +936,16 @@ function DesktopProductDetailPage() {
                 {/* Task 55-c: effective per-unit kom-dam line (display depth only).
                     The effective price is per BASE unit inside the bundle, so the
                     label must be the base unit — for unit 'bundle' that is 'pc'. */}
-                {isBundle && (
+                {isBundle && !variantRequired && (
                   <p className="text-xs text-muted-foreground mt-1">
-                    ≈ {formatMoneyPrecise(effectivePerUnit, formatPrice, getCurrencyInfo().symbol)} / {unit === 'bundle' ? 'pc' : unit} — you pay per bundle of {formatQty(bundleSize ?? 0)}
+                    ≈ {formatPrice(effectivePerUnit)} / {unit === 'bundle' ? 'pc' : unit} — you pay per bundle of {formatQty(bundleSize ?? 0)}
                   </p>
                 )}
               </div>
               <div className="text-right">
-                <p className="text-xs text-muted-foreground mb-1">Total ({quantity} {priceUnitLabel}{quantity === 1 ? '' : 's'})</p>
-                <p className="text-xl font-bold text-foreground">{formatPrice(totalPrice)}</p>
+                <p className="text-xs text-muted-foreground mb-1">{t("Goods subtotal")} · {parsedQuantity===null?"—":quantity} {purchasingUnit}</p>
+                <p className="text-xl font-bold text-foreground" data-testid="pdp-goods-total">{canPurchase?formatPrice(totalPrice):"—"}</p>
+                {canPurchase&&currency.code!=="BDT"&&<p className="text-xs text-muted-foreground">{t("Actual goods amount (BDT)")}: {formatSettlementBdt(totalPrice)}</p>}
               </div>
             </div>
           </div>
@@ -977,79 +972,48 @@ function DesktopProductDetailPage() {
             </div>
           )}
 
-          {/* ─── Quantity Selector ─── */}
+          {/* Exact typed purchasing amount, never silently repaired or rounded. */}
           <div className="space-y-2">
             <div className="flex items-center gap-3 flex-wrap">
-              <Label className="text-sm font-semibold shrink-0">{t("Quantity (")}{unit})</Label>
-              <Badge variant="secondary" className="text-xs">{t("MOQ:")}{" "}{moq} {unit}</Badge>
-              {/* Task 129: real size reference for garment/textile buys — lazy dialog from the live endpoint */}
-              <SizeGuideButton productId={product.id} className="ml-auto h-8" />
+              <Label htmlFor="pdp-purchase-qty" className="text-sm font-semibold">{t("Quantity")} ({purchasingUnit})</Label>
+              <Badge variant="secondary" className="text-xs">{t("MOQ:")} {moq} {purchasingUnit}</Badge>
+              <SizeGuideButton productId={product.id} className="ml-auto min-h-11" />
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center border rounded-lg overflow-hidden">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-10 w-10 rounded-none hover:bg-[primary]/10"
-                  onClick={() => setQuantity(Math.max(moq, Math.round((quantity - qtyStep) * 100) / 100))}
-                  disabled={quantity <= moq}
-                >
+                <Button variant="ghost" size="icon" className="h-11 w-11 rounded-none"
+                  aria-label={t("Decrease quantity")}
+                  disabled={parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,-qtyStep),moq,product.maxOrderQty,currentVariantStock)}
+                  onClick={()=>setQuantityText(String(stepPurchaseQuantity(quantity,-qtyStep)))}>
                   <Minus className="h-4 w-4" />
                 </Button>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step={product?.unit === 'kg' ? 0.5 : 1}
-                  value={quantity}
-                  onChange={(e) => {
-                    // Unit-bearing decimal: kg orders accept 2.5, 0.5 … (2 dp max).
-                    const val = Math.round(parseFloat(e.target.value) * 100) / 100
-                    if (isNaN(val) || val < moq) {
-                      setQuantity(isNaN(val) ? 0 : val)
-                      setQuantityError(isNaN(val) || val < moq)
-                    } else {
-                      setQuantity(val)
-                      setQuantityError(false)
-                    }
-                  }}
-                  onBlur={() => {
-                    if (quantity < moq) {
-                      setQuantity(moq)
-                      setQuantityError(false)
-                    }
-                  }}
-                  className={`text-lg font-semibold w-24 text-center border-x h-10 focus:outline-none focus:ring-1 ${quantityError ? 'focus:ring-red-500 border-red-300' : 'focus:ring-[primary]'}`}
-                  min={moq}
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-10 w-10 rounded-none hover:bg-[primary]/10"
-                  onClick={() => setQuantity(Math.round((quantity + qtyStep) * 100) / 100)}
-                >
+                <input id="pdp-purchase-qty" inputMode="decimal" value={quantityText}
+                  onChange={e=>setQuantityText(e.target.value)}
+                  className="text-lg font-semibold w-24 text-center border-x h-11 focus-visible:ring-2 focus-visible:ring-primary bg-background"
+                  aria-invalid={!!quantityIssue} aria-describedby={quantityIssue?"pdp-quantity-error":undefined}/>
+                <Button variant="ghost" size="icon" className="h-11 w-11 rounded-none"
+                  aria-label={t("Increase quantity")}
+                  disabled={parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,qtyStep),moq,product.maxOrderQty,currentVariantStock)}
+                  onClick={()=>setQuantityText(String(stepPurchaseQuantity(quantity,qtyStep)))}>
                   <Plus className="h-4 w-4" />
                 </Button>
               </div>
-              <div className="text-sm text-muted-foreground">
+              {canPurchase&&<div className="text-sm text-muted-foreground">
                 {formatPrice(applicablePrice)} × {quantity} = <span className="font-semibold text-foreground">{formatPrice(totalPrice)}</span>
-              </div>
+              </div>}
             </div>
-            {quantityError && (
-              <p className="text-xs text-red-500 flex items-center gap-1">
-                <AlertCircle className="h-3 w-3" />
-                {t("Minimum order quantity is")}{" "}{moq} {unit}
-              </p>
-            )}
+            {quantityIssue&&<p id="pdp-quantity-error" className="text-sm text-destructive" role="alert">{t(quantityIssue)}</p>}
+            {variantRequired&&<p className="text-sm text-muted-foreground">{t("Choose a specific product option before purchasing.")}</p>}
           </div>
 
           {/* ─── Action Buttons ─── */}
           <div className="space-y-3" ref={buyButtonRef}>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <Button
-                className="flex-1 h-12 text-base font-semibold"
+                className="flex-1 min-h-12 text-base font-semibold"
                 size="lg"
                 onClick={handleAddToCart}
-                disabled={currentVariantStock === 0 || quantity < moq || quantity > currentVariantStock || (product.maxOrderQty != null && quantity > product.maxOrderQty)}
+                disabled={!canPurchase}
                 style={{ backgroundColor: RED }}
               >
                 <ShoppingCart className="h-5 w-5 mr-2" />
@@ -1059,7 +1023,7 @@ function DesktopProductDetailPage() {
                 className="flex-1 h-14 text-base font-semibold text-white"
                 size="lg"
                 onClick={handleBuyNow}
-                disabled={currentVariantStock === 0 || quantity < moq || quantity > currentVariantStock || (product.maxOrderQty != null && quantity > product.maxOrderQty)}
+                disabled={!canPurchase}
                 style={{ backgroundColor: GREEN }}
               >
                 <Zap className="h-5 w-5 mr-2" />
@@ -1107,18 +1071,19 @@ function DesktopProductDetailPage() {
               <Button
                 variant="outline"
                 size="lg"
-                className={`h-12 flex-1 ${wishlist ? 'bg-[primary]/10 border-[primary] text-[primary]' : ''}`}
+                className={`h-12 flex-1 ${wishlist ? 'bg-primary/10 border-primary text-primary' : ''}`}
                 onClick={handleWishlistToggle}
                 disabled={wishlistLoading}
               >
                 <Heart className={`h-5 w-5 mr-2 ${wishlist ? 'fill-[primary]' : ''}`} />
                 {wishlist ? 'Wishlisted' : 'Wishlist'}
               </Button>
-              <Button
+              <Button disabled={!canRequestQuote}
                 variant="outline"
                 size="lg"
-                className="h-12 flex-1 hover:border-[primary] hover:text-[primary]"
+                className="h-12 flex-1 hover:border-primary hover:text-primary"
                 onClick={() => {
+                  if(!canRequestQuote)return
                   toast({ title: 'Navigating to Quote Request', description: `Requesting quote for ${productName}` })
                   navigate('quote-request', { productId: product?.id || '', quantity:String(quantity), ...(selectedVariantId?{variantId:selectedVariantId}:{}) })
                 }}
@@ -1132,8 +1097,8 @@ function DesktopProductDetailPage() {
           <Card className="border-0 shadow-sm">
             <CardContent className="p-4">
               <div className="flex items-start gap-3">
-                <div className="h-12 w-12 rounded-xl bg-[primary]/10 flex items-center justify-center shrink-0">
-                  <Factory className="h-6 w-6 text-[primary]" />
+                <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                  <Factory className="h-6 w-6 text-primary" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1151,7 +1116,7 @@ function DesktopProductDetailPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground mt-1">
                     <span className="flex items-center gap-1">
-                      <Star className="h-3 w-3 fill-[primary] text-[primary]" />
+                      <Star className="h-3 w-3 fill-[primary] text-primary" />
                       {productSupplier?.ratingAvg?.toFixed(1) || '0.0'}
                     </span>
                     {/* No city field exists on supplierProfiles — the old
@@ -1163,7 +1128,7 @@ function DesktopProductDetailPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="hover:border-[primary] hover:text-[primary]"
+                    className="hover:border-primary hover:text-primary"
                     onClick={handleChatWithSupplier}
                     disabled={chatLoading}
                   >
@@ -1278,7 +1243,7 @@ function DesktopProductDetailPage() {
                 <div>
                   <span className="text-muted-foreground">{t("Rating")}</span>
                   <p className="font-medium flex items-center gap-1">
-                    <Star className="h-4 w-4 fill-[primary] text-[primary]" />
+                    <Star className="h-4 w-4 fill-[primary] text-primary" />
                     {productRating.toFixed(1)}
                   </p>
                 </div>
@@ -1342,10 +1307,10 @@ function DesktopProductDetailPage() {
               {/* Rating summary */}
               <div className="flex items-center gap-6 mb-6">
                 <div className="text-center">
-                  <p className="text-4xl font-bold text-[primary]">{productRating.toFixed(1)}</p>
+                  <p className="text-4xl font-bold text-primary">{productRating.toFixed(1)}</p>
                   <div className="flex items-center gap-0.5 mt-1">
                     {Array.from({ length: 5 }).map((_, i) => (
-                      <Star key={i} className={`h-4 w-4 ${i < Math.round(productRating) ? 'fill-[primary] text-[primary]' : 'text-gray-200'}`} />
+                      <Star key={i} className={`h-4 w-4 ${i < Math.round(productRating) ? 'fill-[primary] text-primary' : 'text-gray-200'}`} />
                     ))}
                   </div>
                   <p className="text-xs text-muted-foreground mt-1">{productReviewCount} reviews</p>
@@ -1358,10 +1323,10 @@ function DesktopProductDetailPage() {
                     return (
                       <div key={stars} className="flex items-center gap-2 text-xs">
                         <span className="w-3 text-right">{stars}</span>
-                        <Star className="h-3 w-3 fill-[primary] text-[primary]" />
+                        <Star className="h-3 w-3 fill-[primary] text-primary" />
                         <div className="flex-1 h-2 bg-gray-100 dark:bg-gray-900 rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-[primary] rounded-full"
+                            className="h-full bg-primary rounded-full"
                             style={{ width: `${productReviewCount > 0 ? (count / productReviewCount) * 100 : 0}%` }}
                           />
                         </div>
@@ -1388,7 +1353,7 @@ function DesktopProductDetailPage() {
                       <div className="flex items-center gap-2 mb-2">
                         <div className="flex items-center gap-0.5">
                           {Array.from({ length: 5 }).map((_, i) => (
-                            <Star key={i} className={`h-3 w-3 ${i < review.rating ? 'fill-[primary] text-[primary]' : 'text-gray-200'}`} />
+                            <Star key={i} className={`h-3 w-3 ${i < review.rating ? 'fill-[primary] text-primary' : 'text-gray-200'}`} />
                           ))}
                         </div>
                         <span className="font-medium text-sm">{review.buyer?.buyerProfile?.fullName || 'Anonymous'}</span>
@@ -1412,7 +1377,7 @@ function DesktopProductDetailPage() {
         <TabsContent value="shipping">
           <Card className="border-0 shadow-sm">
             <CardContent className="p-3 sm:p-6">
-              <PdpDeliveryInformation productId={product.id} supplierName={product.supplier?.companyName} weightKg={product.weightKg} bundleSize={product.bundleSize} unit={product.unit} quantity={quantity} variantId={selectedVariantId}/>
+              <PdpDeliveryInformation productId={product.id} supplierName={product.supplier?.companyName} weightKg={product.weightKg} bundleSize={product.bundleSize} unit={product.unit} quantity={canRequestQuote?quantity:undefined} variantId={selectedVariantId}/>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1427,28 +1392,28 @@ function DesktopProductDetailPage() {
       {/* ─── Trust Signals ─── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">
-          <Truck className="h-5 w-5 text-[primary] shrink-0" />
+          <Truck className="h-5 w-5 text-primary shrink-0" />
           <div>
             <p className="font-medium text-xs">{t("Delivery quote")}</p>
             <p className="text-muted-foreground text-[10px]">{t("At checkout or supplier agreement")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">
-          <span className="material-symbols-outlined text-[primary] shrink-0" style={{ fontSize: 20, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>{["approved","verified"].includes(product.supplier?.verificationStatus||"")?'verified':'storefront'}</span>
+          <span className="material-symbols-outlined text-primary shrink-0" style={{ fontSize: 20, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>{["approved","verified"].includes(product.supplier?.verificationStatus||"")?'verified':'storefront'}</span>
           <div>
             <p className="font-medium text-xs">{t(["approved","verified"].includes(product.supplier?.verificationStatus||"")?"Verified Supplier":"Supplier")}</p>
             <p className="text-muted-foreground text-[10px]">{t(["approved","verified"].includes(product.supplier?.verificationStatus||"")?"Verification status recorded":"Verification not confirmed")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">
-          <Package className="h-5 w-5 text-[primary] shrink-0" />
+          <Package className="h-5 w-5 text-primary shrink-0" />
           <div>
             <p className="font-medium text-xs">{t("MOQ:")}{" "}{moq}</p>
             <p className="text-muted-foreground text-[10px]">Min order quantity</p>
           </div>
         </div>
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">
-          <Tag className="h-5 w-5 text-[primary] shrink-0" />
+          <Tag className="h-5 w-5 text-primary shrink-0" />
           <div>
             <p className="font-medium text-xs">Bulk Discounts</p>
             <p className="text-muted-foreground text-[10px]">
@@ -1470,8 +1435,8 @@ function DesktopProductDetailPage() {
           <div className="max-w-[1440px] mx-auto px-4 py-3">
             <div className="flex items-center gap-3">
               <div className="flex-1 min-w-0">
-                <p className="font-bold text-[primary] text-lg">{formatPrice(totalPrice)}</p>
-                <p className="text-xs text-muted-foreground">{quantity} {unit} × {formatPrice(applicablePrice)}</p>
+                <p className="font-bold text-primary text-lg">{canPurchase?formatPrice(totalPrice):"—"}</p>
+                <p className="text-xs text-muted-foreground">{canPurchase?`${quantity} ${purchasingUnit} × ${formatPrice(applicablePrice)}`:t("Choose a valid quantity and option")}</p>
               </div>
               <Button
                 variant="outline"
@@ -1487,7 +1452,7 @@ function DesktopProductDetailPage() {
                 className="h-12 px-8 text-base font-bold text-white shrink-0"
                 size="lg"
                 onClick={handleBuyNow}
-                disabled={currentVariantStock === 0 || quantity < moq || quantity > currentVariantStock || (product.maxOrderQty != null && quantity > product.maxOrderQty)}
+                disabled={!canPurchase}
                 style={{ backgroundColor: GREEN }}
               >
                 <Zap className="h-5 w-5 mr-2" />
