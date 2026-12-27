@@ -1536,6 +1536,10 @@ model inspectionRequests {
   buyerId       String
   // inspectorType: self | third_party
   inspectorType String
+  requestNote   String?
+  scheduleNote  String?
+  completionNote String?
+  failureReason String?
   // status: pending | scheduled | completed | failed
   status        String    @default("pending")
   reportUrl     String?

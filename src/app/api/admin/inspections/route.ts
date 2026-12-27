@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { inspectionNoteViews } from '@/lib/inspection-notes'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -37,13 +38,14 @@ export async function GET(request: NextRequest) {
 
     const rows = await db.inspectionRequests.findMany({
       where: parsed.data.status ? { status: parsed.data.status } : undefined,
-      orderBy: [{ createdAt: 'desc' }],
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: {
         order: { select: { orderNumber: true, totalAmount: true } },
         buyer: { select: { buyerProfile: { select: { fullName: true } } } },
       },
     })
 
+    const noteViews = await inspectionNoteViews(rows)
     const inspections = rows.map((r) => ({
       id: r.id,
       orderId: r.orderId,
@@ -53,6 +55,7 @@ export async function GET(request: NextRequest) {
       inspectorType: r.inspectorType,
       status: r.status,
       reportUrl: r.reportUrl,
+      ...noteViews.get(r.id),
       scheduledAt: r.scheduledAt,
       completedAt: r.completedAt,
       createdAt: r.createdAt,

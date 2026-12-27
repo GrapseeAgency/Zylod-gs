@@ -3,6 +3,9 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { checkoutTransaction } from '@/lib/checkout-write'
+import { inspectionNoteViews } from '@/lib/inspection-notes'
+import { InspectionLifecycleError, inspectionLifecycleError } from '@/lib/inspection-lifecycle-error'
 import { sendNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 
@@ -66,42 +69,19 @@ export async function POST(request: NextRequest) {
     }
     const { orderId, inspectorType, note } = parsed.data
 
-    const order = await db.orders.findFirst({
-      where: { id: orderId, buyerId: auth.user.id },
-      select: { id: true, orderNumber: true },
-    })
-    if (!order) {
-      return NextResponse.json({ error: 'Order not found' }, { status: 404 })
-    }
-
-    const activeDuplicate = await db.inspectionRequests.findFirst({
-      where: { orderId, status: { in: ['pending', 'scheduled'] } },
-      select: { id: true },
-    })
-    if (activeDuplicate) {
-      return NextResponse.json(
-        { error: 'This order already has an inspection in progress', inspectionId: activeDuplicate.id },
-        { status: 409 }
-      )
-    }
-
-    const inspection = await db.inspectionRequests.create({
-      data: {
-        orderId,
-        buyerId: auth.user.id,
-        inspectorType,
-        status: 'pending',
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'inspection_requested',
-        entityType: 'inspectionRequests',
-        entityId: inspection.id,
-        metadata: JSON.stringify({ orderId, orderNumber: order.orderNumber, inspectorType, note: note ?? null }),
-      },
+    const buyerId = auth.user.id
+    const { order, inspection } = await checkoutTransaction(true, async tx => {
+      const order = await tx.orders.findFirst({ where: { id: orderId, buyerId }, select: { id: true, orderNumber: true } })
+      if (!order) throw new InspectionLifecycleError('Order not found', 404)
+      const activeDuplicate = await tx.inspectionRequests.findFirst({
+        where: { orderId, status: { in: ['pending', 'scheduled'] } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true },
+      })
+      if (activeDuplicate) throw new InspectionLifecycleError('This order already has an inspection in progress', 409, activeDuplicate.id)
+      const inspection = await tx.inspectionRequests.create({ data: { orderId, buyerId, inspectorType, status: 'pending', requestNote: note || null } })
+      await tx.auditLogs.create({ data: { actorId: buyerId, action: 'inspection_requested', entityType: 'inspectionRequests', entityId: inspection.id,
+        metadata: JSON.stringify({ orderId, orderNumber: order.orderNumber, inspectorType, note: note || null }) } })
+      return { order, inspection }
     })
 
     // EVERY admin is told — durable each:
@@ -134,6 +114,8 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     )
   } catch (err) {
+    const known = inspectionLifecycleError(err)
+    if (known) return known
     console.error('POST /api/inspections error:', err)
     return NextResponse.json({ error: 'Failed to request inspection' }, { status: 500 })
   }
@@ -151,10 +133,11 @@ export async function GET(request: NextRequest) {
   try {
     const rows = await db.inspectionRequests.findMany({
       where: { buyerId: auth.user.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: { order: { select: { orderNumber: true, totalAmount: true } } },
     })
 
+    const noteViews = await inspectionNoteViews(rows)
     const inspections = rows.map((r) => ({
       id: r.id,
       orderId: r.orderId,
@@ -163,6 +146,7 @@ export async function GET(request: NextRequest) {
       inspectorType: r.inspectorType,
       status: r.status,
       reportUrl: r.reportUrl,
+      ...noteViews.get(r.id),
       scheduledAt: r.scheduledAt,
       completedAt: r.completedAt,
       createdAt: r.createdAt,

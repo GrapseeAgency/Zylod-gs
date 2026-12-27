@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { checkoutTransaction } from '@/lib/checkout-write'
+import { InspectionLifecycleError, inspectionLifecycleError } from '@/lib/inspection-lifecycle-error'
 import { sendNotification } from '@/lib/notifications'
 
 /**
@@ -27,12 +29,14 @@ import { sendNotification } from '@/lib/notifications'
 const InspectionPatchSchema = z
   .object({
     action: z.enum(['schedule', 'complete', 'fail']),
-    scheduledAt: z.coerce.date().optional(),
-    reportUrl: z.string().trim().url().max(2048).optional(),
+    scheduledAt: z.string().datetime({ offset: true }).optional(),
+    reportUrl: z.string().trim().url().max(2048).refine(value => /^https?:\/\//i.test(value), 'Provide an HTTP(S) report location.').optional(),
     note: z.string().trim().max(1000).optional(),
   })
   .strict()
-  .refine((v) => v.action !== 'schedule' || Boolean(v.scheduledAt), {
+  .refine((v) => v.action === 'schedule' || v.scheduledAt === undefined, { message: 'Only schedule records a booking time', path: ['scheduledAt'] })
+  .refine((v) => v.action === 'complete' || v.reportUrl === undefined, { message: 'Only complete records a completed report', path: ['reportUrl'] })
+  .refine((v) => v.action !== 'schedule' || typeof v.scheduledAt === 'string' && Number.isFinite(Date.parse(v.scheduledAt)), {
     message: 'schedule requires scheduledAt',
     path: ['scheduledAt'],
   })
@@ -56,56 +60,29 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   try {
     const { id } = await params
-    const inspection = await db.inspectionRequests.findUnique({
-      where: { id },
-      include: { order: { select: { orderNumber: true } } },
-    })
-    if (!inspection) {
-      return NextResponse.json({ error: 'Inspection not found' }, { status: 404 })
-    }
-
-    const body = await request.json().catch(() => null)
-    const parsed = InspectionPatchSchema.safeParse(body)
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: 'Invalid inspection action', details: parsed.error.flatten().fieldErrors },
-        { status: 400 }
-      )
-    }
-    const { action, scheduledAt, reportUrl, note } = parsed.data
-
-    if (action === 'schedule' && inspection.status !== 'pending') {
-      return NextResponse.json({ error: `Cannot schedule — the inspection is already ${inspection.status}` }, { status: 409 })
-    }
-    if ((action === 'complete' || action === 'fail') && inspection.status !== 'scheduled') {
-      return NextResponse.json({ error: `Cannot ${action} — the inspection is ${inspection.status}, not scheduled` }, { status: 409 })
-    }
-
-    const nextStatus = action === 'schedule' ? 'scheduled' : action === 'complete' ? 'completed' : 'failed'
-    const updated = await db.inspectionRequests.update({
-      where: { id },
-      data: {
+    const parsed = InspectionPatchSchema.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) return NextResponse.json({ error: 'Invalid inspection action', details: parsed.error.flatten().fieldErrors }, { status: 400 })
+    const { action, reportUrl, note } = parsed.data
+    const scheduledAt = parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : undefined
+    const actorId = auth.user.id
+    const { inspection, updated } = await checkoutTransaction(true, async tx => {
+      const inspection = await tx.inspectionRequests.findUnique({ where: { id }, include: { order: { select: { orderNumber: true } } } })
+      if (!inspection) throw new InspectionLifecycleError('Inspection not found', 404)
+      const required = action === 'schedule' ? 'pending' : 'scheduled'
+      if (inspection.status !== required) throw new InspectionLifecycleError(`Cannot ${action} — the inspection is ${inspection.status}`)
+      const nextStatus = action === 'schedule' ? 'scheduled' : action === 'complete' ? 'completed' : 'failed'
+      const changed = await tx.inspectionRequests.updateMany({ where: { id, status: required }, data: {
         status: nextStatus,
-        ...(action === 'schedule' && scheduledAt ? { scheduledAt } : {}),
-        ...(action === 'complete' && reportUrl ? { reportUrl, completedAt: new Date() } : {}),
-        ...(action === 'fail' ? { completedAt: new Date() } : {}),
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: `inspection_${nextStatus}`,
-        entityType: 'inspectionRequests',
-        entityId: id,
-        metadata: JSON.stringify({
-          orderId: inspection.orderId,
-          orderNumber: inspection.order?.orderNumber ?? null,
-          scheduledAt: scheduledAt?.toISOString() ?? null,
-          reportUrl: reportUrl ?? null,
-          note: note ?? null,
-        }),
-      },
+        ...(action === 'schedule' ? { scheduledAt, scheduleNote: note || null } : {}),
+        ...(action === 'complete' ? { reportUrl, completedAt: new Date(), completionNote: note || null } : {}),
+        ...(action === 'fail' ? { completedAt: new Date(), failureReason: note } : {}),
+      } })
+      if (changed.count !== 1) throw new InspectionLifecycleError('The inspection just changed. Reload and try again.')
+      const updated = await tx.inspectionRequests.findUniqueOrThrow({ where: { id } })
+      await tx.auditLogs.create({ data: { actorId, action: `inspection_${nextStatus}`, entityType: 'inspectionRequests',
+        entityId: id, metadata: JSON.stringify({ orderId: inspection.orderId, orderNumber: inspection.order.orderNumber,
+          from: inspection.status, to: nextStatus, scheduledAt: scheduledAt?.toISOString() ?? null, reportUrl: reportUrl ?? null, note: note || null }) } })
+      return { inspection, updated }
     })
 
     // The BUYER is told — every step, durably (prefs-checked + live push):
@@ -115,15 +92,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         userId: inspection.buyerId,
         type: 'order',
         title: `Inspection scheduled — ${orderLabel}`,
-        body: `Your ${inspection.inspectorType === 'third_party' ? 'third-party' : 'self'} inspection is booked for ${scheduledAt.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}.`,
+        body: `A slot was recorded for your ${inspection.inspectorType === 'third_party' ? 'third-party' : 'self'} inspection: ${scheduledAt.toISOString()}. Review it on your order page.`,
         relatedEntityId: id,
       })
     } else if (action === 'complete' && reportUrl) {
       await sendNotification({
         userId: inspection.buyerId,
         type: 'order',
-        title: `Inspection passed — ${orderLabel}`,
-        body: 'The inspection completed and the report is ready in your order page.',
+        title: `Inspection completed — ${orderLabel}`,
+        body: 'An inspection completion and report location were recorded. Review the report for the actual findings; completion is not a pass verdict.',
         relatedEntityId: id,
       })
     } else if (action === 'fail' && note) {
@@ -138,6 +115,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
     return NextResponse.json({ success: true, data: { inspection: updated } })
   } catch (err) {
+    const known = inspectionLifecycleError(err)
+    if (known) return known
     console.error('PATCH /api/inspections/[id] error:', err)
     return NextResponse.json({ error: 'Failed to update inspection' }, { status: 500 })
   }
