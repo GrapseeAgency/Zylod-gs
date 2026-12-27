@@ -1,412 +1,220 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { motion } from 'framer-motion'
-import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
-import { toast } from 'sonner'
-import { useNavigationStore } from '@/store/navigation-store'
-import {
-  ArrowLeft, Info, CheckCircle2, Sun, Sunset, AlertCircle } from 'lucide-react'
+import React, {useCallback, useEffect, useRef, useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {Textarea} from '@/components/ui/textarea'
+import {PageLoader} from '@/components/ui/page-loader'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {realRescheduleCalendarDate} from '@/lib/order-reschedule-date'
+import {ArrowLeft, Calendar, Clock, Info, MapPin, RefreshCw} from 'lucide-react'
 
-/**
- * REAL delivery reschedule (audit unit 20). The old page faked everything:
- * a hard-coded order number (WS-992834-A), fake 2023 dates, and a
- * setTimeout "Delivery Rescheduled" screen — nothing was persisted and no
- * seller ever heard about it. Now the page is bound to a REAL order through
- * the ?page=reschedule-delivery&orderId=<id> deep link, shows the order's
- * REAL shipment slices and their estimated dates, lists the buyer's REAL
- * past requests, and submits through POST /api/orders/[id]/reschedule whose
- * 201/409/404 verdicts are surfaced verbatim. The seller's durable
- * notification row is written server-side (the seller side of the circuit).
- */
-
-interface OrderSlice {
-  id: string
-  status: string
-  estimatedDelivery: string | null
-  supplierName: string | null
+type Window = 'morning' | 'afternoon'
+type Order = {
+  id:string; orderNumber:string
+  shippingAddress?: {addressLine1?:string|null;addressLine2?:string|null;city?:string|null;district?:string|null;postalCode?:string|null;fromSnapshot?:boolean}|null
+  subOrders?: {id:string;status:string;estimatedDelivery?:string|null;supplier?:{companyName?:string|null}|null}[]
 }
-
-interface OrderView {
-  id: string
-  orderNumber: string
-  paymentStatus: string
-  placedAt: string
-  subOrders: OrderSlice[]
+type Row = {
+  id:string; requestedDate:string; requestedCalendarDate?:string|null; submittedCalendarInput?:string|null
+  calendarDateEvidence?:'recorded'|'invalid_historical'|'legacy_unknown'; window:string
+  instructions:string|null; status:string; createdAt:string; confirmationStatus?:string|null
 }
+type Notice = {kind:'success'|'error'|'info';text:string;detail?:string}
+const final = ['delivered','cancelled','returned']
+const windowLabel = (value:string) => value==='morning'?'Morning (8:00 AM – 12:00 PM)':value==='afternoon'?'Afternoon (12:00 PM – 4:00 PM)':value
+const timestamp = (value:string|null|undefined, language:string) => value && Number.isFinite(Date.parse(value))
+  ? new Intl.DateTimeFormat(language==='bn'?'bn-BD':'en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(value)) : null
 
-interface RescheduleRow {
-  id: string
-  requestedDate: string
-  window: string
-  instructions: string | null
-  status: string
-  createdAt: string
-}
+/** Both delivery entry points submit the same owner-scoped pending request.
+ * Never display a date-only buyer preference by shifting an ISO instant in the browser's timezone. */
+export function RescheduleDeliveryPage({pageParams:props,missed=false}:{pageParams?:Record<string,string>;missed?:boolean}) {
+  const {navigate,goBack,pageParams:storeParams}=useNavigationStore()
+  const {language,t}=useWebLocale()
+  const params=props??storeParams??{}
+  const orderId=params.orderId||params.id||''
+  const [order,setOrder]=useState<Order|null>(null)
+  const [rows,setRows]=useState<Row[]>([])
+  const [loading,setLoading]=useState(true)
+  const [loadError,setLoadError]=useState('')
+  const [needsAuth,setNeedsAuth]=useState(false)
+  const [date,setDate]=useState('')
+  const [window,setWindow]=useState<Window>('morning')
+  const [instructions,setInstructions]=useState('')
+  const [submitting,setSubmitting]=useState(false)
+  const [notice,setNotice]=useState<Notice|null>(null)
+  const generation=useRef(0),busy=useRef(false),activeId=useRef(orderId)
+  activeId.current=orderId
 
-const FINAL_SLICE = ['delivered', 'cancelled', 'returned']
-
-/** The API returns full ISO timestamps; the date input yields YYYY-MM-DD.
- *  Render both through the same honest formatter (no `T00:00:00` gluing —
- *  that produced "Invalid Date" when the value was already ISO). */
-const fmtISODate = (iso: string, opts?: Intl.DateTimeFormatOptions) => {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleDateString('en-GB', opts ?? { day: 'numeric', month: 'long', year: 'numeric' })
-}
-
-export function RescheduleDeliveryPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const pageParams = _pageParams || storeParams || {}
-  const orderId = typeof pageParams.orderId === 'string' ? pageParams.orderId : ''
-
-  const [order, setOrder] = useState<OrderView | null>(null)
-  const [requests, setRequests] = useState<RescheduleRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [needsAuth, setNeedsAuth] = useState(false)
-
-  const [selectedDate, setSelectedDate] = useState('')
-  const [selectedWindow, setSelectedWindow] = useState<'morning' | 'afternoon'>('morning')
-  const [instructions, setInstructions] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [confirmed, setConfirmed] = useState<{ date: string; window: string } | null>(null)
-
-  const minDate = useMemo(() => {
-    const d = new Date(Date.now() + 24 * 3600 * 1000)
-    return d.toISOString().slice(0, 10)
-  }, [])
-
-  const load = useCallback(async () => {
-    if (!orderId) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    setLoadError(null)
-    try {
-      const [orderRes, reqRes] = await Promise.all([
-        fetch(`/api/orders/${orderId}`, { credentials: 'include' }),
-        fetch(`/api/orders/${orderId}/reschedule`, { credentials: 'include' }),
+  const load=useCallback(async()=>{
+    const seq=++generation.current
+    if(!orderId){setLoading(false);return}
+    setLoading(true);setLoadError('');setNeedsAuth(false)
+    try{
+      const [o,h]=await Promise.all([
+        fetch('/api/orders/'+encodeURIComponent(orderId),{credentials:'include'}),
+        fetch('/api/orders/'+encodeURIComponent(orderId)+'/reschedule',{credentials:'include'}),
       ])
-      if (orderRes.status === 401 || reqRes.status === 401) {
-        setNeedsAuth(true)
-        setLoading(false)
-        return
-      }
-      const orderJson = await orderRes.json().catch(() => null)
-      if (orderRes.ok && orderJson?.success && orderJson?.data) {
-        const d = orderJson.data
-        setOrder({
-          id: d.id,
-          orderNumber: d.orderNumber,
-          paymentStatus: d.paymentStatus,
-          placedAt: d.placedAt,
-          subOrders: (d.subOrders ?? []).map((so: {
-            id: string; status?: string; estimatedDelivery?: string | null; supplierName?: string | null
-          }) => ({
-            id: so.id,
-            status: typeof so.status === 'string' ? so.status : 'pending',
-            estimatedDelivery: typeof so.estimatedDelivery === 'string' ? so.estimatedDelivery : null,
-            supplierName: typeof so.supplierName === 'string' ? so.supplierName : null,
-          })),
-        })
-      } else {
-        setLoadError(orderJson?.error || `Could not load this order (HTTP ${orderRes.status}).`)
-      }
-      if (reqRes.ok) {
-        const reqJson = await reqRes.json().catch(() => null)
-        if (reqJson?.success && Array.isArray(reqJson.data)) setRequests(reqJson.data)
-      }
-    } catch {
-      setLoadError('Network error. Please retry.')
-    } finally {
-      setLoading(false)
-    }
-  }, [orderId])
+      const [oj,hj]=await Promise.all([o.json().catch(()=>null),h.json().catch(()=>null)])
+      if(seq!==generation.current||activeId.current!==orderId)return
+      if(o.status===401||h.status===401){setNeedsAuth(true);setOrder(null);setRows([]);return}
+      if(!o.ok||!oj?.success||oj?.data?.id!==orderId)throw Error(oj?.error||'Could not load this order.')
+      if(!h.ok||!hj?.success||!Array.isArray(hj.data))throw Error(hj?.error||'Could not verify request history.')
+      setOrder(oj.data);setRows(hj.data)
+    }catch(e){
+      if(seq===generation.current&&activeId.current===orderId){setOrder(null);setRows([]);setLoadError(e instanceof Error?e.message:'Could not load this order.')}
+    }finally{if(seq===generation.current&&activeId.current===orderId)setLoading(false)}
+  },[orderId])
 
-  useEffect(() => {
-    load()
-  }, [load])
+  useEffect(()=>{
+    setOrder(null);setRows([]);setNotice(null);setDate('');setInstructions('');setWindow('morning');busy.current=false;setSubmitting(false)
+    void load()
+    return()=>{generation.current++}
+  },[load])
 
-  const pendingRequest = requests.find((r) => r.status === 'pending')
+  const pending=rows.filter(r=>r.status==='pending')
+  const shipments=order?.subOrders??[]
+  const allFinal=shipments.length>0&&shipments.every(s=>final.includes(s.status))
+  const blocked=pending.length>0||allFinal||submitting||loading||!!loadError||!order
 
-  const allFinal = Boolean(order && order.subOrders.length > 0 && order.subOrders.every((s) => FINAL_SLICE.includes(s.status)))
-
-  const handleSubmit = async () => {
-    if (!orderId || submitting) return
-    if (!selectedDate) {
-      toast.error('Pick a date first', { description: 'The delivery cannot move without a target day.' })
-      return
-    }
-    setSubmitting(true)
-    try {
-      const res = await fetch(`/api/orders/${orderId}/reschedule`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ requestedDate: selectedDate, window: selectedWindow, instructions: instructions.trim() || undefined }),
+  async function submit(e:React.FormEvent){
+    e.preventDefault()
+    if(blocked||busy.current||!orderId)return
+    if(!realRescheduleCalendarDate(date)){setNotice({kind:'error',text:'Enter an actual calendar date.'});return}
+    const target=orderId
+    busy.current=true;setSubmitting(true);setNotice(null)
+    try{
+      const response=await fetch('/api/orders/'+encodeURIComponent(target)+'/reschedule',{
+        method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({requestedDate:date,window,instructions:instructions.trim()||undefined}),
       })
-      const json = await res.json().catch(() => null)
-      if (res.status === 201) {
-        toast.success('Reschedule request sent', { description: 'The supplier sees it now.' })
-        setConfirmed({ date: selectedDate, window: selectedWindow })
-      } else if (res.status === 401) {
-        setNeedsAuth(true)
-      } else {
-        toast.message('Not sent', { description: json?.error || `The server refused (HTTP ${res.status}).` })
+      const j=await response.json().catch(()=>null)
+      if(activeId.current!==target)return
+      if(response.status===401){setNeedsAuth(true);return}
+      if(response.status===201&&j?.success&&j.data?.id){
+        setRows(old=>[j.data,...old.filter(r=>r.id!==j.data.id)])
+        setNotice({kind:'success',text:'Request recorded and pending.'})
+        await load()
+      }else if(response.status===409&&j?.existingRequestId&&j?.data?.id){
+        setRows(old=>[j.data,...old.filter(r=>r.id!==j.data.id)])
+        setNotice(j.sameIntent?{kind:'success',text:'This exact request is already recorded.'}:{kind:'info',text:'A different request is already recorded.',detail:j.error})
+        await load()
+      }else if(!j||response.status>=500){
+        setNotice({kind:'info',text:'Could not verify the response. Review request history before trying again.',detail:j?.error})
+        await load()
+      }else{
+        setNotice({kind:'error',text:'Request not accepted.',detail:j?.error})
+        if(response.status===409)await load()
       }
-    } catch {
-      toast.error('Network error — the request was NOT sent. Please retry.')
-    } finally {
-      setSubmitting(false)
-    }
+    }catch{
+      if(activeId.current===target){setNotice({kind:'info',text:'Could not verify the response. Review request history before trying again.'});await load()}
+    }finally{if(activeId.current===target){busy.current=false;setSubmitting(false)}}
   }
 
-  /* ── No order id: the honest gate (the old page invented WS-992834-A) ── */
-  if (!orderId) {
-    return (
-      <div className="min-h-screen bg-white dark:bg-gray-900 flex flex-col items-center justify-center p-6 text-center text-slate-900 dark:text-neutral-100">
-        <AlertCircle className="h-10 w-10 text-slate-300 mb-3" />
-        <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">Open this from an order</h1>
-        <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs leading-relaxed">
-          A reschedule is always tied to a real order. Open one of your orders and tap
-          &ldquo;Reschedule delivery&rdquo; there.
-        </p>
-        <Button onClick={() => navigate('my-orders')} className="mt-5 w-full max-w-xs bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 rounded-2xl">
-          Go to my orders
-        </Button>
-      </div>
-    )
-  }
-
-  if (needsAuth) {
-    return (
-      <div className="min-h-screen bg-white dark:bg-gray-900 flex flex-col items-center justify-center p-6 text-center text-slate-900 dark:text-neutral-100">
-        <AlertCircle className="h-10 w-10 text-slate-300 mb-3" />
-        <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">Sign in required</h1>
-        <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs">Reschedule requests are tied to your buyer account.</p>
-        <Button onClick={() => navigate('login')} className="mt-5 w-full max-w-xs bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 rounded-2xl">
-          Sign in
-        </Button>
-      </div>
-    )
-  }
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center text-slate-900 dark:text-neutral-100">
-        <PageLoader className="min-h-0" />
-      </div>
-    )
-  }
-
-  if (loadError || !order) {
-    return (
-      <div className="min-h-screen bg-white dark:bg-gray-900 flex flex-col items-center justify-center p-6 text-center text-slate-900 dark:text-neutral-100">
-        <AlertCircle className="h-10 w-10 text-slate-300 mb-3" />
-        <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">Order not found</h1>
-        <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs">{loadError || 'This order does not exist or belongs to another account.'}</p>
-        <Button variant="outline" onClick={() => navigate('my-orders')} className="mt-5 w-full max-w-xs font-bold text-xs h-11 rounded-2xl">
-          Go to my orders
-        </Button>
-      </div>
-    )
-  }
-
-  /* ── Confirmed screen: REAL order + REAL chosen values only ── */
-  if (confirmed) {
-    return (
-      <div className="min-h-screen bg-white dark:bg-gray-900 flex flex-col items-center justify-center p-6 text-center text-slate-900 dark:text-neutral-100">
-        <div className="w-16 h-16 bg-rose-50 text-primary rounded-full flex items-center justify-center mb-4 border border-rose-100 shadow-md">
-          <CheckCircle2 className="h-8 w-8" />
-        </div>
-        <h1 className="text-xl font-black text-slate-900 dark:text-neutral-100">Reschedule request sent</h1>
-        <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs leading-relaxed">
-          Order <span className="font-mono font-bold">{order.orderNumber}</span> — the supplier has been asked to move
-          delivery to <strong>{new Date(`${confirmed.date}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</strong>
-          {' '}({confirmed.window === 'morning' ? '8:00 AM – 12:00 PM' : '12:00 PM – 4:00 PM'}).
-          The request is pending until the supplier responds.
-        </p>
-        <div className="mt-6 space-y-2 w-full max-w-xs">
-          <Button
-            onClick={() => navigate('order-detail', { orderId: order.id })}
-            className="w-full bg-primary hover:bg-primary/90 text-white font-bold text-xs h-12 rounded-2xl shadow-md"
-          >
-            View order
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => { setConfirmed(null); load() }}
-            className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold h-11 rounded-2xl text-xs"
-          >
-            Back to request details
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  const fmtDay = (iso: string | null) =>
-    iso
-      ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-      : 'Not scheduled yet'
-
-  return (
-    <div className="min-h-screen bg-background pb-20 md:pb-8 text-slate-900 dark:text-neutral-100">
-      {/* Top Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-          <ArrowLeft className="h-5 w-5 text-primary" />
-        </button>
-        <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
-        <span className="w-6" />
-      </header>
-
-      <main className="px-4 py-5 max-w-lg mx-auto md:max-w-2xl md:px-6 md:py-8 space-y-4">
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-5">
-          {/* Header */}
-          <div>
-            <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">Reschedule Delivery</h1>
-            <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 font-mono">{order.orderNumber}</p>
-          </div>
-
-          {/* Real current schedule — one row per shipment slice */}
-          <div className="p-3.5 bg-slate-100 dark:bg-card/70 rounded-2xl border border-slate-200 dark:border-neutral-800/80 flex items-start gap-2.5 text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
-            <Info className="h-4 w-4 text-slate-500 dark:text-neutral-400 dark:text-neutral-500 shrink-0 mt-0.5" />
-            <div className="text-[11px] leading-relaxed space-y-1">
-              {order.subOrders.map((s) => (
-                <p key={s.id}>
-                  {s.supplierName ? `${s.supplierName}: ` : 'Shipment: '}
-                  <strong>{fmtDay(s.estimatedDelivery)}</strong>
-                  {' '}· status {s.status}
-                </p>
-              ))}
-              {order.subOrders.length === 0 && <p>No shipment slices on this order.</p>}
-            </div>
-          </div>
-
-          {/* Pending request notice */}
-          {pendingRequest && (
-            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-[11px] text-amber-800 leading-relaxed">
-              A reschedule request is already <strong>pending</strong> for{' '}
-              <strong>{fmtISODate(pendingRequest.requestedDate)}</strong>{' '}
-              ({pendingRequest.window === 'morning' ? 'morning' : 'afternoon'}). The seller sees it now — a second
-              request for the same order would be ambiguous, so submit is blocked until it is answered.
-            </div>
-          )}
-
-          {allFinal && (
-            <div className="p-3.5 bg-slate-100 dark:bg-card border border-slate-200 dark:border-neutral-800 rounded-2xl text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-              Every shipment on this order is already delivered/closed — there is no delivery left to reschedule.
-            </div>
-          )}
-
-          {/* Date picker */}
-          <div className="space-y-2">
-            <label htmlFor="reschedule-date" className="text-xs font-bold text-slate-900 dark:text-neutral-100 block">New delivery date</label>
-            <input
-              id="reschedule-date"
-              type="date"
-              min={minDate}
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              disabled={Boolean(pendingRequest) || allFinal || submitting}
-              className="w-full h-11 px-3 rounded-2xl bg-slate-50 dark:bg-background border border-slate-200 dark:border-neutral-800 text-xs font-bold text-slate-800 dark:text-neutral-200 disabled:opacity-50"
-            />
-            <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Tomorrow onward — the delivery cannot move into the past.</p>
-          </div>
-
-          {/* Window */}
-          <div className="space-y-2">
-            <span className="text-xs font-bold text-slate-900 dark:text-neutral-100 block">Preferred window</span>
-            <div className="grid grid-cols-2 gap-2">
-              {([['morning', '8:00 AM – 12:00 PM', Sun], ['afternoon', '12:00 PM – 4:00 PM', Sunset]] as const).map(
-                ([value, label, Icon]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    disabled={Boolean(pendingRequest) || allFinal || submitting}
-                    onClick={() => setSelectedWindow(value)}
-                    className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-colors disabled:opacity-50 ${
-                      selectedWindow === value
-                        ? 'border-primary bg-rose-50 text-primary'
-                        : 'border-slate-200 dark:border-neutral-800 bg-white dark:bg-gray-900 text-slate-600 dark:text-neutral-400 hover:border-slate-300'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span className="text-[10px] font-bold">{label}</span>
-                  </button>
-                )
-              )}
-            </div>
-          </div>
-
-          {/* Instructions */}
-          <div className="space-y-2">
-            <label htmlFor="reschedule-instructions" className="text-xs font-bold text-slate-900 dark:text-neutral-100 block">
-              Note for the supplier <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-normal">(optional)</span>
-            </label>
-            <Textarea
-              id="reschedule-instructions"
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value.slice(0, 500))}
-              placeholder="e.g. Deliver before Friday prayer; call the gate number at arrival."
-              rows={3}
-              disabled={Boolean(pendingRequest) || allFinal || submitting}
-              className="rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs"
-            />
-            <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 text-right">{instructions.length}/500</p>
-          </div>
-        </div>
-
-        {/* Actions */}
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            onClick={goBack}
-            className="flex-1 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold h-11 rounded-2xl text-xs"
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={handleSubmit}
-            disabled={submitting || Boolean(pendingRequest) || allFinal}
-            className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-11 rounded-2xl text-xs shadow-md disabled:opacity-50"
-          >
-            {submitting ? 'Sending…' : 'Send Reschedule Request'}
-          </Button>
-        </div>
-
-        {/* The buyer's real request history for this order */}
-        {requests.length > 0 && (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-4 border border-slate-200 dark:border-neutral-800 shadow-2xs">
-            <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100 mb-2">Your requests for this order</h2>
-            <ul className="space-y-2">
-              {requests.map((r) => (
-                <li key={r.id} className="flex items-center justify-between text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500 border-b border-slate-50 pb-2 last:border-0 last:pb-0">
-                  <span>
-                    {fmtISODate(r.requestedDate)} ·{' '}
-                    {r.window === 'morning' ? 'morning' : 'afternoon'}
-                    {r.instructions ? <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400"> — {r.instructions.slice(0, 60)}</span> : null}
-                  </span>
-                  <span className={`font-bold uppercase tracking-wide ${
-                    r.status === 'pending' ? 'text-amber-600' :
-                    r.status === 'applied' ? 'text-emerald-600' :
-                    r.status === 'rejected' ? 'text-red-600' : 'text-slate-400 dark:text-neutral-500'
-                  }`}>
-                    {r.status}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </main>
+  const buttonClass='min-h-11 whitespace-normal text-sm font-semibold rounded-xl'
+  const cardClass='rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-3'
+  const dateLabel=(row:Row)=>row.calendarDateEvidence==='recorded'&&realRescheduleCalendarDate(row.requestedCalendarDate)
+    ? timestamp(row.requestedCalendarDate,language)??row.requestedCalendarDate
+    : row.calendarDateEvidence==='invalid_historical'
+      ? t('Invalid historical date input')+': '+(row.submittedCalendarInput??'')
+      : t('Original requested date not verified')
+  const requestView=(row:Row)=><article key={row.id} data-reschedule-id={row.id} className="border-t border-border pt-3 first:border-t-0 first:pt-0 space-y-1.5 break-words">
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <p className="font-semibold text-foreground">{dateLabel(row)}</p>
+      <span className={'rounded-full px-2.5 py-1 text-xs font-semibold '+(row.status==='pending'?'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200':'bg-muted text-foreground')}>{t(row.status)}</span>
     </div>
-  )
-}
+    <p className="text-sm text-foreground">{t(windowLabel(row.window))}</p>
+    {row.calendarDateEvidence!=='recorded'&&<p className="text-xs text-muted-foreground">{t('Stored timestamp (not proof of the requested date)')}: {row.requestedDate}</p>}
+    {row.instructions&&<p className="text-sm text-muted-foreground whitespace-pre-wrap">{t('Note')}: {row.instructions}</p>}
+    {row.status==='pending'&&<p className="text-xs font-medium text-muted-foreground">{t('Delivery date has not been changed or confirmed.')}</p>}
+  </article>
 
+  if(!orderId||needsAuth||loadError){
+    return <main className="max-w-xl mx-auto p-4 sm:p-8 min-h-[60vh] flex flex-col justify-center">
+      <div className={cardClass}>
+        <h1 className="font-bold text-lg">{t(!orderId?'Open this from an order':needsAuth?'Sign in required':'Could not load delivery requests')}</h1>
+        <p className="text-sm text-muted-foreground break-words">{!orderId?t('Choose an actual order to review or request a delivery preference.'):needsAuth?t('Reschedule requests are tied to your buyer account.'):t(loadError)}</p>
+        {notice&&<p role="status" className="text-sm font-medium">{t(notice.text)}</p>}
+        <div className="grid gap-2">
+          {needsAuth?<Button className={buttonClass} onClick={()=>navigate('login')}>{t('Sign In')}</Button>:loadError?<Button className={buttonClass} onClick={()=>void load()}>{t('Retry')}</Button>:null}
+          <Button className={buttonClass} variant="outline" onClick={()=>navigate('orders')}>{t('Go to my orders')}</Button>
+        </div>
+      </div>
+    </main>
+  }
+  if(loading||!order||order.id!==orderId)return <PageLoader className="min-h-[50vh]"/>
+
+  return <main className="mx-auto w-full max-w-2xl min-w-0 px-4 pt-4 pb-24 sm:px-6 md:py-8 space-y-4 text-foreground">
+    <div className="flex gap-3 items-start">
+      <Button variant="outline" size="icon" onClick={goBack} aria-label={t('Back')} className="min-w-11 min-h-11 rounded-xl shrink-0"><ArrowLeft aria-hidden="true" className="w-5 h-5"/></Button>
+      <div className="min-w-0">
+        <h1 className="text-xl sm:text-2xl font-black break-words">{t(missed?'Missed delivery':'Reschedule delivery')}</h1>
+        <p className="text-sm text-muted-foreground break-all">{t('Order')} {order.orderNumber}</p>
+      </div>
+    </div>
+    <div className="rounded-2xl border border-primary/25 bg-primary/5 p-4 flex gap-3 items-start">
+      <Info aria-hidden="true" className="w-5 h-5 text-primary shrink-0 mt-0.5"/>
+      <div className="space-y-1 min-w-0">
+        <p className="font-semibold text-sm">{t('Request only, not a confirmed delivery date')}</p>
+        <p className="text-sm text-muted-foreground leading-relaxed">{t(missed?'If a delivery attempt was missed, you can record a new preference for this order.':'Record your preferred future day and delivery window for this order.')}{' '}{t('The request does not change shipment dates or confirm a booking with a seller or carrier.')}</p>
+      </div>
+    </div>
+    <section className={cardClass} aria-label={t('Current order and shipment estimates')}>
+      <h2 className="text-base font-bold">{t('Current order and shipment estimates')}</h2>
+      {order.shippingAddress&&<div className="flex gap-2 text-sm text-muted-foreground"><MapPin aria-hidden="true" className="w-4 h-4 mt-0.5 shrink-0"/><div className="min-w-0 break-words">
+        <p className="font-semibold text-foreground">{t(order.shippingAddress.fromSnapshot?'Recorded order address':'Current address (order-time not verified)')}</p>
+        <p>{[order.shippingAddress.addressLine1,order.shippingAddress.addressLine2,order.shippingAddress.city,order.shippingAddress.district,order.shippingAddress.postalCode].filter(Boolean).join(', ')||t('Address details not recorded')}</p>
+      </div></div>}
+      {shipments.length?shipments.map(s=><div key={s.id} className="border-t border-border pt-3 flex flex-wrap justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0 break-words"><p className="font-semibold text-sm">{s.supplier?.companyName||t('Supplier')}</p><p className="text-xs text-muted-foreground">{t(s.status)}</p></div>
+        <span className="text-sm text-muted-foreground flex gap-1.5 items-center"><Clock aria-hidden="true" className="w-4 h-4 shrink-0"/>{timestamp(s.estimatedDelivery,language)?t('Estimate')+': '+timestamp(s.estimatedDelivery,language):t('No recorded estimate')}</span>
+      </div>):<p className="text-sm text-muted-foreground">{t('No shipments recorded.')}</p>}
+    </section>
+    {notice&&<div role={notice.kind==='error'?'alert':'status'} className={'p-4 rounded-2xl border break-words text-sm '+(notice.kind==='error'?'bg-red-50 border-red-200 text-red-900 dark:bg-red-950 dark:text-red-200':notice.kind==='success'?'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200':'bg-muted border-border text-foreground')}>
+      <p className="font-semibold">{t(notice.text)}</p>
+      {notice.detail&&<p className="mt-1">{notice.detail}</p>}
+      {notice.kind==='success'&&<p className="mt-1">{t('Delivery date has not been changed or confirmed.')}</p>}
+    </div>}
+    {pending.length>0&&<section className="rounded-2xl border border-amber-200 bg-amber-50 dark:bg-amber-950/50 dark:border-amber-800 p-4 space-y-2 text-amber-950 dark:text-amber-100">
+      <h2 className="font-bold text-base">{t('A reschedule request is already pending')}</h2>
+      <p className="text-sm leading-relaxed">{t('A new request cannot be recorded while an earlier one is pending. Review the recorded history below. The delivery date is not confirmed.')}</p>
+      {pending.length>1&&<p className="text-sm font-medium">{t('More than one earlier pending request exists. Review the history and contact support.')}</p>}
+    </section>}
+    {allFinal&&<div className="rounded-2xl bg-muted p-4 text-sm" role="status">{t('Every shipment is already delivered or closed. There is no delivery left to reschedule.')}</div>}
+    {!pending.length&&!allFinal&&<form className={cardClass} onSubmit={submit}>
+      <h2 className="font-bold flex items-center gap-2"><Calendar aria-hidden="true" className="w-5 h-5 text-primary"/>{t('Request a new delivery preference')}</h2>
+      <div className="space-y-1.5">
+        <label htmlFor="reschedule-date" className="text-sm font-semibold">{t('Preferred date')}</label>
+        <input id="reschedule-date" type="date" required value={date} onChange={e=>setDate(e.target.value)} disabled={blocked} className="block w-full min-w-0 min-h-11 rounded-xl px-3 border border-input bg-background text-sm"/>
+        <p className="text-xs text-muted-foreground">{t('Choose a future calendar date. This is a preference, not a reservation.')}</p>
+      </div>
+      <fieldset className="min-w-0" disabled={blocked}>
+        <legend className="text-sm font-semibold mb-2">{t('Preferred window')}</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {(['morning','afternoon'] as const).map(value=><label key={value} className={'min-h-11 flex items-center gap-2 rounded-xl p-3 border cursor-pointer '+(window===value?'border-primary bg-primary/5':'border-border')}>
+            <input type="radio" name="reschedule-window" value={value} checked={window===value} onChange={()=>setWindow(value)}/><span className="text-sm break-words">{t(windowLabel(value))}</span>
+          </label>)}
+        </div>
+      </fieldset>
+      <div className="space-y-1.5">
+        <label htmlFor="reschedule-instructions" className="text-sm font-semibold">{t('Note for the supplier (optional)')}</label>
+        <Textarea id="reschedule-instructions" rows={3} maxLength={500} value={instructions} onChange={e=>setInstructions(e.target.value)} disabled={blocked} className="text-base rounded-xl"/>
+        <p className="text-xs text-muted-foreground text-right">{instructions.length}/500</p>
+      </div>
+      <Button type="submit" disabled={blocked||!date} className={'w-full '+buttonClass}>{t(submitting?'Submitting…':'Record reschedule request')}</Button>
+    </form>}
+    <section className={cardClass}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-bold text-base">{t('Recent request history')}</h2>
+        <Button variant="outline" onClick={()=>void load()} className={buttonClass} disabled={submitting}><RefreshCw aria-hidden="true" className="w-4 h-4 mr-1"/>{t('Refresh history')}</Button>
+      </div>
+      {rows.length?rows.map(requestView):<p className="text-sm text-muted-foreground">{t('No reschedule requests recorded.')}</p>}
+      {rows.length===20&&<p className="text-xs text-muted-foreground">{t('Showing the latest 20 recorded requests.')}</p>}
+    </section>
+    <div className="grid gap-2 sm:grid-cols-2">
+      <Button variant="outline" className={buttonClass} onClick={()=>navigate('order-detail',{orderId})}>{t('View order')}</Button>
+      <Button variant="outline" className={buttonClass} onClick={()=>navigate('submit-ticket',{orderId})}>{t('Contact support')}</Button>
+    </div>
+  </main>
+}
 export default RescheduleDeliveryPage
-import { PageLoader } from '@/components/ui/page-loader'
