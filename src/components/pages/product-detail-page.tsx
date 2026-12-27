@@ -1,6 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -187,21 +188,6 @@ interface ProductData {
     (nullable schema column); null falls back to this platform default. */
 const LOW_STOCK_THRESHOLD_DEFAULT = 5
 
-/* ─── t187-d: one row of GET /api/delivery-methods (admin-curated couriers).
-    The old block hardcoded four invented couriers on every PDP; now the rail
-    renders ONLY what the admin actually configured, and renders nothing at
-    all when the list is empty or the fetch fails. */
-interface DeliveryMethodRow {
-  id: string
-  name: string
-  description: string | null
-  estimated_delivery: string | null
-  price: number
-  badge: string | null
-  badge_variant: string
-  icon: string
-}
-
 function getStockStatus(stock: number, maxStock: number, threshold: number = LOW_STOCK_THRESHOLD_DEFAULT) {
   const ratio = maxStock > 0 ? stock / maxStock : 0
   if (stock === 0) return { label: 'Out of Stock', color: 'text-red-600', bg: 'bg-red-50', barColor: 'bg-red-500', urgency: false }
@@ -268,24 +254,6 @@ function DesktopProductDetailPage() {
   const [wishlist, setWishlist] = useState(false)
   const [wishlistLoading, setWishlistLoading] = useState(false)
   const [quantityError, setQuantityError] = useState(false)
-
-  // t187-d: real admin-curated delivery methods for the "Our Delivery
-  // Partners" block. Platform config, not product data — fetched once.
-  // Empty list or failed fetch ⇒ the block renders NOTHING (never invented
-  // courier names).
-  const [deliveryMethods, setDeliveryMethods] = useState<DeliveryMethodRow[]>([])
-  useEffect(() => {
-    let cancelled = false
-    fetch('/api/delivery-methods')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => {
-        if (!cancelled && j?.success && Array.isArray(j.data)) {
-          setDeliveryMethods(j.data as DeliveryMethodRow[])
-        }
-      })
-      .catch(() => { /* honest no-op: block stays hidden without real data */ })
-    return () => { cancelled = true }
-  }, [])
 
   // Task 90: sample rail dialog
   const [sampleOpen, setSampleOpen] = useState(false)
@@ -821,7 +789,7 @@ function DesktopProductDetailPage() {
               </Badge>
             )}
             {/* Task 95: the filed shipping weight — buyers see what couriers quote against */}
-            {product.weightKg != null && (
+            {product.weightKg != null && Number.isFinite(product.weightKg) && product.weightKg>0 && (
               <Badge variant="outline" className="text-xs border-slate-300 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
                 <Truck className="h-3 w-3 mr-1" />
                 {formatQty(product.weightKg)} kg per {isBundle ? 'bundle' : unit === 'pcs' ? 'pc' : unit}
@@ -879,11 +847,11 @@ function DesktopProductDetailPage() {
                   style={{ width: `${maxStock > 0 ? Math.min(100, (currentVariantStock / maxStock) * 100) : 0}%` }}
                 />
               </div>
-              <div className="flex items-center justify-between mt-2 text-xs text-muted-foreground">
+              <div className="flex flex-wrap gap-2 items-center justify-between mt-2 text-xs text-muted-foreground">
                 <span>{maxStock > 0 ? `${Math.round((currentVariantStock / maxStock) * 100)}% available` : '0% available'}</span>
                 <div className="flex items-center gap-1">
                   <Truck className="h-3 w-3" />
-                  <span>{t("Delivery quote at checkout")}</span>
+                  <span>{t("Delivery quote or supplier agreement")}</span>
                 </div>
               </div>
             </CardContent>
@@ -1261,13 +1229,13 @@ function DesktopProductDetailPage() {
 
       {/* ─── Product Details & Specs Tabs ─── */}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="w-full justify-start">
-          <TabsTrigger value="details">{t("Product Details")}</TabsTrigger>
-          <TabsTrigger value="specifications">{t("Specifications")}</TabsTrigger>
-          <TabsTrigger value="certifications">{t("Certifications")}{certCount !== null ? ` (${certCount})` : ''}</TabsTrigger>
-          <TabsTrigger value="qa">{t("Q&A")}{qaCount !== null ? ` (${qaCount})` : ''}</TabsTrigger>
-          <TabsTrigger value="reviews">{t("Reviews (")}{productReviewCount})</TabsTrigger>
-          <TabsTrigger value="shipping">{t("Shipping & Delivery")}</TabsTrigger>
+        <TabsList className="w-full min-w-0 h-auto min-h-11 justify-start overflow-x-auto overscroll-x-contain">
+          <TabsTrigger value="details" className="min-h-11 shrink-0">{t("Product Details")}</TabsTrigger>
+          <TabsTrigger value="specifications" className="min-h-11 shrink-0">{t("Specifications")}</TabsTrigger>
+          <TabsTrigger value="certifications" className="min-h-11 shrink-0">{t("Certifications")}{certCount !== null ? ` (${certCount})` : ''}</TabsTrigger>
+          <TabsTrigger value="qa" className="min-h-11 shrink-0">{t("Q&A")}{qaCount !== null ? ` (${qaCount})` : ''}</TabsTrigger>
+          <TabsTrigger value="reviews" className="min-h-11 shrink-0">{t("Reviews (")}{productReviewCount})</TabsTrigger>
+          <TabsTrigger value="shipping" className="min-h-11 shrink-0">{t("Shipping & Delivery")}</TabsTrigger>
         </TabsList>
 
         {/* ─── Details Tab ─── */}
@@ -1440,253 +1408,11 @@ function DesktopProductDetailPage() {
           </Card>
         </TabsContent>
 
-        {/* ─── Shipping & Delivery Tab ─── */}
+        {/* Real configured options and quote/ship status policy, never a pretend shipment. */}
         <TabsContent value="shipping">
           <Card className="border-0 shadow-sm">
-            <CardContent className="p-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Delivery Estimate */}
-                <div className="space-y-4">
-                  <h3 className="font-semibold flex items-center gap-2">
-                    <Truck className="h-5 w-5 text-[primary]" /> Delivery Estimate
-                  </h3>
-                  <div className="space-y-3">
-                    <div className="flex items-start gap-3 p-3 rounded-lg bg-green-50">
-                      <span className="material-symbols-outlined text-green-600 shrink-0 mt-0.5" style={{ fontSize: 20, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>check_circle</span>
-                      <div>
-                        <p className="font-medium text-sm">In Stock Orders</p>
-                        <p className="text-xs text-muted-foreground">5 business days</p>
-                      </div>
-                    </div>
-                    <div className="flex items-start gap-3 p-3 rounded-lg bg-yellow-50">
-                      <Clock className="h-5 w-5 text-yellow-600 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-medium text-sm">Low Stock Orders</p>
-                        <p className="text-xs text-muted-foreground">10 business days</p>
-                      </div>
-                    </div>
-                    <div className="flex items-start gap-3 p-3 rounded-lg bg-red-50">
-                      <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-medium text-sm">Out of Stock / Backorder</p>
-                        <p className="text-xs text-muted-foreground">21 business days</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Shipping & Packaging Info */}
-                <div className="space-y-4">
-                  <h3 className="font-semibold flex items-center gap-2">
-                    <Package className="h-5 w-5 text-[primary]" />{" "}{t("Shipping & Packaging")}
-                  </h3>
-                  <div className="space-y-2">
-                    <div className="text-center py-6">
-                      <Globe className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-                      <p className="text-muted-foreground">Shipping details available after product configuration.</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* ─── Order Tracking Timeline ─── */}
-              <div className="mt-8">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-semibold flex items-center gap-2">
-                    <Navigation className="h-5 w-5 text-[primary]" /> Order Tracking Timeline
-                  </h3>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-xs hover:border-[primary] hover:text-[primary]"
-                    onClick={() => navigate('track-order')}
-                  >
-                    <Navigation className="h-3 w-3 mr-1" /> Track Your Order
-                  </Button>
-                </div>
-                <p className="text-xs text-muted-foreground mb-4">Typical order lifecycle for this product — track in real-time after purchase</p>
-                <div className="relative">
-                  {/* Vertical line */}
-                  <div className="absolute left-4 top-0 bottom-0 w-0.5 bg-gray-200" />
-
-                  {[
-                    {
-                      step: 1,
-                      title: 'Order Placed',
-                      description: 'Order confirmed and payment processed',
-                      status: 'completed',
-                      date: 'Day 0',
-                      icon: <span className="material-symbols-outlined" style={{ fontSize: 16, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>check_circle</span>,
-                    },
-                    {
-                      step: 2,
-                      title: 'Processing',
-                      description: 'Supplier preparing your order for production',
-                      status: 'completed',
-                      date: 'Day 1-2',
-                      icon: <Clock className="h-4 w-4" />,
-                    },
-                    {
-                      step: 3,
-                      title: 'Quality Check',
-                      description: 'Product quality inspection and verification',
-                      status: 'current',
-                      date: 'Day 3-4',
-                      icon: <span className="material-symbols-outlined" style={{ fontSize: 16, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>verified</span>,
-                    },
-                    {
-                      step: 4,
-                      title: 'Packed',
-                      description: 'Order packed and ready for dispatch',
-                      status: 'upcoming',
-                      date: 'Day 4-5',
-                      icon: <Package className="h-4 w-4" />,
-                    },
-                    {
-                      step: 5,
-                      title: 'Shipped',
-                      description: 'Order dispatched from warehouse via delivery vehicle',
-                      status: 'upcoming',
-                      date: 'Day 5-6',
-                      icon: <Truck className="h-4 w-4" />,
-                    },
-                    {
-                      step: 6,
-                      title: 'Out for Delivery',
-                      description: 'Delivery person is on the way to your location',
-                      status: 'upcoming',
-                      date: 'Day 6-7',
-                      icon: <Navigation className="h-4 w-4" />,
-                    },
-                    {
-                      step: 7,
-                      title: 'Delivered',
-                      description: 'Order delivered to your location',
-                      status: 'upcoming',
-                      date: "After supplier/carrier confirmation",
-                      icon: <CircleCheck className="h-4 w-4" />,
-                    },
-                  ].map((item) => (
-                    <div key={item.step} className="relative flex items-start gap-4 pb-6 last:pb-0">
-                      {/* Status dot */}
-                      <div
-                        className={`relative z-10 flex items-center justify-center h-8 w-8 rounded-full shrink-0 ${
-                          item.status === 'completed'
-                            ? 'bg-green-100 text-green-600'
-                            : item.status === 'current'
-                              ? 'bg-[primary]/10 text-[primary] ring-2 ring-[primary]/30'
-                              : 'bg-gray-100 dark:bg-gray-900 text-gray-400 dark:text-gray-500'
-                        }`}
-                      >
-                        {item.icon}
-                      </div>
-                      {/* Content */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
-                          <p className={`font-medium text-sm ${
-                            item.status === 'completed'
-                              ? 'text-green-700'
-                              : item.status === 'current'
-                                ? 'text-[primary]'
-                                : 'text-muted-foreground'
-                          }`}>
-                            {item.title}
-                          </p>
-                          <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-                            item.status === 'completed'
-                              ? 'bg-green-50 text-green-600'
-                              : item.status === 'current'
-                                ? 'bg-[primary]/10 text-[primary]'
-                                : 'bg-gray-50 dark:bg-gray-950 text-gray-400 dark:text-gray-500'
-                          }`}>
-                            {item.date}
-                          </span>
-                        </div>
-                        <p className={`text-xs mt-0.5 ${
-                          item.status === 'upcoming' ? 'text-gray-400 dark:text-gray-500' : 'text-muted-foreground'
-                        }`}>
-                          {item.description}
-                        </p>
-                        {item.status === 'current' && (
-                          <div className="mt-1.5 flex items-center gap-1.5">
-                            <div className="h-1.5 w-1.5 rounded-full bg-[primary] animate-pulse" />
-                            <span className="text-[10px] text-[primary] font-medium">In Progress</span>
-                          </div>
-                        )}
-                        {/* Show vehicle info hint for shipped step */}
-                        {item.title === 'Shipped' && item.status !== 'upcoming' && (
-                          <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                            <Truck className="h-3 w-3" />
-                            <span>Vehicle & driver info will appear here</span>
-                          </div>
-                        )}
-                        {/* Show delivery person hint for out for delivery step */}
-                        {item.title === 'Out for Delivery' && item.status !== 'upcoming' && (
-                          <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                            <User className="h-3 w-3" />
-                            <span>Delivery person details & live location</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Delivery Partners Info — t187-d: ONLY the admin-curated
-                    delivery methods from /api/delivery-methods. When none are
-                    configured (or the fetch fails) this block renders nothing
-                    — never a hardcoded courier list. */}
-                {deliveryMethods.length > 0 && (
-                  <div className="mt-6 p-4 rounded-lg bg-muted">
-                    <h4 className="font-semibold text-sm flex items-center gap-1.5 mb-3">
-                      <Truck className="h-4 w-4 text-[primary]" /> Delivery Options
-                    </h4>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                      {deliveryMethods.slice(0, 4).map((method) => (
-                        <div key={method.id} className="text-center p-2 rounded-md bg-background">
-                          <p className="font-medium text-xs">{method.name}</p>
-                          <p className="text-[10px] text-muted-foreground">
-                            {method.description || method.estimated_delivery || '\u00A0'}
-                          </p>
-                          <div className="mt-1 flex items-center justify-center gap-1 flex-wrap">
-                            {method.price > 0 && (
-                              <span className="text-[10px] font-bold">{formatPrice(method.price)}</span>
-                            )}
-                            {method.badge && (
-                              <Badge variant="secondary" className="text-[9px]">{method.badge}</Badge>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* What You Get After Purchase */}
-                <div className="mt-4 p-4 rounded-lg border border-dashed border-[primary]/30">
-                  <h4 className="font-semibold text-sm flex items-center gap-1.5 mb-2">
-                    <Zap className="h-4 w-4 text-[primary]" /> Real-Time Tracking After Purchase
-                  </h4>
-                  <p className="text-xs text-muted-foreground mb-3">
-                    After you place an order with &quot;Buy Now&quot;, you&apos;ll get access to:
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {[
-                      { icon: <Navigation className="h-3.5 w-3.5" />, text: 'Live order status updates' },
-                      { icon: <Truck className="h-3.5 w-3.5" />, text: 'Delivery vehicle & driver info' },
-                      { icon: <User className="h-3.5 w-3.5" />, text: 'Delivery person name & phone' },
-                      { icon: <MapPin className="h-3.5 w-3.5" />, text: 'GPS location tracking' },
-                      { icon: <Clock className="h-3.5 w-3.5" />, text: 'Estimated time remaining' },
-                      { icon: <Phone className="h-3.5 w-3.5" />, text: 'Direct contact with delivery' },
-                    ].map((feature) => (
-                      <div key={feature.text} className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="text-[primary]">{feature.icon}</span>
-                        {feature.text}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+            <CardContent className="p-3 sm:p-6">
+              <PdpDeliveryInformation productId={product.id} supplierName={product.supplier?.companyName} weightKg={product.weightKg} bundleSize={product.bundleSize} unit={product.unit} quantity={quantity} variantId={selectedVariantId}/>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1703,15 +1429,15 @@ function DesktopProductDetailPage() {
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">
           <Truck className="h-5 w-5 text-[primary] shrink-0" />
           <div>
-            <p className="font-medium text-xs">Fast Delivery</p>
-            <p className="text-muted-foreground text-[10px]">Quote at checkout</p>
+            <p className="font-medium text-xs">{t("Delivery quote")}</p>
+            <p className="text-muted-foreground text-[10px]">{t("At checkout or supplier agreement")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">
-          <span className="material-symbols-outlined text-[primary] shrink-0" style={{ fontSize: 20, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>verified</span>
+          <span className="material-symbols-outlined text-[primary] shrink-0" style={{ fontSize: 20, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>{["approved","verified"].includes(product.supplier?.verificationStatus||"")?'verified':'storefront'}</span>
           <div>
-            <p className="font-medium text-xs">{t("Verified Supplier")}</p>
-            <p className="text-muted-foreground text-[10px]">Quality guaranteed</p>
+            <p className="font-medium text-xs">{t(["approved","verified"].includes(product.supplier?.verificationStatus||"")?"Verified Supplier":"Supplier")}</p>
+            <p className="text-muted-foreground text-[10px]">{t(["approved","verified"].includes(product.supplier?.verificationStatus||"")?"Verification status recorded":"Verification not confirmed")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-sm">

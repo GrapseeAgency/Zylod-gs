@@ -1,6 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import Image from 'next/image'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -969,13 +970,7 @@ export function MobileProductDetailPage() {
 
             {activeTab === 'shipping' && (
               <motion.div key="shipping" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
-                <div className="text-center py-8 space-y-2">
-                  <Truck className="h-8 w-8 mx-auto text-muted-foreground" />
-                  <p className="text-sm font-medium">Shipping Information</p>
-                  <p className="text-xs text-muted-foreground">Delivery details will be available after placing an order.</p>
-                  <p className="text-xs text-muted-foreground mt-2">Supplier: {product.supplier.companyName}</p>
-                  {product.supplier.city && <p className="text-xs text-muted-foreground">Location: {product.supplier.city}</p>}
-                </div>
+                <PdpDeliveryInformation productId={product.id} supplierName={product.supplier?.companyName} weightKg={product.weightKg} bundleSize={product.bundleSize} unit={product.unit} quantity={quantity} variantId={selectedVariantId}/>
               </motion.div>
             )}
 
