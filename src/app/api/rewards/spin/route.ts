@@ -1,4 +1,5 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { monetaryRewardsAvailable, REWARD_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
     const rl = checkRateLimit(request, 'rewards-spin', 10, 60000)
 
     if (!rl.ok) return rateLimitResponse(rl)
+    if (!monetaryRewardsAvailable()) return NextResponse.json({ error: REWARD_REASON, ...unavailableProgram(REWARD_REASON) }, { status: 409 })
 
 
     const todayStr = new Date().toISOString().split('T')[0]

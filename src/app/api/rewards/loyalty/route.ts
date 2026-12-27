@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { monetaryRewardsAvailable, REWARD_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 
@@ -13,16 +14,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
     }
 
-    const reward = await db.buyerRewards.upsert({
-      where: { buyerId: auth.user.id },
-      create: {
-        buyerId: auth.user.id,
-        pointsBalance: 150,
-        totalEarned: 150,
-        tier: 'bronze',
-      },
-      update: {},
-    })
+    const reward = await db.buyerRewards.findUnique({ where: { buyerId: auth.user.id } }) ?? { pointsBalance: 0, totalEarned: 0, totalRedeemed: 0, tier: 'bronze' }
 
     // Compute tier criteria
     // Bronze: 0 - 999
@@ -53,6 +45,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      program: unavailableProgram(REWARD_REASON),
       data: {
         pointsBalance: reward.pointsBalance,
         totalEarned: reward.totalEarned,
@@ -61,7 +54,9 @@ export async function GET(request: NextRequest) {
         nextTier,
         pointsNeededForNextTier: Math.max(0, pointsNeeded),
         tierProgressPercent: tierProgress,
-        cashValueBDT: Math.floor(reward.pointsBalance / 10), // 10 points = ৳1 BDT
+        cashValueBDT: monetaryRewardsAvailable() ? Math.floor(reward.pointsBalance / 10) : null,
+        redemptionAvailable: monetaryRewardsAvailable(),
+        accrualAvailable: monetaryRewardsAvailable(),
       },
     })
   } catch (error) {

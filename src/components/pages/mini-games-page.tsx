@@ -9,6 +9,8 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { OfferProgramPaused } from '@/components/shared/offer-program-paused'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { Button } from '@/components/ui/button'
@@ -271,6 +273,8 @@ export function MiniGamesPage() {
   }
 
   const glyphFor = (id: string) => (id === 'wholesale_trivia' ? <Brain className="w-5 h-5" /> : id === 'memory_match' ? <Layers className="w-5 h-5" /> : <Package className="w-5 h-5" />)
+
+  if (!monetaryRewardsAvailable()) return <OfferProgramPaused title="Prize games paused" reason={REWARD_REASON} historyPage="game-history"></OfferProgramPaused>
 
   return (
     <div className="flex flex-col min-h-screen bg-background">

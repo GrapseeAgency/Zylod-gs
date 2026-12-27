@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { monetaryRewardsAvailable, REWARD_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 
@@ -14,7 +15,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Upsert user referral code
-    let referral = await db.referralCodes.findFirst({
+    const referral = await db.referralCodes.findFirst({
       where: { buyerId: auth.user.id },
       include: {
         uses: {
@@ -28,38 +29,22 @@ export async function GET(request: NextRequest) {
       },
     })
 
-    if (!referral) {
-      const uniqueCode = 'ZY-' + auth.user.id.slice(-4).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase()
-      referral = await db.referralCodes.create({
-        data: {
-          buyerId: auth.user.id,
-          code: uniqueCode,
-          rewardPoints: 500, // 500 points per verified business referred
-        },
-        include: {
-          uses: {
-            include: {
-              referredUser: {
-                select: { id: true, email: true, createdAt: true },
-              },
-            },
-          },
-        },
-      })
-    }
-
-    const totalEarnedPoints = (referral.uses?.filter(u => u.rewardGiven).length || 0) * 500
+    // Do not generate a new reward-bearing invite on read. The historical
+    // point credit is a real ledger sum, never a count multiplied by today's rule.
+    const ledger = await db.rewardTransactions.aggregate({ where: { buyerId: auth.user.id, type: 'earn', description: { startsWith: 'Referral Reward' } }, _sum: { points: true } })
+    const totalEarnedPoints = ledger._sum.points ?? 0
 
     return NextResponse.json({
       success: true,
+      program: unavailableProgram(REWARD_REASON),
       data: {
-        code: referral.code,
-        shareUrl: `https://zylod.com/register?ref=${referral.code}`,
-        rewardPerReferral: referral.rewardPoints,
-        totalInvited: referral.uses?.length || 0,
-        successfulReferrals: referral.uses?.filter(u => u.rewardGiven).length || 0,
+        code: referral?.code ?? null,
+        shareUrl: null,
+        rewardPerReferral: null,
+        totalInvited: referral?.uses?.length || 0,
+        successfulReferrals: referral?.uses?.filter(u => u.rewardGiven).length || 0,
         totalPointsEarned: totalEarnedPoints,
-        referralHistory: referral.uses || [],
+        referralHistory: referral?.uses || [],
       },
     })
   } catch (error) {

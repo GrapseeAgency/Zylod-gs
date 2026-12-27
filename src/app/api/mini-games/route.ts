@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { monetaryRewardsAvailable, REWARD_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { attemptsToday } from '@/lib/game-points'
@@ -41,7 +42,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        games: GAMES_CATALOG,
+        games: monetaryRewardsAvailable() ? GAMES_CATALOG : [],
+        program: unavailableProgram(REWARD_REASON),
         recentScores: userScores,
         usage,
         signedIn: !!(auth.authenticated && auth.user),

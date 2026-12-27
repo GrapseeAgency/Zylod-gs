@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { monetaryRewardsAvailable, REWARD_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 
@@ -28,7 +29,8 @@ export async function GET(request: NextRequest) {
       success: true,
       data: spins,
       spinsToday,
-      spinsRemaining: Math.max(0, 3 - spinsToday),
+      spinsRemaining: monetaryRewardsAvailable() ? Math.max(0, 3 - spinsToday) : 0,
+      program: unavailableProgram(REWARD_REASON),
     })
   } catch (error) {
     console.error('Spin history GET error:', error)

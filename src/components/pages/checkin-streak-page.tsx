@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { AccountGate } from '@/components/shared/account-gate'
@@ -30,10 +31,10 @@ export function CheckinStreakPage() {
   }, [isAuthenticated])
 
   useEffect(() => {
-    if (!token) return
-    const headers: Record<string, string> = { 'Authorization': `Bearer ${token}` }
+    if (!isAuthenticated) return
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
 
-    fetch('/api/rewards/checkin', { headers })
+    fetch('/api/rewards/checkin', { headers, credentials:'include' })
       .then(async res => {
         const data = await res.json().catch(() => null)
         if (res.status === 401 || res.status === 403) { setSessionExpired(true); return }
@@ -45,7 +46,7 @@ export function CheckinStreakPage() {
         }
       })
       .catch(() => setLoadError('Network error while loading your check-in streak. Check your connection and retry.'))
-  }, [token])
+  }, [token,isAuthenticated])
 
   if (sessionExpired) {
     return <AccountGate title="Session expired" message="Your session has ended. Sign in again to view your check-in streak." />
@@ -74,6 +75,7 @@ export function CheckinStreakPage() {
 
         <Button
           size="sm"
+          disabled={!monetaryRewardsAvailable()}
           onClick={() => navigate('daily-checkin')}
           className="h-8 text-xs font-bold bg-orange-500 hover:bg-orange-600 text-white rounded-xl"
         >
@@ -87,7 +89,7 @@ export function CheckinStreakPage() {
           <p className="text-xs font-bold text-gray-400 dark:text-gray-500 dark:text-gray-400 uppercase tracking-wider">Current Consecutive Streak</p>
           <h2 className="text-4xl font-black text-orange-600">{currentStreak} Days</h2>
           <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-            Keep opening Zylod daily without breaking the chain to maximize bonus payouts.
+            {REWARD_REASON}
           </p>
         </div>
 
@@ -104,7 +106,7 @@ export function CheckinStreakPage() {
             </div>
           ) : history.length === 0 ? (
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-gray-100 dark:border-gray-800 text-center text-gray-400 dark:text-gray-500 dark:text-gray-400 text-xs">
-              No previous check-in records found. Start today!
+              No previous check-in records found.
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

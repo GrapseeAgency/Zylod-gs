@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { monetaryRewardsAvailable, REWARD_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -19,6 +20,7 @@ export async function POST(request: NextRequest) {
   }
   const rl = checkRateLimit(request, 'mini-games-submit', 30, 60_000)
   if (!rl.ok) return rateLimitResponse(rl)
+  if (!monetaryRewardsAvailable()) return NextResponse.json({ error: REWARD_REASON, ...unavailableProgram(REWARD_REASON) }, { status: 409 })
 
   try {
     const parsed = z.object({

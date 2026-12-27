@@ -1,6 +1,8 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { OfferProgramPaused } from '@/components/shared/offer-program-paused'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -103,6 +105,8 @@ export function LoyaltyPointsPage() {
       default: return 'from-amber-700 via-orange-800 to-stone-800'
     }
   }
+
+  if (!monetaryRewardsAvailable()) return <OfferProgramPaused title="Loyalty rewards paused" reason={REWARD_REASON} historyPage="points-history"><p>Recorded points balance: <strong>{loyalty.pointsBalance.toLocaleString()}</strong></p><p className="text-xs text-muted-foreground mt-1">Existing ledger activity is preserved; no verified cash-equivalent value is available.</p></OfferProgramPaused>
 
   return (
     <div className="flex flex-col min-h-screen bg-background">

@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useCallback } from 'react'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -116,6 +117,7 @@ export function PointsHistoryPage() {
 
       {/* List */}
       <div className="flex-1 px-4 py-4 max-w-xl mx-auto w-full space-y-3 pb-24 md:pb-8 md:px-6 md:max-w-3xl lg:max-w-5xl">
+        <p role="status" className="rounded-xl border p-3 text-xs text-muted-foreground">{REWARD_REASON}</p>
         {loading ? (
           <div className="space-y-3">
             {[1, 2, 3, 4].map(i => (
@@ -136,7 +138,7 @@ export function PointsHistoryPage() {
           <div className="text-center py-16 text-gray-500 dark:text-gray-400 dark:text-gray-500 space-y-2">
             <Coins className="w-12 h-12 text-gray-300 mx-auto" />
             <p className="font-bold text-sm text-gray-800 dark:text-gray-200">No point transactions found</p>
-            <p className="text-xs">Earn points by making purchases or completing daily activities.</p>
+            <p className="text-xs">{REWARD_REASON}</p>
           </div>
         ) : (
           <div className="space-y-3 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-3 md:space-y-0">

@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { AccountGate } from '@/components/shared/account-gate'
@@ -66,15 +67,16 @@ export function SpinHistoryPage() {
 
         <Button
           size="sm"
-          onClick={() => navigate('spin-win')}
+          disabled={!monetaryRewardsAvailable()} onClick={() => navigate('spin-win')}
           className="h-8 text-xs font-bold bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl"
         >
-          Spin Wheel 🎡
+          Prize program paused
         </Button>
       </div>
       <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100">Spin Win History</h1>
 
       <div className="flex-1 px-4 py-6 max-w-xl mx-auto w-full space-y-4 pb-24">
+        <p role="status" className="rounded-xl border p-3 text-xs text-muted-foreground">{REWARD_REASON}</p>
         {loadError && (
           <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-lg p-3 text-sm text-center">{loadError}</div>
         )}

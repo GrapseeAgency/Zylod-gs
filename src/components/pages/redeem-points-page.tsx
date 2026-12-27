@@ -1,6 +1,8 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { OfferProgramPaused } from '@/components/shared/offer-program-paused'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -184,6 +186,8 @@ export function RedeemPointsPage() {
       </div>
     )
   }
+
+  if (!monetaryRewardsAvailable()) return <OfferProgramPaused title="Point redemption paused" reason={REWARD_REASON} historyPage="points-history"><p>Recorded points balance: <strong>{loading?'Loading…':pointsBalance.toLocaleString()}</strong></p><p className="text-xs text-muted-foreground mt-1">No points will be deducted while funding is unavailable.</p></OfferProgramPaused>
 
   return (
     <div className="flex flex-col min-h-screen bg-background">

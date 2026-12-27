@@ -1,6 +1,8 @@
 'use client'
 
 import React, { useState, useEffect, useCallback } from 'react'
+import { OfferProgramPaused } from '@/components/shared/offer-program-paused'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -27,12 +29,12 @@ export function DailyCheckinPage() {
   const [loadError, setLoadError] = useState('')
 
   const fetchCheckinStatus = useCallback(async () => {
-    if (!token) return
+    if (!isAuthenticated) return
     try {
       setLoading(true)
-      const headers: Record<string, string> = { 'Authorization': `Bearer ${token}` }
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
 
-      const res = await fetch('/api/rewards/checkin', { headers })
+      const res = await fetch('/api/rewards/checkin', { headers, credentials:'include' })
       const data = await res.json().catch(() => null)
       if (res.status === 401 || res.status === 403) {
         setSessionExpired(true)
@@ -52,7 +54,7 @@ export function DailyCheckinPage() {
     } finally {
       setLoading(false)
     }
-  }, [token])
+  }, [token,isAuthenticated])
 
   useEffect(() => {
     fetchCheckinStatus()
@@ -100,6 +102,8 @@ export function DailyCheckinPage() {
       setCheckingIn(false)
     }
   }
+
+  if (!monetaryRewardsAvailable()) return <OfferProgramPaused title="Daily reward check-in paused" reason={REWARD_REASON} historyPage="checkin-streak"><p>{loading?'Loading historical records…':`Recorded consecutive streak: ${currentStreak} days`}</p>{loadError&&<p role="alert" className="text-xs text-muted-foreground">{loadError}</p>}</OfferProgramPaused>
 
   return (
     <div className="flex flex-col min-h-screen bg-background">

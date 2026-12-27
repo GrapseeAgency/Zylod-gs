@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { Button } from '@/components/ui/button'
@@ -91,6 +92,7 @@ export function ReferralEarningsPage() {
 
         <Button
           size="sm"
+          disabled={!monetaryRewardsAvailable()}
           onClick={() => navigate('referral-program')}
           className="h-8 text-xs font-bold bg-primary hover:bg-primary/90 text-white rounded-xl"
         >
@@ -99,6 +101,7 @@ export function ReferralEarningsPage() {
       </div>
 
       <div className="flex-1 px-4 py-6 max-w-xl mx-auto w-full space-y-6 pb-24 md:px-6 md:py-8 md:max-w-3xl md:space-y-8 md:pb-10">
+        <p role="status" className="rounded-xl border p-3 text-xs text-muted-foreground">{REWARD_REASON}</p>
         <div className="hidden md:flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Coins className="w-6 h-6 text-primary" />
@@ -106,7 +109,7 @@ export function ReferralEarningsPage() {
           </div>
           <Button
             size="sm"
-            onClick={() => navigate('referral-program')}
+            disabled={!monetaryRewardsAvailable()} onClick={() => navigate('referral-program')}
             className="h-9 text-xs font-bold bg-primary hover:bg-primary/90 text-white rounded-xl"
           >
             Share Code
@@ -117,7 +120,7 @@ export function ReferralEarningsPage() {
           <p className="text-xs font-bold text-primary/50 uppercase tracking-wider">Total Referral Reward Points</p>
           <h2 className="text-3xl md:text-4xl font-black">+{refData?.totalPointsEarned ?? 0} Pts</h2>
           <p className="text-xs text-primary/20">
-            Earned from {refData?.successfulReferrals ?? 0} verified business onboarding events.
+            Historical ledger sum; {refData?.successfulReferrals ?? 0} referral records marked rewarded.
           </p>
         </div>
 
@@ -143,7 +146,7 @@ export function ReferralEarningsPage() {
                   </div>
                   <div>
                     <p className="text-xs font-bold text-gray-900 dark:text-gray-100">
-                      {item.referredUser?.email ? item.referredUser.email.replace(/(.{2})(.*)(@.*)/, '$1***$3') : 'Verified Merchant'}
+                      {item.referredUser?.email ? item.referredUser.email.replace(/(.{2})(.*)(@.*)/, '$1***$3') : 'Recorded referral'}
                     </p>
                     <p className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
                       Joined {new Date(item.createdAt).toLocaleDateString('en-GB')}
@@ -152,7 +155,7 @@ export function ReferralEarningsPage() {
                 </div>
 
                 <span className="text-xs font-extrabold text-primary bg-primary/5 px-2.5 py-1 rounded-full">
-                  +500 Pts Credited
+                  {item.rewardGiven?'Reward recorded':'Not recorded as rewarded'}
                 </span>
               </div>
             ))

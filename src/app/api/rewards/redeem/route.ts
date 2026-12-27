@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { monetaryRewardsAvailable, REWARD_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -33,6 +34,7 @@ export async function POST(request: NextRequest) {
 
     const rate = checkRateLimit(request, 'rewards-redeem', 10, 60_000)
     if (!rate.ok) return rateLimitResponse(rate)
+    if (!monetaryRewardsAvailable()) return NextResponse.json({ error: REWARD_REASON, ...unavailableProgram(REWARD_REASON) }, { status: 409 })
 
     const userId = auth.user.id
     const parsed = redeemSchema.safeParse(await request.json())

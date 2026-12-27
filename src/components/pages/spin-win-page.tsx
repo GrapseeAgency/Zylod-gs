@@ -1,6 +1,8 @@
 'use client'
 
 import React, { useState, useEffect, useRef } from 'react'
+import { OfferProgramPaused } from '@/components/shared/offer-program-paused'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { motion, useAnimation } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -98,6 +100,8 @@ export function SpinWinPage() {
       setSpinning(false)
     }
   }
+
+  if (!monetaryRewardsAvailable()) return <OfferProgramPaused title="Prize rewards paused" reason={REWARD_REASON} historyPage="spin-history"></OfferProgramPaused>
 
   return (
     <div className="flex flex-col min-h-screen bg-background text-gray-900 dark:text-white">

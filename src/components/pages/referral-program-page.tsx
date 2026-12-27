@@ -1,6 +1,8 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { OfferProgramPaused } from '@/components/shared/offer-program-paused'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -97,6 +99,8 @@ export function ReferralProgramPage() {
       />
     )
   }
+
+  if (!monetaryRewardsAvailable()) return <OfferProgramPaused title="Referral rewards paused" reason={REWARD_REASON} historyPage="referral-earnings"><p>Previously recorded referral rewards: <strong>{loading?'Loading…':refData?.totalPointsEarned??'Unavailable'}</strong> points</p></OfferProgramPaused>
 
   return (
     <div className="flex flex-col min-h-screen bg-background">

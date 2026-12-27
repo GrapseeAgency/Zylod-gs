@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { monetaryRewardsAvailable, REWARD_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { AccountGate } from '@/components/shared/account-gate'
@@ -74,14 +75,15 @@ export function GameHistoryPage() {
 
         <Button
           size="sm"
-          onClick={() => navigate('mini-games')}
+          disabled={!monetaryRewardsAvailable()} onClick={() => navigate('mini-games')}
           className="h-8 text-xs font-bold bg-primary hover:bg-primary/90 text-white rounded-xl"
         >
-          Play Again
+          Prize program paused
         </Button>
       </div>
 
       <div className="flex-1 px-4 py-6 max-w-xl mx-auto w-full space-y-4 pb-24 md:max-w-3xl md:px-6 md:pb-8">
+        <p role="status" className="rounded-xl border p-3 text-xs text-muted-foreground">{REWARD_REASON}</p>
         <h1 className="hidden md:block text-2xl font-bold text-gray-900 dark:text-gray-100">Mini Games Score History</h1>
         {loading ? (
           <div className="text-center py-16 text-gray-400 dark:text-gray-500 dark:text-gray-400">Loading your game records...</div>
@@ -91,7 +93,7 @@ export function GameHistoryPage() {
           </div>
         ) : scores.length === 0 ? (
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-gray-100 dark:border-gray-800 text-center text-gray-400 dark:text-gray-500 dark:text-gray-400 text-xs">
-            No mini game scores submitted yet. Play trivia or puzzles to start earning points!
+            No previous mini-game scores were recorded.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

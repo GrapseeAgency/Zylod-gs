@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { monetaryRewardsAvailable, REWARD_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -16,10 +17,7 @@ export async function GET(request: NextRequest) {
   try {
     const buyerId = auth.user.id
 
-    let rewards = await db.buyerRewards.findUnique({ where: { buyerId } })
-    if (!rewards) {
-      rewards = await db.buyerRewards.create({ data: { buyerId } })
-    }
+    const rewards = await db.buyerRewards.findUnique({ where: { buyerId } }) ?? { pointsBalance: 0, totalEarned: 0, totalRedeemed: 0 }
 
     const transactions = await db.rewardTransactions.findMany({
       where: { buyerId },
@@ -50,13 +48,16 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      program: unavailableProgram(REWARD_REASON),
       data: {
         balance: rewards.pointsBalance,
         totalEarned: rewards.totalEarned,
         totalRedeemed: rewards.totalRedeemed,
         tier: TIERS[tierIndex].tier,
         nextTier: nextTier ? { tier: nextTier.tier, pointsNeeded: nextTier.min - rewards.totalEarned, progressPct: progressToNext } : null,
-        redeemOptions,
+        redeemOptions: monetaryRewardsAvailable() ? redeemOptions : [],
+        redemptionAvailable: monetaryRewardsAvailable(),
+        accrualAvailable: monetaryRewardsAvailable(),
         history: transactions.map(t => ({
           id: t.id,
           type: t.type,
@@ -89,6 +90,7 @@ export async function POST(request: NextRequest) {
   // walletTransactions row — untraceable money), and an audit row.
   const rl = checkRateLimit(request, 'rewards-catalog-redeem', 5, 60_000)
   if (!rl.ok) return rateLimitResponse(rl)
+  if (!monetaryRewardsAvailable()) return NextResponse.json({ error: REWARD_REASON, ...unavailableProgram(REWARD_REASON) }, { status: 409 })
 
   try {
     const parsed = z
