@@ -10,14 +10,16 @@
  * is surfaced verbatim if a race slips through.
  */
 
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { toast } from 'sonner'
+import {InspectionEvidence,inspectionLocalTime,validReportLocation,type InspectionEvidenceData} from '@/components/shared/inspection-evidence'
+import {useWebLocale} from '@/lib/web-locale'
 import { ClipboardCheck, Loader2, FileText, ExternalLink } from 'lucide-react'
 
-interface InspectionRow {
+interface InspectionRow extends InspectionEvidenceData {
   id: string
   orderId: string
   orderNumber: string | null
@@ -36,12 +38,9 @@ const STATUS_STYLES: Record<string, string> = {
   failed: 'bg-red-50 text-red-700 border-red-200',
 }
 
-function fmt(iso: string | null): string {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
-}
 
 export function InspectionCard({ orderId, orderNumber }: { orderId: string; orderNumber: string }) {
+  const {t}=useWebLocale()
   const [rows, setRows] = useState<InspectionRow[]>([])
   const [loading, setLoading] = useState(true)
   const [signedIn, setSignedIn] = useState(true)
@@ -49,31 +48,38 @@ export function InspectionCard({ orderId, orderNumber }: { orderId: string; orde
   const [inspectorType, setInspectorType] = useState<'self' | 'third_party'>('third_party')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
+  const [readError,setReadError]=useState('')
   const [submitting, setSubmitting] = useState(false)
+  const readSequence=useRef(0)
 
   const load = useCallback(async () => {
+    const seq=++readSequence.current
+    setReadError('')
     try {
       const res = await fetch('/api/inspections', { credentials: 'include' })
+      if(seq!==readSequence.current)return
       if (res.status === 401 || res.status === 403) {
         setSignedIn(false)
         setRows([])
         return
       }
       const json = await res.json().catch(() => null)
+      if(seq!==readSequence.current)return
       if (res.ok && json?.success) {
         const all: InspectionRow[] = Array.isArray(json.data?.inspections) ? json.data.inspections : []
         setRows(all.filter((r) => r.orderId === orderId))
         setSignedIn(true)
-      }
+      }else setReadError(json?.error||"Could not load inspection records.")
     } catch {
-      // network hiccup — keep prior rows
+      if(seq===readSequence.current)setReadError("Network error while loading inspection records.")
     } finally {
-      setLoading(false)
+      if(seq===readSequence.current)setLoading(false)
     }
   }, [orderId])
 
   useEffect(() => {
-    void load()
+    setRows([]);setLoading(true);void load()
+    return()=>{readSequence.current++}
   }, [load])
 
   const inProgress = rows.some((r) => r.status === 'pending' || r.status === 'scheduled')
@@ -95,7 +101,7 @@ export function InspectionCard({ orderId, orderNumber }: { orderId: string; orde
         setError(json?.error || `Failed to request inspection (HTTP ${res.status})`)
         return
       }
-      toast.success('Inspection requested', { description: 'The platform team has been notified.' })
+      toast.success(t('Inspection request recorded'))
       setDialogOpen(false)
       setNote('')
       void load()
@@ -116,57 +122,53 @@ export function InspectionCard({ orderId, orderNumber }: { orderId: string; orde
         <Button
           variant="outline"
           size="sm"
-          className="h-8 text-xs"
-          disabled={inProgress || !signedIn}
+          className="min-h-11 text-xs"
+          disabled={inProgress || !signedIn || loading || !!readError}
           onClick={() => { setError(''); setDialogOpen(true) }}
         >
           {inProgress ? 'Inspection in progress' : 'Request inspection'}
         </Button>
       </div>
 
-      <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1.5">
-        Have the shipment checked before you accept the bulk order — {orderNumber ? `order #${orderNumber}` : 'this order'}.
-        Only the platform team moves an inspection forward; you are notified at every step.
+      <p className="text-[11px] text-slate-600 dark:text-neutral-300 mt-1.5">
+        {t("Request an inspection and review recorded slots, notes and reports.")} {orderNumber? `#${orderNumber}`:""}
+        {t("A request does not confirm a provider, schedule, payment or certification.")}
       </p>
 
-      {loading ? (
-        <div className="h-10 rounded-lg bg-muted animate-pulse mt-3" aria-hidden />
+      {!signedIn&&<p className="text-sm text-muted-foreground mt-3">{t("Sign in as the order buyer to view inspections.")}</p>}
+      {readError&&<div role="alert" className="mt-3 text-sm text-destructive space-y-2"><p>{readError}</p><Button variant="outline" className="min-h-11" onClick={()=>void load()}>{t("Retry")}</Button></div>}
+      {signedIn&&!readError&&(loading ? (
+        <div className="h-10 rounded-lg bg-muted animate-pulse mt-3" role="status" aria-label={t("Loading inspection records…")} />
       ) : rows.length === 0 ? (
-        <p className="text-[11px] text-slate-400 dark:text-neutral-500 mt-3">No inspections requested for this order yet.</p>
+        <p className="text-[11px] text-slate-600 dark:text-neutral-300 mt-3">No inspections requested for this order yet.</p>
       ) : (
         <div className="mt-3 space-y-2">
           {rows.map((r) => (
-            <div key={r.id} className="rounded-xl border border-slate-200 dark:border-neutral-800 p-3 flex flex-wrap items-start gap-2 justify-between">
+            <div key={r.id} data-testid="inspection-record-row" data-inspection-id={r.id} className="rounded-xl border border-slate-200 dark:border-neutral-800 p-3 flex flex-wrap items-start gap-2 justify-between">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge variant="outline" className={`text-[10px] capitalize ${STATUS_STYLES[r.status]}`}>{r.status}</Badge>
                   <span className="text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300">
-                    {r.inspectorType === 'third_party' ? 'Third-party agency' : 'Self (your QC team)'}
+                    {t('Requested type')}: {t(r.inspectorType==='third_party'?'Third-party inspection':'Self inspection')}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1">
-                  Requested {fmt(r.createdAt)}
-                  {r.scheduledAt ? ` · scheduled ${fmt(r.scheduledAt)}` : ''}
-                  {r.completedAt ? ` · completed ${fmt(r.completedAt)}` : ''}
-                </p>
-                {r.status === 'failed' && (
-                  <p className="text-[11px] text-red-700 mt-1">The inspection did not pass — see the notification for the finding.</p>
-                )}
+                <p className="text-xs text-muted-foreground mt-1">{t('Requested')}: {inspectionLocalTime(r.createdAt)}</p>
+                <InspectionEvidence inspection={r}/>
               </div>
-              {r.reportUrl && (
+              {validReportLocation(r.reportUrl) && (
                 <a
                   href={r.reportUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                  className="inline-flex min-h-11 items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >
-                  <FileText className="h-3.5 w-3.5" /> Inspection report <ExternalLink className="h-3 w-3" />
+                  <FileText className="h-3.5 w-3.5" /> {t("Recorded report location")} <ExternalLink className="h-3 w-3" />
                 </a>
               )}
             </div>
           ))}
         </div>
-      )}
+      ))}
 
       <Dialog open={dialogOpen} onOpenChange={(v) => { if (!submitting) setDialogOpen(v) }}>
         <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
@@ -175,21 +177,22 @@ export function InspectionCard({ orderId, orderNumber }: { orderId: string; orde
               <ClipboardCheck className="h-5 w-5 text-primary" /> Request inspection
             </DialogTitle>
             <DialogDescription>
-              {orderNumber ? `Order #${orderNumber}` : 'This order'} will be inspected before you settle for the bulk quantity.
+              {orderNumber?`#${orderNumber}`:null} {t('This records your request only; no provider, payment or appointment is confirmed.')}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid grid-cols-2 gap-2">
               <Button type="button" variant={inspectorType === 'third_party' ? 'default' : 'outline'} size="sm"
-                onClick={() => setInspectorType('third_party')}>
-                Third-party agency
+                className="min-h-11" aria-pressed={inspectorType==='third_party'} onClick={() => setInspectorType('third_party')}>
+                {t("Third-party inspection")}
               </Button>
               <Button type="button" variant={inspectorType === 'self' ? 'default' : 'outline'} size="sm"
-                onClick={() => setInspectorType('self')}>
-                Self (my QC team)
+                className="min-h-11" aria-pressed={inspectorType==='self'} onClick={() => setInspectorType('self')}>
+                {t("Self inspection")}
               </Button>
             </div>
             <textarea
+              aria-label={t("Buyer request note")}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               maxLength={500}

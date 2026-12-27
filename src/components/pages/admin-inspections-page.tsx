@@ -14,6 +14,9 @@
  * "Admin access required" gate.
  */
 
+import {InspectionEvidence,inspectionLocalTime,validReportLocation,type InspectionEvidenceData} from '@/components/shared/inspection-evidence'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {useWebLocale} from '@/lib/web-locale'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -26,7 +29,7 @@ import { useRealtimeRoom } from '@/hooks/use-realtime-room'
 import { toast } from 'sonner'
 import { ArrowRight, ClipboardCheck, ExternalLink, RefreshCw } from 'lucide-react'
 
-interface AdminInspectionRow {
+interface AdminInspectionRow extends InspectionEvidenceData {
   id: string
   orderId: string
   orderNumber: string | null
@@ -49,15 +52,12 @@ const STATUS_STYLES: Record<string, string> = {
   failed: 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border-red-200 dark:border-red-900/60',
 }
 
-function fmt(iso: string | null): string {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
-}
 
 type Tab = 'all' | 'pending' | 'scheduled' | 'completed' | 'failed'
 const TABS: Tab[] = ['all', 'pending', 'scheduled', 'completed', 'failed']
 
 export function AdminInspectionsPage() {
+  const {t}=useWebLocale()
   const navigate = useNavigationStore((s) => s.navigate)
   const [tab, setTab] = useState<Tab>('all')
   const [rows, setRows] = useState<AdminInspectionRow[]>([])
@@ -156,16 +156,19 @@ export function AdminInspectionsPage() {
       if (!scheduledAt) { setDialogError('Pick a date and time for the inspection.'); return }
       const d = new Date(scheduledAt)
       if (isNaN(d.getTime())) { setDialogError('That date could not be parsed.'); return }
+      const local=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')
+      if(local!==scheduledAt.slice(0,16)){setDialogError(t('Choose an exact available local date and time.'));return}
       body.scheduledAt = d.toISOString()
     }
     if (dialog.action === 'complete') {
-      if (!reportUrl.trim()) { setDialogError('A completed inspection requires its report URL.'); return }
+      if (!validReportLocation(reportUrl.trim())) { setDialogError(t('Record an HTTP(S) report location.')); return }
       body.reportUrl = reportUrl.trim()
     }
     if (dialog.action === 'fail') {
       if (!note.trim()) { setDialogError('A failed inspection requires the finding, verbatim.'); return }
       body.note = note.trim()
     }
+    if(note.trim())body.note=note.trim()
     setSubmitting(true)
     try {
       const res = await fetch(`/api/inspections/${dialog.row.id}`, {
@@ -180,7 +183,7 @@ export function AdminInspectionsPage() {
         setDialogError((json?.error || `Failed (HTTP ${res.status})`) + (details ? ` — ${details}` : ''))
         return
       }
-      toast.success(dialog.action === 'schedule' ? 'Inspection scheduled — the buyer has been notified'
+      toast.success(dialog.action === 'schedule' ? t('Inspection slot recorded')
         : dialog.action === 'complete' ? 'Inspection completed — report attached'
         : 'Marked failed — the buyer has been notified with your finding')
       setDialog(null)
@@ -229,7 +232,7 @@ export function AdminInspectionsPage() {
 
           <div className="flex flex-wrap gap-2">
             {TABS.map((t) => (
-              <Button key={t} variant={tab === t ? 'default' : 'outline'} size="sm" className="h-8 text-xs capitalize" onClick={() => setTab(t)}>
+              <Button key={t} variant={tab === t ? 'default' : 'outline'} size="sm" className="min-h-11 text-xs capitalize" onClick={() => setTab(t)}>
                 {t}
               </Button>
             ))}
@@ -252,33 +255,32 @@ export function AdminInspectionsPage() {
           ) : (
             <div className="rounded-lg border divide-y">
               {rows.map((r) => (
-                <div key={r.id} className="p-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
+                <div key={r.id} data-testid="admin-inspection-row" data-inspection-id={r.id} className="p-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <p className="font-medium text-sm">#{r.orderNumber || r.orderId}</p>
                       <Badge variant="outline" className={`text-[10px] capitalize ${STATUS_STYLES[r.status]}`}>{r.status}</Badge>
-                      <span className="text-[10px] text-muted-foreground">{r.inspectorType === 'third_party' ? 'third-party' : 'self'}</span>
-                      {r.orderTotal != null && <span className="text-[10px] text-muted-foreground">৳{r.orderTotal.toLocaleString()}</span>}
+                      <span className="text-[10px] text-muted-foreground">{t('Requested type')}: {t(r.inspectorType==='third_party'?'Third-party inspection':'Self inspection')}</span>
+                      {r.orderTotal != null && <span className="text-[10px] text-muted-foreground">{formatSettlementBdt(r.orderTotal)}</span>}
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      {r.buyerName || 'A buyer'} · requested {fmt(r.createdAt)}
-                      {r.scheduledAt ? ` · slot ${fmt(r.scheduledAt)}` : ''}
-                      {r.completedAt ? ` · done ${fmt(r.completedAt)}` : ''}
+                      {r.buyerName || 'A buyer'} · {t('Requested')} {inspectionLocalTime(r.createdAt)}
                     </p>
-                    {r.reportUrl && (
-                      <a href={r.reportUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline mt-1">
-                        report <ExternalLink className="h-3 w-3" />
+                    <InspectionEvidence inspection={r}/>
+                    {validReportLocation(r.reportUrl) && (
+                      <a href={r.reportUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 text-xs text-primary hover:underline mt-1">
+                        {t("Recorded report location")} <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {r.status === 'pending' && (
-                      <Button size="sm" className="h-8 text-xs" disabled={busyId === r.id} onClick={() => openDialog(r, 'schedule')}>Schedule</Button>
+                      <Button size="sm" className="min-h-11 text-xs" disabled={busyId === r.id} onClick={() => openDialog(r, 'schedule')}>Schedule</Button>
                     )}
                     {r.status === 'scheduled' && (
                       <>
-                        <Button size="sm" className="h-8 text-xs" disabled={busyId === r.id} onClick={() => openDialog(r, 'complete')}>Complete</Button>
-                        <Button variant="outline" size="sm" className="h-8 text-xs text-red-600 hover:text-red-700" disabled={busyId === r.id} onClick={() => openDialog(r, 'fail')}>Fail</Button>
+                        <Button size="sm" className="min-h-11 text-xs" disabled={busyId === r.id} onClick={() => openDialog(r, 'complete')}>Complete</Button>
+                        <Button variant="outline" size="sm" className="min-h-11 text-xs text-red-600 hover:text-red-700" disabled={busyId === r.id} onClick={() => openDialog(r, 'fail')}>Fail</Button>
                       </>
                     )}
                   </div>
@@ -298,29 +300,29 @@ export function AdminInspectionsPage() {
           <DialogHeader>
             <DialogTitle className="capitalize">{dialog?.action} inspection</DialogTitle>
             <DialogDescription>
-              {dialog?.action === 'schedule' && 'Book the inspection slot — the buyer is notified with the exact time.'}
-              {dialog?.action === 'complete' && 'Attach the REAL report URL — a completed inspection without its report is refused.'}
+              {dialog?.action === 'schedule' && t('Record the actual inspection slot and local timezone. This does not appoint a provider.')}
+              {dialog?.action === 'complete' && t('Record a completed inspection report location; this is not proof of certification or passage.')}
               {dialog?.action === 'fail' && 'Record the finding — it reaches the buyer verbatim.'}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             {dialog?.action === 'schedule' && (
               <div className="grid gap-1.5">
-                <Label htmlFor="insp-at">Inspection slot *</Label>
-                <Input id="insp-at" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
+                <Label htmlFor="insp-at">{t("Inspection slot")} · {Intl.DateTimeFormat().resolvedOptions().timeZone}</Label>
+                <Input id="insp-at" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} className="min-h-11"/>
+                {scheduledAt&&Number.isFinite(Date.parse(scheduledAt))&&<p className="text-xs text-muted-foreground break-all">{t("Recorded UTC time")}: {new Date(scheduledAt).toISOString()}</p>}
               </div>
             )}
             {dialog?.action === 'complete' && (
               <div className="grid gap-1.5">
                 <Label htmlFor="insp-report">Report URL *</Label>
-                <Input id="insp-report" value={reportUrl} onChange={(e) => setReportUrl(e.target.value)} placeholder="https://reports.example.com/INS-219.pdf" />
+                <Input id="insp-report" value={reportUrl} onChange={(e) => setReportUrl(e.target.value)} placeholder="https://…" />
               </div>
             )}
-            {dialog?.action === 'fail' && (
+            {dialog&&(
               <div className="grid gap-1.5">
-                <Label htmlFor="insp-note">Finding *</Label>
-                <textarea id="insp-note" rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)}
-                  placeholder="What did the inspection find?" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
+                <Label htmlFor="insp-note">{t(dialog.action==='fail'?'Recorded finding':dialog.action==='schedule'?'Schedule note':'Completion note')}{dialog.action==='fail'?' *':''}</Label>
+                <textarea id="insp-note" rows={3} maxLength={1000} value={note} onChange={(e)=>setNote(e.target.value)} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"/>
               </div>
             )}
             {dialogError && <p className="text-sm text-red-600" role="alert">{dialogError}</p>}
