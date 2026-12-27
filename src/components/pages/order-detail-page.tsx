@@ -987,6 +987,13 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
               </Button>
             )}
 
+            {order.subOrders.some(so=>so.status==='delivered'&&so.items.length>0) && (
+              <Button variant="outline" onClick={()=>navigate('order-feedback',{orderId})}
+                className="w-full min-h-11 rounded-2xl text-sm font-semibold whitespace-normal">
+                {t('Review delivered products')}
+              </Button>
+            )}
+
             {/* Task 128-c: real receipt from GET orders/[id]/receipt — shown
                 once money has actually moved (paid / partial). */}
             {(order?.paymentStatus === 'paid' || order?.paymentStatus === 'partial') && (
