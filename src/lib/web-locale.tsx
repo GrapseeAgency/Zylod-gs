@@ -4,9 +4,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAuthStore } from '@/store/auth-store'
 import { useDevicePrefs } from '@/hooks/use-device-prefs'
 import { bnMessages } from './web-locale-bn'
+import { bnRoleMessages } from './web-role-locale-bn'
+const webMessages={...bnMessages,...bnRoleMessages}
 
 export type WebLanguage = 'en' | 'bn'
-export const LOCALIZED_SHOPPING_PAGES = new Set(['home', 'search-results', 'category-browser', 'category-products', 'product-detail', 'cart', 'checkout', 'language-settings', 'app-language-settings'])
+export const LOCALIZED_SHOPPING_PAGES = new Set(['home', 'search-results', 'category-browser', 'category-products', 'product-detail', 'cart', 'checkout', 'language-settings', 'app-language-settings', 'profile','buyer-profile','seller-profile','supplier-profile','buyer-dashboard','seller-dashboard','supplier-dashboard','account-settings','buyer-settings','edit-profile','tax-information','delete-account','account-suspended'])
 function languageOf(value: unknown): WebLanguage { return value === 'bn' ? 'bn' : 'en' }
 
 type LocaleContextValue = {
@@ -84,7 +86,7 @@ export function WebLocaleProvider({ children }: { children: ReactNode }) {
     }
   }, [accountId, saving, update])
 
-  const value = useMemo(() => ({ language, account: !!accountId, configured, loading, saving, error, setLanguage, t: (english: string) => language === 'bn' && Object.prototype.hasOwnProperty.call(bnMessages, english) ? bnMessages[english] : english }), [language, accountId, configured, loading, saving, error, setLanguage])
+  const value = useMemo(() => ({ language, account: !!accountId, configured, loading, saving, error, setLanguage, t: (english: string) => language === 'bn' && Object.prototype.hasOwnProperty.call(webMessages, english) ? webMessages[english] : english }), [language, accountId, configured, loading, saving, error, setLanguage])
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>
 }
 export const useWebLocale = () => useContext(LocaleContext)
@@ -96,7 +98,7 @@ export function LocalePageContent({ page, children }: { page: string; children: 
   const core = LOCALIZED_SHOPPING_PAGES.has(page)
   return <>
     {language === 'bn' && <div lang="bn" className="px-3 py-1.5 text-xs leading-relaxed bg-muted/50 text-muted-foreground border-b border-border" data-zylod-locale-scope>
-      {core ? 'বাংলা (আংশিক) · পণ্যের তথ্য, কিছু লেবেল ও সেবার তথ্য মূল ভাষায় থাকতে পারে।' : 'এই পৃষ্ঠার বাংলা অনুবাদ এখনো সম্পূর্ণ হয়নি। নিচের বিষয়বস্তু ইংরেজিতে দেখানো হচ্ছে।'}
+      {core ? 'বাংলা (আংশিক) · পণ্যের তথ্য, কিছু ফর্ম ও সেবার তথ্য মূল ভাষায় থাকতে পারে।' : 'এই পৃষ্ঠার বাংলা অনুবাদ এখনো সম্পূর্ণ হয়নি। নিচের বিষয়বস্তু ইংরেজিতে দেখানো হচ্ছে।'}
     </div>}
     {/* Keep the page mounted when the preference resolves or changes. */}
     <div lang={language === 'bn' && !core ? 'en' : language} className="contents">{children}</div>

@@ -123,7 +123,7 @@ export function LanguageSettingsPage() {
                 </div>
               )}
               <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                {selectedLang === 'bn' ? 'বাংলা এখন হোম, নেভিগেশন, পণ্য খোঁজা, ক্যাটালগ, কার্ট ও চেকআউটের প্রধান নিয়ন্ত্রণে আংশিকভাবে উপলভ্য। অন্যান্য পৃষ্ঠা, বিক্রেতার পণ্যের বর্ণনা, নীতিমালা ও কিছু ফর্ম ইংরেজি বা মূল ভাষায় থাকবে।' : 'Bangla preview covers core Home, navigation, product search, catalog, cart and checkout controls. Other pages, seller content, policies and some fields still appear in English or the original language.'}
+                {selectedLang === 'bn' ? 'বাংলা এখন হোম, নেভিগেশন, পণ্য খোঁজা, ক্যাটালগ, কার্ট, চেকআউট, অ্যাকাউন্ট, ক্রেতা ও সরবরাহকারীর প্রধান নিয়ন্ত্রণে আংশিকভাবে উপলভ্য। অন্যান্য পৃষ্ঠা, বিক্রেতার পণ্যের বর্ণনা, নীতিমালা ও কিছু ফর্ম ইংরেজি বা মূল ভাষায় থাকবে।' : 'Bangla preview covers core Home, navigation, product search, catalog, cart, checkout, account and primary buyer/supplier controls. Other pages, seller content, policies and some fields still appear in English or the original language.'}
               </p>
             </div>
 

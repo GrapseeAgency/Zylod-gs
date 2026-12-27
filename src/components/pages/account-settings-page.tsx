@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -69,6 +70,7 @@ function ToggleRow({
       </div>
       <Switch
         checked={checked}
+        aria-label={label}
         onCheckedChange={onChange}
         disabled={disabled}
         className="data-[state=checked]:bg-primary shrink-0 ml-3"
@@ -97,6 +99,7 @@ function SettingsRow({
   badge?: string
   danger?: boolean
 }) {
+  const {t}=useWebLocale()
   const iconBgMap: Record<string, string> = {
     rose: 'bg-rose-50 border-rose-100 text-primary',
     slate: 'bg-slate-100 dark:bg-card border-slate-200 dark:border-neutral-800 text-slate-600 dark:text-neutral-400',
@@ -110,7 +113,7 @@ function SettingsRow({
     <button
       onClick={onClick}
       disabled={!onClick}
-      className={`w-full flex items-center justify-between p-5 border-b border-slate-50 last:border-0 transition-colors text-left ${
+      className={`w-full min-h-11 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[-2px] flex items-center justify-between p-5 border-b border-slate-50 last:border-0 transition-colors text-left ${
         onClick
           ? danger ? 'hover:bg-rose-50' : 'hover:bg-slate-50 dark:hover:bg-card'
           : 'cursor-default'
@@ -142,6 +145,7 @@ function SettingsRow({
 
 // ─── MAIN ACCOUNT SETTINGS PAGE ─────────────────────────────────────────────
 export function AccountSettingsPage() {
+  const {t}=useWebLocale()
   const { navigate } = useNavigationStore()
   const { user, token, logout, isAuthenticated } = useAuthStore()
 
@@ -199,11 +203,11 @@ export function AccountSettingsPage() {
   // ─── LOAD CURRENT SETTINGS ────────────────────────────────────────────────
   useEffect(() => {
     async function loadSettings() {
-      if (!token) return
+      if (!isAuthenticated) return
       try {
         const [settingsRes, notifRes] = await Promise.all([
-          fetch('/api/profile/settings', { headers: { Authorization: `Bearer ${token}` } }),
-          fetch('/api/profile/notifications', { headers: { Authorization: `Bearer ${token}` } }),
+          fetch('/api/profile/settings', { credentials:'include', headers: token ? { Authorization: `Bearer ${token}` } : {} }),
+          fetch('/api/profile/notifications', { credentials:'include', headers: token ? { Authorization: `Bearer ${token}` } : {} }),
         ])
 
         if (settingsRes.status === 401 || notifRes.status === 401) {
@@ -235,19 +239,20 @@ export function AccountSettingsPage() {
       }
     }
     loadSettings()
-  }, [token])
+  }, [token,isAuthenticated,user?.id])
 
   // ─── SAVE NOTIFICATION PREFERENCES ─────────────────────────────────────────
   const saveNotifications = async () => {
     setSavingNotifications(true)
     try {
-      if (!token) {
+      if (!isAuthenticated) {
         toast.error('You must be signed in to save notification preferences.')
         return
       }
       const res = await fetch('/api/profile/notifications', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials:'include',
+        headers: { 'Content-Type': 'application/json', ...(token?{Authorization:`Bearer ${token}`}:{}) },
         body: JSON.stringify({
           order: { push: notifOrderPush, email: notifOrderEmail, sms: notifOrderSms },
           promotions: { push: notifPromoPush, email: false },
@@ -309,7 +314,7 @@ export function AccountSettingsPage() {
   if (sessionExpired) {
     return (
       <AccountGate
-        title="Session expired"
+        title={t("Session expired")}
         message="Your session has ended. Sign in again to manage your account settings."
       />
     )
@@ -317,11 +322,13 @@ export function AccountSettingsPage() {
   if (!authChecking && !isAuthenticated) {
     return (
       <AccountGate
-        title="Sign in to view your settings"
+        title={t("Sign in to view your settings")}
         message="Account Settings manages your real credentials, alerts, and privacy choices. Sign in to continue."
       />
     )
   }
+
+  if (authChecking && !isAuthenticated) return <div className="p-6" role="status">{t("Loading your account…")}</div>
 
   return (
     <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24">
@@ -329,8 +336,9 @@ export function AccountSettingsPage() {
       <header className="sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
         <button
           onClick={() => navigate('profile')}
-          className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100"
-          title="Back"
+          aria-label={t("Back")}
+          className="min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-primary text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100"
+          title={t("Back")}
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
@@ -341,7 +349,7 @@ export function AccountSettingsPage() {
         <button
           onClick={() => navigate('profile')}
           className="w-8 h-8 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center text-slate-700 dark:text-neutral-300 hover:bg-slate-200"
-          title="Profile"
+          title={t("Profile")}
         >
           <User className="h-4 w-4" />
         </button>
@@ -350,9 +358,9 @@ export function AccountSettingsPage() {
       <main className="max-w-lg mx-auto lg:max-w-3xl">
         {/* Page Title */}
         <div className="px-4 md:px-6 py-5 md:py-6 space-y-1">
-          <h1 className="text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">Account Settings</h1>
+          <h1 className="text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">{t("Account Settings")}</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-            Manage your credentials, alerts, privacy, and account security.
+            {t("Manage your credentials, alerts, privacy, and account security.")}
           </p>
         </div>
 
@@ -381,7 +389,7 @@ export function AccountSettingsPage() {
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
-                <span>{s.label}</span>
+                <span>{t(s.label)}</span>
               </button>
             )
           })}
@@ -405,27 +413,27 @@ export function AccountSettingsPage() {
                   <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
                     <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center gap-2">
                       <Lock className="h-3.5 w-3.5 text-primary" />
-                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">Password &amp; Authentication</span>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">{t("Password & Authentication")}</span>
                     </div>
                     <SettingsRow
                       icon={Lock}
-                      label="Change Password"
-                      sub="Update your account password"
+                      label={t("Change Password")}
+                      sub={t("Update your account password")}
                       onClick={() => navigate('reset-password')}
                       iconBg="rose"
                     />
                     <SettingsRow
                       icon={QrCode}
-                      label="Two-Factor Authentication (2FA)"
-                      sub="Protect your account with TOTP authenticator"
+                      label={t("Two-Factor Authentication (2FA)")}
+                      sub={t("Protect your account with TOTP authenticator")}
                       badge={twoFaEnabled ? 'ENABLED' : 'OFF'}
                       onClick={() => navigate('two-factor-auth')}
                       iconBg="rose"
                     />
                     <SettingsRow
                       icon={ShieldCheck}
-                      label="Edit KYC & Business Info"
-                      sub="Update company trade license, TIN, and address"
+                      label={t("Edit KYC & Business Info")}
+                      sub={t("Update company trade license, TIN, and address")}
                       onClick={() => navigate('edit-profile')}
                       iconBg="slate"
                     />
@@ -433,18 +441,18 @@ export function AccountSettingsPage() {
 
                   {/* Account Verification Details */}
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
-                    <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Account Credentials</h2>
+                    <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Account Credentials")}</h2>
                     <div className="space-y-2 text-xs">
                       <div className="flex justify-between py-2 border-b border-slate-50">
-                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Email Address</span>
-                        <span className="font-bold text-slate-900 dark:text-neutral-100">{user?.email || 'N/A'}</span>
+                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Email Address")}</span>
+                        <span className="font-bold text-slate-900 dark:text-neutral-100 break-all text-right min-w-0">{user?.email || 'N/A'}</span>
                       </div>
                       <div className="flex justify-between py-2 border-b border-slate-50">
-                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Phone Number</span>
-                        <span className="font-bold text-slate-900 dark:text-neutral-100">{user?.phone || 'Not configured'}</span>
+                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Phone Number")}</span>
+                        <span className="font-bold text-slate-900 dark:text-neutral-100 break-all text-right min-w-0">{user?.phone || 'Not configured'}</span>
                       </div>
                       <div className="flex justify-between py-2">
-                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Account Role</span>
+                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Account Role")}</span>
                         <span className="font-bold text-primary capitalize">{user?.userType || 'User'}</span>
                       </div>
                     </div>
@@ -460,12 +468,12 @@ export function AccountSettingsPage() {
                   <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
                     <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center gap-2">
                       <Bell className="h-3.5 w-3.5 text-primary" />
-                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">Alert Preferences</span>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">{t("Alert Preferences")}</span>
                     </div>
-                    <ToggleRow icon={ShoppingBag} label="Order Status Updates" sub="Instant push alerts for order state changes" checked={notifOrderPush} onChange={setNotifOrderPush} />
-                    <ToggleRow icon={Truck} label="Shipping & Tracking Alerts" sub="Real-time freight & delivery notifications" checked={notifShipPush} onChange={setNotifShipPush} />
-                    <ToggleRow icon={Zap} label="Price Drop & Restock Alerts" sub="Notifications when watched SKUs change price" checked={notifPricePush} onChange={setNotifPricePush} />
-                    <ToggleRow icon={Mail} label="Email Notification Digest" sub="Receive order summaries via email" checked={notifOrderEmail} onChange={setNotifOrderEmail} />
+                    <ToggleRow icon={ShoppingBag} label={t("Order Status Updates")} sub={t("Instant push alerts for order state changes")} checked={notifOrderPush} onChange={setNotifOrderPush} />
+                    <ToggleRow icon={Truck} label={t("Shipping & Tracking Alerts")} sub={t("Real-time freight & delivery notifications")} checked={notifShipPush} onChange={setNotifShipPush} />
+                    <ToggleRow icon={Zap} label={t("Price Drop & Restock Alerts")} sub={t("Notifications when watched SKUs change price")} checked={notifPricePush} onChange={setNotifPricePush} />
+                    <ToggleRow icon={Mail} label={t("Email Notification Digest")} sub={t("Receive order summaries via email")} checked={notifOrderEmail} onChange={setNotifOrderEmail} />
                   </div>
 
                   <div className="flex gap-2">
@@ -479,7 +487,7 @@ export function AccountSettingsPage() {
                       {savingNotifications ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : savedNotifications ? (
-                        <><Check className="h-4 w-4" /> Preferences Saved!</>
+                        <><Check className="h-4 w-4" />{" "}{t("Preferences Saved!")}</>
                       ) : (
                         'Save Notification Settings'
                       )}
@@ -489,7 +497,7 @@ export function AccountSettingsPage() {
                       variant="outline"
                       className="h-12 px-4 rounded-2xl text-xs font-bold border-slate-200 dark:border-neutral-800"
                     >
-                      Advanced
+                      {t("Advanced")}
                     </Button>
                   </div>
                 </>
@@ -503,20 +511,20 @@ export function AccountSettingsPage() {
                   <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
                     <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center gap-2">
                       <Eye className="h-3.5 w-3.5 text-primary" />
-                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">Visibility Settings</span>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">{t("Visibility Settings")}</span>
                     </div>
                     <ToggleRow
                       icon={Building2}
-                      label="Store / Business Directory Visibility"
-                      sub="Allow other verified merchants to see your business profile"
+                      label={t("Store / Business Directory Visibility")}
+                      sub={t("Allow other verified merchants to see your business profile")}
                       checked={profilePublic}
                       onChange={setProfilePublic}
                     />
                     {/* Honest limitation: no messaging-gate setting exists on the backend. */}
                     <ToggleRow
                       icon={Mail}
-                      label="Direct Messaging Inquiries"
-                      sub="Not implemented yet — requires backend support"
+                      label={t("Direct Messaging Inquiries")}
+                      sub={t("Not implemented yet — requires backend support")}
                       checked={false}
                       onChange={() => {}}
                       disabled
@@ -536,7 +544,7 @@ export function AccountSettingsPage() {
                       savedPrivacy ? 'bg-emerald-600 text-white' : 'bg-primary text-white'
                     }`}
                   >
-                    {savingPrivacy ? <Loader2 className="h-4 w-4 animate-spin" /> : savedPrivacy ? <><Check className="h-4 w-4" /> Saved</> : 'Save Privacy Options'}
+                    {savingPrivacy ? <Loader2 className="h-4 w-4 animate-spin" /> : savedPrivacy ? <><Check className="h-4 w-4" />{" "}{t("Saved")}</> : 'Save Privacy Options'}
                   </Button>
                 </>
               )}
@@ -547,7 +555,8 @@ export function AccountSettingsPage() {
               {activeSection === 'appearance' && (
                 <>
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-4">
-                    <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Display Theme</h2>
+                    <SettingsRow icon={Globe} label={t("Language & currency")} sub={t("Choose your saved interface language and display currency")} onClick={()=>navigate("language-settings")} />
+                    <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Display Theme")}</h2>
                     <div className="grid grid-cols-3 gap-3">
                       {[
                         { key: 'light', label: 'Light', icon: Sun },
@@ -562,7 +571,7 @@ export function AccountSettingsPage() {
                           }`}
                         >
                           <Icon className={`h-5 w-5 mx-auto ${themeMode === key ? 'text-primary' : 'text-slate-500 dark:text-neutral-400'}`} />
-                          <span className={`text-xs font-bold block ${themeMode === key ? 'text-primary' : 'text-slate-600 dark:text-neutral-400'}`}>{label}</span>
+                          <span className={`text-xs font-bold block ${themeMode === key ? 'text-primary' : 'text-slate-600 dark:text-neutral-400'}`}>{t(label)}</span>
                         </button>
                       ))}
                     </div>
@@ -578,11 +587,11 @@ export function AccountSettingsPage() {
                   <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
                     <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center gap-2">
                       <CreditCard className="h-3.5 w-3.5 text-primary" />
-                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">Payment Methods</span>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">{t("Payment Methods")}</span>
                     </div>
-                    <SettingsRow icon={CreditCard} label="Cards & Bank Transfer" sub="Manage settlement bank accounts" onClick={() => navigate('add-payment-method')} iconBg="rose" />
-                    <SettingsRow icon={Receipt} label="Invoices & VAT Receipts" sub="Download commercial invoices" onClick={() => navigate('order-invoice')} iconBg="slate" />
-                    <SettingsRow icon={HistoryIcon} label="Payment History" sub="Review completed transactions" onClick={() => navigate('payment-history')} iconBg="slate" />
+                    <SettingsRow icon={CreditCard} label={t("Cards & Bank Transfer")} sub={t("Manage settlement bank accounts")} onClick={() => navigate('add-payment-method')} iconBg="rose" />
+                    <SettingsRow icon={Receipt} label={t("Order statements & receipts")} sub={t("View recorded order invoices and receipts")} onClick={() => navigate('orders')} iconBg="slate" />
+                    <SettingsRow icon={HistoryIcon} label={t("Payment History")} sub={t("Review completed transactions")} onClick={() => navigate('payment-history')} iconBg="slate" />
                   </div>
                 </>
               )}
@@ -595,10 +604,10 @@ export function AccountSettingsPage() {
                   <div className="bg-rose-50 rounded-3xl p-5 border border-rose-200 space-y-3">
                     <div className="flex items-center gap-2">
                       <AlertTriangle className="h-5 w-5 text-rose-600" />
-                      <h2 className="text-sm font-black text-rose-700">Account Management &amp; Sign Out</h2>
+                      <h2 className="text-sm font-black text-rose-700">{t("Account Management & Sign Out")}</h2>
                     </div>
                     <p className="text-xs text-rose-600 leading-relaxed">
-                      Sign out of your active session or manage account termination.
+                      {t("Sign out of your active session or manage account deactivation.")}
                     </p>
 
                     <Button
@@ -606,8 +615,9 @@ export function AccountSettingsPage() {
                       className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-11 rounded-xl text-xs flex items-center justify-center gap-2"
                     >
                       <LogOut className="h-4 w-4" />
-                      Sign Out of Zylod
+                      {t("Sign Out of Zylod")}
                     </Button>
+                    <Button variant="outline" className="w-full min-h-11" onClick={()=>navigate("delete-account")}>{t("Deactivate account")}</Button>
                   </div>
                 </>
               )}

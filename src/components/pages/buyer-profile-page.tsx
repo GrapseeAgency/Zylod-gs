@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { useWebLocale } from '@/lib/web-locale'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,7 +32,7 @@ interface Order {
   placedAt: string
   totalAmount: number
   status: string
-  itemsCount: number
+  shipmentCount: number
   supplierName?: string
 }
 
@@ -66,6 +67,7 @@ function StatMiniCard({
   trend?: { value: string; up: boolean }
   color?: string
 }) {
+  const {t}=useWebLocale()
   const iconColorMap: Record<string, string> = {
     primary: 'bg-rose-50 text-primary border-rose-100',
     emerald: 'bg-emerald-50 text-emerald-600 border-emerald-100',
@@ -88,7 +90,7 @@ function StatMiniCard({
             {trend.value}
           </div>
         )}
-        <span className="text-[11px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block mt-1 uppercase tracking-wider">{label}</span>
+        <span className="text-[11px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block mt-1 uppercase tracking-wider">{t(label)}</span>
         {badge && (
           <span className="text-[10px] font-bold text-primary bg-rose-50 border border-rose-100 px-2 py-0.5 rounded-full mt-1 inline-block">
             {badge}
@@ -101,6 +103,7 @@ function StatMiniCard({
 
 // ─── ORDER STATUS BADGE ─────────────────────────────────────────────────────
 function OrderStatusBadge({ status }: { status: string }) {
+  const {t}=useWebLocale()
   const map: Record<string, { label: string; className: string }> = {
     delivered: { label: 'Delivered', className: 'bg-emerald-50 text-emerald-700 border-emerald-100' },
     shipped: { label: 'In Transit', className: 'bg-sky-50 text-sky-700 border-sky-100' },
@@ -119,6 +122,7 @@ function OrderStatusBadge({ status }: { status: string }) {
 
 // ─── MAIN BUYER PROFILE COMPONENT ─────────────────────────────────────────────
 export function BuyerProfilePage() {
+  const { t }=useWebLocale()
   const { navigate } = useNavigationStore()
   const { user, token, isAuthenticated, updateUser } = useAuthStore()
   const { formatPrice } = useCurrencyStore()
@@ -135,6 +139,9 @@ export function BuyerProfilePage() {
   const [tradeCredit, setTradeCredit] = useState<TradeCredit | null>(null)
   const [completion, setCompletion] = useState<{ overallCompletionPct: number; sections: { name: string; label: string; isComplete: boolean }[] } | null>(null)
   const [loadingOrders, setLoadingOrders] = useState(false)
+  const [ordersError,setOrdersError]=useState('')
+  const [savedError,setSavedError]=useState('')
+  const [avatarError,setAvatarError]=useState('')
 
   // Uploading avatar
   const avatarInputRef = useRef<HTMLInputElement>(null)
@@ -159,10 +166,11 @@ export function BuyerProfilePage() {
 
   // ─── FETCH ──────────────────────────────────────────────────────────────────
   const fetchProfile = useCallback(async () => {
-    if (!token) return
+    if (!isAuthenticated || user?.userType!=='buyer') return
     try {
       const res = await fetch('/api/profile/me', {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials:'include',
+        ...(token?{headers:{Authorization:`Bearer ${token}`}}:{}),
       })
       if (res.status === 401 || res.status === 403) {
         setSessionExpired(true)
@@ -178,13 +186,14 @@ export function BuyerProfilePage() {
     } catch {
       // Graceful
     }
-  }, [token])
+  }, [token,isAuthenticated,user?.id,user?.userType])
 
   const fetchCompletion = useCallback(async () => {
-    if (!token) return
+    if (!isAuthenticated || user?.userType!=='buyer') return
     try {
       const res = await fetch('/api/profile/completion-status', {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials:'include',
+        ...(token?{headers:{Authorization:`Bearer ${token}`}}:{}),
       })
       if (res.ok) {
         const json = await res.json()
@@ -193,51 +202,53 @@ export function BuyerProfilePage() {
     } catch {
       // Graceful
     }
-  }, [token])
+  }, [token,isAuthenticated,user?.id,user?.userType])
 
   const fetchOrders = useCallback(async () => {
-    if (!token) return
-    setLoadingOrders(true)
+    if (!isAuthenticated || user?.userType!=='buyer') return
+    setLoadingOrders(true);setOrdersError('')
     try {
       const params = new URLSearchParams({
         limit: '20',
         ...(orderStatus !== 'all' ? { status: orderStatus } : {}),
-        ...(orderSearch ? { q: orderSearch } : {}),
+        ...(orderSearch ? { search: orderSearch } : {}),
       })
       const res = await fetch(`/api/orders/my-orders?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials:'include',
+        ...(token?{headers:{Authorization:`Bearer ${token}`}}:{}),
       })
       if (res.ok) {
         const json = await res.json()
-        if (Array.isArray(json.data)) setOrders(json.data)
-      }
-    } catch {
-      // Graceful
-    } finally {
-      setLoadingOrders(false)
-    }
-  }, [token, orderStatus, orderSearch])
+        if(!Array.isArray(json.data))throw new Error('Could not load your order history.')
+        setOrders(json.data.filter((o:any)=>o.id&&typeof o.total_amount==='number'&&o.placed_at).map((o:any)=>{
+          const shipments=Array.isArray(o.sub_orders)?o.sub_orders:[]
+          const statuses=shipments.map((x:any)=>x.status)
+          const status=statuses.length&&statuses.every((s:string)=>s==='delivered')?'delivered':statuses.includes('cancelled')?'cancelled':statuses.includes('shipped')?'shipped':statuses.includes('confirmed')?'confirmed':'pending'
+          const suppliers=Array.from(new Set(shipments.map((x:any)=>x.supplier?.company_name).filter(Boolean))).join(', ')
+          return {id:o.id,orderNumber:o.order_number,placedAt:o.placed_at,totalAmount:o.total_amount,status,shipmentCount:shipments.length,supplierName:suppliers}
+        }))
+      } else throw new Error(`Could not load your order history (HTTP ${res.status}).`)
+    } catch(e) {setOrders([]);setOrdersError(e instanceof Error?e.message:'Could not load your order history.')}
+    finally {setLoadingOrders(false)}
+  }, [token,isAuthenticated,user?.id,user?.userType,orderStatus,orderSearch])
 
   const fetchSavedSuppliers = useCallback(async () => {
-    if (!token) return
-    try {
-      const res = await fetch('/api/suppliers?savedOnly=true&limit=10', {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (res.ok) {
-        const json = await res.json()
-        if (Array.isArray(json.data)) setSavedSuppliers(json.data)
-      }
-    } catch {
-      // Graceful
-    }
-  }, [token])
+    if(!isAuthenticated||user?.userType!=='buyer')return
+    setSavedError('')
+    try{
+      const res=await fetch('/api/buyer/favorite-suppliers',{credentials:'include',...(token?{headers:{Authorization:`Bearer ${token}`}}:{})})
+      const json=await res.json().catch(()=>null)
+      if(!res.ok||!Array.isArray(json?.data))throw new Error(json?.error||'Could not load followed suppliers.')
+      setSavedSuppliers(json.data.map((row:any)=>row.supplier).filter((supplier:any)=>supplier?.id).map((supplier:any)=>({id:supplier.id,name:supplier.companyName,rating:supplier.ratingAvg,verificationStatus:supplier.verificationStatus})))
+    }catch(e){setSavedSuppliers([]);setSavedError(e instanceof Error?e.message:'Could not load followed suppliers.')}
+  },[token,isAuthenticated,user?.id,user?.userType])
 
   const fetchTradeCredit = useCallback(async () => {
-    if (!token) return
+    if (!isAuthenticated || user?.userType!=='buyer') return
     try {
       const res = await fetch('/api/profile/credits', {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials:'include',
+        ...(token?{headers:{Authorization:`Bearer ${token}`}}:{}),
       })
       if (res.ok) {
         const json = await res.json()
@@ -246,7 +257,7 @@ export function BuyerProfilePage() {
     } catch {
       // Graceful
     }
-  }, [token])
+  }, [token,isAuthenticated,user?.id,user?.userType])
 
   useEffect(() => {
     fetchProfile()
@@ -259,19 +270,21 @@ export function BuyerProfilePage() {
   // Avatar Upload
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file || !token) return
+    if (!file || !isAuthenticated) return
 
-    setUploadingAvatar(true)
+    setUploadingAvatar(true);setAvatarError('')
     try {
       const formData = new FormData()
       formData.append('photo', file)
 
       const res = await fetch('/api/profile/photo', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials:'include',
+        ...(token?{headers:{Authorization:`Bearer ${token}`}}:{}),
         body: formData,
       })
 
+      if (!res.ok)throw new Error((await res.json().catch(()=>null))?.error||'Could not save profile photo.')
       if (res.ok) {
         const json = await res.json()
         if (json.data?.avatarUrl) {
@@ -282,7 +295,7 @@ export function BuyerProfilePage() {
         }
       }
     } catch (err) {
-      console.error('Avatar upload failed:', err)
+      setAvatarError(err instanceof Error?err.message:'Could not save profile photo.')
     } finally {
       setUploadingAvatar(false)
     }
@@ -293,16 +306,18 @@ export function BuyerProfilePage() {
   const creditLimit = tradeCredit?.limit ?? 0
   const creditAvailable = tradeCredit?.available ?? 0
   const creditPct = creditLimit > 0 ? Math.min(100, (creditUsed / creditLimit) * 100) : 0
-  const totalOrdersCount = profileData?.stats?.totalOrders ?? orders.length
+  const totalOrdersCount = profileData?.stats?.totalOrders ?? null
+  const emailVerified=profileData?.isEmailVerified??user?.isEmailVerified??false
+  const phoneVerified=profileData?.isPhoneVerified??user?.isPhoneVerified??false
 
   // ─── AUTH GATE (user-scoped data: profile, orders, credits) ─────────────────
   if (sessionExpired) {
-    return <AccountGate title="Session expired" message="Your session has ended. Sign in again to view your buyer profile." />
+    return <AccountGate title={t("Session expired")} message="Your session has ended. Sign in again to view your buyer profile." />
   }
   if (!gateLoading && !isAuthenticated) {
     return (
       <AccountGate
-        title="Sign in to view your buyer profile"
+        title={t("Sign in to view your buyer profile")}
         message="Your buyer profile shows your real orders, saved suppliers and trade credit. Sign in to continue."
       />
     )
@@ -310,7 +325,7 @@ export function BuyerProfilePage() {
   if (isAuthenticated && user && user.userType !== 'buyer') {
     return (
       <AccountGate
-        title="Buyer accounts only"
+        title={t("Buyer accounts only")}
         message={`The buyer profile belongs to buyer accounts — you are signed in as a ${user.userType}.`}
       />
     )
@@ -331,27 +346,27 @@ export function BuyerProfilePage() {
       {/* Header */}
       <header className="sticky top-0 z-40 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('home')} className="p-1 text-slate-700 dark:text-neutral-300" title="Home">
+          <button onClick={() => navigate('home')} className="min-h-11 min-w-11 inline-flex justify-center items-center text-slate-700 dark:text-neutral-300" title={t("Home")}>
             <ArrowLeft className="h-5 w-5" />
           </button>
           <div>
             <span className="text-lg font-black tracking-tight text-primary">Zylod</span>
             <span className="text-[9px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block -mt-0.5 uppercase tracking-widest">
-              Buyer Portal
+              {t("Buyer Portal")}
             </span>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={() => navigate('notification-preferences')}
-            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center text-slate-700 dark:text-neutral-300 relative"
-            title="Notifications"
+            className="w-11 h-11 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center text-slate-700 dark:text-neutral-300 relative"
+            title={t("Notifications")}
           >
             <Bell className="h-4 w-4" />
           </button>
           <button
             onClick={() => navigate('account-settings')}
-            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center text-slate-700 dark:text-neutral-300"
+            className="w-11 h-11 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center text-slate-700 dark:text-neutral-300"
             title="Settings"
           >
             <Settings className="h-4 w-4" />
@@ -366,7 +381,7 @@ export function BuyerProfilePage() {
             <div className="absolute top-3 left-3">
               <span className="bg-black/40 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-full border border-white/20 flex items-center gap-1.5">
                 <ShieldCheck className="h-3 w-3 text-emerald-400" />
-                Verified Trade Account
+                {t(emailVerified&&phoneVerified?'Email and phone verified':emailVerified?'Email verified':phoneVerified?'Phone verified':'Contact not verified')}
               </span>
             </div>
           </div>
@@ -374,7 +389,7 @@ export function BuyerProfilePage() {
           <div className="px-4 pb-4 -mt-10 space-y-4">
             <div className="flex items-end justify-between">
               {/* Avatar */}
-              <div className="relative group cursor-pointer" onClick={() => avatarInputRef.current?.click()}>
+              <div className="relative group">
                 <div className="w-20 h-20 rounded-2xl bg-white dark:bg-gray-900 border-4 border-white shadow-lg overflow-hidden ring-2 ring-rose-100 flex items-center justify-center bg-slate-100 dark:bg-card">
                   {avatarUrl ? (
                     <img
@@ -387,8 +402,8 @@ export function BuyerProfilePage() {
                   )}
                 </div>
                 <button
-                  type="button"
-                  className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl flex items-center justify-center text-white text-xs font-bold"
+                  type="button" aria-label={t("Change profile photo")} onClick={()=>avatarInputRef.current?.click()} disabled={uploadingAvatar}
+                  className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary transition-opacity rounded-2xl flex items-center justify-center text-white text-xs font-bold"
                 >
                   {uploadingAvatar ? <Loader2 className="h-5 w-5 animate-spin" /> : <Camera className="h-5 w-5" />}
                 </button>
@@ -398,27 +413,28 @@ export function BuyerProfilePage() {
                 <Button
                   variant="outline"
                   onClick={() => navigate('edit-profile')}
-                  className="h-8 px-3 rounded-xl text-xs font-bold text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 flex items-center gap-1.5 hover:border-primary hover:text-primary"
+                  className="min-h-11 px-3 rounded-xl text-xs font-bold text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 flex items-center gap-1.5 hover:border-primary hover:text-primary"
                 >
                   <Edit3 className="h-3.5 w-3.5" />
-                  Edit Profile
+                  {t("Edit Profile")}
                 </Button>
                 <Button
                   onClick={() => navigate('wholesale-catalog')}
-                  className="h-8 px-3 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-white shadow-xs flex items-center gap-1.5"
+                  className="min-h-11 px-3 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-white shadow-xs flex items-center gap-1.5"
                 >
                   <ShoppingBag className="h-3.5 w-3.5" />
-                  Browse Catalog
+                  {t("Browse Catalog")}
                 </Button>
               </div>
             </div>
 
+            {avatarError&&<p role="alert" className="text-sm text-destructive">{avatarError}</p>}
             {/* Identity */}
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">{buyerName}</h1>
                 <span className="bg-rose-50 text-primary border border-rose-100 text-[10px] font-black px-2.5 py-0.5 rounded-full">
-                  Wholesale Buyer
+                  {t("Wholesale Buyer")}
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium mt-0.5">
@@ -433,7 +449,7 @@ export function BuyerProfilePage() {
                 Bangladesh
               </span>
               <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-neutral-200">
-                <strong className="text-primary">{totalOrdersCount}</strong> Orders Placed
+                <strong className="text-primary">{totalOrdersCount??'—'}</strong>{" "}{t("Orders Placed")}
               </span>
             </div>
           </div>
@@ -470,7 +486,7 @@ export function BuyerProfilePage() {
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
+                  <span>{t(tab.label)}</span>
                 </button>
               )
             })}
@@ -496,26 +512,26 @@ export function BuyerProfilePage() {
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     <StatMiniCard
                       icon={ShoppingBag}
-                      value={String(totalOrdersCount)}
-                      label="Total Orders"
+                      value={totalOrdersCount==null?'—':String(totalOrdersCount)}
+                      label={t("Total Orders")}
                       color="primary"
                     />
                     <StatMiniCard
                       icon={Building2}
-                      value={String(savedSuppliers.length)}
-                      label="Saved Factories"
+                      value={savedError?'—':String(savedSuppliers.length)}
+                      label={t("Followed suppliers")}
                       color="sky"
                     />
                     <StatMiniCard
                       icon={CreditCard}
-                      value={creditLimit > 0 ? formatPrice(creditAvailable) : 'Active'}
-                      label="Trade Credit"
+                      value={creditLimit>0?formatPrice(creditAvailable):t('Unavailable')}
+                      label={t("Trade Credit")}
                       color="emerald"
                     />
                     <StatMiniCard
                       icon={ShieldCheck}
-                      value="Protected"
-                      label="Trade Assurance"
+                      value={t("Policy")}
+                      label={t("Buyer protection")}
                       color="violet"
                     />
                   </div>
@@ -525,7 +541,7 @@ export function BuyerProfilePage() {
                     <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs" data-testid="profile-completion-card">
                       <div className="flex items-center justify-between gap-3">
                         <div>
-                          <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Profile strength</h2>
+                          <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Profile strength")}</h2>
                           <p className="text-sm text-slate-600 dark:text-neutral-400 dark:text-neutral-500 mt-1">
                             {completion.overallCompletionPct >= 100
                               ? 'Your profile is complete — buyers and suppliers can trust every detail.'
@@ -562,7 +578,7 @@ export function BuyerProfilePage() {
                   {/* Procurement Quick Actions */}
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
                     <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                      Procurement Quick Actions
+                      {t("Procurement Quick Actions")}
                     </h2>
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
                       {[
@@ -592,7 +608,7 @@ export function BuyerProfilePage() {
                               <Icon className="h-4 w-4" />
                             </div>
                             <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100 group-hover:text-primary leading-snug">{label}</h3>
-                            <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{sub}</p>
+                            <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t(sub)}</p>
                           </button>
                         )
                       })}
@@ -612,13 +628,13 @@ export function BuyerProfilePage() {
                       <Input
                         value={orderSearch}
                         onChange={(e) => setOrderSearch(e.target.value)}
-                        placeholder="Search orders..."
+                        placeholder={t("Search orders...")}
                         className="h-12 pl-10 rounded-2xl bg-white dark:bg-gray-900 border-slate-200 dark:border-neutral-800 text-xs font-semibold shadow-2xs"
                       />
                     </div>
 
                     <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-                      {['all', 'pending', 'processing', 'shipped', 'delivered', 'cancelled'].map((s) => (
+                      {['all', 'pending', 'confirmed', 'shipped', 'delivered', 'cancelled'].map((s) => (
                         <button
                           key={s}
                           onClick={() => setOrderStatus(s)}
@@ -628,13 +644,13 @@ export function BuyerProfilePage() {
                               : 'bg-white dark:bg-gray-900 text-slate-600 dark:text-neutral-400 border border-slate-200 dark:border-neutral-800 hover:bg-slate-50 dark:hover:bg-card'
                           }`}
                         >
-                          {s === 'all' ? 'All Orders' : s}
+                          {t(s==='all'?'All Orders':s)}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {loadingOrders ? (
+                  {ordersError ? <div role="alert" className="text-sm text-destructive space-y-2"><p>{t(ordersError)}</p><Button variant="outline" onClick={fetchOrders} className="min-h-11">{t("Retry")}</Button></div> : loadingOrders ? (
                     <div className="space-y-3">
                       {Array.from({ length: 3 }).map((_, i) => (
                         <div key={i} className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 animate-pulse space-y-3">
@@ -656,7 +672,7 @@ export function BuyerProfilePage() {
                                 #{order.orderNumber}
                               </h3>
                               <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                                {order.supplierName || 'Supplier'} • {order.itemsCount || 1} items
+                                {order.supplierName || t('Supplier')} • {order.shipmentCount} {t('shipments')}
                               </p>
                             </div>
                             <OrderStatusBadge status={order.status} />
@@ -670,15 +686,15 @@ export function BuyerProfilePage() {
                           <div className="flex items-center gap-2 pt-2 border-t border-slate-50">
                             <Button
                               onClick={() => navigate('track-order', { orderId: order.id })}
-                              className="flex-1 bg-slate-100 dark:bg-card hover:bg-rose-50 text-slate-700 dark:text-neutral-300 hover:text-primary font-bold h-8 rounded-xl text-[11px]"
+                              className="flex-1 bg-slate-100 dark:bg-card hover:bg-rose-50 text-slate-700 dark:text-neutral-300 hover:text-primary font-bold min-h-11 rounded-xl text-[11px]"
                             >
-                              Track
+                              {t("Track")}
                             </Button>
                             <Button
                               onClick={() => navigate('order-invoice-download', { orderId: order.id })}
-                              className="flex-1 bg-slate-100 dark:bg-card hover:bg-rose-50 text-slate-700 dark:text-neutral-300 hover:text-primary font-bold h-8 rounded-xl text-[11px]"
+                              className="flex-1 bg-slate-100 dark:bg-card hover:bg-rose-50 text-slate-700 dark:text-neutral-300 hover:text-primary font-bold min-h-11 rounded-xl text-[11px]"
                             >
-                              Invoice
+                              {t("Invoice")}
                             </Button>
                           </div>
                         </div>
@@ -687,9 +703,9 @@ export function BuyerProfilePage() {
                   ) : (
                     <div className="bg-white dark:bg-gray-900 rounded-3xl p-12 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
                       <Package className="h-12 w-12 text-slate-200 mx-auto" />
-                      <h3 className="text-sm font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">No orders found</h3>
+                      <h3 className="text-sm font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("No orders found")}</h3>
                       <Button onClick={() => navigate('wholesale-catalog')} className="bg-primary text-white font-bold h-10 rounded-xl text-xs px-6">
-                        Browse Wholesale Catalog
+                        {t("Browse Wholesale Catalog")}
                       </Button>
                     </div>
                   )}
@@ -704,7 +720,7 @@ export function BuyerProfilePage() {
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
                     <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100 flex items-center gap-2">
                       <Search className="h-4 w-4 text-primary" />
-                      Browse by Industry Category
+                      {t("Browse by Industry Category")}
                     </h2>
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 pt-2">
                       {[
@@ -734,7 +750,7 @@ export function BuyerProfilePage() {
               ═══════════════════════════════════════════════════════════ */}
               {activeTab === 'suppliers' && (
                 <>
-                  {savedSuppliers.length > 0 ? (
+                  {savedError ? <p role="alert" className="text-sm text-destructive">{t(savedError)}</p> : savedSuppliers.length > 0 ? (
                     <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
                       {savedSuppliers.map((sup) => (
                         <div key={sup.id} className="bg-white dark:bg-gray-900 rounded-3xl p-4 border border-slate-200 dark:border-neutral-800 shadow-2xs flex items-center justify-between">
@@ -760,10 +776,10 @@ export function BuyerProfilePage() {
                   ) : (
                     <div className="bg-white dark:bg-gray-900 rounded-3xl p-10 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
                       <Building2 className="h-12 w-12 text-slate-200 mx-auto" />
-                      <h3 className="text-sm font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">No saved factories yet</h3>
-                      <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Follow supplier stores to build your shortlist.</p>
+                      <h3 className="text-sm font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("No saved factories yet")}</h3>
+                      <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Follow supplier stores to build your shortlist.")}</p>
                       <Button onClick={() => navigate('wholesale-catalog')} className="bg-primary text-white font-bold h-10 rounded-xl text-xs px-6">
-                        Browse Verified Factories
+                        {t("Browse Verified Factories")}
                       </Button>
                     </div>
                   )}
@@ -778,19 +794,19 @@ export function BuyerProfilePage() {
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
                     <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100 flex items-center gap-2">
                       <CreditCard className="h-4 w-4 text-primary" />
-                      Trade Credit Facility
+                      {t("Trade Credit Facility")}
                     </h2>
                     <p className="text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-                      Online trade credit is currently unavailable. Contact support for an existing arrangement.
+                      {t("Online trade credit is currently unavailable. Contact support for an existing arrangement.")}
                     </p>
                     <div className="bg-slate-50 dark:bg-background rounded-2xl p-4 border border-slate-100 dark:border-neutral-800 space-y-2">
                       <div className="flex justify-between text-xs">
-                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Credit Status</span>
-                        <span className="font-bold text-emerald-600">Active Trade Account</span>
+                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Credit Status")}</span>
+                        <span className="font-bold text-emerald-600">{t("Online credit unavailable")}</span>
                       </div>
                       <div className="flex justify-between text-xs">
-                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Payment Security</span>
-                        <span className="font-bold text-slate-800 dark:text-neutral-200">Trade Assurance Protected</span>
+                        <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Payment Security")}</span>
+                        <span className="font-bold text-slate-800 dark:text-neutral-200">{t("See buyer protection policy")}</span>
                       </div>
                     </div>
                   </div>
@@ -804,10 +820,10 @@ export function BuyerProfilePage() {
                 <>
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center space-y-3">
                     <Heart className="h-10 w-10 text-slate-200 mx-auto" />
-                    <h3 className="text-sm font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Wishlist is empty</h3>
-                    <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Save products to quickly reorder or monitor wholesale price updates.</p>
-                    <Button onClick={() => navigate('wholesale-catalog')} className="bg-primary text-white font-bold h-10 rounded-xl text-xs px-6">
-                      Explore Products
+                    <h3 className="text-sm font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Your wishlist")}</h3>
+                    <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Open your saved products and current wishlist.")}</p>
+                    <Button onClick={() => navigate('wishlist')} className="bg-primary text-white font-bold min-h-11 rounded-xl text-xs px-6">
+                      {t("View wishlist")}
                     </Button>
                   </div>
                 </>
@@ -821,7 +837,7 @@ export function BuyerProfilePage() {
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
                     <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100 flex items-center gap-2">
                       <FileCheck2 className="h-4 w-4 text-primary" />
-                      Trade &amp; Customs Documents
+                      {t("Trade & Customs Documents")}
                     </h2>
                     <div className="space-y-2">
                       {[
@@ -834,7 +850,7 @@ export function BuyerProfilePage() {
                           onClick={() => navigate(page)}
                           className="w-full flex items-center justify-between p-3.5 bg-slate-50 dark:bg-background hover:bg-slate-100 dark:bg-card dark:hover:bg-card rounded-2xl border border-slate-100 dark:border-neutral-800 text-left text-xs font-bold text-slate-800 dark:text-neutral-200"
                         >
-                          <span>{title}</span>
+                          <span>{t(title)}</span>
                           <ChevronRight className="h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
                         </button>
                       ))}
@@ -855,17 +871,18 @@ export function BuyerProfilePage() {
                     >
                       <div className="flex items-center gap-3">
                         <Settings className="h-4 w-4 text-primary" />
-                        <span className="text-xs font-bold text-slate-900 dark:text-neutral-100">Manage All Settings</span>
+                        <span className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Manage All Settings")}</span>
                       </div>
                       <ChevronRight className="h-4 w-4 text-slate-300" />
                     </button>
+                    <button type="button" onClick={()=>navigate('language-settings')} className="w-full min-h-11 p-4 flex items-center justify-between text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"><span className="flex gap-3 items-center text-xs font-bold"><Globe className="h-4 w-4 text-primary"/>{t("Language & Currency")}</span><ChevronRight className="h-4 w-4"/></button>
                     <button
                       onClick={() => navigate('notification-preferences')}
                       className="w-full p-4 flex items-center justify-between text-left hover:bg-slate-50 dark:bg-background dark:hover:bg-card"
                     >
                       <div className="flex items-center gap-3">
                         <Bell className="h-4 w-4 text-primary" />
-                        <span className="text-xs font-bold text-slate-900 dark:text-neutral-100">Notification Preferences</span>
+                        <span className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Notification Preferences")}</span>
                       </div>
                       <ChevronRight className="h-4 w-4 text-slate-300" />
                     </button>
@@ -875,7 +892,7 @@ export function BuyerProfilePage() {
                     >
                       <div className="flex items-center gap-3">
                         <MessageSquare className="h-4 w-4 text-primary" />
-                        <span className="text-xs font-bold text-slate-900 dark:text-neutral-100">Messages</span>
+                        <span className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Messages")}</span>
                       </div>
                       <ChevronRight className="h-4 w-4 text-slate-300" />
                     </button>

@@ -290,15 +290,16 @@ export function AppEntry() {
       try {
         const res = await fetch('/api/auth/session-info', { credentials: 'include' })
         if (res.ok) {
-          if (!useAuthStore.getState().isAuthenticated) {
-            // Cookie is live but the store lost the user → rehydrate from
-            // the server profile so header/UI match the real session.
+          {
+            // The live cookie identifies the actual account, even when a
+            // different role/account was cached locally. Reconcile each boot.
             try {
               const me = await fetch('/api/profile/me', { credentials: 'include' })
               if (me.ok) {
                 const data = await me.json().catch(() => null)
                 const u = data?.data
                 if (u?.id) {
+                  const cached=useAuthStore.getState()
                   useAuthStore.getState().login(
                     {
                       id: u.id,
@@ -310,12 +311,14 @@ export function AppEntry() {
                       avatarUrl: u.avatarUrl || null,
                       isProfileComplete: u.isProfileComplete ?? false,
                       profileCompletionPct: u.profileCompletionPct ?? 0,
+                      isEmailVerified: !!u.isEmailVerified,
+                      isPhoneVerified: !!u.isPhoneVerified,
                       verificationStatus: u.supplierProfile?.verificationStatus,
                       rejectionReason: u.supplierProfile?.rejectionReason ?? null,
                       companyName: u.supplierProfile?.companyName,
                       supplierSlug: u.supplierProfile?.slug,
                     },
-                    useAuthStore.getState().token ?? '', // token lives in the cookie; store value is display-only
+                    cached.user?.id===u.id ? cached.token??'' : '', // never reuse another account's display token
                   )
                   void useCartStore.getState().syncWithApi(u.id)
                 }

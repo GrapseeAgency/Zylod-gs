@@ -1,490 +1,93 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import React, { useEffect, useState } from 'react'
+import { ArrowLeft, Loader2, ShieldCheck, UserRound, Building2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { AccountGate } from '@/components/shared/account-gate'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
-import { AccountGate } from '@/components/shared/account-gate'
-import { toast } from 'sonner'
-import {
-  X, Mail, Phone, Briefcase, CheckCircle2,
-  Check, Loader2, Building2, Factory, Award,
-  ShieldCheck, Upload, Trash2, Globe, MapPin, Landmark
-} from 'lucide-react'
+import { useWebLocale } from '@/lib/web-locale'
 
-export function EditProfilePage() {
-  const { navigate, goBack } = useNavigationStore()
-  const { user, token, isAuthenticated, updateUser } = useAuthStore()
-
-  const [activeSection, setActiveSection] = useState<'personal' | 'business' | 'factory' | 'compliance'>('personal')
-
-  // Personal fields
-  const [firstName, setFirstName] = useState('')
-  const [lastName, setLastName] = useState('')
-  const [email, setEmail] = useState('')
-  const [phone, setPhone] = useState('')
-  const [jobTitle, setJobTitle] = useState('')
-
-  // Business fields
-  const [companyName, setCompanyName] = useState('')
-  const [tradeLicense, setTradeLicense] = useState('')
-  const [taxTin, setTaxTin] = useState('')
-  const [businessType, setBusinessType] = useState('Direct Factory Wholesaler')
-  const [website, setWebsite] = useState('')
-
-  // Factory fields
-  const [factoryAddress, setFactoryAddress] = useState('')
-  const [plantSize, setPlantSize] = useState('')
-  const [monthlyCapacity, setMonthlyCapacity] = useState('')
-  const [productionLines, setProductionLines] = useState('')
-  const [originPort, setOriginPort] = useState('Chittagong Port (BDCGP)')
-
-  const [loading, setLoading] = useState(true)
-  const [sessionExpired, setSessionExpired] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-
-  // Deep links can mount before the boot session probe settles — keep loading briefly.
-  useEffect(() => {
-    if (isAuthenticated) return
-    const t = setTimeout(() => setLoading(false), 1500)
-    return () => clearTimeout(t)
-  }, [isAuthenticated])
-
-  // ─── LOAD INITIAL DATA FROM REAL API ────────────────────────────────────────
-  useEffect(() => {
-    async function loadProfile() {
-      if (!token) {
-        setLoading(false)
-        return
-      }
-      try {
-        const [meRes, bizRes] = await Promise.all([
-          fetch('/api/profile/me', { headers: { Authorization: `Bearer ${token}` } }),
-          fetch('/api/profile/business', { headers: { Authorization: `Bearer ${token}` } }),
-        ])
-
-        if (meRes.status === 401 || meRes.status === 403 || bizRes.status === 401 || bizRes.status === 403) {
-          setSessionExpired(true)
-          return
-        }
-
-        if (meRes.ok) {
-          const meJson = await meRes.json()
-          if (meJson.data) {
-            const fullName = meJson.data.fullName || user?.fullName || ''
-            const parts = fullName.split(' ')
-            setFirstName(parts[0] || '')
-            setLastName(parts.slice(1).join(' ') || '')
-            setEmail(meJson.data.email || user?.email || '')
-            setPhone(meJson.data.phone || user?.phone || '')
-
-            if (meJson.data.supplierProfile) {
-              setCompanyName(meJson.data.supplierProfile.companyName || '')
-              setTradeLicense(meJson.data.supplierProfile.tradeLicenseNumber || '')
-            } else if (meJson.data.buyerProfile) {
-              setCompanyName(meJson.data.buyerProfile.businessName || '')
-            }
-          }
-        }
-
-        if (bizRes.ok) {
-          const bizJson = await bizRes.json()
-          if (bizJson.data) {
-            if (bizJson.data.legalEntityName && !companyName) setCompanyName(bizJson.data.legalEntityName)
-            if (bizJson.data.tradeLicenseNumber && !tradeLicense) setTradeLicense(bizJson.data.tradeLicenseNumber)
-            if (bizJson.data.industryCategory) setBusinessType(bizJson.data.industryCategory)
-          }
-        }
-      } catch {
-        // Fallback to user object
-        if (user) {
-          const parts = (user.fullName || '').split(' ')
-          setFirstName(parts[0] || '')
-          setLastName(parts.slice(1).join(' ') || '')
-          setEmail(user.email || '')
-          setPhone(user.phone || '')
-        }
-      } finally {
-        setLoading(false)
-      }
-    }
-    loadProfile()
-  }, [token, user])
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
-
-    try {
-      const fullName = `${firstName} ${lastName}`.trim()
-      if (token) {
-        const [profileRes, businessRes] = await Promise.all([
-          fetch('/api/profile/me', {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              fullName,
-              phone,
-              email,
-              companyName,
-              businessName: companyName,
-              tradeLicenseNumber: tradeLicense,
-              businessType,
-            }),
-          }),
-          fetch('/api/profile/business', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              legalEntityName: companyName,
-              tradeLicenseNumber: tradeLicense,
-              industryCategory: businessType,
-            }),
-          }),
-        ])
-
-        // HONEST error handling — previously the page navigated to /profile
-        // and showed the green "Saved" state even when the API rejected the
-        // payload (e.g. duplicate email, validation 422).
-        const profileJson = await profileRes.json().catch(() => null)
-        const businessJson = await businessRes.json().catch(() => null)
-        if (!profileRes.ok || !profileJson?.success) {
-          toast.error(profileJson?.error || `Saving your profile failed (HTTP ${profileRes.status}).`)
-          return
-        }
-        // Business profile is allowed to fail gracefully (not every account has one)
-        if (!businessRes.ok && businessRes.status !== 404) {
-          toast.error(businessJson?.error || `Saving your business profile failed (HTTP ${businessRes.status}).`)
-          return
-        }
-      }
-      if (updateUser) {
-        updateUser({ fullName, phone, email })
-      }
-      setSaved(true)
-      toast.success('Profile updated successfully.')
-      setTimeout(() => {
-        navigate('profile')
-      }, 600)
-    } catch (err) {
-      toast.error('Network error — please check your connection and try again.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  if (sessionExpired) {
-    return (
-      <AccountGate
-        title="Session expired"
-        message="Your session has expired. Sign in again to edit your real profile."
-      />
-    )
-  }
-  if (!loading && !isAuthenticated) {
-    return (
-      <AccountGate
-        title="Sign in to edit your profile"
-        message="This form edits your real account details. Sign in to continue."
-      />
-    )
-  }
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <PageLoader label="Loading Profile…" className="min-h-0" />
-      </div>
-    )
-  }
-
-  return (
-    <div className="min-h-screen bg-background pb-24 md:pb-8 text-slate-900 dark:text-neutral-100">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Close">
-          <X className="h-6 w-6 text-primary" />
-        </button>
-        <h1 className="text-base font-black text-primary">Edit Wholesale Profile</h1>
-        <div className="w-6" />
-      </header>
-
-      <main className="px-4 py-5 md:px-6 md:py-6 max-w-lg mx-auto lg:max-w-4xl space-y-4 md:space-y-6">
-        {/* Desktop Page Header */}
-        <h1 className="hidden md:block text-xl md:text-2xl font-black text-primary">Edit Wholesale Profile</h1>
-
-        {/* Step Tabs */}
-        <div className="bg-white dark:bg-gray-900 p-1 rounded-2xl border border-slate-200 dark:border-neutral-800 shadow-2xs flex items-center gap-1 overflow-x-auto no-scrollbar">
-          {[
-            { key: 'personal', label: 'Personal & Contact' },
-            { key: 'business', label: 'Company & Tax' },
-            { key: 'factory', label: 'Factory & Plant' },
-            { key: 'compliance', label: 'Accreditations' },
-          ].map((tab) => {
-            const isActive = activeSection === tab.key
-
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setActiveSection(tab.key as any)}
-                className={`px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                  isActive
-                    ? 'bg-primary text-white shadow-xs font-black'
-                    : 'text-slate-600 dark:text-neutral-400 hover:text-slate-900 hover:bg-slate-50 dark:hover:bg-card'
-                }`}
-              >
-                {tab.label}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Configuration Card */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-5">
-          <form onSubmit={handleSave} className="space-y-4">
-            {/* ─── SECTION 1: PERSONAL ─── */}
-            {activeSection === 'personal' && (
-              <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-2 md:gap-x-4 md:gap-y-4">
-                <div className="md:col-span-2">
-                  <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">Personal &amp; Contact Details</h2>
-                  <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">Primary executive contact for procurement &amp; RFQs.</p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 md:col-span-2">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">First Name</label>
-                    <Input
-                      value={firstName}
-                      onChange={(e) => setFirstName(e.target.value)}
-                      placeholder="First Name"
-                      className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Last Name</label>
-                    <Input
-                      value={lastName}
-                      onChange={(e) => setLastName(e.target.value)}
-                      placeholder="Last Name"
-                      className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Email Address</label>
-                  <div className="relative">
-                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
-                    <Input
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="your.email@example.com"
-                      className="h-11 pl-10 pr-10 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Phone Number</label>
-                  <div className="relative">
-                    <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
-                    <Input
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+880 1700-000000"
-                      className="h-11 pl-10 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1 md:col-span-2">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Job Title / Designation</label>
-                  <div className="relative">
-                    <Briefcase className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
-                    <Input
-                      value={jobTitle}
-                      onChange={(e) => setJobTitle(e.target.value)}
-                      placeholder="e.g. Managing Director / Procurement Manager"
-                      className="h-11 pl-10 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ─── SECTION 2: BUSINESS & TAX ─── */}
-            {activeSection === 'business' && (
-              <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-2 md:gap-x-4 md:gap-y-4">
-                <div className="md:col-span-2">
-                  <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">Company &amp; Legal Entity</h2>
-                  <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">Commercial registration and tax credentials.</p>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Registered Business Name</label>
-                  <Input
-                    value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="Company Legal Name"
-                    className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Trade License Number (BIN/TIN)</label>
-                  <Input
-                    value={tradeLicense}
-                    onChange={(e) => setTradeLicense(e.target.value)}
-                    placeholder="TRD-XXXXX-BD"
-                    className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-bold font-mono"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Tax Identification Number (TIN)</label>
-                  <Input
-                    value={taxTin}
-                    onChange={(e) => setTaxTin(e.target.value)}
-                    placeholder="TIN-XXXXXXX"
-                    className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-bold font-mono"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Primary Business Model</label>
-                  <select
-                    value={businessType}
-                    onChange={(e) => setBusinessType(e.target.value)}
-                    className="w-full h-11 rounded-2xl bg-slate-50 dark:bg-background border border-slate-200 dark:border-neutral-800 text-xs font-semibold px-3.5 text-slate-800 dark:text-neutral-200 focus:outline-none"
-                  >
-                    <option value="OEM / ODM Custom Manufacturer">OEM / ODM Custom Manufacturer</option>
-                    <option value="Direct Factory Wholesaler">Direct Factory Wholesaler</option>
-                    <option value="Raw Materials Supplier">Raw Materials Supplier</option>
-                    <option value="Export Trading House">Export Trading House</option>
-                  </select>
-                </div>
-              </div>
-            )}
-
-            {/* ─── SECTION 3: FACTORY & PRODUCTION ─── */}
-            {activeSection === 'factory' && (
-              <div className="space-y-4">
-                <div>
-                  <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">Manufacturing &amp; Facilities</h2>
-                  <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">Showcase production footprint to global buyers.</p>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Primary Plant Location</label>
-                  <Input
-                    value={factoryAddress}
-                    onChange={(e) => setFactoryAddress(e.target.value)}
-                    placeholder="e.g. Gazipur / Tejgaon, Dhaka, Bangladesh"
-                    className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Plant Footprint</label>
-                    <Input
-                      value={plantSize}
-                      onChange={(e) => setPlantSize(e.target.value)}
-                      placeholder="e.g. 50,000 sq ft"
-                      className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Monthly Output</label>
-                    <Input
-                      value={monthlyCapacity}
-                      onChange={(e) => setMonthlyCapacity(e.target.value)}
-                      placeholder="e.g. 10,000 units"
-                      className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300">Primary Departure Port</label>
-                  <Input
-                    value={originPort}
-                    onChange={(e) => setOriginPort(e.target.value)}
-                    placeholder="Chittagong Port (BDCGP)"
-                    className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* ─── SECTION 4: COMPLIANCE & CERTIFICATES ─── */}
-            {activeSection === 'compliance' && (
-              <div className="space-y-4">
-                <div>
-                  <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">Accreditations &amp; Testing</h2>
-                  <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">Audited standards for trade compliance.</p>
-                </div>
-
-                <div className="p-4 bg-slate-50 dark:bg-background rounded-2xl border border-slate-200 dark:border-neutral-800 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-3">
-                    <Award className="h-5 w-5 text-primary" />
-                    <div>
-                      <h3 className="font-bold text-slate-900 dark:text-neutral-100">Merchant Trade Verification</h3>
-                      <p className="text-[10px] text-emerald-600 font-bold">Government Verified</p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md border border-emerald-100">Verified</span>
-                </div>
-              </div>
-            )}
-
-            {/* Actions */}
-            <div className="flex items-center gap-3 pt-3 border-t border-slate-100 dark:border-neutral-800">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={goBack}
-                className="flex-1 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold h-12 rounded-2xl text-xs"
-              >
-                Cancel
-              </Button>
-
-              <Button
-                type="submit"
-                disabled={saving}
-                className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
-              >
-                {saving ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Updating Profile...
-                  </>
-                ) : saved ? (
-                  <>
-                    <Check className="h-4 w-4" />
-                    Updated!
-                  </>
-                ) : (
-                  'Save All Changes'
-                )}
-              </Button>
-            </div>
-          </form>
-        </div>
-      </main>
-    </div>
-  )
+type Profile = {
+  id: string; userType: string; fullName?: string|null; email?: string|null; phone?: string|null
+  isEmailVerified?: boolean; isPhoneVerified?: boolean
+  buyerProfile?: {fullName:string; businessName?:string|null; businessType?:string|null}|null
+  supplierProfile?: {companyName:string; tradeLicenseNumber:string}|null
 }
 
+export function EditProfilePage(){
+  const {t}=useWebLocale()
+  const {goBack,navigate}=useNavigationStore()
+  const {user,isAuthenticated,updateUser}=useAuthStore()
+  const [profile,setProfile]=useState<Profile|null>(null)
+  const [name,setName]=useState(''), [business,setBusiness]=useState(''), [license,setLicense]=useState('')
+  const [loading,setLoading]=useState(true), [saving,setSaving]=useState(false), [error,setError]=useState(''), [saved,setSaved]=useState(false), [retry,setRetry]=useState(0)
+  const [expired,setExpired]=useState(false)
+  useEffect(()=>{
+    if(!isAuthenticated) return
+    const controller=new AbortController()
+    setLoading(true);setProfile(null);setError('');setExpired(false);setSaved(false)
+    fetch('/api/profile/me',{credentials:'include',signal:controller.signal}).then(async response=>{
+      if(response.status===401||response.status===403){if(!controller.signal.aborted)setExpired(true);return}
+      const json=await response.json().catch(()=>null)
+      if(!response.ok||!json?.success||!json.data)throw new Error(json?.error||'Could not load your profile.')
+      if(controller.signal.aborted)return
+      const p:Profile=json.data
+      setProfile(p)
+      setName(p.buyerProfile?.fullName||p.fullName||'')
+      setBusiness(p.supplierProfile?.companyName||p.buyerProfile?.businessName||'')
+      setLicense(p.supplierProfile?.tradeLicenseNumber||'')
+    }).catch(e=>{if(!controller.signal.aborted)setError(e.message||'Could not load your profile.')}).finally(()=>{if(!controller.signal.aborted)setLoading(false)})
+    return ()=>controller.abort()
+  },[isAuthenticated,user?.id,retry])
+  const supplier=profile?.userType==='supplier'
+  const buyer=profile?.userType==='buyer'
+  const save=async(e:React.FormEvent)=>{
+    e.preventDefault()
+    if(!profile||(!supplier&&!buyer)||saving)return
+    setError('');setSaved(false);setSaving(true)
+    try{
+      // One persisted command, no fake success for unimplemented fields and no contact mutation.
+      const payload=supplier?{companyName:business.trim(),tradeLicenseNumber:license.trim()}:{fullName:name.trim(),businessName:business.trim()}
+      const res=await fetch('/api/profile/me',{method:'PATCH',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+      const json=await res.json().catch(()=>null)
+      if(res.status===401){setExpired(true);return}
+      if(!res.ok||!json?.success)throw new Error(json?.error||'Could not save your profile.')
+      updateUser({fullName:supplier?business.trim():name.trim()})
+      setSaved(true)
+    }catch(e){setError(e instanceof Error?e.message:'Could not save your profile.')}
+    finally{setSaving(false)}
+  }
+  if(!isAuthenticated||expired)return <AccountGate title={t('Sign in to edit your profile')} message={t('Sign in to view and manage your profile.')} />
+  return <div className="min-h-screen bg-background pb-24">
+    <main className="mx-auto max-w-3xl p-4 sm:p-6 space-y-4">
+      <header className="flex items-center gap-3">
+        <Button variant="outline" size="icon" className="size-11 shrink-0" aria-label={t('Back')} onClick={goBack}><ArrowLeft className="size-5"/></Button>
+        <div className="min-w-0"><h1 className="text-xl font-bold">{t('Edit Profile')}</h1><p className="text-muted-foreground text-sm">{t('Manage the personal and business information stored on your account.')}</p></div>
+      </header>
+      {loading?<p role="status" className="p-5 flex gap-2 items-center"><Loader2 className="size-4 animate-spin"/>{t('Loading your account…')}</p>:null}
+      {error&&<div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{t(error)} {!profile&&<Button variant="outline" className="min-h-11 mt-3 block" onClick={()=>setRetry(v=>v+1)}>{t('Retry')}</Button>}</div>}
+      {profile&&<form onSubmit={save} className="space-y-4">
+        <section className="bg-card border border-border rounded-2xl p-4 sm:p-6 space-y-4">
+          <h2 className="flex items-center gap-2 font-semibold"><UserRound className="size-5 text-primary"/>{t('Account Credentials')}</h2>
+          {buyer&&<div><label htmlFor="profile-full-name" className="text-sm font-medium block mb-1.5">{t('Full name')}</label><Input className="min-h-11" id="profile-full-name" value={name} onChange={e=>{setName(e.target.value);setSaved(false)}} maxLength={120} required/></div>}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="min-w-0"><label htmlFor="profile-email" className="text-sm font-medium block mb-1.5">{t('Email Address')}</label><Input className="min-h-11 bg-muted" id="profile-email" value={profile.email||''} placeholder={t('Not provided')} readOnly aria-describedby="contact-policy"/><span className="mt-1 block text-xs text-muted-foreground">{t(profile.isEmailVerified?'Verified':'Not verified')}</span></div>
+            <div className="min-w-0"><label htmlFor="profile-phone" className="text-sm font-medium block mb-1.5">{t('Phone Number')}</label><Input className="min-h-11 bg-muted" id="profile-phone" value={profile.phone||''} placeholder={t('Not provided')} readOnly aria-describedby="contact-policy"/><span className="mt-1 block text-xs text-muted-foreground">{t(profile.isPhoneVerified?'Verified':'Not verified')}</span></div>
+          </div>
+          <p id="contact-policy" className="flex gap-2 items-start text-sm text-muted-foreground"><ShieldCheck className="size-5 shrink-0 text-primary"/>{t('Verified contact changes require a separate verification workflow, which is not available here. Your email and phone cannot be edited on this page.')}</p>
+        </section>
+        {(buyer||supplier)&&<section className="bg-card border border-border rounded-2xl p-4 sm:p-6 space-y-4">
+          <h2 className="flex items-center gap-2 font-semibold"><Building2 className="size-5 text-primary"/>{t('Business Information')}</h2>
+          <div><label htmlFor="profile-business-name" className="text-sm font-medium block mb-1.5">{t(supplier?'Company name':'Business name')}</label><Input id="profile-business-name" className="min-h-11" value={business} onChange={e=>{setBusiness(e.target.value);setSaved(false)}} maxLength={120} required={supplier}/></div>
+          {supplier&&<div><label htmlFor="profile-license" className="text-sm font-medium block mb-1.5">{t('Trade License')}</label><Input id="profile-license" className="min-h-11" value={license} onChange={e=>{setLicense(e.target.value);setSaved(false)}} maxLength={60} required/><p className="mt-2 text-xs text-muted-foreground">{t('Changes to verified legal details require review.')}</p></div>}
+          {supplier&&<div className="flex gap-2 flex-wrap"><Button type="button" variant="outline" className="min-h-11" onClick={()=>navigate('tax-information')}>{t('Tax identification')}</Button><Button type="button" variant="outline" className="min-h-11" onClick={()=>navigate('seller-verification')}>{t('Verification')}</Button></div>}
+        </section>}
+        {saved&&<p role="status" className="text-sm font-medium text-emerald-700">{t('Profile updated successfully.')}</p>}
+        {(supplier||buyer)&&<div className="flex flex-wrap items-center justify-end gap-2"><Button type="button" variant="outline" className="min-h-11" onClick={goBack}>{t('Cancel')}</Button><Button type="submit" className="min-h-11" disabled={saving}>{saving?<Loader2 className="size-4 animate-spin mr-2"/>:null}{t('Save changes')}</Button></div>}
+      </form>}
+    </main>
+  </div>
+}
 export default EditProfilePage
-import { PageLoader } from '@/components/ui/page-loader'
