@@ -87,6 +87,8 @@ fun ProductDetailDto.purchaseIssue(raw: String, variantId: String?): String? {
     if (!isActive || !isApproved) return "This product is no longer available."
     if (variants.isNotEmpty() && selectedVariant(variantId) == null) return "Choose a specific product variant."
     if (variantId != null && selectedVariant(variantId) == null) return "Choose a valid product variant."
+    if (selectedVariant(variantId)?.let { !validRecordedVariantIdentity(it.variantName, it.variantValue, it.skuWire) } == true)
+        return CART_VARIANT_UNAVAILABLE
     return wholesaleQuantityIssue(raw, moq, purchaseStock(variantId), maxOrderQty)
 }
 

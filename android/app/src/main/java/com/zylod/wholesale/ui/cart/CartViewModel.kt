@@ -232,8 +232,9 @@ class CartViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun setQuantityInput(item: CartItemData, raw: String) {
-        if (!item.purchaseBasisAvailable) {
-            _itemErrors.update { it + (item.id to com.zylod.wholesale.data.api.CART_BASIS_UNAVAILABLE) }
+        if (!item.purchaseBasisAvailable || !item.variantIdentityAvailable) {
+            val problem = if (!item.purchaseBasisAvailable) com.zylod.wholesale.data.api.CART_BASIS_UNAVAILABLE else com.zylod.wholesale.data.api.CART_VARIANT_UNAVAILABLE
+            _itemErrors.update { it + (item.id to problem) }
             return
         }
         val issue = wholesaleQuantityIssue(raw, item.moq, item.stockQuantity, item.maxOrderQty)

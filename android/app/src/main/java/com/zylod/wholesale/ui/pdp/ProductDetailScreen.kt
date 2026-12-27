@@ -113,6 +113,8 @@ import com.zylod.wholesale.data.api.purchaseIssue
 import com.zylod.wholesale.data.api.purchaseStock
 import com.zylod.wholesale.data.api.purchaseStep
 import com.zylod.wholesale.data.api.selectedVariant
+import com.zylod.wholesale.data.api.recordedSku
+import com.zylod.wholesale.data.api.validRecordedVariantIdentity
 import com.zylod.wholesale.data.api.wholesaleBundleLabel
 import com.zylod.wholesale.data.api.wholesaleOrderUnit
 import com.zylod.wholesale.data.api.wholesaleQuantityCap
@@ -560,9 +562,10 @@ private fun ProductInfo(
             // Price belongs to the exact valid selected SKU and quantity.
             val orderUnit = wholesaleOrderUnit(product.unit, product.bundleSize)
             val selected = product.selectedVariant(selectedVariantId)
+            val selectedIdentityKnown = selected?.let { validRecordedVariantIdentity(it.variantName, it.variantValue, it.skuWire) } == true
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 10.dp)) {
                 Text(
-                    applicablePrice?.let(::formatBdt) ?: if (product.variants.isNotEmpty() && selected == null) "Choose a variant" else "Check quantity",
+                    applicablePrice?.let(::formatBdt) ?: if (product.variants.isNotEmpty() && selected == null) "Choose a variant" else if (selected != null && !selectedIdentityKnown) "Option unavailable" else "Check quantity",
                     fontSize = if (applicablePrice != null) 22.sp else 16.sp,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.primary,
@@ -598,6 +601,7 @@ private fun ProductInfo(
                     items(product.variants, key = { it.id }, contentType = { "variant" }) { variant ->
                         val selected = selectedVariantId == variant.id
                         val outOfStock = minOf(product.stockQuantity, variant.stockQuantity) < product.moq
+                        val actualIdentity = validRecordedVariantIdentity(variant.variantName, variant.variantValue, variant.skuWire)
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = when {
@@ -619,7 +623,7 @@ private fun ProductInfo(
                                 },
                         ) {
                             Text(
-                                listOfNotNull(variant.variantName, variant.variantValue).distinct().joinToString(": ").ifBlank { "Variant" } + (if (outOfStock) " · below MOQ" else ""),
+                                (if (actualIdentity) "${variant.variantName}: ${variant.variantValue}" else "Option details unavailable") + (if (outOfStock) " · below MOQ" else ""),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = when {
@@ -632,6 +636,11 @@ private fun ProductInfo(
                         }
                     }
                 }
+                if (selected != null) Text(
+                    if (selectedIdentityKnown) recordedSku(selected.skuWire)?.let { "SKU $it" } ?: "No SKU assigned" else "Actual option identity is unavailable",
+                    fontSize = 11.sp, color = if (selectedIdentityKnown) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 5.dp).testTag("pdp-selected-sku"),
+                )
             }
 
             // The literal MOQ is never ceiled. Input accepts exact decimals
@@ -639,7 +648,7 @@ private fun ProductInfo(
             val stock = product.purchaseStock(selectedVariantId)
             val cap = wholesaleQuantityCap(stock, product.maxOrderQty)
             val issue = product.purchaseIssue(quantityInput, selectedVariantId)
-            val selectedValid = product.variants.isEmpty() || selected != null
+            val selectedValid = product.variants.isEmpty() || selectedIdentityKnown
             Column(Modifier.fillMaxWidth().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Quantity (MOQ: " + exactQuantityText(product.moq) + ")", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
@@ -653,7 +662,7 @@ private fun ProductInfo(
                     onAdjust = vm::adjustQuantity,
                 )
                 if (selectedValid && cap >= product.moq) Text("Available up to " + exactQuantityText(cap) + " " + orderUnit, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (issue != null) Text(issue, fontSize = 11.sp, color = if (selectedValid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("pdp-quantity-issue"))
+                if (issue != null) Text(issue, fontSize = 11.sp, color = if (selectedValid || selected != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("pdp-quantity-issue"))
             }
         }
     }

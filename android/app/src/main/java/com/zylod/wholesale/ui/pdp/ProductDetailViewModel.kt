@@ -463,6 +463,8 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                         id = storedId, productId = product.id, productName = product.name,
                         productSlug = product.slug.orEmpty(), productImage = product.thumbnailUrl ?: product.galleryImages.firstOrNull(),
                         variantId = variant?.id, variantName = variant?.variantName, variantValue = variant?.variantValue,
+                        variantSku = com.zylod.wholesale.data.api.recordedSku(variant?.skuWire),
+                        variantIdentityAvailable = variant == null || com.zylod.wholesale.data.api.validRecordedVariantIdentity(variant.variantName, variant.variantValue, variant.skuWire),
                         quantity = storedQty, unitPrice = pricedUnit, totalPrice = pricedUnit * storedQty,
                         moq = product.moq, maxOrderQty = product.maxOrderQty, supplierId = product.supplier?.id.orEmpty(),
                         supplierName = product.supplier?.companyName.orEmpty(), supplierSlug = product.supplier?.slug.orEmpty(),

@@ -505,6 +505,21 @@ private fun CheckoutFormBody(
                 }
             }
         }
+        if (state.variantIdentityReview != null) item(key = "variant-identity-review") {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .45f))) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text(state.variantIdentityReview, fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurface)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = state.variantIdentityAccepted, onCheckedChange = vm::acceptVariantIdentity,
+                            enabled = !state.submitting && !state.pendingRecovery && state.cartError.isBlank(),
+                            modifier = Modifier.testTag("checkout-variant-identity-consent"))
+                        Text("I reviewed the current selected option and SKU for these goods.",
+                            fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
         item(key = "shipping") {
             CheckoutShippingCard(state = state, vm = vm, emerald = emerald, red700 = red700)
         }
@@ -516,7 +531,7 @@ private fun CheckoutFormBody(
         }
         item(key = "caption") {
             Text(
-                "Your reviewed unit, pack and prices are checked against the live catalog before ordering. Stock and MOQ are enforced server-side.",
+                "Your reviewed unit, pack, selected option and prices are checked against the live catalog before ordering. Stock and MOQ are enforced server-side.",
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -851,8 +866,14 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
                         item.pricingIssue?.takeIf(String::isNotBlank)?.let {
                             Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                         }
-                        if (item.variantName != null && item.variantValue != null) Text("${item.variantName}: ${item.variantValue}",
-                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        checkoutVariantIdentity(item)?.let { option ->
+                            Text("${option.variantName}: ${option.variantValue}", fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("checkout-option-" + item.id))
+                            Text(option.sku?.let { "SKU $it" } ?: "No SKU assigned", fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("checkout-sku-" + item.id))
+                        }
                         Text(item.supplierName.ifBlank { "Supplier" }, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (checkoutRowEligible(item)) {
                             // New listings are exact BDT hundredths. A historical

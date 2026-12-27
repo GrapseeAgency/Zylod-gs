@@ -40,11 +40,19 @@ class WholesaleQuantityTest {
 
     @Test fun selectedVariantAndParentStockBothBoundPurchase() {
         val product=ProductDetailDto(id="p",name="Fixture",moq=.25,stockQuantity=.3,
-            variants=listOf(ProductVariantDto(id="v",stockQuantity=1.0)),maxOrderQty=.3)
+            variants=listOf(ProductVariantDto(id="v",variantName="Grade",variantValue="Natural",stockQuantity=1.0,skuWire=null)),maxOrderQty=.3)
         assertNotNull(product.purchaseIssue("0.25", null))
         assertNull(product.purchaseIssue("0.25", "v"))
         assertNotNull(product.purchaseIssue("0.31", "v"))
         assertEquals(.3, product.purchaseStock("v"), 0.0)
+    }
+    @Test fun actualSelectedPdpIdentityRequiredBeforeAddOrBuyNow() {
+        val good=ProductVariantDto(id="v",variantName="Grade",variantValue="Natural",stockQuantity=1.0,skuWire=null)
+        val product=ProductDetailDto(id="p",name="Fixture",moq=.25,stockQuantity=.3,variants=listOf(good),maxOrderQty=.3)
+        assertNull(product.purchaseIssue("0.25","v"))
+        for (bad in listOf(good.copy(skuWire=kotlinx.serialization.json.JsonObject(emptyMap())),good.copy(variantName=null),good.copy(variantValue=""),good.copy(skuWire=kotlinx.serialization.json.JsonPrimitive(45))))
+            assertEquals(CART_VARIANT_UNAVAILABLE,product.copy(variants=listOf(bad)).purchaseIssue("0.25","v"))
+        assertNull(product.copy(variants=emptyList()).purchaseIssue("0.25",null))
     }
     @Test fun cartRepricingPreservesVariantOverrideAndBaseFallback() {
         val item=CartItemData(id="line",productId="p",productName="Fixture",supplierId="s",quantity=.25,
@@ -59,7 +67,7 @@ class WholesaleQuantityTest {
         val mapped=ServerCartItemDto(id="c",productId="p",variantId="v",quantity=.25,supplierId="s",
             product=ServerCartProductDto(id="p",basePrice=100.0,moq=.25,unit="pcs",bundleSize=50.0,stockQuantity=.3,
                 priceTiers=listOf(PriceTierDto(minQty=.25,pricePerUnit=80.0))),
-            variant=ServerCartVariantDto(priceOverride=120.0,stockQuantity=.5)).toCartItemData("Fixture")!!
+            variant=ServerCartVariantDto(priceOverride=120.0,stockQuantity=.5,id="v",productId="p",variantName="Grade",variantValue="Natural",skuWire=null)).toCartItemData("Fixture")!!
         assertEquals(.25,mapped.quantity,0.0)
         assertEquals(.3,mapped.stockQuantity!!,0.0)
         assertEquals(120.0,mapped.unitPrice,0.0)

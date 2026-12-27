@@ -2,6 +2,9 @@ package com.zylod.wholesale.ui.checkout
 
 import com.zylod.wholesale.data.api.CartItemData
 import com.zylod.wholesale.data.api.CART_BASIS_UNAVAILABLE
+import com.zylod.wholesale.data.api.CART_VARIANT_UNAVAILABLE
+import com.zylod.wholesale.data.api.canonicalRecordedSku
+import com.zylod.wholesale.data.api.CheckoutVariantIdentity
 import com.zylod.wholesale.data.api.validRecordedCartBasis
 import com.zylod.wholesale.data.api.CheckoutCreateItem
 import com.zylod.wholesale.data.api.CheckoutCreatePayload
@@ -79,9 +82,45 @@ internal fun checkoutChangedBasis(previous: List<CartItemData>, current: List<Ca
     return null
 }
 
+/** Only an actual complete selected option relation can be reviewed. Base
+ * lines intentionally omit option assertions. Names/value are exact and the
+ * optional SKU uses the server's existing trim/null identity convention. */
+internal fun checkoutVariantIdentity(item: CartItemData): CheckoutVariantIdentity? {
+    if (item.variantId.isNullOrBlank() || !item.variantIdentityAvailable) return null
+    val name = item.variantName?.takeIf { canonicalRecordedSku(it) != null } ?: return null
+    val value = item.variantValue?.takeIf { canonicalRecordedSku(it) != null } ?: return null
+    return CheckoutVariantIdentity(name, value, canonicalRecordedSku(item.variantSku))
+}
+
+internal fun checkoutVariantIdentityLabel(identity: CheckoutVariantIdentity?): String? {
+    if (identity == null || canonicalRecordedSku(identity.variantName) == null || canonicalRecordedSku(identity.variantValue) == null) return null
+    val sku = canonicalRecordedSku(identity.sku)
+    return "${identity.variantName}: ${identity.variantValue}" + if (sku == null) " (no SKU assigned)" else " (SKU $sku)"
+}
+
+internal fun checkoutVariantReviewMessage(expected: CheckoutVariantIdentity?, current: CheckoutVariantIdentity?): String {
+    val before=checkoutVariantIdentityLabel(expected)
+    val after=checkoutVariantIdentityLabel(current)
+    return if (before != null && after != null) "The selected option changed from $before to $after. Review this actual option before confirming again."
+    else "A selected option or SKU changed. Review the current option before confirming again."
+}
+
+internal fun checkoutChangedVariantIdentity(previous: List<CartItemData>, current: List<CartItemData>): String? {
+    val byId=previous.associateBy { it.id }
+    for (row in current) {
+        val old=byId[row.id] ?: continue
+        if (row.productId != old.productId || row.variantId != old.variantId || row.variantId == null) continue
+        val before=checkoutVariantIdentity(old) ?: continue
+        val after=checkoutVariantIdentity(row) ?: continue
+        if (before != after) return checkoutVariantReviewMessage(before,after)
+    }
+    return null
+}
+
 internal fun checkoutRowEligible(item: CartItemData): Boolean = item.id.isNotBlank() && !item.id.startsWith("local-") &&
     item.productId.isNotBlank() && item.supplierId.isNotBlank() && item.pricingIssue.isNullOrBlank() &&
-    purchaseQuantity(item.quantity) != null && item.unitPrice.isFinite() && item.unitPrice > 0.0 && checkoutPurchaseBasis(item) != null
+    purchaseQuantity(item.quantity) != null && item.unitPrice.isFinite() && item.unitPrice > 0.0 && checkoutPurchaseBasis(item) != null &&
+        item.variantIdentityAvailable && (item.variantId == null || checkoutVariantIdentity(item) != null)
 
 /** The backend quotes exact purchase hundredths × measured kg thousandths.
  * Weight is per whole purchasable unit (already includes a bundle's contents).
@@ -134,6 +173,7 @@ internal fun checkoutServerSelection(cart: ServerCartDto, requestedIds: List<Str
             val basis = raw.product?.let { checkoutPurchaseBasis(actualUnit, actualBundle) }
             val issue = raw.pricingIssue?.takeIf(String::isNotBlank)
                 ?: (if (basis == null) CART_BASIS_UNAVAILABLE else null)
+                ?: (if (!item.variantIdentityAvailable) CART_VARIANT_UNAVAILABLE else null)
                 ?: if (supplier == null || (raw.supplierId != null && raw.supplierId != supplier) || actualPrice == null || validTotal == null)
                     "Current supplier or price information is unavailable. Refresh the cart." else null
             if (rows.containsKey(raw.id)) return CheckedServerCart(emptyList(), "The cart returned conflicting item identities. Refresh and try again.")
@@ -156,7 +196,7 @@ internal fun checkoutServerSelection(cart: ServerCartDto, requestedIds: List<Str
  * new order is submitted. Changed terms ask the buyer to review again. */
 internal fun checkoutCartFingerprint(items: List<CartItemData>): String = items.sortedBy { it.id }.joinToString("") { row ->
     listOf(row.id, row.productId, row.productName, row.variantId.orEmpty(), row.variantName.orEmpty(),
-        row.variantValue.orEmpty(), row.supplierId, row.quantity.toString(), row.unitPrice.toString(),
+        row.variantValue.orEmpty(), canonicalRecordedSku(row.variantSku).orEmpty(), row.variantIdentityAvailable.toString(), row.supplierId, row.quantity.toString(), row.unitPrice.toString(),
         row.weightKg?.toString().orEmpty(), checkoutPurchaseBasis(row)?.bundleSize?.toString().orEmpty(), row.unit,
         row.moq.toString(), row.maxOrderQty?.toString().orEmpty(), row.pricingIssue.orEmpty())
         .joinToString("") { "${it.length}:$it" }
@@ -189,7 +229,8 @@ internal fun buildCheckoutAttempt(json: Json, rows: List<CartItemData>, addressI
     val payload = CheckoutCreatePayload(shippingAddressId = addressId, paymentMethod = paymentMethod,
         couponCode = coupon, shippingChoices = choices.ifEmpty { null }, acceptSeparateShipping = acceptedSeparateShipping,
         cartItemIds = ids, items = rows.map { CheckoutCreateItem(productId = it.productId, variantId = it.variantId,
-            quantity = it.quantity, expectedUnitPrice = it.unitPrice, expectedPurchaseBasis = requireNotNull(checkoutPurchaseBasis(it))) })
+            quantity = it.quantity, expectedUnitPrice = it.unitPrice, expectedPurchaseBasis = requireNotNull(checkoutPurchaseBasis(it)),
+            expectedVariantIdentity = if (it.variantId == null) null else requireNotNull(checkoutVariantIdentity(it))) })
     // The basis object's nullable bundle field is REQUIRED by the server.
     // Other absent default-null optional fields remain omitted. Previously
     // persisted attempts bypass this builder and retain their exact body.

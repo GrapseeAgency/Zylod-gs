@@ -3,6 +3,7 @@ package com.zylod.wholesale.ui.checkout
 import com.zylod.wholesale.data.api.CartItemData
 import com.zylod.wholesale.data.api.CheckoutShippingChoice
 import com.zylod.wholesale.data.api.CheckoutPurchaseBasis
+import com.zylod.wholesale.data.api.CheckoutVariantIdentity
 import com.zylod.wholesale.data.api.ServerCartDto
 import com.zylod.wholesale.data.api.AddressDto
 import com.zylod.wholesale.data.api.toCartItemData
@@ -15,7 +16,8 @@ class CheckoutContractTest {
     private fun row(id: String = "line-a", supplier: String = "seller-a", quantity: Double = 0.26,
         price: Double = 120.0, weight: Double? = 0.141, variant: String? = "variant-a", bundle: Double? = null) =
         CartItemData(id = id, productId = "product-$id", productName = "Actual fixture $id", variantId = variant,
-            quantity = quantity, unitPrice = price, totalPrice = quantity * price, supplierId = supplier,
+            variantName = variant?.let { "Grade" }, variantValue = variant?.let { "Natural" }, variantSku = variant?.let { "SKU-NATURAL" },
+            variantIdentityAvailable = true, quantity = quantity, unitPrice = price, totalPrice = quantity * price, supplierId = supplier,
             weightKg = weight, bundleSize = bundle, unit = "kg")
 
     @Test fun exactMeasuredWeightDoesNotRoundToGramOrMultiplyPackContents() {
@@ -51,7 +53,7 @@ class CheckoutContractTest {
 
     @Test fun selectedRowsMustBeCurrentRealServerIdsAndCurrentAuthoritativePrices() {
         val cart = json.decodeFromString<ServerCartDto>("""{"suppliers":[{"supplierId":"seller-a","supplierName":"Supplier A","items":[
-            {"id":"line-a","productId":"p-a","variantId":"v-a","quantity":0.26,"supplierId":"seller-a","product":{"id":"p-a","name":"Rice","weightKg":0.141,"unit":"kg","bundleSize":null},"variant":{"variantName":"Grade","variantValue":"Natural"},"unitPrice":120,"totalPrice":31.2,"pricingIssue":null},
+            {"id":"line-a","productId":"p-a","variantId":"v-a","quantity":0.26,"supplierId":"seller-a","product":{"id":"p-a","name":"Rice","weightKg":0.141,"unit":"kg","bundleSize":null},"variant":{"id":"v-a","productId":"p-a","variantName":"Grade","variantValue":"Natural","sku":"SKU-NATURAL"},"unitPrice":120,"totalPrice":31.2,"pricingIssue":null},
             {"id":"line-b","productId":"p-b","quantity":2,"supplierId":"seller-a","product":{"id":"p-b","name":"Pack","bundleSize":50,"unit":"pcs"},"unitPrice":100,"totalPrice":200,"pricingIssue":null},
             {"id":"line-legacy","productId":"p-c","quantity":1,"supplierId":"seller-a","product":{"id":"p-c","name":"Old","basePrice":100}}]}]}""")
         val chosen = checkoutServerSelection(cart, listOf("line-b", "line-a"))
@@ -103,6 +105,7 @@ class CheckoutContractTest {
         val restored = json.decodeFromString<com.zylod.wholesale.data.api.CheckoutCreatePayload>(old)
         assertNull(restored.items.single().expectedUnitPrice)
         assertNull(restored.items.single().expectedPurchaseBasis)
+        assertNull(restored.items.single().expectedVariantIdentity)
     }
 
     @Test fun newDurableIntentSendsExplicitPlainNullAndActualPackDigits() {
@@ -179,6 +182,58 @@ class CheckoutContractTest {
         assertTrue(changed.copy(purchaseBasisAccepted=true).canPlaceOrder)
         assertFalse(changed.copy(purchaseBasisAccepted=true,separateShippingAccepted=false).canPlaceOrder)
         assertFalse(changed.copy(purchaseBasisAccepted=true, cartError="Purchase unit unavailable").canPlaceOrder)
+    }
+
+    @Test fun variantSkuWireDistinguishesActualExplicitNullFromMissingAndMalformed() {
+        fun cart(option: String): ServerCartDto = json.decodeFromString("""{"suppliers":[{"supplierId":"seller-a","items":[{"id":"line-a","productId":"p-a","variantId":"v-a","quantity":2,"supplierId":"seller-a","product":{"id":"p-a","name":"Actual","unit":"pcs","bundleSize":null},"variant":$option,"unitPrice":100,"totalPrice":200}]}]}""")
+        val plainSku=cart("""{"id":"v-a","productId":"p-a","variantName":"Grade","variantValue":"Natural","sku":null}""")
+        val known=checkoutServerSelection(plainSku,listOf("line-a")); assertNull(known.error)
+        assertEquals(CheckoutVariantIdentity("Grade","Natural",null),checkoutVariantIdentity(known.items.single()))
+        val attempt=buildCheckoutAttempt(json,known.items,"address","bank_transfer",null,emptyList(),true)
+        val option=json.parseToJsonElement(attempt.body).jsonObject.getValue("items").jsonArray.single().jsonObject.getValue("expectedVariantIdentity").jsonObject
+        assertEquals(JsonNull,option.getValue("sku"))
+        val exactSku=checkoutServerSelection(cart("""{"id":"v-a","productId":"p-a","variantName":" Grade ","variantValue":"Natural","sku":"  SKU-A  "}"""),listOf("line-a"))
+        assertEquals(CheckoutVariantIdentity(" Grade ","Natural","SKU-A"),checkoutVariantIdentity(exactSku.items.single()))
+        for (bad in listOf(
+            "null",
+            """{"id":"v-a","productId":"p-a","variantName":"Grade","variantValue":"Natural"}""",
+            """{"id":"v-a","productId":"p-a","variantName":"Grade","variantValue":"Natural","sku":42}""",
+            """{"id":"different","productId":"p-a","variantName":"Grade","variantValue":"Natural","sku":null}""",
+            """{"id":"v-a","productId":"other","variantName":"Grade","variantValue":"Natural","sku":null}""",
+            """{"id":"v-a","productId":"p-a","variantName":"","variantValue":"Natural","sku":null}"""
+        )) {
+            val raw=cart(bad)
+            val mapped=raw.suppliers.single().items.single().toCartItemData("Actual supplier")!!
+            assertFalse(mapped.variantIdentityAvailable)
+            assertFalse(checkoutRowEligible(mapped))
+            assertTrue(mapped.pricingIssue.orEmpty().contains("actual selected option or SKU"))
+            assertNotNull(checkoutServerSelection(raw,listOf("line-a")).error)
+        }
+        val base=row(variant=null)
+        val baseWire=json.parseToJsonElement(buildCheckoutAttempt(json,listOf(base),"address","bank_transfer",null,emptyList(),true).body).jsonObject.getValue("items").jsonArray.single().jsonObject
+        assertFalse(baseWire.containsKey("expectedVariantIdentity"))
+        val oldCart=json.decodeFromString<CartItemData>("""{"id":"old","productId":"p-a","productName":"Old","supplierId":"seller-a","variantId":"v-a"}""")
+        assertFalse(oldCart.variantIdentityAvailable)
+    }
+
+    @Test fun exactChangedVariantIdentityRequiresOwnReviewWithoutChangingSkuIdQuantityOrPrice() {
+        val a=row(quantity=.26,price=120.0)
+        val b=a.copy(variantValue="Revised",variantSku="SKU-REVISED")
+        val message=checkoutChangedVariantIdentity(listOf(a),listOf(b)).orEmpty()
+        assertTrue(message.contains("Grade: Natural (SKU SKU-NATURAL)"))
+        assertTrue(message.contains("Grade: Revised (SKU SKU-REVISED)"))
+        assertEquals(a.variantId,b.variantId); assertEquals(.26,b.quantity,0.0); assertEquals(120.0,b.unitPrice,0.0)
+        assertNotEquals(checkoutCartFingerprint(listOf(a)),checkoutCartFingerprint(listOf(b)))
+        assertNull(checkoutChangedVariantIdentity(listOf(a),listOf(a.copy(variantSku=" \uFEFFSKU-NATURAL "))))
+        val rejection=json.decodeFromString<com.zylod.wholesale.data.api.CheckoutErrorDto>("""{"code":"VARIANT_IDENTITY_CHANGED","expectedVariantIdentity":{"variantName":"Grade","variantValue":"Natural","sku":"SKU-NATURAL"},"currentVariantIdentity":{"variantName":"Grade","variantValue":"Revised","sku":"SKU-REVISED"}}""")
+        assertEquals(message,checkoutVariantReviewMessage(rejection.expectedVariantIdentity,rejection.currentVariantIdentity))
+        val state=CheckoutUiState(authState=CheckoutAuthState.Allowed,items=listOf(b.copy(weightKg=null)),cartLoading=false,intentLoading=false,
+            addresses=listOf(AddressDto(id="a",district="Dhaka")),selectedAddressId="a",paymentMethod="bank_transfer",separateShippingAccepted=true,
+            variantIdentityReview=message,variantIdentityAccepted=false)
+        assertFalse(state.canPlaceOrder)
+        assertTrue(state.copy(variantIdentityAccepted=true).canPlaceOrder)
+        assertFalse(state.copy(variantIdentityAccepted=true,separateShippingAccepted=false).canPlaceOrder)
+        assertFalse(state.copy(variantIdentityAccepted=true,purchaseBasisReview="Changed pack",purchaseBasisAccepted=false).canPlaceOrder)
     }
 
     @Test fun pendingAttemptDoesNotCrossBuyerOrServerAndAmbiguousResponsesKeepIt() {

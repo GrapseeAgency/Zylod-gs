@@ -3,6 +3,10 @@ package com.zylod.wholesale.data.api
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonNull
 
 /*
  * Cart/wishlist/order DTOs — verified against cart/route.ts, cart/[itemId]/route.ts,
@@ -48,6 +52,10 @@ data class CartItemData(
     val stockQuantity: Double? = null,
     /** A missing/meaningless recorded server unit or pack cannot be reviewed. */
     val purchaseBasisAvailable: Boolean = true,
+    /** Exact option identity from a complete actual variant relation. Old
+     * persisted variant rows must refresh before any new checkout. */
+    val variantSku: String? = null,
+    val variantIdentityAvailable: Boolean = variantId == null,
 ) {
     val purchaseUnit: String get() = wholesaleOrderUnit(unit, bundleSize)
     val mergeKey: String get() = "$productId::${variantId ?: "null"}"
@@ -129,7 +137,32 @@ data class ServerCartVariantDto(
     val variantValue: String? = null,
     val priceOverride: Double? = null,
     val stockQuantity: Double? = null,
+    val id: String? = null,
+    val productId: String? = null,
+    // Nullable JSON element preserves explicit null vs an absent old brief
+    // relation under the production serializer's coerceInputValues=true.
+    @SerialName("sku") val skuWire: JsonElement? = JsonObject(emptyMap()),
 )
+
+internal const val CART_VARIANT_UNAVAILABLE = "The actual selected option or SKU is unavailable. Refresh the cart or ask the supplier to correct the listing."
+
+internal fun recordedSkuKnown(wire: JsonElement?): Boolean =
+    wire == null || wire == JsonNull || (wire is JsonPrimitive && wire.isString)
+
+/** Match the existing server seller identity's ECMAScript trim semantics
+ * instead of normalizing names/values or guessing an omitted SKU. */
+internal fun canonicalRecordedSku(raw: String?): String? = raw?.trim { c ->
+    c in '\u0009'..'\u000D' || c == '\u0020' || c == '\u00A0' || c == '\u1680' ||
+        c in '\u2000'..'\u200A' || c == '\u2028' || c == '\u2029' || c == '\u202F' ||
+        c == '\u205F' || c == '\u3000' || c == '\uFEFF'
+}?.takeIf(String::isNotEmpty)
+
+internal fun recordedSku(wire: JsonElement?): String? =
+    canonicalRecordedSku((wire as? JsonPrimitive)?.takeIf { it.isString }?.content)
+
+internal fun validRecordedVariantIdentity(variantName: String?, variantValue: String?, sku: JsonElement?): Boolean =
+    canonicalRecordedSku(variantName) != null && canonicalRecordedSku(variantValue) != null && recordedSkuKnown(sku)
+
 
 /** Legacy missing/default sentinel and historical meaningless pack values
  * are not a declared plain purchase basis for a new checkout. */
@@ -158,7 +191,14 @@ fun ServerCartItemDto.toCartItemData(supplierName: String): CartItemData? {
     // unpriceable line (pricingIssue set, server unitPrice null) gets zeros —
     // the UI renders the issue instead of a fabricated price.
     val actualBasis = product != null && validRecordedCartBasis(product.unit, product.bundleSize)
-    val issue = pricingIssue?.takeIf(String::isNotBlank) ?: if (!actualBasis) CART_BASIS_UNAVAILABLE else null
+    val details = variant
+    val actualOption = if (variantId == null) details == null else variantId.isNotBlank() && details != null && details.id == variantId &&
+        details.productId == pid && validRecordedVariantIdentity(details.variantName, details.variantValue, details.skuWire)
+    val issue = pricingIssue?.takeIf(String::isNotBlank) ?: when {
+        !actualBasis -> CART_BASIS_UNAVAILABLE
+        !actualOption -> CART_VARIANT_UNAVAILABLE
+        else -> null
+    }
     val unpriceable = issue != null
     val unitPrice = if (unpriceable) 0.0 else this.unitPrice
         ?: wholesaleUnitPrice(product?.basePrice ?: 0.0, variant?.priceOverride, product?.priceTiers.orEmpty(), qty)
@@ -186,6 +226,8 @@ fun ServerCartItemDto.toCartItemData(supplierName: String): CartItemData? {
         pricingIssue = issue,
         bundleSize = product?.bundleSize?.takeIf { it.isFinite() },
         purchaseBasisAvailable = actualBasis,
+        variantSku = if (actualOption && variantId != null) recordedSku(variant?.skuWire) else null,
+        variantIdentityAvailable = actualOption,
         baseUnitPrice = product?.basePrice,
         variantUnitPrice = variant?.priceOverride,
         stockQuantity = listOfNotNull(product?.stockQuantity, variant?.stockQuantity).minOrNull(),

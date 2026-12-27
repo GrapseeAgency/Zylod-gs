@@ -1,6 +1,9 @@
 package com.zylod.wholesale.data.api
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /*
  * GET /api/products/[id] response shapes — verified against
@@ -42,6 +45,7 @@ data class ProductVariantDto(
     val variantValue: String? = null,
     val stockQuantity: Double = 0.0,
     val priceOverride: Double? = null,
+    @SerialName("sku") val skuWire: JsonElement? = JsonObject(emptyMap()),
 )
 
 @Serializable

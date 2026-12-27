@@ -70,7 +70,13 @@ data class CheckoutCreateItem(
     /** Actual reviewed current server unit price; optional for old receipts. */
     val expectedUnitPrice: Double? = null,
     val expectedPurchaseBasis: CheckoutPurchaseBasis? = null,
+    val expectedVariantIdentity: CheckoutVariantIdentity? = null,
 )
+
+/** Actual option identity; base lines omit this object, a real absent SKU
+ * on a selected variant is encoded as explicit null. */
+@Serializable
+data class CheckoutVariantIdentity(val variantName: String, val variantValue: String, val sku: String?)
 
 /** The actual reviewed base unit and pack. Null (or historical 1) is plain;
  * new bodies must explicitly serialize bundleSize:null for a plain unit. */
@@ -282,6 +288,8 @@ data class CheckoutErrorDto(
     val priceSource: String? = null,
     val expectedPurchaseBasis: CheckoutPurchaseBasis? = null,
     val currentPurchaseBasis: CheckoutPurchaseBasis? = null,
+    val expectedVariantIdentity: CheckoutVariantIdentity? = null,
+    val currentVariantIdentity: CheckoutVariantIdentity? = null,
 )
 
 /**

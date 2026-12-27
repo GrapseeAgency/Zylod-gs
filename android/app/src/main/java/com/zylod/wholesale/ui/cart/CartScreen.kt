@@ -383,8 +383,12 @@ private fun CartItemCard(
                         wholesaleBundleLabel(item.unit, item.bundleSize)?.let {
                             Text(it, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
                         }
-                        listOfNotNull(item.variantName, item.variantValue).distinct().joinToString(": ").takeIf(String::isNotBlank)?.let {
-                            Text(it, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                        if (item.variantId != null) {
+                            val option = com.zylod.wholesale.ui.checkout.checkoutVariantIdentity(item)
+                            if (option != null) {
+                                Text("${option.variantName}: ${option.variantValue}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                                Text(option.sku?.let { "SKU $it" } ?: "No SKU assigned", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                            } else Text("Refresh actual option details before checkout", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                         }
                         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 6.dp)) {
                             Text(
@@ -409,7 +413,7 @@ private fun CartItemCard(
                     .fillMaxWidth()
                     .padding(top = 10.dp),
             ) {
-                if (item.purchaseBasisAvailable) QuantityStepper(
+                if (item.purchaseBasisAvailable && item.variantIdentityAvailable) QuantityStepper(
                     item = item,
                     onChange = onChange,
                     onSetQuantity = onSetQuantity,

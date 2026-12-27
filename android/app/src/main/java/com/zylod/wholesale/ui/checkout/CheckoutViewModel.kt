@@ -92,6 +92,8 @@ data class CheckoutUiState(
     val separateShippingAccepted: Boolean = false,
     val purchaseBasisReview: String? = null,
     val purchaseBasisAccepted: Boolean = false,
+    val variantIdentityReview: String? = null,
+    val variantIdentityAccepted: Boolean = false,
     val couponInput: String = "",
     val couponApplied: CheckoutCouponValidated? = null,
     val couponAppliedDiscount: Double = 0.0,
@@ -135,7 +137,8 @@ data class CheckoutUiState(
     val canPlaceOrder: Boolean get() = !submitting && !cartLoading && !intentLoading && !recoveryBlocked && !pendingRecovery &&
         cartError.isBlank() && items.isNotEmpty() && items.all(::checkoutRowEligible) && selectedAddress != null &&
         paymentMethod.isNotBlank() && !(paymentMethod == "cod" && codLocked) && !waitingForQuotes &&
-        (!hasOpenShipping || separateShippingAccepted) && (purchaseBasisReview == null || purchaseBasisAccepted) && !couponChecking && (paymentMethod != "wallet" || walletCanCover)
+        (!hasOpenShipping || separateShippingAccepted) && (purchaseBasisReview == null || purchaseBasisAccepted) &&
+        (variantIdentityReview == null || variantIdentityAccepted) && !couponChecking && (paymentMethod != "wallet" || walletCanCover)
 
     val orderTotal: Double get() = subtotal + shippingFee
 
@@ -293,7 +296,7 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         }
         if (scope == activeScope) _state.update { it.copy(needsAuth = true, items = emptyList(), addresses = emptyList(),
             quotes = emptyMap(), shippingChoices = emptyMap(), separateShippingAccepted = false,
-            purchaseBasisReview = null, purchaseBasisAccepted = false) }
+            purchaseBasisReview = null, purchaseBasisAccepted = false, variantIdentityReview = null, variantIdentityAccepted = false) }
         return false
     }
 
@@ -320,9 +323,12 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         val previous = _state.value
         val changed = checkoutCartFingerprint(checked.items) != checkoutCartFingerprint(previous.items)
         val basisChange = checkoutChangedBasis(previous.items, checked.items)
+        val optionChange = checkoutChangedVariantIdentity(previous.items, checked.items)
         _state.update { it.copy(items = checked.items, cartLoading = false, cartError = checked.error.orEmpty(),
             purchaseBasisReview = basisChange ?: it.purchaseBasisReview,
-            purchaseBasisAccepted = if (basisChange != null) false else it.purchaseBasisAccepted) }
+            purchaseBasisAccepted = if (basisChange != null) false else it.purchaseBasisAccepted,
+            variantIdentityReview = optionChange ?: it.variantIdentityReview,
+            variantIdentityAccepted = if (optionChange != null) false else it.variantIdentityAccepted) }
         if (changed) {
             if (_state.value.submitting) {
                 removeCoupon()
@@ -516,6 +522,11 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         _state.update { if (it.submitting || it.pendingRecovery) it else it.copy(shippingChoices = it.shippingChoices - supplierId, separateShippingAccepted = false) }
     }
 
+    fun acceptVariantIdentity(accepted: Boolean) {
+        _state.update { if (it.submitting || it.pendingRecovery || it.cartError.isNotBlank() || it.variantIdentityReview == null) it
+            else it.copy(variantIdentityAccepted = accepted) }
+    }
+
     fun acceptPurchaseBasis(accepted: Boolean) {
         _state.update { if (it.submitting || it.pendingRecovery || it.cartError.isNotBlank() || it.purchaseBasisReview == null) it
             else it.copy(purchaseBasisAccepted = accepted) }
@@ -654,10 +665,13 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                 val current = _state.value
                 if (fresh.error != null || checkoutCartFingerprint(fresh.items) != displayedFingerprint) {
                     val basisChange = checkoutChangedBasis(snapshot.items, fresh.items)
+                    val optionChange = checkoutChangedVariantIdentity(snapshot.items, fresh.items)
                     _state.update { it.copy(items = fresh.items, cartError = fresh.error.orEmpty(),
                         purchaseBasisReview = basisChange ?: it.purchaseBasisReview,
                         purchaseBasisAccepted = if (basisChange != null) false else it.purchaseBasisAccepted,
-                        error = basisChange ?: "Your selected cart terms changed. Review the current terms and try again.") }
+                        variantIdentityReview = optionChange ?: it.variantIdentityReview,
+                        variantIdentityAccepted = if (optionChange != null) false else it.variantIdentityAccepted,
+                        error = basisChange ?: optionChange ?: "Your selected cart terms changed. Review the current terms and try again.") }
                     removeCoupon()
                     refreshQuotes()
                     return@launch
@@ -665,6 +679,7 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                 if (current.selectedAddressId != snapshot.selectedAddressId || current.paymentMethod != snapshot.paymentMethod ||
                     current.shippingChoices != snapshot.shippingChoices || current.separateShippingAccepted != snapshot.separateShippingAccepted ||
                     current.purchaseBasisReview != snapshot.purchaseBasisReview || current.purchaseBasisAccepted != snapshot.purchaseBasisAccepted ||
+                    current.variantIdentityReview != snapshot.variantIdentityReview || current.variantIdentityAccepted != snapshot.variantIdentityAccepted ||
                     current.couponApplied?.code != snapshot.couponApplied?.code || current.quoteTick != snapshot.quoteTick) {
                     _state.update { it.copy(error = "Checkout changed while refreshing. Please review and confirm again.") }
                     return@launch
@@ -705,6 +720,7 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                 if (afterQuote.selectedAddressId != snapshot.selectedAddressId || afterQuote.paymentMethod != snapshot.paymentMethod ||
                     afterQuote.shippingChoices != snapshot.shippingChoices || afterQuote.separateShippingAccepted != snapshot.separateShippingAccepted ||
                     afterQuote.purchaseBasisReview != snapshot.purchaseBasisReview || afterQuote.purchaseBasisAccepted != snapshot.purchaseBasisAccepted ||
+                    afterQuote.variantIdentityReview != snapshot.variantIdentityReview || afterQuote.variantIdentityAccepted != snapshot.variantIdentityAccepted ||
                     afterQuote.couponApplied?.code != snapshot.couponApplied?.code || afterQuote.quoteTick != snapshot.quoteTick) {
                     _state.update { it.copy(error = "Checkout changed while verifying shipping. Please review and confirm again.") }
                     return@launch
@@ -806,15 +822,20 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         selectedIds = intent.cartItemIds
         val basisChange = if (rejection?.code == "PURCHASE_BASIS_CHANGED")
             checkoutBasisReviewMessage(rejection.expectedPurchaseBasis, rejection.currentPurchaseBasis) else null
+        val optionChange = if (rejection?.code == "VARIANT_IDENTITY_CHANGED")
+            checkoutVariantReviewMessage(rejection.expectedVariantIdentity, rejection.currentVariantIdentity) else null
         _state.update { st -> st.copy(pendingRecovery = false, pendingItemCount = 0, pendingPaymentMethod = "",
             selectedAddressId = rejectedPayload?.shippingAddressId ?: st.selectedAddressId,
             paymentMethod = if (status == 402) "" else (rejectedPayload?.paymentMethod ?: st.paymentMethod),
             shippingChoices = emptyMap(), separateShippingAccepted = false,
             purchaseBasisReview = basisChange ?: st.purchaseBasisReview,
             purchaseBasisAccepted = if (basisChange != null) false else st.purchaseBasisAccepted,
+            variantIdentityReview = optionChange ?: st.variantIdentityReview,
+            variantIdentityAccepted = if (optionChange != null) false else st.variantIdentityAccepted,
             error = when (rejection?.code) {
                 "SHIPPING_QUOTE_CHANGED" -> "The courier fee changed. Review the new quote and explicitly confirm again."
                 "PURCHASE_BASIS_CHANGED" -> basisChange ?: "The purchase unit changed. Review the actual current goods."
+                "VARIANT_IDENTITY_CHANGED" -> optionChange ?: "The selected option changed. Review the actual current option."
                 "PRODUCT_PRICE_CHANGED" -> {
                     val previous = rejection.expectedUnitPrice?.takeIf { it.isFinite() && it > 0.0 }
                     val current = rejection.currentUnitPrice?.takeIf { it.isFinite() && it > 0.0 }

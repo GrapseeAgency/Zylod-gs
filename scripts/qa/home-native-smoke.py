@@ -359,12 +359,25 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     has_text(f"2 of {len(before)} cart items selected")
     screenshot("21-real-selected-cart")
     tap(scroll_to_tag("cart-checkout")); has_text("Review Order (2 items)")
-    scroll_to_tag("checkout-item-"+f["id"],attempts=12)
-    scroll_to_tag("checkout-item-"+b["id"],attempts=12)
+    # Count heading and actual row identities must both agree. A longer
+    # option/SKU label may cross a fold; verify both by real scroll position
+    # rather than requiring an arbitrary simultaneous physical visibility.
+    observed=set()
+    for x in chosen:
+        node=scroll_to_tag("checkout-item-"+x["id"],attempts=12)
+        observed.add(tag(node).removeprefix("checkout-item-"))
+        observed.update(tag(n).removeprefix("checkout-item-") for n in ui() if tag(n).startswith("checkout-item-"))
+    assert observed==selected_ids,"Native checkout did not review exactly the actual selected rows"
     pack=scroll_to_tag("checkout-pack-"+b["id"],attempts=12)
     assert "Bundle of 50 pcs" in label(pack),"Actual native review did not show the recorded base unit and pack contents"
-    shown=[tag(n).removeprefix("checkout-item-") for n in ui() if tag(n).startswith("checkout-item-")]
-    assert len(shown)==2 and set(shown)==selected_ids, "Native checkout did not review exactly the actual selected rows"
+    option=scroll_to_tag("checkout-option-"+f["id"],attempts=12)
+    assert "Grade: QA Natural" in label(option),"Actual initial selected option missing from native review"
+    sku=scroll_to_tag("checkout-sku-"+f["id"],attempts=12)
+    assert "NATIVE-QA-NATURAL" in label(sku),"Actual initial selected SKU missing from native review"
+    observed.update(tag(n).removeprefix("checkout-item-") for n in ui() if tag(n).startswith("checkout-item-"))
+    assert observed==selected_ids,"Native checkout rendered an unrelated row"
+    shown=[x["id"] for x in chosen if x["id"] in observed]
+    assert len(shown)==2 and set(shown)==selected_ids
     weight=scroll_to_tag("checkout-weight-"+measured_supplier,attempts=12)
     assert "0.03666" in label(weight),"Native shipment weight was rounded or multiplied by pack"
     subtotal=scroll_to_tag("checkout-subtotal-"+measured_supplier,attempts=12)
@@ -527,6 +540,91 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     tap(scroll_to_tag("checkout-purchase-basis-consent",attempts=12))
     wait(lambda n:tag(n)=="checkout-purchase-basis-consent" and checked_state(n),"actual renewed purchase basis consent",20)
     assert "255.45" in label(scroll_to_tag("checkout-payable",attempts=12)),"Native converted quantity or charged a different amount after revised basis"
+    # Real current seller APIs guard referenced variant identities. Confirm
+    # that guard, then explicitly model a historical option inconsistency
+    # only in the isolated synthetic fixture to test the native stale review.
+    login2=api("/api/auth/login",body={"email":"bengal.agro@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})
+    assert login2.get("success") and login2.get("token"),"Disposable fractional seller fixture login failed"
+    variant_seller=login2["token"]
+    if os.environ.get("GITHUB_ACTIONS")=="true": print("::add-mask::"+variant_seller,flush=True)
+    vpath="/api/supplier/products/"+quote(fractional["id"])
+    vlisting=api(vpath,variant_seller)["data"]
+    vrow=next(x for x in vlisting["variants"] if x["id"]==f["variantId"])
+    assert vlisting["isApproved"] and vrow["variantName"]=="Grade" and vrow["variantValue"]=="QA Natural" and vrow["sku"]=="NATIVE-QA-NATURAL"
+    assert vrow["priceOverride"]==120
+    vbody={k:vlisting[k] for k in ("name","categoryId","description","unit","moq","basePrice","stockQuantity","currency","bundleSize","weightKg","maxOrderQty","stockAlertThreshold","isCustomizable","isActive","thumbnailUrl") if k in vlisting}
+    for k in ("brand","sku"):
+        if vlisting.get(k) is not None: vbody[k]=vlisting[k]
+    vbody.update(expectedInventoryRevision=vlisting["inventoryRevision"],expectedUpdatedAt=vlisting["updatedAt"],
+        images=[{"imageUrl":x["imageUrl"],"sortOrder":x["sortOrder"]} for x in vlisting.get("images",[])],
+        videos=[{**{"url":x["videoUrl"],"sortOrder":x["sortOrder"]},**({"title":x["title"]} if x.get("title") is not None else {})} for x in vlisting.get("videos",[])],
+        priceTiers=[{"minQty":x["minQty"],"maxQty":x.get("maxQty"),"pricePerUnit":x["pricePerUnit"]} for x in vlisting["priceTiers"]],variants=[])
+    for x in vlisting["variants"]:
+        v={k:x[k] for k in ("id","variantName","variantValue","stockQuantity")}
+        for k in ("sku","priceOverride"):
+            if x.get(k) is not None: v[k]=x[k]
+        if x["id"]==vrow["id"]: v.update(variantValue="QA Revised",sku="NATIVE-QA-REVISED")
+        vbody["variants"].append(v)
+    assert any(x["id"]==f["id"] and x.get("variantId")==vrow["id"] for x in cart_lines(token)),"Actual selected variant cart reference missing before ordinary guard"
+    req=Request(BASE+vpath,method="PATCH",headers={"Content-Type":"application/json","Authorization":"Bearer "+variant_seller},data=json.dumps(vbody).encode())
+    try:
+        with urlopen(req,timeout=30): raise AssertionError("Ordinary seller changed a referenced selected option")
+    except HTTPError as error:
+        actual=json.load(error)
+        assert error.code==409 and actual.get("code")=="PRODUCT_VARIANT_IN_USE","Actual referenced option guard returned unexpected result"
+    unchanged=api(vpath,variant_seller)["data"]
+    guarded_variant=next(x for x in unchanged["variants"] if x["id"]==vrow["id"])
+    assert guarded_variant["variantValue"]=="QA Natural" and guarded_variant["sku"]=="NATIVE-QA-NATURAL" and guarded_variant["stockQuantity"]==vrow["stockQuantity"]
+    record("PASS real ordinary seller variant identity edit refused while actual selected variant cart reference exists")
+    local_endpoint()
+    assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1" and os.environ.get("ZYLOD_NATIVE_QUANTITY_FIXTURE")=="1" and os.environ.get("DATABASE_URL")=="file:../db/custom.db"
+    option_fixture={"productId":fractional["id"],"variantId":vrow["id"],"cartItemId":f["id"],"supplierId":measured_supplier,
+        "quantity":f["quantity"],"stock":vrow["stockQuantity"],"inventoryRevision":unchanged["inventoryRevision"]}
+    option_command=r"""
+const assert=require('node:assert/strict');const {PrismaClient}=require('@prisma/client');
+assert.equal(process.env.ZYLOD_QA_DISPOSABLE_DB,'1');assert.equal(process.env.ZYLOD_NATIVE_QUANTITY_FIXTURE,'1');assert.equal(process.env.DATABASE_URL,'file:../db/custom.db');
+const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
+(async()=>{await db.$transaction(async tx=>{
+  const p=await tx.products.findUnique({where:{id:f.productId}});
+  assert(p&&p.name==='Native QA Fractional Rice'&&p.supplierId===f.supplierId&&p.unit==='kg'&&p.isApproved&&p.isActive&&p.inventoryRevision===f.inventoryRevision);
+  const v=await tx.productVariants.findUnique({where:{id:f.variantId}});
+  assert(v&&v.productId===p.id&&v.variantName==='Grade'&&v.variantValue==='QA Natural'&&v.sku==='NATIVE-QA-NATURAL'&&v.stockQuantity===f.stock&&v.priceOverride===120);
+  const c=await tx.cartItems.findUnique({where:{id:f.cartItemId}});
+  assert(c&&c.productId===p.id&&c.variantId===v.id&&c.supplierId===p.supplierId&&c.quantity===f.quantity);
+  assert.equal(await tx.orderItems.count({where:{productId:p.id}}),0);
+  const result=await tx.productVariants.updateMany({where:{id:v.id,productId:p.id,variantName:'Grade',variantValue:'QA Natural',sku:'NATIVE-QA-NATURAL',stockQuantity:f.stock,priceOverride:120},data:{variantValue:'QA Revised',sku:'NATIVE-QA-REVISED'}});
+  assert.equal(result.count,1);
+  const epoch=await tx.products.updateMany({where:{id:p.id,inventoryRevision:f.inventoryRevision},data:{inventoryRevision:{increment:1}}});assert.equal(epoch.count,1);
+});await db.$disconnect();})().catch(async e=>{await db.$disconnect();throw e;});
+"""
+    controlled=subprocess.run(["node","-e",option_command,json.dumps(option_fixture,separators=(",",":"))],timeout=30,capture_output=True,text=True)
+    assert controlled.returncode==0,"Controlled isolated historical option fixture failed: "+controlled.stderr[-1200:]
+    chosen=[x for x in cart_lines(token) if x["id"] in selected_ids]
+    current_option=next(x for x in chosen if x["id"]==f["id"])
+    assert current_option["variantId"]==f["variantId"] and current_option["quantity"]==.26 and current_option["unitPrice"]==120
+    assert current_option["variant"]["variantValue"]=="QA Revised" and current_option["variant"]["sku"]=="NATIVE-QA-REVISED"
+    place=scroll_to_tag("checkout-place-order",attempts=12)
+    assert place.get("enabled")=="true"
+    local_endpoint(); tap(place)
+    scroll_to_tag("checkout-error-banner",attempts=14)
+    wait(lambda n:"selected option changed" in label(n).lower() and "native-qa-natural" in label(n).lower() and "native-qa-revised" in label(n).lower(),"native explicit actual revised option review",30)
+    assert {x["id"] for x in api("/api/orders?limit=50",token)["data"]}==earlier,"Changed option created an order before explicit review"
+    option=scroll_to_tag("checkout-option-"+f["id"],attempts=12)
+    assert "Grade: QA Revised" in label(option)
+    sku=scroll_to_tag("checkout-sku-"+f["id"],attempts=12)
+    assert "NATIVE-QA-REVISED" in label(sku)
+    has_text("Qty: 0.26 kg")
+    option_consent=scroll_to_tag("checkout-variant-identity-consent",attempts=12)
+    assert not checked_state(option_consent),"Actual changed option consent was preselected"
+    screenshot("22e-real-native-revised-option-consent")
+    tap(scroll_to_tag("checkout-quote-"+measured_supplier+"-"+mid,attempts=12))
+    shipping_consent=scroll_to_tag("checkout-separate-shipping-consent",attempts=12)
+    assert not checked_state(shipping_consent),"Separate shipping consent retained across changed actual option"
+    tap(shipping_consent)
+    assert scroll_to_tag("checkout-place-order",attempts=12).get("enabled")=="false","Actual changed option review could be bypassed"
+    tap(scroll_to_tag("checkout-variant-identity-consent",attempts=12))
+    wait(lambda n:tag(n)=="checkout-variant-identity-consent" and checked_state(n),"actual renewed option consent",20)
+    assert "255.45" in label(scroll_to_tag("checkout-payable",attempts=12)),"Changed option converted quantity or changed other reviewed amount"
     place=scroll_to_tag("checkout-place-order",attempts=12)
     assert place.get("enabled")=="true"
     local_endpoint(); tap(place)
@@ -546,6 +644,24 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     measured_order_line=next(x for x in native_lines if x["productId"]==fractional["id"])
     packed_order_line=next(x for x in native_lines if x["productId"]==bundle["id"])
     assert measured_order_line["purchaseBasis"]=={"unit":"kg","baseUnit":"kg","bundleSize":None},"Actual receipt lost the plain reviewed purchase unit"
+    receipt_variant=measured_order_line.get("variant") or {}
+    assert receipt_variant.get("id")==f["variantId"] and receipt_variant.get("variantName")=="Grade" and receipt_variant.get("variantValue")=="QA Revised","Actual order receipt option changed from the explicitly reviewed identity"
+    # The public order projection does not reveal the entire private financial
+    # snapshot; inspect the exact authorized disposable record read-only.
+    receipt_fixture={"orderId":order["id"],"checkoutKey":order["checkoutKey"],"lineId":measured_order_line["id"],"variantId":f["variantId"]}
+    receipt_command=r"""
+const assert=require('node:assert/strict');const {PrismaClient}=require('@prisma/client');
+assert.equal(process.env.ZYLOD_QA_DISPOSABLE_DB,'1');assert.equal(process.env.ZYLOD_NATIVE_QUANTITY_FIXTURE,'1');assert.equal(process.env.DATABASE_URL,'file:../db/custom.db');
+const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
+(async()=>{const order=await db.orders.findUnique({where:{id:f.orderId},select:{checkoutKey:true,paymentStatus:true,financialSnapshot:true}});
+  assert(order&&order.checkoutKey===f.checkoutKey&&order.paymentStatus!=='paid'&&order.financialSnapshot);
+  const line=await db.orderItems.findUnique({where:{id:f.lineId},select:{variantId:true,quantity:true}});assert(line&&line.variantId===f.variantId&&line.quantity===.26);
+  const snapshot=JSON.parse(order.financialSnapshot);const item=snapshot.shipments.flatMap(s=>s.items).find(i=>i.id===f.lineId);
+  assert(item&&item.variant==='Grade: QA Revised'&&item.variantSku==='NATIVE-QA-REVISED'&&item.quantity===.26&&item.baseUnit==='kg'&&item.bundleSize===null);
+  await db.$disconnect();})().catch(async e=>{await db.$disconnect();throw e;});
+"""
+    immutable=subprocess.run(["node","-e",receipt_command,json.dumps(receipt_fixture,separators=(",",":"))],timeout=30,capture_output=True,text=True)
+    assert immutable.returncode==0,"Actual isolated immutable selected-option receipt did not match reviewed SKU: "+immutable.stderr[-1200:]
     assert packed_order_line["purchaseBasis"]=={"unit":"bundle","baseUnit":"pcs","bundleSize":25},"Actual receipt lost the explicitly re-reviewed 25-piece pack"
     assert unquoted.get("shippingMethodId") is None and unquoted.get("shippingCost") in (None,0)
     assert all(x.get("status") not in ("success","paid") for x in order.get("payments",[])),"Disposable native checkout must not make payment"
@@ -557,7 +673,12 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
         x=by_id[id]; recorded_pack=x["product"]["bundleSize"]
         line={"productId":x["productId"],"quantity":x["quantity"],"expectedUnitPrice":x["unitPrice"],
             "expectedPurchaseBasis":{"unit":x["product"]["unit"],"bundleSize":None if recorded_pack==1 else recorded_pack}}
-        if x.get("variantId"): line["variantId"]=x["variantId"]
+        if x.get("variantId"):
+            line["variantId"]=x["variantId"]
+            actual_option=x["variant"]
+            assert actual_option["id"]==x["variantId"] and "sku" in actual_option
+            line["expectedVariantIdentity"]={"variantName":actual_option["variantName"],"variantValue":actual_option["variantValue"],
+                "sku":actual_option["sku"].strip() if actual_option["sku"] and actual_option["sku"].strip() else None}
         retry_items.append(line)
     body={"shippingAddressId":address_id,"paymentMethod":"bank_transfer","shippingChoices":[{"supplierId":measured_supplier,"methodId":mid,"expectedPrice":22.25}],"acceptSeparateShipping":True,"cartItemIds":shown,"items":retry_items}
     req=Request(BASE+"/api/orders",headers={"Content-Type":"application/json","Authorization":"Bearer "+token,"Idempotency-Key":order["checkoutKey"]},data=json.dumps(body).encode())
@@ -569,7 +690,7 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     tap(has_text("Continue Shopping")); home(); tap(by_tag("tab-cart")); has_text("Your Cart")
     for id in remaining: scroll_to_tag("cart-select-"+id,attempts=12)
     screenshot("24-real-unselected-cart-preserved")
-    record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, actual controlled legacy pack change 50→25 requires explicit basis and renewed shipping without quantity conversion, one disposable unpaid keyed order, same-key exact basis receipt replay and unselected cart preserved")
+    record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, actual controlled legacy pack change 50→25 and selected option rename require explicit basis/option and renewed shipping without quantity conversion, one disposable unpaid keyed order, same-key exact basis receipt replay and unselected cart preserved")
 
 def barcode_manual(code):
     field=scroll_to_tag("barcode-manual-code")
@@ -805,6 +926,8 @@ try:
     search_product(fractional,"Native QA Fractional")
     assert scroll_to_tag("pdp-add-to-cart").get("enabled")=="false","Configurable listing allowed missing variant"
     tap(scroll_to_tag("pdp-variant-"+variant["id"]))
+    actual_sku=scroll_to_tag("pdp-selected-sku")
+    assert variant["sku"]=="NATIVE-QA-NATURAL" and variant["sku"] in label(actual_sku),"Native PDP did not show actual selected SKU before buying"
     quantity_node=scroll_to_tag("pdp-quantity-input")
     assert "0.25" in label(quantity_node),"PDP rounded fractional MOQ"
     screenshot("10-fractional-minimum-and-variant")
