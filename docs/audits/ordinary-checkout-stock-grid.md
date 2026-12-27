@@ -1,0 +1,7 @@
+# Sell the actual final wholesale lot
+
+Before this change, a first ordinary checkout for 0.10 kg out of 0.30 kg persisted 0.199999999999999983 in SQLite. The next buyer could not purchase the displayed 0.20 kg. This reproduced in all four sequences of standard order / Buy Now, with and without a variant.
+
+The two existing checkout transactions now reserve original order lines with the established inventory hundredths helper. Both balances and the parent inventory revision are compared against the rows read; variant and parent updates, sold count, original financial snapshot, and idempotency receipt are still committed in the same transaction. Sub-ULP representational residue in old Float data can match an observed balance, but a genuine third decimal is not inflated into stock. No price, promotional rule, freight agreement, or payment flow changed.
+
+Standalone `scripts/qa/checkout-stock-grid-smoke.mjs`: all four checkout sequences and their keyed replays, old residue, actual item/financial snapshot/unpaid instruction, multi-line rollback, competing final-lot order, maximum-size 50-variant order, and real off-grid stock (14 checks). The 6 negotiated fractional-stock and 7 cancellation-stock checks were also run against the updated real handlers in disposable loopback fixtures. Scoped TypeScript and ESLint passed. This standalone check is not wired into the broad launch runner; no live checkout, payment, or deployment was performed.

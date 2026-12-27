@@ -2,6 +2,7 @@ import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/c
 import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { pendingBuyerHold } from '@/lib/payouts'
+import { CheckoutStockError, checkPurchaseBalance, reserveCheckoutStock } from '@/lib/checkout-stock'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -132,17 +133,6 @@ const createOrderSchema = z.object({
     .max(20, 'Too many shipping choices')
     .optional(),
 })
-
-/** Thrown inside the transaction when a variant has insufficient stock —
- *  carries the REAL remaining stock so the 409 states the truth. */
-class VariantStockError extends Error {
-  available: number
-  constructor(message: string, available: number) {
-    super(message)
-    this.name = 'VariantStockError'
-    this.available = available
-  }
-}
 
 /** Task 70: thrown inside the transaction when the wallet cannot cover the
  *  server-priced total — carries the REAL balance so the 402 states truth. */
@@ -333,12 +323,7 @@ export async function POST(request: NextRequest) {
 
           // Fail fast on product-level stock before pricing (variant-level
           // stock is guarded atomically at decrement time below).
-          if (item.quantity > product.stockQuantity) {
-            throw new VariantStockError(
-              `Insufficient stock for ${product.name}`,
-              product.stockQuantity
-            )
-          }
+          checkPurchaseBalance(product.stockQuantity, item.quantity, `Insufficient stock for ${product.name}`)
 
           let variantRef: { id: string; productId: string; priceOverride: number | null } | null = null
           if (item.variantId) {
@@ -848,42 +833,7 @@ export async function POST(request: NextRequest) {
               },
             })
 
-            // VARIANT STOCK: decrement the exact variant that was bought,
-            // guarded by a conditional update so oversell is impossible.
-            // The whole transaction rolls back on failure.
-            if (item.variantId) {
-              const decremented = await tx.productVariants.updateMany({
-                where: { id: item.variantId, stockQuantity: { gte: item.quantity } },
-                data: { stockQuantity: { decrement: item.quantity } },
-              })
-              if (decremented.count === 0) {
-                const current = await tx.productVariants.findUnique({
-                  where: { id: item.variantId },
-                  select: { variantName: true, variantValue: true, stockQuantity: true },
-                })
-                throw new VariantStockError(
-                  `Insufficient stock for ${current?.variantName ?? 'variant'} ${current?.variantValue ?? ''}`.trim(),
-                  current?.stockQuantity ?? 0
-                )
-              }
-            }
-
-            // Product-level stock decrement + soldCount (existing behaviour kept).
-            // The update returns the REAL persisted after-values so the
-            // product:stock broadcast after commit carries server truth
-            // (never the pre-read row — another concurrent order could have
-            // decremented between the findUnique and this write). Reads are
-            // sequential, so the last write per product wins the map entry.
-            const affectedProduct = await tx.products.updateMany({
-              where: { id: item.productId, stockQuantity: { gte: item.quantity } },
-              data: { stockQuantity: { decrement: item.quantity }, soldCount: { increment: item.quantity }, inventoryRevision: { increment: 1 } },
-            })
-            const updatedProduct = await tx.products.findUniqueOrThrow({
-              where: { id: item.productId }, select: { stockQuantity: true, soldCount: true },
-            })
-            if (affectedProduct.count !== 1) {
-              throw new VariantStockError('Insufficient remaining product stock', updatedProduct.stockQuantity)
-            }
+            const updatedProduct = await reserveCheckoutStock(tx, item)
             stockFeed.set(item.productId, {
               stockQuantity: updatedProduct.stockQuantity,
               unit: item.unit,
@@ -1071,7 +1021,7 @@ export async function POST(request: NextRequest) {
       if (txError instanceof CheckoutSelectionError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
       }
-      if (txError instanceof VariantStockError) {
+      if (txError instanceof CheckoutStockError) {
         return NextResponse.json(
           { error: txError.message, available: txError.available },
           { status: 409 }
