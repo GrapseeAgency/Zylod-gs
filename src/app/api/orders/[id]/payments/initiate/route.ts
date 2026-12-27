@@ -1,3 +1,4 @@
+import { outstanding, PaymentConflict } from '@/lib/order-payments'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -44,19 +45,6 @@ export async function POST(
       return NextResponse.json({ error: 'This order is already paid' }, { status: 409 })
     }
 
-    // Reuse an existing pending payment for the same method instead of stacking rows
-    const existing = await db.payments.findFirst({
-      where: { orderId: order.id, status: 'pending', method },
-    })
-    const payment = existing ?? (await db.payments.create({
-      data: {
-        orderId: order.id,
-        method,
-        amount: order.totalAmount, // server-side amount — never client-sent
-        status: 'pending',
-      },
-    }))
-
     // Build instructions exclusively from env — unset vars produce honest gaps
     const instructions: Record<string, string> = {}
     if (process.env.PAYMENT_BANK_NAME && process.env.PAYMENT_BANK_ACCOUNT) {
@@ -79,6 +67,17 @@ export async function POST(
       )
     }
 
+    if (method === 'bank_transfer' && !instructions.bank || method === 'mobile_banking' && !instructions.bKash && !instructions.Nagad) {
+      return NextResponse.json({ error: 'Selected payment receiving account is not configured' }, { status: 503 })
+    }
+    const payment = await db.$transaction(async tx => {
+      const balance = await outstanding(tx, order.id)
+      if (!balance.remaining) throw new PaymentConflict('No payment balance remains')
+      const existing = await tx.payments.findFirst({ where: { orderId: order.id, method, status: 'pending', transactionId: null } })
+      const amount = balance.remaining / 100
+      return existing ? tx.payments.update({ where: { id: existing.id }, data: { amount } }) :
+        tx.payments.create({ data: { orderId: order.id, method, status: 'pending', amount } })
+    })
     return NextResponse.json({
       success: true,
       data: {
@@ -94,6 +93,7 @@ export async function POST(
       },
     })
   } catch (error) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('Payment initiate error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

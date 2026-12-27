@@ -4,7 +4,7 @@ import { createHmac, timingSafeEqual } from 'crypto'
 import { db } from '@/lib/db'
 import { clientIp } from '@/lib/rate-limit'
 import { notifyPaymentVerified, notifyPaymentRejected } from '@/lib/notifications'
-import { holdEscrowInTx } from '@/lib/escrow'
+import { PaymentConflict, verifyReceipt, reconcileOrderPayment, validAmount } from '@/lib/order-payments'
 
 /**
  * POST /api/payments/webhook — THE ONLY AUTOMATED PATH THAT CAN MARK AN ORDER PAID.
@@ -68,7 +68,8 @@ export async function POST(request: NextRequest) {
   const VALID_METHODS = ['cod', 'bank_transfer', 'card', 'mobile_banking', 'wallet'] as const
   const method = VALID_METHODS.includes(payload.method as (typeof VALID_METHODS)[number])
     ? (payload.method as (typeof VALID_METHODS)[number])
-    : 'bank_transfer'
+    : null
+  if (!method) return NextResponse.json({ error: 'Unknown payment method' }, { status: 400 })
   if (!orderId || !transactionId || typeof amount !== 'number' || !status) {
     return NextResponse.json(
       { error: 'orderId, transactionId, amount and status are required' },
@@ -84,76 +85,40 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Order not found' }, { status: 404 })
   }
 
-  // Signed but wrong amount → refuse + audit trail
-  if (Math.abs(amount - order.totalAmount) > 0.01) {
-    console.warn(
-      `[SECURITY] Webhook amount mismatch: paid ${amount}, order ${order.orderNumber} total ${order.totalAmount} (tx ${transactionId})`
-    )
-    return NextResponse.json({ error: 'Payment amount does not match the order total' }, { status: 400 })
-  }
-
-  // Idempotency: same transactionId already recorded → no double processing
-  const existingTx = await db.payments.findFirst({ where: { transactionId } })
-  if (existingTx) {
-    return NextResponse.json({ success: true, data: { alreadyProcessed: true, paymentId: existingTx.id } })
-  }
-
-  const gatewayNote = `${payload.gateway || 'unknown-gateway'} ${new Date().toISOString()}`.slice(0, 500)
-
-  let payment
-  await db.$transaction(async (tx) => {
-    payment = await tx.payments.create({
-      data: {
-        orderId: order.id,
-        method,
-        amount,
-        status: status === 'success' ? 'success' : 'failed',
-        transactionId,
-        gatewayResponse: gatewayNote,
-        paidAt: status === 'success' ? new Date() : null,
-      },
+  if (!validAmount(amount)) return NextResponse.json({ error: 'Invalid payment amount' }, { status: 400 })
+  let result
+  try {
+    result = await db.$transaction(async tx => {
+      const previous = await tx.payments.findFirst({ where: { transactionId } })
+      if (previous) {
+        if (previous.orderId !== order.id || previous.amount !== amount || previous.method !== method) throw new PaymentConflict('Payment reference conflicts with recorded transfer')
+        if (previous.status === 'success') return { duplicate: true, paymentId: previous.id, paymentStatus: order.paymentStatus }
+        if (previous.status === 'failed' && status === 'failed') return { duplicate: true, paymentId: previous.id, paymentStatus: order.paymentStatus }
+      }
+      if (status === 'success') await verifyReceipt(tx, order.id, amount)
+      const data = { status: status === 'success' ? 'success' : 'failed', paidAt: status === 'success' ? new Date() : null, gatewayResponse: 'Verified gateway event' }
+      const payment = previous ? await tx.payments.update({ where: { id: previous.id }, data }) :
+        await tx.payments.create({ data: { orderId: order.id, transactionId, method, amount, ...data } })
+      const reconciled = await reconcileOrderPayment(tx, order.id)
+      await tx.auditLogs.create({ data: { actorId: null, action: 'gateway_payment_recorded', entityType: 'payments', entityId: payment.id,
+        metadata: JSON.stringify({ orderId: order.id, amount, status, paymentStatus: reconciled.status }) } })
+      return { duplicate: false, paymentId: payment.id, paymentStatus: reconciled.status, received: reconciled.received }
     })
-    // paymentStatus transitions ONLY here (verified webhook) or via admin verify
-    if (status === 'success') {
-      await tx.orders.update({
-        where: { id: order.id },
-        data: { paymentStatus: 'paid' },
-      })
-      // Task 71: verified webhook money is HELD in escrow per supplier.
-      await holdEscrowInTx(tx, order.id, order.buyerId)
-    }
-    // Task 140: gateway money events leave the same evidence trail as the
-    // manual verify paths — an auditLogs row INSIDE the transaction, with the
-    // before/after paymentStatus and the real gateway transaction id. The
-    // HMAC already proved the caller; this proves what the caller changed.
-    await tx.auditLogs.create({
-      data: {
-        actorId: null,
-        action: 'gateway_payment_recorded',
-        entityType: 'payments',
-        entityId: payment.id,
-        metadata: JSON.stringify({
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          transactionId,
-          amount,
-          status,
-          before: { paymentStatus: order.paymentStatus },
-          after: { paymentStatus: status === 'success' ? 'paid' : order.paymentStatus },
-          escrowHold: status === 'success',
-        }),
-      },
-    })
-  })
+  } catch(error) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ error: error.message }, { status: error.status })
+    console.error('Gateway payment could not be reconciled', error)
+    return NextResponse.json({ error: 'Unable to reconcile payment' }, { status: 500 })
+  }
+  if (result.duplicate) return NextResponse.json({ success: true, data: { alreadyProcessed: true, paymentId: result.paymentId } })
 
   // Task 68-c: the webhook is the THIRD money path — its decision reaches the
   // buyer as a REAL notification row too (bell + list + deep-link), exactly
   // like the seller/admin manual verify paths.
   if (status === 'success') {
-    void notifyPaymentVerified(order.buyerId, order.orderNumber, order.id, payment.id, amount, order.totalAmount, 'paid')
+    void notifyPaymentVerified(order.buyerId, order.orderNumber, order.id, result.paymentId, result.received ?? amount, order.totalAmount, result.paymentStatus)
   } else {
-    void notifyPaymentRejected(order.buyerId, order.orderNumber, order.id, payment.id, null)
+    void notifyPaymentRejected(order.buyerId, order.orderNumber, order.id, result.paymentId, null)
   }
 
-  return NextResponse.json({ success: true, data: { orderNumber: order.orderNumber, paymentStatus: status === 'success' ? 'paid' : order.paymentStatus } })
+  return NextResponse.json({ success: true, data: { orderNumber: order.orderNumber, paymentStatus: result.paymentStatus } })
 }

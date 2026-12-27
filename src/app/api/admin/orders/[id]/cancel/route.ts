@@ -5,7 +5,6 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyBackInStock, notifyVariantBackInStock } from '@/lib/stock-alerts'
-import { refundEscrowInTx } from '@/lib/escrow'
 
 /**
  * POST /api/admin/orders/[id]/cancel — the admin force-cancel override
@@ -124,11 +123,13 @@ export async function POST(
       return NextResponse.json({ error: 'This order is already cancelled' }, { status: 409 })
     }
 
-    const wasVerifiedMoney = order.paymentStatus === 'paid' || order.paymentStatus === 'partial'
+    const wasVerifiedMoney = order.paymentStatus === 'paid' || order.paymentStatus === 'partial' || order.payments.some(p => p.status === 'success')
+    if (wasVerifiedMoney) return NextResponse.json({ error: 'Verified receipts must be reconciled through a real refund or dispute workflow before cancellation.' }, { status: 409 })
 
     // 4) ONE transaction: cancel everything still active, resolve money,
     //    restore stock, audit.
     const result = await db.$transaction(async (tx) => {
+      if (await tx.payments.findFirst({ where: { orderId: order.id, status:'success' }, select:{id:true} })) throw new ConcurrentCancelError()
       // RACE GUARD: only rows not already cancelled flip; fewer rows than
       // active.length means a concurrent request won — roll back so stock
       // is never restored twice.
@@ -146,33 +147,10 @@ export async function POST(
         data: { status: 'failed' },
       })
 
-      // Verified money is refunded — and the order says so honestly.
-      let paymentsRefunded = 0
-      let refundedAmount = 0
-      if (wasVerifiedMoney) {
-        const successPayments = order.payments.filter((p) => p.status === 'success')
-        if (successPayments.length > 0) {
-          const refunded = await tx.payments.updateMany({
-            where: { orderId: order.id, status: 'success' },
-            data: { status: 'refunded' },
-          })
-          paymentsRefunded = refunded.count
-          refundedAmount = successPayments.reduce((sum, p) => sum + p.amount, 0)
-        }
-        await tx.orders.update({
-          where: { id: order.id },
-          data: { paymentStatus: 'refunded' },
-        })
-        // Task 71: the force-cancel refund-mark applies to the ESCROW LEDGER
-        // too — every still-'held' row flips to 'refunded' with the payments.
-        await refundEscrowInTx(tx, order.id)
-      } else {
-        // Nothing verified: the order owes nothing once nothing ships.
-        await tx.orders.update({
-          where: { id: order.id },
-          data: { totalAmount: 0 },
-        })
-      }
+      // There are no confirmed receipts; pending instructions were voided.
+      const paymentsRefunded = 0
+      const refundedAmount = 0
+      await tx.orders.update({ where: { id: order.id }, data: { totalAmount: 0 } })
 
       // Restore stock exactly inversely to the orders POST decrement.
       const items = active.flatMap((so) => so.items)
@@ -229,8 +207,8 @@ export async function POST(
               paymentsRefunded,
               refundedAmount: Math.round(refundedAmount * 100) / 100,
               itemsRestored: items.length,
-              paymentStatus: wasVerifiedMoney ? 'refunded' : order.paymentStatus,
-              totalAmount: wasVerifiedMoney ? order.totalAmount : 0,
+              paymentStatus: order.paymentStatus,
+              totalAmount: 0,
             },
           }),
         },
@@ -242,8 +220,8 @@ export async function POST(
         paymentsRefunded,
         refundedAmount,
         itemsRestored: items.length,
-        paymentStatus: wasVerifiedMoney ? 'refunded' : order.paymentStatus,
-        totalAmount: wasVerifiedMoney ? order.totalAmount : 0,
+        paymentStatus: order.paymentStatus,
+        totalAmount: 0,
         stockFeed,
         variantFeed,
       }

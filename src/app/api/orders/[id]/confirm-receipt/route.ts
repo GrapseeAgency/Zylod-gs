@@ -1,0 +1,73 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import { requireUserType } from '@/lib/auth'
+import { db } from '@/lib/db'
+import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { holdEscrowInTx } from '@/lib/escrow'
+import { sendNotification } from '@/lib/notifications'
+
+const schema = z.object({ subOrderId: z.string().min(1) }).strict()
+class ConfirmationError extends Error {
+  constructor(message: string, public status = 409) { super(message) }
+}
+const cent = (n:number) => Math.round(n*100)
+
+export async function POST(request: NextRequest, {params}: {params:Promise<{id:string}>}) {
+  const auth = await requireUserType(request,['buyer'])
+  if (!auth.authenticated || !auth.user) return NextResponse.json({error:'Buyer authentication required'}, {status:401})
+  const rl=checkRateLimit(request,'buyer-confirm-receipt',20,60_000)
+  if (!rl.ok) return rateLimitResponse(rl)
+  const body=schema.safeParse(await request.json().catch(()=>null))
+  if (!body.success) return NextResponse.json({error:'Shipment is required'}, {status:400})
+  const {id}=await params, userId=auth.user.id, subOrderId=body.data.subOrderId
+  try {
+    const data = await db.$transaction(async tx => {
+      const order=await tx.orders.findFirst({where:{id,buyerId:userId},include:{subOrders:true}})
+      const shipment=order?.subOrders.find(s=>s.id===subOrderId)
+      if (!order || !shipment) throw new ConfirmationError('Shipment not found',404)
+      if (shipment.status!=='delivered' || order.paymentStatus!=='paid') throw new ConfirmationError('Only a delivered, fully paid shipment can be confirmed')
+      if (await tx.complaints.findFirst({where:{orderId:id,status:{in:['open','in_review']},OR:[{subOrderId:null},{subOrderId}]},select:{id:true}})) throw new ConfirmationError('A reported dispute must be resolved before settlement')
+      if (await tx.returnRequests.findFirst({where:{orderId:id,status:{in:['pending','approved'] }},select:{id:true}})) throw new ConfirmationError('An open return must be resolved before settlement')
+      const prior=await tx.auditLogs.findFirst({where:{action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:subOrderId,actorId:userId}})
+      const supplierId=shipment.supplierId
+      const matching=order.subOrders.filter(s=>s.supplierId===supplierId&&s.status!=='cancelled')
+      const confirmations=await tx.auditLogs.findMany({where:{action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:{in:matching.map(s=>s.id)},actorId:userId},select:{entityId:true}})
+      const confirmedIds=new Set([...confirmations.map(c=>c.entityId),subOrderId])
+      // Delivery is not buyer acceptance. For a supplier with several shipments,
+      // release their aggregate hold only after all have been accepted.
+      const allConfirmed=matching.every(s=>s.status==='delivered'&&confirmedIds.has(s.id))
+      if (!prior) await tx.auditLogs.create({data:{actorId:userId,action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:subOrderId,metadata:JSON.stringify({orderId:id,supplierId})}})
+      if (!allConfirmed) return {confirmed:true,releasedAmount:0,reason:'Other shipments from this supplier await receipt confirmation',notifyUserId:null}
+      await holdEscrowInTx(tx,id,userId)
+      const [holds,received,refunded]=await Promise.all([
+        tx.escrowAccounts.findMany({where:{orderId:id,status:{in:['held','released']}}}),
+        tx.payments.aggregate({where:{orderId:id,status:'success'},_sum:{amount:true}}),
+        tx.refunds.aggregate({where:{orderId:id,status:'processed'},_sum:{amount:true}}),
+      ])
+      const sellerRows=holds.filter(h=>h.supplierId===supplierId)
+      const held=sellerRows.filter(h=>h.status==='held')
+      const allocated=holds.reduce((sum,h)=>sum+cent(h.amount),0)
+      if (!sellerRows.length || allocated>cent(received._sum.amount??0)-cent(refunded._sum.amount??0)) {
+        return {confirmed:true,releasedAmount:0,reason:'Receipt confirmed; marketplace finance must reconcile the funded settlement before release.',notifyUserId:null}
+      }
+      if (!held.length) return {confirmed:true,releasedAmount:0,reason:'Settlement already released',notifyUserId:null}
+      const profile=await tx.supplierProfiles.findUnique({where:{id:supplierId},select:{userId:true}})
+      if (!profile) throw new ConfirmationError('Supplier settlement profile unavailable')
+      const changed=await tx.escrowAccounts.updateMany({where:{id:{in:held.map(h=>h.id)},status:'held'},data:{status:'released',releasedAt:new Date()}})
+      if(changed.count!==held.length) throw new ConfirmationError('Settlement concurrently changed; retry')
+      const amount=held.reduce((sum,h)=>sum+cent(h.amount),0)/100
+      let wallet=await tx.wallets.findFirst({where:{userId:profile.userId}})
+      if (!wallet) wallet=await tx.wallets.create({data:{userId:profile.userId,balance:0,currency:'BDT'}})
+      const credited=await tx.wallets.update({where:{id:wallet.id},data:{balance:{increment:amount}}})
+      await tx.walletTransactions.create({data:{walletId:wallet.id,type:'payout',amount,balanceAfter:credited.balance,description:'Buyer-confirmed escrow release',relatedEntityId:id}})
+      await tx.auditLogs.create({data:{actorId:userId,action:'escrow_buyer_confirmed_release',entityType:'orders',entityId:id,metadata:JSON.stringify({supplierId,amount,subOrderId})}})
+      return {confirmed:true,releasedAmount:amount,reason:'Supplier wallet credited',notifyUserId:profile.userId}
+    })
+    if (data.notifyUserId) void sendNotification({userId:data.notifyUserId,type:'payment',title:'Buyer confirmed receipt',body:'Verified funds were released to your marketplace wallet.',relatedEntityId:id})
+    return NextResponse.json({success:true,data:{confirmed:data.confirmed,releasedAmount:data.releasedAmount,message:data.reason}})
+  } catch(error) {
+    if(error instanceof ConfirmationError) return NextResponse.json({error:error.message},{status:error.status})
+    console.error('Buyer receipt confirmation failed',error)
+    return NextResponse.json({error:'Unable to confirm shipment'},{status:500})
+  }
+}

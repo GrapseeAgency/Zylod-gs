@@ -1,3 +1,4 @@
+import { PaymentConflict, verifyReceipt, reconcileOrderPayment, validAmount } from '@/lib/order-payments'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -32,7 +33,7 @@ export async function POST(
     const amount = Number(body?.amount)
     const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 300) : ''
 
-    if (!transactionId || !method || !Number.isFinite(amount) || amount <= 0) {
+    if (!transactionId || !method || !validAmount(amount)) {
       return NextResponse.json(
         { error: 'transactionId, method and a positive amount are required' },
         { status: 400 }
@@ -49,19 +50,14 @@ export async function POST(
     if (order.paymentStatus === 'paid') {
       return NextResponse.json({ error: 'This order is already marked paid' }, { status: 409 })
     }
-    if (Math.abs(amount - order.totalAmount) > 0.01) {
-      return NextResponse.json(
-        { error: `Recorded amount ${amount} does not match the order total ${order.totalAmount}` },
-        { status: 400 }
-      )
-    }
-
     const existingTx = await db.payments.findFirst({ where: { transactionId } })
     if (existingTx) {
       return NextResponse.json({ error: 'This transactionId was already recorded' }, { status: 409 })
     }
 
-    await db.$transaction(async (tx) => {
+    const newStatus = await db.$transaction(async (tx) => {
+      await verifyReceipt(tx, order.id, amount)
+      if (await tx.payments.findFirst({ where: { transactionId }, select: { id: true } })) throw new PaymentConflict('Transfer already recorded')
       const created = await tx.payments.create({
         data: {
           orderId: order.id,
@@ -73,10 +69,7 @@ export async function POST(
           paidAt: new Date(),
         },
       })
-      await tx.orders.update({
-        where: { id: order.id },
-        data: { paymentStatus: 'paid' },
-      })
+      const result = await reconcileOrderPayment(tx, order.id)
       // Real audit row — the header's "audit-logged with the verifier's id"
       // claim is now a DB fact (same pattern as payment-submit's ledger).
       await tx.auditLogs.create({
@@ -93,16 +86,18 @@ export async function POST(
             amount,
             ...(note ? { note } : {}),
             before: { paymentStatus: order.paymentStatus },
-            after: { paymentStatus: 'paid' },
+            after: { paymentStatus: result.status },
           }),
         },
       })
+      return result.status
     })
 
-    console.log(`[AUDIT] Order ${order.orderNumber} marked PAID by admin ${auth.user.id} (tx ${transactionId}, ${amount})`)
+    console.log(`[AUDIT] Order ${order.orderNumber} payment verified by admin ${auth.user.id} (tx ${transactionId}, ${amount})`)
 
-    return NextResponse.json({ success: true, data: { orderNumber: order.orderNumber, paymentStatus: 'paid' } })
+    return NextResponse.json({ success: true, data: { orderNumber: order.orderNumber, paymentStatus: newStatus } })
   } catch (error) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('Admin verify-payment error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

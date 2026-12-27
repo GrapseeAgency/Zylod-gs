@@ -6,7 +6,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyPaymentVerified, notifyPaymentRejected } from '@/lib/notifications'
-import { holdEscrowInTx } from '@/lib/escrow'
+import { PaymentConflict, verifyReceipt, reconcileOrderPayment } from '@/lib/order-payments'
 
 /**
  * POST /api/seller/payments/[id]/verify — the SELLER's half of the manual
@@ -109,6 +109,8 @@ export async function POST(
       return NextResponse.json({ error: 'Payment not found' }, { status: 404 })
     }
 
+    if (new Set(payment.order.subOrders.map(s => s.supplierId)).size > 1) return NextResponse.json({ error: 'Multi-supplier transfers must be reconciled by marketplace finance' }, { status: 409 })
+
     // 5) Zod strict — verbatim issue on failure.
     let rawBody: unknown
     try {
@@ -163,26 +165,23 @@ export async function POST(
 
     // Honest math (spell both amounts): a verify marks the order paid only
     // when the money actually covers the total (±0.01 gateway tolerance).
-    const coversTotal = verifying && payment.amount >= payment.order.totalAmount - 0.01
-    const newOrderPaymentStatus = coversTotal ? 'paid' : verifying ? 'partial' : payment.order.paymentStatus
+    let newOrderPaymentStatus = payment.order.paymentStatus
+    let totalVerified = 0
 
     await db.$transaction(async (tx) => {
-      await tx.payments.update({
-        where: { id: payment.id },
+      if (verifying) await verifyReceipt(tx, payment.order.id, payment.amount)
+      const changed = await tx.payments.updateMany({
+        where: { id: payment.id, status: 'pending' },
         data: {
           status: newPaymentStatus,
           paidAt: verifying ? new Date() : null,
           gatewayResponse: mergedGatewayResponse,
         },
       })
-      if (verifying) {
-        await tx.orders.update({
-          where: { id: payment.order.id },
-          data: { paymentStatus: newOrderPaymentStatus },
-        })
-        // Task 71: verified money is HELD in escrow per supplier (idempotent).
-        await holdEscrowInTx(tx, payment.order.id, payment.order.buyerId)
-      }
+      if (changed.count !== 1) throw new PaymentConflict('Payment has already been decided')
+      const result = await reconcileOrderPayment(tx, payment.order.id)
+      newOrderPaymentStatus = result.status
+      totalVerified = result.received
       await tx.auditLogs.create({
         data: {
           actorId: auth.user!.id,
@@ -210,7 +209,8 @@ export async function POST(
       paymentId: payment.id,
       paymentStatus: newPaymentStatus,
       orderPaymentStatus: newOrderPaymentStatus,
-      amountPaid: payment.amount,
+      amountPaid: totalVerified,
+      verifiedThisPayment: verifying ? payment.amount : 0,
       orderTotal: payment.order.totalAmount,
     }
     const admins = await db.users.findMany({
@@ -234,7 +234,7 @@ export async function POST(
         payment.order.orderNumber,
         payment.order.id,
         payment.id,
-        payment.amount,
+        totalVerified,
         payment.order.totalAmount,
         newOrderPaymentStatus
       )
@@ -248,11 +248,13 @@ export async function POST(
         paymentId: payment.id,
         paymentStatus: newPaymentStatus,
         orderPaymentStatus: newOrderPaymentStatus,
-        amountPaid: payment.amount,
+        amountPaid: totalVerified,
+      verifiedThisPayment: verifying ? payment.amount : 0,
         orderTotal: payment.order.totalAmount,
       },
     })
   } catch (error) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('Seller payment verify POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

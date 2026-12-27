@@ -55,6 +55,7 @@ interface ApiSubOrder {
   shippingMethodName: string | null
   status: string
   trackingNumber: string | null
+  receiptConfirmed?: boolean
   estimatedDelivery: string | null
   createdAt: string
   updatedAt: string
@@ -235,6 +236,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [confirmingReceipt, setConfirmingReceipt] = useState<string | null>(null)
   const [needsAuth, setNeedsAuth] = useState(false)
   const [notFound, setNotFound] = useState(false)
   const [order, setOrder] = useState<ApiOrderDetail | null>(null)
@@ -591,7 +593,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
     .reduce((sum, p) => sum + (typeof p.amount === 'number' ? p.amount : 0), 0)
   const remainingDue = Math.max(0, order.totalAmount - verifiedPaid)
   const canSubmitPayment =
-    isBuyerOwner && (order.paymentStatus === 'unpaid' || order.paymentStatus === 'partial')
+    isBuyerOwner && order.paymentStatus === 'unpaid'
   // Task 57-a: mirror of the API guards — money not verified yet AND nothing
   // has moved past confirmed. A cancelled order shows no cancel button.
   const canCancelOrder =
@@ -599,6 +601,18 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
     order.subOrders.length > 0 &&
     order.subOrders.every((so) => ['pending', 'confirmed'].includes((so.status || 'pending').toLowerCase()))
   const hasPendingVerification = order.payments.some((p) => p.status === 'pending')
+  const confirmReceipt = async (shipmentId: string) => {
+    if (!window.confirm('Confirm that this shipment has arrived and you accept it? Eligible verified funds will be released to the supplier. Report any problems before confirming.')) return
+    setConfirmingReceipt(shipmentId)
+    try {
+      const response = await fetch('/api/orders/' + encodeURIComponent(order.id) + '/confirm-receipt', { method:'POST', headers:{ 'Content-Type':'application/json' }, credentials:'include', body:JSON.stringify({subOrderId:shipmentId}) })
+      const data=await response.json()
+      if(!response.ok || !data.success) { toast.error(data.error || 'Could not confirm receipt'); return }
+      toast.success(data.data.message || 'Receipt confirmed')
+      await loadOrder()
+    } catch { toast.error('Could not confirm receipt. Try again.') }
+    finally { setConfirmingReceipt(null) }
+  }
   const status = deriveStatus(order.subOrders)
   const subtotal = order.subOrders.reduce((sum, so) => sum + (typeof so.subtotal === 'number' ? so.subtotal : 0), 0)
   const shipping = order.subOrders.reduce((sum, so) => sum + (typeof so.shippingCost === 'number' ? so.shippingCost : 0), 0)
@@ -758,6 +772,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                         </button>
                       )}
                     </div>
+                    {isBuyerOwner && soStatus === 'delivered' && order.paymentStatus === 'paid' && (so.receiptConfirmed ? <p className="text-xs text-emerald-600">Receipt confirmed</p> : <Button variant="outline" size="sm" disabled={confirmingReceipt !== null} onClick={() => confirmReceipt(so.id)}>Confirm goods received</Button>)}
                     <div className="divide-y divide-slate-100 dark:divide-neutral-800">
                       {(so.items || []).map((item) => (
                         <div key={item.id} className="flex gap-3 items-center py-2">

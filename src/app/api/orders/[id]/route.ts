@@ -92,6 +92,8 @@ export async function GET(
       : []
     const supplierMap = new Map(suppliers.map(s => [s.id, s]))
 
+    const confirmed = await db.auditLogs.findMany({ where: { action: 'buyer_receipt_confirmed', entityType: 'subOrders', entityId: { in: order.subOrders.map(so => so.id) }, actorId: order.buyerId }, select: { entityId: true } })
+    const confirmedIds = new Set(confirmed.map(c => c.entityId))
     const data = {
       id: order.id,
       orderNumber: order.orderNumber,
@@ -156,6 +158,8 @@ export async function GET(
           subtotal: so.subtotal,
           shippingCost: so.shippingCost,
           status: so.status,
+          receiptConfirmed: confirmedIds.has(so.id),
+          shippingMethodName: so.shippingMethodName,
           trackingNumber: so.trackingNumber,
           estimatedDelivery: so.estimatedDelivery?.toISOString() || null,
           createdAt: so.createdAt.toISOString(),

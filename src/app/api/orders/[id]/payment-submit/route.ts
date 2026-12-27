@@ -1,3 +1,4 @@
+import { PaymentConflict, outstanding, validAmount } from '@/lib/order-payments'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -126,8 +127,9 @@ export async function POST(
     const { method, brand, transactionId, senderNumber, note } = parsed.data
     // Server truth: an omitted amount means the FULL order total; a supplied
     // amount can never exceed the order total.
-    const amount = parsed.data.amount ?? order.totalAmount
-    if (amount > order.totalAmount) {
+    const current = await outstanding(db, order.id)
+    const amount = parsed.data.amount ?? (current.remaining / 100)
+    if (!validAmount(amount) || Math.round(amount * 100) > current.remaining) {
       return NextResponse.json(
         { error: `amount ${amount} exceeds the order total ${order.totalAmount}` },
         { status: 400 }
@@ -168,6 +170,9 @@ export async function POST(
     //    reference-less pending row when one exists (initiate's own row);
     //    a create happens only when none does (first submission path).
     const payment = await db.$transaction(async (tx) => {
+      const balance = await outstanding(tx, order.id)
+      if (Math.round(amount * 100) > balance.remaining) throw new PaymentConflict('Amount exceeds outstanding verified balance', 422)
+      if (await tx.payments.findFirst({ where: { transactionId }, select: { id: true } })) throw new PaymentConflict('Transfer reference already recorded')
       const orphanInitiate = await tx.payments.findFirst({
         where: {
           orderId: order.id,
@@ -181,7 +186,7 @@ export async function POST(
       if (orphanInitiate) {
         created = await tx.payments.update({
           where: { id: orphanInitiate.id },
-          data: { transactionId, gatewayResponse },
+          data: { transactionId, gatewayResponse, amount },
         })
       } else {
         created = await tx.payments.create({
@@ -249,6 +254,7 @@ export async function POST(
       { status: 201 }
     )
   } catch (error) {
+    if (error instanceof PaymentConflict) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('Order payment-submit POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

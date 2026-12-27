@@ -131,7 +131,7 @@ export async function POST(
 
     // 4a) Money guard — verified payment means the seller already holds the
     // funds; self-service cannot claw that back.
-    if (order.paymentStatus !== 'unpaid' && order.paymentStatus !== 'partial') {
+    if (order.paymentStatus !== 'unpaid') {
       return NextResponse.json(
         {
           error: `This order is ${order.paymentStatus} — paid orders cannot be self-cancelled. Contact the supplier for a refund.`,
@@ -199,6 +199,7 @@ export async function POST(
     // 5) ONE transaction: cancel + (full-cancel only) void pending payments
     //    + honest total adjustment + restore stock + audit.
     const result = await db.$transaction(async (tx) => {
+      if (await tx.payments.findFirst({ where: { orderId: order.id, status:'success' }, select:{id:true} })) throw new ConcurrentCancelError()
       // RACE GUARD: only rows still pending|confirmed flip; fewer rows than
       // selected means a concurrent request won — roll back so stock is
       // never restored twice.
@@ -225,17 +226,6 @@ export async function POST(
           data: { status: 'failed' },
         })
         paymentsVoided = voided.count
-      }
-
-      // Task 71: escrow rows of the CANCELLED suppliers are refund-marked
-      // (verified money backing a dead shipment must not stay 'held'). Rows
-      // of still-active suppliers keep holding.
-      if (order.paymentStatus === 'paid' || order.paymentStatus === 'partial') {
-        const cancelledSuppliers = [...new Set(selected.map((s) => s.supplierId))]
-        await tx.escrowAccounts.updateMany({
-          where: { orderId: order.id, supplierId: { in: cancelledSuppliers }, status: 'held' },
-          data: { status: 'refunded' },
-        })
       }
 
       // Honest ledger: the order now owes exactly what remains active.

@@ -1,3 +1,4 @@
+import { holdEscrowInTx } from '@/lib/escrow'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -476,6 +477,7 @@ export async function POST(request: NextRequest) {
           },
         })
 
+        if (walletPaymentId) await holdEscrowInTx(tx, newOrder.id, buyerId)
         await snapshotOrderFinancials(tx, newOrder.id)
         return { order: newOrder, subOrder, supplierId, appliedPromotion, walletPaymentId, manualPaymentId }
       })
