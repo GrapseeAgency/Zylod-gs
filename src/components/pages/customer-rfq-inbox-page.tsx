@@ -35,6 +35,7 @@
  */
 
 import { useWebLocale } from '@/lib/web-locale'
+import {SellerRevisionRequest,RevisionSummary,type RevisionRequest} from '@/components/rfq/revision-request'
 import {BasketOfferDetails,BasketRequestLineDetails,BasketQuoteEditor,basketQuotePayload,hasWholeBasket,isBasketRequest,bdt,type BasketDraftPrices,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { offerUnitLabel, orderableRequestQuantity, type RfqOffer, type RfqSku } from '@/lib/rfq-offer'
@@ -76,6 +77,7 @@ interface ApiMyQuote {
   pricePerUnit: number|null
   offerMode?:string|null
   lines?:BasketOfferLine[]|null
+  revisionRequest?:RevisionRequest|null
   totalPrice: number
   deliveryDays: number | null
   message: string | null
@@ -121,6 +123,7 @@ const RFQ_STATUS_TABS: { key: string; label: string }[] = [
   { key: 'closed', label: 'Closed' },
   { key: 'expired', label: 'Expired' },
   { key: 'all', label: 'All' },
+  { key: 'needs-revision', label: 'Needs revision' },
 ]
 
 /** Statuses that still accept quotes — mirrors the POST quote route's guard. */
@@ -204,7 +207,8 @@ export function CustomerRfqInboxPage() {
         page: String(usePage),
         limit: String(PAGE_SIZE),
       })
-      if (useStatus === 'all') {
+      if(useStatus==='needs-revision'&&!isAdmin){params.set('needsRevision','true')}
+      else if (useStatus === 'all') {
         // Admins get everything via ?all=true; suppliers use the real status=all filter.
         if (isAdmin) params.set('all', 'true')
         else params.set('status', 'all')
@@ -536,7 +540,7 @@ export function CustomerRfqInboxPage() {
       {/* Status tabs (REAL rfqRequests.status values) + title search */}
       <p className="text-xs text-muted-foreground">{t("Open and Quoted requests can receive offers until awarded. Check Quoted for sourcing requests with competing supplier offers.")}</p>
       <div className="flex flex-wrap items-center gap-2">
-        {RFQ_STATUS_TABS.map((tab) => (
+        {RFQ_STATUS_TABS.filter(tab=>!isAdmin||tab.key!=='needs-revision').map((tab) => (
           <button
             key={tab.key}
             onClick={() => switchTab(tab.key)}
@@ -735,6 +739,7 @@ export function CustomerRfqInboxPage() {
                               </span>
                             </div>
                             {isBasketRequest(shown.requestMode)&&hasWholeBasket(myQuote,items)&&<BasketOfferDetails lines={myQuote.lines!} items={items} revision={myQuote.revision} total={myQuote.totalPrice}/>}
+                            {!isAdmin&&isBasketRequest(shown.requestMode)&&myQuote.revisionRequest&&<SellerRevisionRequest key={myQuote.id+':'+myQuote.revision} quote={myQuote} rfqId={shown.id} onRefresh={async()=>{await Promise.all([loadRfqs(),refreshDetail(shown.id)])}}/>}
                             {myQuote.message && (
                               <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-words">{myQuote.message}</p>
                             )}
@@ -806,6 +811,7 @@ export function CustomerRfqInboxPage() {
           </DialogHeader>
 
           <div className="space-y-3.5">
+            {basketMode&&respondRfq?.myQuote?.revisionRequest?.status==='pending'&&<><RevisionSummary request={respondRfq.myQuote.revisionRequest}/><p className="text-xs text-muted-foreground">{t('Enter your own new unit prices. Buyer targets are proposals only.')}</p></>}
             {basketMode&&respondRfq?<BasketQuoteEditor mode={basketMode} items={respondRfq.items} draft={basketDraft} onDraft={setBasketDraft} disabled={submitting}/>:<>
             <div className="rounded-xl border p-3 space-y-2">
               <Label htmlFor="quote-offer-product" className="text-xs font-bold">{t("Specific marketplace SKU (optional)")}</Label>

@@ -1,0 +1,15 @@
+# Private negotiation and historical order provenance (web)
+
+The buyer can ask one supplier to revise the exact pending whole-basket quote. The form sends the reviewed revision, optional private note and optional BDT targets anchored to the quoted request-item IDs, purchasing units and exact quantities. It does not accept a quote, change a supplier price or reserve anything. The buyer can still accept the current valid sheet. Each supplier sees its own private request, a real Needs revision work queue, the history, and can explicitly decline the request or publish a newly reviewed **complete** seller-priced sheet. Buyer targets are never automatically used as seller prices. The cross-vendor comparison does not expose private revision messages.
+
+Authorized buyer and fulfilling-seller order detail use the server's canonical `procurement` response. Verified conversion evidence displays original RFQ reference, accepted quote revision, exact agreed listing/variant, purchased unit and pack, quantity, unit and extended BDT price, and goods subtotal. The existing order item rail uses verified conversion-time terms instead of a mutable current catalog name/unit for those lines. A request-only historical link displays that the exact historical terms are unavailable rather than inventing them. Ordinary orders and payment/shipping operations are unchanged.
+
+## Disposable real role browser verification
+
+- The actual buyer form requested a revision (201) with a private note and BDT line target. The original pending seller sheet remained unchanged and awardable; its revision history was retrieved and shown in the UI.
+- The actual supplier Needs revision queue surfaced the request. The supplier entered independently selected prices on every original line, producing revision 2 and goods subtotal BDT 35 (not the buyer target). Buyer history showed the request as revised.
+- A separate buyer revision (201) received a real seller decline (200), including a response note. The original revision 1 and BDT 30 quote stayed unchanged. Before/after comparisons of order count, payment count and all disposable product/variant stock found no changes from negotiation.
+- Opened the actual historical order detail for both prior browser-created negotiated orders as the buyer and the fulfilling supplier. The underlying authorized endpoints supplied verified conversion evidence, and the real styled panels showed BDT 350 and BDT 225 respectively, including exact negotiated 25-piece bundle units. Seller scopes were their own shipments. No new order or payment was submitted.
+- Buyer revision review and each buyer/supplier order detail reflowed at 320, 360, 768 and 1440 CSS pixel viewports without document horizontal overflow. Scoped TypeScript and real component bundle compilation passed.
+
+All tests used a disposable database copy and actual local API handlers, with external browser requests blocked. This verifies the bounded web paths rather than physical devices or a live deployment. The backend revision/provenance tests cover privacy, stale revisions, concurrent award, missing historical evidence and role authorization.

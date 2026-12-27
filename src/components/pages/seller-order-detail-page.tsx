@@ -5,6 +5,8 @@ import { ArrowLeft, Package, MapPin, AlertTriangle, User, RefreshCw } from 'luci
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { ManualDeliveryAgreement } from '@/components/shared/manual-delivery-agreement'
+import {agreedOrderOffer,OrderProcurementDetails,type NegotiatedOrderSource} from '@/components/rfq/order-provenance'
+import {offerUnitLabel} from '@/lib/rfq-offer'
 import { toast } from 'sonner'
 import { PageLoader } from '@/components/ui/page-loader'
 
@@ -15,6 +17,7 @@ type SellerOrder = {
   buyer?:{phone?:string|null;email?:string|null;buyerProfile?:{fullName?:string|null;businessName?:string|null}|null}
   shippingAddress?:{addressLine1?:string|null;addressLine2?:string|null;city?:string|null;district?:string|null;postalCode?:string|null}|null
   subOrders:Shipment[]
+  procurement?:NegotiatedOrderSource|null
 }
 const bdt=(n:number)=>'৳'+n.toLocaleString('en-BD',{maximumFractionDigits:2})
 const formatDate=(s?:string)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString():'Date unavailable'
@@ -92,21 +95,22 @@ export function SellerOrderDetailPage() {
             </div>:<p className="text-sm text-muted-foreground">Address detail not returned. Confirm the recorded destination through the authorized order workflow.</p>}
           </section>
         </div>
+        <OrderProcurementDetails source={order.procurement}/>
         {order.subOrders.length===0&&<p className="text-sm text-muted-foreground">No shipments were returned for your account.</p>}
         {order.subOrders.map((shipment,i)=><section key={shipment.id} className="rounded-xl border p-4 bg-white dark:bg-gray-900 space-y-4">
           <header className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold flex gap-2 items-center"><Package size={17}/> Shipment {i+1}</h2><span className="rounded-lg border px-2 py-1 text-xs capitalize">{shipment.status}</span>
           </header>
           <ul className="divide-y dark:divide-gray-800">
-            {shipment.items.map(item=><li key={item.id} className="flex items-start gap-3 py-3">
+            {shipment.items.map(item=>{const historical=agreedOrderOffer(order.procurement,item.id);return <li key={item.id} className="flex items-start gap-3 py-3">
               <div className="h-14 w-14 rounded-md bg-muted overflow-hidden flex items-center justify-center shrink-0">
                 {item.product?.thumbnailUrl?<img src={item.product.thumbnailUrl} alt="" className="h-full w-full object-cover"/>:<Package size={20} className="text-muted-foreground"/>}
               </div>
-              <div className="min-w-0 flex-1"><p className="font-medium text-sm break-words">{item.product?.name??'Recorded product'}</p>
-                {item.variant&&<p className="text-xs text-muted-foreground break-words">{item.variant.variantName}: {item.variant.variantValue}</p>}
-                <p className="text-xs text-muted-foreground">{item.quantity} × {bdt(item.unitPrice)}</p>
+              <div className="min-w-0 flex-1"><p className="font-medium text-sm break-words">{historical?.productName??item.product?.name??'Recorded product'}</p>
+                {historical?.variantId?<p className="text-xs text-muted-foreground break-words">{historical.variantName}: {historical.variantValue}</p>:item.variant&&<p className="text-xs text-muted-foreground break-words">{item.variant.variantName}: {item.variant.variantValue}</p>}
+                <p className="text-xs text-muted-foreground">{item.quantity}{historical?' '+offerUnitLabel(historical):''} × {bdt(item.unitPrice)}</p>
               </div><p className="font-medium text-sm shrink-0">{bdt(item.totalPrice)}</p>
-            </li>)}
+            </li>})}
           </ul>
           <dl className="space-y-1 text-sm border-t pt-3">
             <div className="flex justify-between gap-2"><dt>Recorded goods amount</dt><dd className="font-medium">{bdt(shipment.subtotal)}</dd></div>

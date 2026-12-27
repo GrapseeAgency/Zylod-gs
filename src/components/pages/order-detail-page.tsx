@@ -13,6 +13,8 @@ import { useRealtimeRoom, type RealtimeRoomMessage } from '@/hooks/use-realtime-
 import { toast } from 'sonner'
 import { InspectionCard } from '@/components/shared/inspection-card'
 import { ManualDeliveryAgreement } from '@/components/shared/manual-delivery-agreement'
+import {agreedOrderOffer,OrderProcurementDetails,type NegotiatedOrderSource} from '@/components/rfq/order-provenance'
+import {offerUnitLabel} from '@/lib/rfq-offer'
 import {
   ArrowLeft, HelpCircle, Check, Package, Truck, Home,
   Download, AlertTriangle, MapPin, CreditCard, FileText, RefreshCw, XCircle,
@@ -100,6 +102,7 @@ interface ApiOrderDetail {
   } | null
   payments: ApiPayment[]
   subOrders: ApiSubOrder[]
+  procurement?:NegotiatedOrderSource|null
 }
 
 // ── Manual payment submission (Task 56-b) ────────────────────────────
@@ -742,6 +745,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
           </div>
         </div>
 
+        {!!order.procurement&&<div className="lg:col-span-2 min-w-0"><OrderProcurementDetails source={order.procurement}/></div>}
         {/* Items in Order Card — grouped by shipment (Task 58) */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3 lg:col-span-2">
           <h2 className="text-xs md:text-sm font-bold">
@@ -779,8 +783,9 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                     </div>
                     {isBuyerOwner && ['delivered','returned'].includes(soStatus) && order.paymentStatus === 'paid' && (so.receiptConfirmed&&so.settlementReleased ? <p className="text-xs text-emerald-600">Receipt confirmed</p> : <Button variant="outline" size="sm" disabled={confirmingReceipt !== null} onClick={() => confirmReceipt(so.id)}>{so.receiptConfirmed?'Retry confirmed settlement':soStatus==='returned'?'Confirm resolved return':'Confirm goods received'}</Button>)}
                     <div className="divide-y divide-slate-100 dark:divide-neutral-800">
-                      {(so.items || []).map((item) => (
-                        <div key={item.id} className="flex gap-3 items-center py-2">
+                      {(so.items || []).map((item) => {
+                        const historical=agreedOrderOffer(order.procurement,item.id)
+                        return <div key={item.id} className="flex gap-3 items-center py-2">
                           <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-card dark:bg-card border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 overflow-hidden shrink-0">
                             {item.product?.thumbnailUrl ? (
                               <img src={item.product.thumbnailUrl} alt={item.product?.name || 'Product'} className="w-full h-full object-cover" />
@@ -790,26 +795,26 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                           </div>
                           <div className="flex-1 min-w-0">
                             <h3 className="text-xs font-bold line-clamp-1 leading-snug">
-                              {item.product?.name || '--'}
+                              {historical?.productName||item.product?.name||'--'}
                             </h3>
                             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                              {item.variant ? `${item.variant.variantName}: ${item.variant.variantValue} · ` : ''}
-                              {item.product?.unit ? `Sold per ${item.product.unit}` : ''}
+                              {historical?.variantId?`${historical.variantName}: ${historical.variantValue} · `:item.variant?`${item.variant.variantName}: ${item.variant.variantValue} · `:''}
+                              {historical?`Sold per ${offerUnitLabel(historical)}`:item.product?.unit?`Current listing unit: ${item.product.unit}`:''}
                             </p>
                             <div className="flex items-baseline justify-between mt-1.5">
                               <span className="text-xs font-black text-primary">
                                 {formatPrice(item.totalPrice)}{' '}
                                 <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-normal">
-                                  ({formatPrice(item.unitPrice)}/unit)
+                                  ({formatPrice(item.unitPrice)}/{historical?offerUnitLabel(historical):'unit'})
                                 </span>
                               </span>
                               <span className="bg-slate-100 dark:bg-card dark:bg-card text-slate-700 dark:text-neutral-300 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                                Qty: {item.quantity}
+                                Qty: {item.quantity}{historical?' '+offerUnitLabel(historical):''}
                               </span>
                             </div>
                           </div>
                         </div>
-                      ))}
+                      })}
                     </div>
                     {so.shippingCost === null && <ManualDeliveryAgreement orderId={order.id} shipmentId={so.id} />}
                     {/* Task 80: the REAL tracking timeline for THIS shipment */}

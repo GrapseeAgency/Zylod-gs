@@ -1,6 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import {BuyerRevisionRequest,type RevisionRequest} from '@/components/rfq/revision-request'
 import {BasketOfferDetails,BasketRequestLineDetails,BasketSkuDetails,hasWholeBasket,isBasketRequest,bdt,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -79,6 +80,7 @@ interface RfqQuote {
   pricePerUnit: number|null
   offerMode?:string|null
   lines?:BasketOfferLine[]|null
+  revisionRequest?:RevisionRequest|null
   totalPrice: number
   deliveryDays: number | null
   message: string | null
@@ -730,6 +732,7 @@ export function RfqListPage() {
                                       </div>
                                     )}
 
+                                    {basketMode&&<BuyerRevisionRequest key={quote.id+':'+quote.revision} rfqId={rfq.id} quote={quote} canRequest={basketReady&&!blockReason&&(!detail.deadline||Date.parse(detail.deadline)>=Date.now())} onRefresh={async()=>{await Promise.all([loadList(),loadDetail(rfq.id)])}}/>}
                                     {/* Award rail — Accept/Reject ONLY while pending AND rfq open|quoted */}
                                     {!blockReason ? (
                                       <div className="flex items-center gap-2 pt-1">
