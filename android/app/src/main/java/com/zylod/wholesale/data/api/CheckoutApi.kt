@@ -69,7 +69,13 @@ data class CheckoutCreateItem(
     val quantity: Double,
     /** Actual reviewed current server unit price; optional for old receipts. */
     val expectedUnitPrice: Double? = null,
+    val expectedPurchaseBasis: CheckoutPurchaseBasis? = null,
 )
+
+/** The actual reviewed base unit and pack. Null (or historical 1) is plain;
+ * new bodies must explicitly serialize bundleSize:null for a plain unit. */
+@Serializable
+data class CheckoutPurchaseBasis(val unit: String, val bundleSize: Double?)
 
 /** One selected shipment's actual courier identity and reviewed fee. */
 @Serializable
@@ -84,7 +90,8 @@ data class CheckoutShippingChoice(
  * POST api/orders body. `shippingChoices` stays null (and is OMITTED from
  * the wire by explicitNulls=false) whenever no method was picked — the key
  * never serializes as an empty list. Same omit-when-absent semantics for
- * couponCode. No price fields exist here by contract.
+ * couponCode. Expected fee, unit price and purchase basis are preconditions,
+ * never authoritative client-set charge amounts.
  */
 @Serializable
 data class CheckoutCreatePayload(
@@ -273,6 +280,8 @@ data class CheckoutErrorDto(
     val expectedUnitPrice: Double? = null,
     val currentUnitPrice: Double? = null,
     val priceSource: String? = null,
+    val expectedPurchaseBasis: CheckoutPurchaseBasis? = null,
+    val currentPurchaseBasis: CheckoutPurchaseBasis? = null,
 )
 
 /**

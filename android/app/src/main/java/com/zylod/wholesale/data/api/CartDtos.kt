@@ -46,6 +46,8 @@ data class CartItemData(
     val baseUnitPrice: Double? = null,
     val variantUnitPrice: Double? = null,
     val stockQuantity: Double? = null,
+    /** A missing/meaningless recorded server unit or pack cannot be reviewed. */
+    val purchaseBasisAvailable: Boolean = true,
 ) {
     val purchaseUnit: String get() = wholesaleOrderUnit(unit, bundleSize)
     val mergeKey: String get() = "$productId::${variantId ?: "null"}"
@@ -114,7 +116,9 @@ data class ServerCartProductDto(
     // landed weightless before, killing the whole quote rail), bundle/max
     // bound the PDP stepper.
     val weightKg: Double? = null,
-    val bundleSize: Double? = null,
+    // Missing on a legacy partial response is unknown, not a declared plain
+    // unit. Checkout inspects this internal sentinel before making an intent.
+    val bundleSize: Double? = Double.NaN,
     val maxOrderQty: Double? = null,
     val stockQuantity: Double? = null,
 )
@@ -126,6 +130,13 @@ data class ServerCartVariantDto(
     val priceOverride: Double? = null,
     val stockQuantity: Double? = null,
 )
+
+/** Legacy missing/default sentinel and historical meaningless pack values
+ * are not a declared plain purchase basis for a new checkout. */
+internal const val CART_BASIS_UNAVAILABLE = "The actual purchase unit or pack is unavailable. Ask the supplier to correct the listing."
+internal fun validRecordedCartBasis(unit: String?, bundleSize: Double?): Boolean =
+    unit != null && unit.isNotBlank() && unit.length <= 100 &&
+        (bundleSize == null || (bundleSize.isFinite() && bundleSize >= 1.0))
 
 /**
  * Maps a server cart row into the local item shape. t277: prices are SERVER
@@ -146,7 +157,9 @@ fun ServerCartItemDto.toCartItemData(supplierName: String): CartItemData? {
     // Server truth first; tier/base fallback keeps old-server parity. An
     // unpriceable line (pricingIssue set, server unitPrice null) gets zeros —
     // the UI renders the issue instead of a fabricated price.
-    val unpriceable = !pricingIssue.isNullOrBlank()
+    val actualBasis = product != null && validRecordedCartBasis(product.unit, product.bundleSize)
+    val issue = pricingIssue?.takeIf(String::isNotBlank) ?: if (!actualBasis) CART_BASIS_UNAVAILABLE else null
+    val unpriceable = issue != null
     val unitPrice = if (unpriceable) 0.0 else this.unitPrice
         ?: wholesaleUnitPrice(product?.basePrice ?: 0.0, variant?.priceOverride, product?.priceTiers.orEmpty(), qty)
     val lineTotal = if (unpriceable) 0.0 else (totalPrice ?: qty * unitPrice)
@@ -167,11 +180,12 @@ fun ServerCartItemDto.toCartItemData(supplierName: String): CartItemData? {
         supplierId = supplierId ?: product?.supplier?.companyName.orEmpty(),
         supplierName = supplierName,
         supplierSlug = "",
-        unit = product?.unit ?: "piece",
+        unit = product?.unit.orEmpty(),
         priceTiers = product?.priceTiers.orEmpty(),
         weightKg = product?.weightKg,
-        pricingIssue = pricingIssue,
-        bundleSize = product?.bundleSize,
+        pricingIssue = issue,
+        bundleSize = product?.bundleSize?.takeIf { it.isFinite() },
+        purchaseBasisAvailable = actualBasis,
         baseUnitPrice = product?.basePrice,
         variantUnitPrice = variant?.priceOverride,
         stockQuantity = listOfNotNull(product?.stockQuantity, variant?.stockQuantity).minOrNull(),

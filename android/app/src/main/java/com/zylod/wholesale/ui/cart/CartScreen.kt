@@ -409,7 +409,7 @@ private fun CartItemCard(
                     .fillMaxWidth()
                     .padding(top = 10.dp),
             ) {
-                QuantityStepper(
+                if (item.purchaseBasisAvailable) QuantityStepper(
                     item = item,
                     onChange = onChange,
                     onSetQuantity = onSetQuantity,
@@ -424,7 +424,7 @@ private fun CartItemCard(
                         )
                     }
                     Text(
-                        exactQuantityText(item.quantity) + " " + item.purchaseUnit,
+                        exactQuantityText(item.quantity) + if (item.purchaseBasisAvailable) " " + item.purchaseUnit else " (unit unavailable)",
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

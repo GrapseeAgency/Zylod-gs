@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Real debug APK + disposable local marketplace only; no order/payment actions."""
+"""Real debug APK + isolated disposable marketplace. Unpaid synthetic checkout only; no live payment or release."""
 import json, os, pathlib, re, shlex, struct, subprocess, sys, time
 from decimal import Decimal
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
@@ -98,9 +99,14 @@ def open_app():
 def home():
     wait(home_marker,"native Home search or delivery header",240)
     has_text("Trending Products")
-def swipe(direction):
-    x=str(VIEW_W//2)
-    high,low=str(int(VIEW_H*.76)),str(int(VIEW_H*.31))
+def swipe(direction, area=None):
+    # Real physical region. Cart has a fixed checkout summary below its
+    # scrollable list; swiping from 76% of the entire tall phone landed in
+    # that summary on 6345 despite a real correctly selected cart below.
+    left,top,right,bottom=area if area is not None else (0,0,VIEW_W,VIEW_H)
+    x=str((left+right)//2)
+    height=bottom-top
+    high,low=str(top+int(height*.76)),str(top+int(height*.31))
     start,end=(high,low) if direction=="down" else (low,high)
     adb("shell","input","swipe",x,start,x,end,"420"); time.sleep(1.2)
 def onboarding_button(text):
@@ -173,9 +179,21 @@ def wait_server(pred,name,seconds=45):
 def scroll_to_tag(name, attempts=7):
     for direction in ("down","up"):
         for _ in range(attempts):
-            n=next((n for n in ui() if tag(n)==name),None)
+            nodes=ui()
+            n=next((n for n in nodes if tag(n)==name),None)
             if n is not None: return n
-            swipe(direction)
+            areas=[]
+            for node in nodes:
+                if node.get("scrollable")!="true": continue
+                bounds=tuple(map(int,re.findall(r"\d+",node.get("bounds",""))))
+                if len(bounds)!=4: continue
+                left,top,right,bottom=bounds
+                if right-left>=VIEW_W*.25 and bottom-top>=VIEW_H*.15:
+                    areas.append(bounds)
+            # Ignore horizontal thumbnail/category rails in favor of the
+            # largest visible vertical list, as exposed by Android itself.
+            area=max(areas,key=lambda r:(r[3]-r[1])*(r[2]-r[0]),default=None)
+            swipe(direction,area)
     raise AssertionError("UI scrollable tag not found: "+name)
 def hide_keyboard():
     info=adb("shell","dumpsys","input_method").decode(errors="ignore")
@@ -324,6 +342,8 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     b=next(x for x in chosen if x["productId"]==bundle["id"])
     assert f["quantity"]==0.26 and f["unitPrice"]==120 and f["product"]["weightKg"]==.141
     assert b["quantity"]==2 and b["unitPrice"]==100 and b["product"].get("weightKg") is None
+    assert "bundleSize" in f["product"] and f["product"]["bundleSize"] is None and f["product"]["unit"]=="kg"
+    assert b["product"]["bundleSize"]==50 and b["product"]["unit"]=="pcs"
     selected_ids={x["id"] for x in chosen}
     measured_supplier,unquoted_supplier=f["supplierId"],b["supplierId"]
     assert measured_supplier!=unquoted_supplier
@@ -341,6 +361,8 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     tap(scroll_to_tag("cart-checkout")); has_text("Review Order (2 items)")
     scroll_to_tag("checkout-item-"+f["id"],attempts=12)
     scroll_to_tag("checkout-item-"+b["id"],attempts=12)
+    pack=scroll_to_tag("checkout-pack-"+b["id"],attempts=12)
+    assert "Bundle of 50 pcs" in label(pack),"Actual native review did not show the recorded base unit and pack contents"
     shown=[tag(n).removeprefix("checkout-item-") for n in ui() if tag(n).startswith("checkout-item-")]
     assert len(shown)==2 and set(shown)==selected_ids, "Native checkout did not review exactly the actual selected rows"
     weight=scroll_to_tag("checkout-weight-"+measured_supplier,attempts=12)
@@ -431,6 +453,80 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     goods_total=scroll_to_tag("checkout-payable",attempts=12)
     assert "255.45" in label(goods_total),"Native review did not use the changed actual goods unit price"
     screenshot("22c-real-revised-goods-consent")
+    # Ordinary seller repacking while this selected cart references the item
+    # must be refused even after stock reaches zero. Prove that guard first.
+    # Then model *only* a controlled historical inconsistency in this isolated
+    # synthetic SQLite fixture to test the native buyer's stale basis review.
+    # This does not pretend the ordinary seller API can bypass the guard.
+    local_endpoint()
+    assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1" and os.environ.get("ZYLOD_NATIVE_QUANTITY_FIXTURE")=="1"
+    assert os.environ.get("DATABASE_URL")=="file:../db/custom.db", "Legacy fixture mutation requires exact disposable SQLite configuration"
+    original_stock=body["stockQuantity"]
+    def patch_listing(changes, rejection=None):
+        current=api(path,seller)["data"]
+        payload={**body,**changes,"expectedInventoryRevision":current["inventoryRevision"],"expectedUpdatedAt":current["updatedAt"]}
+        request=Request(BASE+path,method="PATCH",headers={"Content-Type":"application/json","Authorization":"Bearer "+seller},data=json.dumps(payload).encode())
+        try:
+            with urlopen(request,timeout=30) as resp:
+                result=json.load(resp)
+                assert rejection is None and result.get("success"),"Unexpected ordinary seller patch result"
+                return result["data"]
+        except HTTPError as error:
+            result=json.load(error)
+            assert rejection is not None and error.code==409 and result.get("code")==rejection,"Unexpected seller guard result"
+            return result
+    zeroed=patch_listing({"stockQuantity":0})
+    assert zeroed["stockQuantity"]==0 and zeroed["bundleSize"]==50
+    assert any(x["id"]==b["id"] for x in cart_lines(token)),"Active buyer cart reference disappeared before seller guard check"
+    patch_listing({"stockQuantity":original_stock,"bundleSize":25},rejection="PRODUCT_PACK_IN_USE")
+    guarded=api(path,seller)["data"]
+    assert guarded["stockQuantity"]==0 and guarded["bundleSize"]==50
+    restored=patch_listing({"stockQuantity":original_stock,"bundleSize":50})
+    assert restored["isApproved"] and restored["stockQuantity"]==original_stock and restored["bundleSize"]==50
+    record("PASS real ordinary seller repack rejected while actual selected cart reference exists at zero stock; original fixture stock restored")
+    fixture={"productId":bundle["id"],"cartItemId":b["id"],"supplierId":unquoted_supplier,"stock":original_stock,"quantity":b["quantity"],"inventoryRevision":restored["inventoryRevision"]}
+    command=r"""
+const assert=require('node:assert/strict');const {PrismaClient}=require('@prisma/client');
+assert.equal(process.env.ZYLOD_QA_DISPOSABLE_DB,'1');assert.equal(process.env.ZYLOD_NATIVE_QUANTITY_FIXTURE,'1');assert.equal(process.env.DATABASE_URL,'file:../db/custom.db');
+const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
+(async()=>{await db.$transaction(async tx=>{
+  const p=await tx.products.findUnique({where:{id:f.productId}});
+  assert(p&&p.name==='Native QA Bundle Lot'&&p.supplierId===f.supplierId&&p.unit==='pcs'&&p.bundleSize===50&&p.stockQuantity===f.stock&&p.inventoryRevision===f.inventoryRevision&&p.isApproved&&p.isActive);
+  const cart=await tx.cartItems.findUnique({where:{id:f.cartItemId}});
+  assert(cart&&cart.productId===p.id&&cart.supplierId===p.supplierId&&cart.variantId===null&&cart.quantity===f.quantity);
+  assert.equal(await tx.orderItems.count({where:{productId:p.id}}),0);
+  const result=await tx.products.updateMany({where:{id:p.id,inventoryRevision:f.inventoryRevision,bundleSize:50},data:{bundleSize:25,inventoryRevision:{increment:1}}});
+  assert.equal(result.count,1);
+});await db.$disconnect();})().catch(async e=>{await db.$disconnect();throw e;});
+"""
+    controlled=subprocess.run(["node","-e",command,json.dumps(fixture,separators=(",",":"))],timeout=30,capture_output=True,text=True)
+    assert controlled.returncode==0,"Controlled isolated legacy fixture failed: "+controlled.stderr[-1200:]
+    latest=cart_lines(token)
+    chosen=[x for x in latest if x["id"] in selected_ids]
+    edited=next(x for x in chosen if x["id"]==b["id"])
+    assert edited["quantity"]==2 and edited["unitPrice"]==101 and edited["product"]["bundleSize"]==25,"Controlled legacy fixture did not expose actual revised basis"
+    # The real rendered checkout review was 50. Refresh must present 25
+    # without silently converting the quantity or reusing the old consent.
+    place=scroll_to_tag("checkout-place-order",attempts=12)
+    assert place.get("enabled")=="true"
+    local_endpoint(); tap(place)
+    scroll_to_tag("checkout-error-banner",attempts=14)
+    wait(lambda n:"purchase unit changed" in label(n).lower() and "bundle of 50 pcs" in label(n).lower() and "bundle of 25 pcs" in label(n).lower(),"native actual revised pack review",30)
+    assert {x["id"] for x in api("/api/orders?limit=50",token)["data"]}==earlier,"Changed basis created an order before explicit review"
+    pack=scroll_to_tag("checkout-pack-"+b["id"],attempts=12)
+    assert "Bundle of 25 pcs" in label(pack),"Native actual current pack not shown"
+    has_text("Qty: 2 bundle")
+    basis_consent=scroll_to_tag("checkout-purchase-basis-consent",attempts=12)
+    assert not checked_state(basis_consent),"Purchase basis consent was preselected"
+    screenshot("22d-real-native-revised-purchase-basis")
+    tap(scroll_to_tag("checkout-quote-"+measured_supplier+"-"+mid,attempts=12))
+    shipping_consent=scroll_to_tag("checkout-separate-shipping-consent",attempts=12)
+    assert not checked_state(shipping_consent),"Stale separate shipping consent was retained after purchase basis changed"
+    tap(shipping_consent)
+    assert scroll_to_tag("checkout-place-order",attempts=12).get("enabled")=="false","Native basis review could be bypassed after renewed shipping consent"
+    tap(scroll_to_tag("checkout-purchase-basis-consent",attempts=12))
+    wait(lambda n:tag(n)=="checkout-purchase-basis-consent" and checked_state(n),"actual renewed purchase basis consent",20)
+    assert "255.45" in label(scroll_to_tag("checkout-payable",attempts=12)),"Native converted quantity or charged a different amount after revised basis"
     place=scroll_to_tag("checkout-place-order",attempts=12)
     assert place.get("enabled")=="true"
     local_endpoint(); tap(place)
@@ -447,6 +543,10 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     measure=next(g for g in order["subOrders"] if g["supplierId"]==measured_supplier)
     unquoted=next(g for g in order["subOrders"] if g["supplierId"]==unquoted_supplier)
     assert measure["shippingMethodId"]==mid and measure["shippingCost"]==22.25
+    measured_order_line=next(x for x in native_lines if x["productId"]==fractional["id"])
+    packed_order_line=next(x for x in native_lines if x["productId"]==bundle["id"])
+    assert measured_order_line["purchaseBasis"]=={"unit":"kg","baseUnit":"kg","bundleSize":None},"Actual receipt lost the plain reviewed purchase unit"
+    assert packed_order_line["purchaseBasis"]=={"unit":"bundle","baseUnit":"pcs","bundleSize":25},"Actual receipt lost the explicitly re-reviewed 25-piece pack"
     assert unquoted.get("shippingMethodId") is None and unquoted.get("shippingCost") in (None,0)
     assert all(x.get("status") not in ("success","paid") for x in order.get("payments",[])),"Disposable native checkout must not make payment"
     # Retry the exact normalized native intent using the actual persisted key.
@@ -454,7 +554,9 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     by_id={x["id"]:x for x in chosen}
     retry_items=[]
     for id in shown:
-        x=by_id[id]; line={"productId":x["productId"],"quantity":x["quantity"],"expectedUnitPrice":x["unitPrice"]}
+        x=by_id[id]; recorded_pack=x["product"]["bundleSize"]
+        line={"productId":x["productId"],"quantity":x["quantity"],"expectedUnitPrice":x["unitPrice"],
+            "expectedPurchaseBasis":{"unit":x["product"]["unit"],"bundleSize":None if recorded_pack==1 else recorded_pack}}
         if x.get("variantId"): line["variantId"]=x["variantId"]
         retry_items.append(line)
     body={"shippingAddressId":address_id,"paymentMethod":"bank_transfer","shippingChoices":[{"supplierId":measured_supplier,"methodId":mid,"expectedPrice":22.25}],"acceptSeparateShipping":True,"cartItemIds":shown,"items":retry_items}
@@ -467,7 +569,7 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     tap(has_text("Continue Shopping")); home(); tap(by_tag("tab-cart")); has_text("Your Cart")
     for id in remaining: scroll_to_tag("cart-select-"+id,attempts=12)
     screenshot("24-real-unselected-cart-preserved")
-    record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, one disposable unpaid keyed order, same-key receipt replay and unselected cart preserved")
+    record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, actual controlled legacy pack change 50→25 requires explicit basis and renewed shipping without quantity conversion, one disposable unpaid keyed order, same-key exact basis receipt replay and unselected cart preserved")
 
 def barcode_manual(code):
     field=scroll_to_tag("barcode-manual-code")

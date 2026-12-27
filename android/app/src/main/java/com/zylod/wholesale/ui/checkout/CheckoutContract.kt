@@ -1,8 +1,12 @@
 package com.zylod.wholesale.ui.checkout
 
 import com.zylod.wholesale.data.api.CartItemData
+import com.zylod.wholesale.data.api.CART_BASIS_UNAVAILABLE
+import com.zylod.wholesale.data.api.validRecordedCartBasis
 import com.zylod.wholesale.data.api.CheckoutCreateItem
 import com.zylod.wholesale.data.api.CheckoutCreatePayload
+import com.zylod.wholesale.data.api.CheckoutPurchaseBasis
+import com.zylod.wholesale.data.api.exactQuantityText
 import com.zylod.wholesale.data.api.CheckoutShippingChoice
 import com.zylod.wholesale.data.api.ServerCartDto
 import com.zylod.wholesale.data.api.toCartItemData
@@ -38,9 +42,46 @@ private fun exactPositiveGrid(value: Double, scale: Int): BigDecimal? =
 private fun purchaseQuantity(value: Double): BigDecimal? = exactPositiveGrid(value, 2)
     ?.takeIf { it <= BigDecimal("10000") }
 
+/** Use the actual recorded base unit; null and exactly one are both the
+ * documented plain purchase unit. Legacy finite packs above one keep every
+ * recorded digit. Missing, blank or <1 packs cannot be reviewed as plain. */
+internal fun checkoutPurchaseBasis(unit: String?, bundleSize: Double?): CheckoutPurchaseBasis? {
+    if (!validRecordedCartBasis(unit, bundleSize)) return null
+    return CheckoutPurchaseBasis(requireNotNull(unit), bundleSize?.takeUnless { it == 1.0 })
+}
+
+internal fun checkoutPurchaseBasis(item: CartItemData): CheckoutPurchaseBasis? =
+    if (item.purchaseBasisAvailable) checkoutPurchaseBasis(item.unit, item.bundleSize) else null
+
+internal fun checkoutPurchaseBasisLabel(basis: CheckoutPurchaseBasis?): String? {
+    val actual = basis?.let { checkoutPurchaseBasis(it.unit, it.bundleSize) } ?: return null
+    return actual.bundleSize?.let { "bundle of ${exactQuantityText(it)} ${actual.unit}" } ?: actual.unit
+}
+
+internal fun checkoutBasisReviewMessage(expected: CheckoutPurchaseBasis?, current: CheckoutPurchaseBasis?): String {
+    val before = checkoutPurchaseBasisLabel(expected)
+    val after = checkoutPurchaseBasisLabel(current)
+    return if (before != null && after != null) "The purchase unit changed from $before to $after. Review the current pack and quantity before confirming again."
+    else "A product's purchase unit or pack changed. Review the current quantity and pack before confirming again."
+}
+
+/** A changed displayed basis is a separate explicit decision, even when the
+ * numeric quantity and price did not change. No unit conversion is inferred. */
+internal fun checkoutChangedBasis(previous: List<CartItemData>, current: List<CartItemData>): String? {
+    val byId = previous.associateBy { it.id }
+    for (row in current) {
+        val old = byId[row.id] ?: continue
+        if (old.productId != row.productId || old.variantId != row.variantId) continue
+        val before = checkoutPurchaseBasis(old) ?: continue
+        val after = checkoutPurchaseBasis(row) ?: continue
+        if (before != after) return checkoutBasisReviewMessage(before, after)
+    }
+    return null
+}
+
 internal fun checkoutRowEligible(item: CartItemData): Boolean = item.id.isNotBlank() && !item.id.startsWith("local-") &&
     item.productId.isNotBlank() && item.supplierId.isNotBlank() && item.pricingIssue.isNullOrBlank() &&
-    purchaseQuantity(item.quantity) != null && item.unitPrice.isFinite() && item.unitPrice > 0.0
+    purchaseQuantity(item.quantity) != null && item.unitPrice.isFinite() && item.unitPrice > 0.0 && checkoutPurchaseBasis(item) != null
 
 /** The backend quotes exact purchase hundredths × measured kg thousandths.
  * Weight is per whole purchasable unit (already includes a bundle's contents).
@@ -88,12 +129,17 @@ internal fun checkoutServerSelection(cart: ServerCartDto, requestedIds: List<Str
             val supplier = group.supplierId?.takeIf(String::isNotBlank)
             val actualPrice = raw.unitPrice?.takeIf { it.isFinite() && it > 0.0 }
             val validTotal = raw.totalPrice?.takeIf { it.isFinite() && it > 0.0 }
+            val actualUnit = raw.product?.unit
+            val actualBundle = raw.product?.bundleSize
+            val basis = raw.product?.let { checkoutPurchaseBasis(actualUnit, actualBundle) }
             val issue = raw.pricingIssue?.takeIf(String::isNotBlank)
+                ?: (if (basis == null) CART_BASIS_UNAVAILABLE else null)
                 ?: if (supplier == null || (raw.supplierId != null && raw.supplierId != supplier) || actualPrice == null || validTotal == null)
                     "Current supplier or price information is unavailable. Refresh the cart." else null
             if (rows.containsKey(raw.id)) return CheckedServerCart(emptyList(), "The cart returned conflicting item identities. Refresh and try again.")
             rows[raw.id] = item.copy(supplierId = supplier.orEmpty(), unitPrice = actualPrice ?: 0.0,
-                totalPrice = validTotal ?: 0.0, pricingIssue = issue)
+                totalPrice = validTotal ?: 0.0, unit = actualUnit.orEmpty(), bundleSize = actualBundle?.takeIf { it.isFinite() },
+                purchaseBasisAvailable = basis != null, pricingIssue = issue)
         }
     }
     val ids = requestedIds ?: rows.keys.toList()
@@ -111,7 +157,7 @@ internal fun checkoutServerSelection(cart: ServerCartDto, requestedIds: List<Str
 internal fun checkoutCartFingerprint(items: List<CartItemData>): String = items.sortedBy { it.id }.joinToString("") { row ->
     listOf(row.id, row.productId, row.productName, row.variantId.orEmpty(), row.variantName.orEmpty(),
         row.variantValue.orEmpty(), row.supplierId, row.quantity.toString(), row.unitPrice.toString(),
-        row.weightKg?.toString().orEmpty(), row.bundleSize?.toString().orEmpty(), row.unit,
+        row.weightKg?.toString().orEmpty(), checkoutPurchaseBasis(row)?.bundleSize?.toString().orEmpty(), row.unit,
         row.moq.toString(), row.maxOrderQty?.toString().orEmpty(), row.pricingIssue.orEmpty())
         .joinToString("") { "${it.length}:$it" }
 }
@@ -143,8 +189,12 @@ internal fun buildCheckoutAttempt(json: Json, rows: List<CartItemData>, addressI
     val payload = CheckoutCreatePayload(shippingAddressId = addressId, paymentMethod = paymentMethod,
         couponCode = coupon, shippingChoices = choices.ifEmpty { null }, acceptSeparateShipping = acceptedSeparateShipping,
         cartItemIds = ids, items = rows.map { CheckoutCreateItem(productId = it.productId, variantId = it.variantId,
-            quantity = it.quantity, expectedUnitPrice = it.unitPrice) })
-    return NativeCheckoutAttempt(key, json.encodeToString(CheckoutCreatePayload.serializer(), payload), ids)
+            quantity = it.quantity, expectedUnitPrice = it.unitPrice, expectedPurchaseBasis = requireNotNull(checkoutPurchaseBasis(it))) })
+    // The basis object's nullable bundle field is REQUIRED by the server.
+    // Other absent default-null optional fields remain omitted. Previously
+    // persisted attempts bypass this builder and retain their exact body.
+    val explicitBasisJson = Json(json) { explicitNulls = true }
+    return NativeCheckoutAttempt(key, explicitBasisJson.encodeToString(CheckoutCreatePayload.serializer(), payload), ids)
 }
 
 internal fun checkoutAttemptScope(base: String, userId: String): String {

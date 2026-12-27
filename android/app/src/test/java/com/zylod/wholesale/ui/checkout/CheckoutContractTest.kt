@@ -2,13 +2,16 @@ package com.zylod.wholesale.ui.checkout
 
 import com.zylod.wholesale.data.api.CartItemData
 import com.zylod.wholesale.data.api.CheckoutShippingChoice
+import com.zylod.wholesale.data.api.CheckoutPurchaseBasis
 import com.zylod.wholesale.data.api.ServerCartDto
+import com.zylod.wholesale.data.api.AddressDto
+import com.zylod.wholesale.data.api.toCartItemData
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class CheckoutContractTest {
-    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
     private fun row(id: String = "line-a", supplier: String = "seller-a", quantity: Double = 0.26,
         price: Double = 120.0, weight: Double? = 0.141, variant: String? = "variant-a", bundle: Double? = null) =
         CartItemData(id = id, productId = "product-$id", productName = "Actual fixture $id", variantId = variant,
@@ -48,7 +51,7 @@ class CheckoutContractTest {
 
     @Test fun selectedRowsMustBeCurrentRealServerIdsAndCurrentAuthoritativePrices() {
         val cart = json.decodeFromString<ServerCartDto>("""{"suppliers":[{"supplierId":"seller-a","supplierName":"Supplier A","items":[
-            {"id":"line-a","productId":"p-a","variantId":"v-a","quantity":0.26,"supplierId":"seller-a","product":{"id":"p-a","name":"Rice","weightKg":0.141,"unit":"kg"},"variant":{"variantName":"Grade","variantValue":"Natural"},"unitPrice":120,"totalPrice":31.2,"pricingIssue":null},
+            {"id":"line-a","productId":"p-a","variantId":"v-a","quantity":0.26,"supplierId":"seller-a","product":{"id":"p-a","name":"Rice","weightKg":0.141,"unit":"kg","bundleSize":null},"variant":{"variantName":"Grade","variantValue":"Natural"},"unitPrice":120,"totalPrice":31.2,"pricingIssue":null},
             {"id":"line-b","productId":"p-b","quantity":2,"supplierId":"seller-a","product":{"id":"p-b","name":"Pack","bundleSize":50,"unit":"pcs"},"unitPrice":100,"totalPrice":200,"pricingIssue":null},
             {"id":"line-legacy","productId":"p-c","quantity":1,"supplierId":"seller-a","product":{"id":"p-c","name":"Old","basePrice":100}}]}]}""")
         val chosen = checkoutServerSelection(cart, listOf("line-b", "line-a"))
@@ -99,6 +102,83 @@ class CheckoutContractTest {
         val old = """{"shippingAddressId":"a","paymentMethod":"bank_transfer","acceptSeparateShipping":true,"cartItemIds":["line-a"],"items":[{"productId":"p","quantity":0.26}]}"""
         val restored = json.decodeFromString<com.zylod.wholesale.data.api.CheckoutCreatePayload>(old)
         assertNull(restored.items.single().expectedUnitPrice)
+        assertNull(restored.items.single().expectedPurchaseBasis)
+    }
+
+    @Test fun newDurableIntentSendsExplicitPlainNullAndActualPackDigits() {
+        val a = row().copy(unit = "kg")
+        val b = row(id = "line-b", quantity = 2.0, bundle = 50.125).copy(unit = "pcs")
+        val attempt = buildCheckoutAttempt(json, listOf(a,b), "actual-address", "bank_transfer", null, emptyList(), true)
+        val wire = json.parseToJsonElement(attempt.body).jsonObject
+        val lines = wire.getValue("items").jsonArray.map { it.jsonObject }
+        val plain = lines.first().getValue("expectedPurchaseBasis").jsonObject
+        assertEquals("kg", plain.getValue("unit").jsonPrimitive.content)
+        assertEquals(JsonNull, plain.getValue("bundleSize"))
+        val packed = lines.last().getValue("expectedPurchaseBasis").jsonObject
+        assertEquals("pcs", packed.getValue("unit").jsonPrimitive.content)
+        assertEquals(50.125, packed.getValue("bundleSize").jsonPrimitive.double, 0.0)
+        assertFalse(wire.containsKey("couponCode"))
+        assertFalse(wire.containsKey("shippingChoices"))
+        assertEquals("bundle of 50.125 pcs", checkoutPurchaseBasisLabel(checkoutPurchaseBasis(b)))
+        assertEquals(checkoutPurchaseBasis(a), checkoutPurchaseBasis(a.copy(bundleSize=1.0)))
+    }
+
+    @Test fun missingOrMeaninglessActualBasisNeverBecomesAnInventedPlainUnit() {
+        fun cart(product: String): ServerCartDto = json.decodeFromString("""{"suppliers":[{"supplierId":"seller-a","items":[{"id":"line-a","productId":"p-a","quantity":2,"supplierId":"seller-a","product":$product,"unitPrice":100,"totalPrice":200}]}]}""")
+        val known = checkoutServerSelection(cart("""{"id":"p-a","name":"Actual","unit":"pcs","bundleSize":null}"""), listOf("line-a"))
+        assertNull(known.error)
+        assertEquals(CheckoutPurchaseBasis("pcs",null), checkoutPurchaseBasis(known.items.single()))
+        for (bad in listOf(
+            """{"id":"p-a","name":"Actual","unit":"pcs"}""",
+            """{"id":"p-a","name":"Actual","bundleSize":null}""",
+            """{"id":"p-a","name":"Actual","unit":"   ","bundleSize":null}""",
+            """{"id":"p-a","name":"Actual","unit":"pcs","bundleSize":0}""",
+            """{"id":"p-a","name":"Actual","unit":"pcs","bundleSize":0.5}""",
+            """{"id":"p-a","name":"Actual","unit":"pcs","bundleSize":-2}"""
+        )) {
+            val rawCart = cart(bad)
+            val mapped = rawCart.suppliers.single().items.single().toCartItemData("Actual supplier")!!
+            assertFalse(mapped.purchaseBasisAvailable)
+            assertFalse(checkoutRowEligible(mapped))
+            assertTrue(mapped.pricingIssue.orEmpty().contains("actual purchase unit or pack"))
+            val blocked = checkoutServerSelection(rawCart, listOf("line-a"))
+            assertNotNull(bad, blocked.error)
+            assertTrue(blocked.items.single().pricingIssue.orEmpty().contains("actual purchase unit or pack"))
+            assertThrows(IllegalArgumentException::class.java) {
+                buildCheckoutAttempt(json, blocked.items, "a", "bank_transfer", null, emptyList(), true)
+            }
+        }
+        assertEquals("Kg", checkoutPurchaseBasis("Kg", null)?.unit)
+        assertEquals(" kg ", checkoutPurchaseBasis(" kg ", 1.0)?.unit)
+    }
+
+    @Test fun changedPackOrUnitRequiresExplicitNewReviewWithoutQuantityConversion() {
+        val a = row(quantity=2.0, bundle=50.0).copy(unit="pcs")
+        val b = a.copy(bundleSize=25.0)
+        val message=checkoutChangedBasis(listOf(a),listOf(b)).orEmpty()
+        assertTrue(message.contains("bundle of 50 pcs"))
+        assertTrue(message.contains("bundle of 25 pcs"))
+        assertEquals(2.0,b.quantity,0.0)
+        assertNotEquals(checkoutCartFingerprint(listOf(a)),checkoutCartFingerprint(listOf(b)))
+        assertNotNull(checkoutChangedBasis(listOf(a),listOf(a.copy(unit="kg"))))
+        val plain=a.copy(bundleSize=null)
+        assertNull(checkoutChangedBasis(listOf(plain),listOf(plain.copy(bundleSize=1.0))))
+        assertEquals(checkoutCartFingerprint(listOf(plain)),checkoutCartFingerprint(listOf(plain.copy(bundleSize=1.0))))
+        val rejected=json.decodeFromString<com.zylod.wholesale.data.api.CheckoutErrorDto>("""{"code":"PURCHASE_BASIS_CHANGED","expectedPurchaseBasis":{"unit":"pcs","bundleSize":50},"currentPurchaseBasis":{"unit":"pcs","bundleSize":25},"quantity":2}""")
+        assertEquals(message,checkoutBasisReviewMessage(rejected.expectedPurchaseBasis,rejected.currentPurchaseBasis))
+    }
+
+    @Test fun actualOrderGateRequiresSeparateExplicitBasisAndShippingConsent() {
+        val row = row(quantity=2.0,bundle=25.0,weight=null).copy(unit="pcs")
+        val base = CheckoutUiState(authState=CheckoutAuthState.Allowed, items=listOf(row), cartLoading=false,
+            intentLoading=false, addresses=listOf(AddressDto(id="actual-address",district="Dhaka")),
+            selectedAddressId="actual-address", paymentMethod="bank_transfer", separateShippingAccepted=true)
+        assertTrue(base.canPlaceOrder)
+        val changed=base.copy(purchaseBasisReview="The purchase unit changed from 50 to 25 pieces.",purchaseBasisAccepted=false)
+        assertFalse(changed.canPlaceOrder)
+        assertTrue(changed.copy(purchaseBasisAccepted=true).canPlaceOrder)
+        assertFalse(changed.copy(purchaseBasisAccepted=true,separateShippingAccepted=false).canPlaceOrder)
+        assertFalse(changed.copy(purchaseBasisAccepted=true, cartError="Purchase unit unavailable").canPlaceOrder)
     }
 
     @Test fun pendingAttemptDoesNotCrossBuyerOrServerAndAmbiguousResponsesKeepIt() {

@@ -490,6 +490,21 @@ private fun CheckoutFormBody(
         item(key = "items") {
             CheckoutItemsCard(items = state.items)
         }
+        if (state.purchaseBasisReview != null) item(key = "purchase-basis-review") {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .45f))) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text(state.purchaseBasisReview, fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurface)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = state.purchaseBasisAccepted, onCheckedChange = vm::acceptPurchaseBasis,
+                            enabled = !state.submitting && !state.pendingRecovery && state.cartError.isBlank(),
+                            modifier = Modifier.testTag("checkout-purchase-basis-consent"))
+                        Text("I reviewed the current purchase unit, pack size and quantity for these goods.",
+                            fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
         item(key = "shipping") {
             CheckoutShippingCard(state = state, vm = vm, emerald = emerald, red700 = red700)
         }
@@ -501,7 +516,7 @@ private fun CheckoutFormBody(
         }
         item(key = "caption") {
             Text(
-                "Prices are recalculated from the live database when the order is placed. Stock and MOQ are enforced server-side.",
+                "Your reviewed unit, pack and prices are checked against the live catalog before ordering. Stock and MOQ are enforced server-side.",
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -825,10 +840,16 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text("Qty: " + item.quantity.apiQty() + " " + item.purchaseUnit,
+                        val basis = checkoutPurchaseBasis(item)
+                        val orderUnit = if (basis?.bundleSize != null) "bundle" else basis?.unit
+                        Text("Qty: " + item.quantity.apiQty() + (orderUnit?.let { " $it" } ?: " (purchase unit unavailable)"),
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        com.zylod.wholesale.data.api.wholesaleBundleLabel(item.unit, item.bundleSize)?.let { pack ->
-                            Text(pack, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (basis?.bundleSize != null) com.zylod.wholesale.data.api.wholesaleBundleLabel(basis.unit, basis.bundleSize)?.let { pack ->
+                            Text(pack, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("checkout-pack-" + item.id))
+                        }
+                        item.pricingIssue?.takeIf(String::isNotBlank)?.let {
+                            Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                         }
                         if (item.variantName != null && item.variantValue != null) Text("${item.variantName}: ${item.variantValue}",
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -840,7 +861,7 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
                             // its extra declared digits behind currency format.
                             val reviewedPrice = if (validCheckoutQuotePrice(item.unitPrice)) formatBdt(item.unitPrice)
                                 else "৳" + com.zylod.wholesale.data.api.exactQuantityText(item.unitPrice)
-                            Text("$reviewedPrice / ${item.purchaseUnit}", fontSize = 11.sp,
+                            Text("$reviewedPrice / ${orderUnit.orEmpty()}", fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
