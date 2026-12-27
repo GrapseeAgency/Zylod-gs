@@ -31,6 +31,14 @@ export function recordedOrderPurchaseBases(raw: string | null) {
   } catch { return new Map<string, RecordedPurchaseBasis>() }
 }
 
+/** Original purchasable unit for an actual stored order line. Never hydrate
+ * a missing historical quantity/unit/pack from the current product row. */
+export function purchaseBasisForOrderItem(bases: ReadonlyMap<string, RecordedPurchaseBasis> | undefined, orderItemId: string, originalQuantity: number | undefined) {
+  const basis = bases?.get(orderItemId)
+  if (!basis || basis.quantity !== originalQuantity) return null
+  return { unit: basis.unit, baseUnit: basis.baseUnit, bundleSize: basis.bundleSize }
+}
+
 function basisLabel(baseUnit: string, bundleSize: number | null) {
   return bundleSize === null ? baseUnit : `bundle of ${bundleSize} ${baseUnit}`
 }

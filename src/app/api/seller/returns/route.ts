@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { receiptMeasurementView } from '@/lib/return-receipt-measurements'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -158,6 +159,8 @@ export async function GET(request: NextRequest) {
 
     let sellerShareTotal = 0
     const data = returns.map((r) => {
+      const order = orderById.get(r.orderId)
+      const bases = recordedOrderPurchaseBases(order?.financialSnapshot ?? null)
       const items = myItems
         .filter((i) => i.returnRequestId === r.id)
         .map((i) => {
@@ -169,6 +172,7 @@ export async function GET(request: NextRequest) {
             orderItemId: i.orderItemId,
             productName: oi?.product.name ?? null,
             unit: oi?.product.unit ?? null,
+            purchaseBasis: purchaseBasisForOrderItem(bases, i.orderItemId, oi?.quantity),
             variant: oi?.variant
               ? `${oi.variant.variantName}: ${oi.variant.variantValue}`
               : null,
@@ -180,7 +184,6 @@ export async function GET(request: NextRequest) {
           }
         })
 
-      const order = orderById.get(r.orderId)
       return {
         id: r.id,
         returnNumber: r.returnNumber,

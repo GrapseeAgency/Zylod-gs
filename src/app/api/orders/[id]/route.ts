@@ -1,3 +1,4 @@
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { readNegotiatedOrderSource } from '@/lib/rfq-order-provenance'
 import { readOrderReconciliation } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
@@ -101,6 +102,7 @@ export async function GET(
     const confirmedIds = new Set(confirmed.map(c => c.entityId))
     const financeReconciliation=await readOrderReconciliation(order.id,sellerScope)
     const holds=await db.escrowAccounts.findMany({where:{orderId:order.id,...(sellerScope?{supplierId:sellerScope}:{})},select:{supplierId:true,status:true}})
+    const bases = recordedOrderPurchaseBases(order.financialSnapshot)
     const data = {
       ...financeReconciliation,
       procurement:await readNegotiatedOrderSource(order,visible),
@@ -178,6 +180,7 @@ export async function GET(
             id: item.id,
             productId: item.productId,
             quantity: item.quantity,
+            purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
             unitPrice: item.unitPrice,
             totalPrice: item.totalPrice,
             product: item.product,

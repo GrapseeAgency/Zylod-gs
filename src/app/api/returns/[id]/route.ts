@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { receiptMeasurementView } from '@/lib/return-receipt-measurements'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -59,6 +60,7 @@ export async function GET(
       select: { id: true, orderNumber: true, paymentStatus: true, financialSnapshot: true },
     })
 
+    const bases = recordedOrderPurchaseBases(order?.financialSnapshot ?? null)
     return NextResponse.json({
       success: true,
       data: {
@@ -81,6 +83,7 @@ export async function GET(
           orderItemId: i.orderItemId,
           reason: i.reason,
           quantity: i.quantity,
+          purchaseBasis: purchaseBasisForOrderItem(bases, i.orderItemId, receiptLines.get(i.orderItemId)?.quantity),
           comments: i.comments,
         })),
         refunds: retRefunds.map(f => ({

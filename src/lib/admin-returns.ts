@@ -15,6 +15,7 @@
  */
 import type { returnRequests, returnRequestItems, refunds, returnReceipts, outboundTransferRecords, refundFundingAllocations } from '@prisma/client'
 import { shapeTransferEvidence } from '@/lib/outbound-transfers'
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from './order-restoration-basis'
 import { receiptMeasurementView, type ReceiptMeasurementView, type ReceiptOrderLine } from './return-receipt-measurements'
 import type { EvidencePhotoMeta } from '@/lib/evidence'
 
@@ -80,6 +81,7 @@ export interface SerializedAdminReturn {
     orderItemId: string
     reason: string
     quantity: number
+    purchaseBasis: ReturnType<typeof purchaseBasisForOrderItem>
     comments: string | null
   }[]
   refunds: SerializedRefund[]
@@ -151,6 +153,7 @@ export function serializeAdminReturn(
     transferEvidence:shapeTransferEvidence(reconciliation?.evidence.find(e=>e.ledgerEntryId===f.id)),
     allocations:(reconciliation?.allocations??[]).filter(a=>a.refundId===f.id).map(a=>({supplierId:a.supplierId,source:a.source,amount:a.amount})),
   }))
+  const bases = recordedOrderPurchaseBases(order?.financialSnapshot ?? null)
   const refundTotal = round2(refundRows.filter(f=>f.status==='processed').reduce((sum, f) => sum + f.amount, 0))
   return {
     id: r.id,
@@ -171,6 +174,7 @@ export function serializeAdminReturn(
       orderItemId: i.orderItemId,
       reason: i.reason,
       quantity: i.quantity,
+      purchaseBasis: purchaseBasisForOrderItem(bases, i.orderItemId, receiptLines.get(i.orderItemId)?.quantity),
       comments: i.comments,
     })),
     refunds: refundsSerialized,

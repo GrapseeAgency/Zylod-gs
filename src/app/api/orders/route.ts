@@ -6,6 +6,7 @@ import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactPurchaseQuantity, normalizeExactPurchaseInput, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { CheckoutStockError, checkPurchaseBalance, reserveCheckoutStock } from '@/lib/checkout-stock'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { createHash } from 'node:crypto'
@@ -73,7 +74,12 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: orders,
+      data: orders.map(order => {
+        const bases = recordedOrderPurchaseBases(order.financialSnapshot)
+        return { ...order, subOrders: order.subOrders.map(so => ({ ...so, items: so.items.map(item => ({
+          ...item, purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
+        })) })) }
+      }),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     })
   } catch (error) {

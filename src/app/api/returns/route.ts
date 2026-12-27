@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { receiptMeasurementView } from '@/lib/return-receipt-measurements'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -72,6 +73,7 @@ export async function GET(request: NextRequest) {
         })
       : []
     const orderById = new Map(orders.map(o => [o.id, o]))
+    const basesByOrder = new Map(orders.map(o => [o.id, recordedOrderPurchaseBases(o.financialSnapshot)]))
 
     // Seller receipts of the returned goods (Task 60-a) — one batched query +
     // the supplier denominator from the items' orderItems → subOrders chain.
@@ -123,6 +125,7 @@ export async function GET(request: NextRequest) {
           orderItemId: i.orderItemId,
           reason: i.reason,
           quantity: i.quantity,
+          purchaseBasis: purchaseBasisForOrderItem(basesByOrder.get(r.orderId), i.orderItemId, receiptLines.get(i.orderItemId)?.quantity),
           comments: i.comments,
         })),
         refunds: (refundsByReturn.get(r.id) ?? []).map(f => ({

@@ -1,3 +1,4 @@
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { readNegotiatedOrderSource } from '@/lib/rfq-order-provenance'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -162,9 +163,12 @@ export async function GET(
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     }
 
+    const bases = recordedOrderPurchaseBases(order.financialSnapshot)
     return NextResponse.json({
       success: true,
-      data: { ...order, subOrders, procurement:await readNegotiatedOrderSource(order,subOrders) }
+      data: { ...order, subOrders: subOrders.map(so => ({ ...so, items: so.items.map(item => ({
+        ...item, purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
+      })) })), procurement:await readNegotiatedOrderSource(order,subOrders) }
     })
   } catch (error) {
     console.error('Seller order GET error:', error)

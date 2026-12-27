@@ -1,4 +1,4 @@
-import { recordedOrderPurchaseBases } from './order-restoration-basis'
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from './order-restoration-basis'
 
 export type ReceiptOrderLine = { supplierId: string; quantity: number }
 type ReturnItem = { id: string; orderItemId: string; quantity: number }
@@ -30,10 +30,9 @@ export function receiptMeasurementView(receipt: Receipt, items: ReturnItem[],
           typeof restockQuantity !== 'number' || !Number.isFinite(restockQuantity) || restockQuantity < 0 || restockQuantity > receivedQuantity) return unknown
       const item = own.get(returnItemId), original = orderLines.get(orderItemId)
       if (!item || item.orderItemId !== orderItemId || receivedQuantity > item.quantity || !original) return unknown
-      const basis = bases.get(orderItemId)
       seen.add(returnItemId)
       lineMeasurements.push({ returnItemId, orderItemId, receivedQuantity, resellableQuantity: restockQuantity,
-        purchaseBasis: basis && basis.quantity === original.quantity ? { unit: basis.unit, baseUnit: basis.baseUnit, bundleSize: basis.bundleSize } : null })
+        purchaseBasis: purchaseBasisForOrderItem(bases, orderItemId, original.quantity) })
     }
     return { measurementEvidence: 'recorded', lineMeasurements }
   } catch { return unknown }

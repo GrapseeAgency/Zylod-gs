@@ -1,3 +1,4 @@
+import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -51,6 +52,7 @@ export async function GET(request: NextRequest) {
             orderNumber: true,
             createdAt: true,
             paymentStatus: true,
+            financialSnapshot: true,
             buyerId: true,
             buyer: {
               select: {
@@ -70,6 +72,7 @@ export async function GET(request: NextRequest) {
     })
 
     const orders = subOrders.map((sub) => {
+      const bases = recordedOrderPurchaseBases(sub.order.financialSnapshot)
       const buyerName = sub.order.buyer?.buyerProfile?.fullName || 'Buyer'
       const buyerCompanyName = sub.order.buyer?.buyerProfile?.businessName || buyerName
       return {
@@ -89,6 +92,8 @@ export async function GET(request: NextRequest) {
         moqPackCount: sub.items.reduce((sum, i) => sum + i.quantity, 0),
         totalAmount: sub.subtotal,
         items: sub.items.map((i) => ({
+          id: i.id,
+          purchaseBasis: purchaseBasisForOrderItem(bases, i.id, i.quantity),
           name: i.product?.name || 'Product',
           imageUrl: i.product?.thumbnailUrl || null,
           quantity: i.quantity,
