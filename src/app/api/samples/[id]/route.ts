@@ -3,6 +3,10 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { checkoutTransaction } from '@/lib/checkout-write'
+import { parseSampleItem, sampleValueStatus } from '@/lib/sample-request-terms'
+import { SampleRequestError, sampleRequestError } from '@/lib/sample-request-error'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import { sendNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 
@@ -43,85 +47,42 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   try {
     const { id } = await params
-    const sample = await db.sampleOrders.findUnique({
-      where: { id },
-      include: {
-        product: { select: { id: true, name: true, supplier: { select: { id: true, userId: true, companyName: true } } } },
-      },
-    })
-    if (!sample) {
-      return NextResponse.json({ error: 'Sample not found' }, { status: 404 })
-    }
-
-    const isBuyer = sample.buyerId === auth.user.id
-    const supplierUserId = sample.product?.supplier?.userId ?? null
-    const isSupplier = Boolean(supplierUserId) && supplierUserId === auth.user.id
-    if (!isBuyer && !isSupplier) {
-      return NextResponse.json({ error: 'Sample not found' }, { status: 404 })
-    }
-
-    const body = await request.json().catch(() => null)
-    const parsed = SampleActionSchema.safeParse(body)
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: 'Invalid sample action', details: parsed.error.flatten().fieldErrors },
-        { status: 400 }
-      )
-    }
+    const parsed = SampleActionSchema.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) return NextResponse.json({ error: 'Invalid sample action', details: parsed.error.flatten().fieldErrors }, { status: 400 })
     const { action, samplePrice } = parsed.data
-
-    // Role + state machine guards — every rejection states the truth.
-    if (action === 'ship' && !isSupplier) {
-      return NextResponse.json({ error: 'Only the supplier can ship the sample' }, { status: 403 })
-    }
-    if (action === 'deliver' && !isBuyer) {
-      return NextResponse.json({ error: 'Only the buyer can confirm delivery' }, { status: 403 })
-    }
-    if (action === 'cancel' && sample.status !== 'requested') {
-      return NextResponse.json(
-        { error: `Cannot cancel — the sample is already ${sample.status}` },
-        { status: 409 }
-      )
-    }
-    if (action === 'ship' && sample.status !== 'requested') {
-      return NextResponse.json(
-        { error: `Cannot ship — the sample is already ${sample.status}` },
-        { status: 409 }
-      )
-    }
-    if (action === 'deliver' && sample.status !== 'shipped') {
-      return NextResponse.json(
-        { error: `Cannot confirm delivery — the sample is ${sample.status}, not shipped` },
-        { status: 409 }
-      )
-    }
-
-    const nextStatus =
-      action === 'cancel' ? 'cancelled' : action === 'ship' ? 'shipped' : 'delivered'
-
-    const updated = await db.sampleOrders.update({
-      where: { id },
-      data: {
-        status: nextStatus,
-        ...(action === 'ship' && samplePrice !== undefined ? { samplePrice } : {}),
-      },
-    })
-
-    const role = isBuyer ? 'buyer' : 'supplier'
-    const auditAction =
-      action === 'cancel' ? 'sample_cancelled' : action === 'ship' ? 'sample_shipped' : 'sample_delivered'
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: auditAction,
-        entityType: 'sampleOrders',
-        entityId: id,
-        metadata: JSON.stringify({ role, from: sample.status, to: nextStatus }),
-      },
+    if (samplePrice !== undefined && action !== 'ship') return NextResponse.json({ error: 'Declare a sample value only when recording shipment.' }, { status: 400 })
+    if (samplePrice !== undefined && samplePrice !== 0 && exactPurchaseQuantity(samplePrice) === null)
+      return NextResponse.json({ error: 'Declare an exact non-negative BDT amount with up to two decimal places.' }, { status: 400 })
+    const actorId = auth.user.id
+    const { sample, updated, role, supplierUserId, isBuyer, isSupplier, nextStatus } = await checkoutTransaction(true, async tx => {
+      const sample = await tx.sampleOrders.findUnique({
+        where: { id }, include: { product: { select: { name: true } },
+          supplier: { select: { id: true, userId: true, companyName: true } } },
+      })
+      if (!sample) throw new SampleRequestError('Sample not found', 404)
+      const isBuyer = sample.buyerId === actorId, supplierUserId = sample.supplier.userId
+      const isSupplier = supplierUserId === actorId
+      if (!isBuyer && !isSupplier) throw new SampleRequestError('Sample not found', 404)
+      if (action === 'ship' && !isSupplier) throw new SampleRequestError('Only the supplier can ship the sample', 403)
+      if (action === 'deliver' && !isBuyer) throw new SampleRequestError('Only the buyer can confirm delivery', 403)
+      const required = action === 'deliver' ? 'shipped' : 'requested'
+      if (sample.status !== required) throw new SampleRequestError(`Cannot ${action} — the sample is ${sample.status}`)
+      const nextStatus = action === 'cancel' ? 'cancelled' : action === 'ship' ? 'shipped' : 'delivered'
+      const declared = action === 'ship' ? { samplePrice: samplePrice ?? sample.samplePrice, valueDeclaredAt: new Date() } : {}
+      const change = await tx.sampleOrders.updateMany({ where: { id, status: required, buyerId: sample.buyerId, supplierId: sample.supplierId },
+        data: { status: nextStatus, ...declared } })
+      if (change.count !== 1) throw new SampleRequestError('The sample just changed. Reload and try again.')
+      const updated = await tx.sampleOrders.findUniqueOrThrow({ where: { id } })
+      const role = isBuyer ? 'buyer' : 'supplier'
+      const auditAction = action === 'cancel' ? 'sample_cancelled' : action === 'ship' ? 'sample_shipped' : 'sample_delivered'
+      await tx.auditLogs.create({ data: { actorId, action: auditAction, entityType: 'sampleOrders', entityId: id,
+        metadata: JSON.stringify({ role, from: sample.status, to: nextStatus,
+          ...(action === 'ship' ? { declaredSampleValue: updated.samplePrice, valueDeclaredAt: updated.valueDeclaredAt } : {}) }) } })
+      return { sample, updated, role, supplierUserId, isBuyer, isSupplier, nextStatus }
     })
 
     // The OTHER side is told — durable + live:
-    const productLabel = sample.product?.name || 'a sample'
+    const productLabel = parseSampleItem(sample.requestedItemSnapshot)?.productName || sample.product?.name || 'a sample'
     if (isBuyer && supplierUserId) {
       await sendNotification({
         userId: supplierUserId,
@@ -143,15 +104,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         title: action === 'ship' ? `Your sample is on its way: ${productLabel}` : `Sample cancelled: ${productLabel}`,
         body:
           action === 'ship'
-            ? `${sample.product?.supplier?.companyName || 'The supplier'} shipped your sample${samplePrice ? ` (declared value ৳${samplePrice})` : ''}.`
+            ? `${sample.supplier.companyName || 'The supplier'} shipped your sample${updated.samplePrice > 0 ? ` (declared value ৳${updated.samplePrice})` : ''}.`
             : 'The supplier cancelled the sample request before shipment.',
         relatedEntityId: id,
       })
     }
 
     // Seller console live tap (supplier side refreshes without polling).
-    if (sample.product?.supplier?.id) {
-      void broadcastToRoom(`seller:${sample.product.supplier.id}`, 'sample:status', {
+    if (sample.supplier.id) {
+      void broadcastToRoom(`seller:${sample.supplier.id}`, 'sample:status', {
         sampleId: id,
         status: nextStatus,
         action,
@@ -159,8 +120,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       })
     }
 
-    return NextResponse.json({ success: true, data: { sample: updated } })
+    return NextResponse.json({ success: true, data: { sample: { ...updated, requestedItem: parseSampleItem(updated.requestedItemSnapshot), declaredValueStatus: sampleValueStatus(updated) } } })
   } catch (err) {
+    const known = sampleRequestError(err)
+    if (known) return known
     console.error('PATCH /api/samples/[id] error:', err)
     return NextResponse.json({ error: 'Failed to update sample' }, { status: 500 })
   }

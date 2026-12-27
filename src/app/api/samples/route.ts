@@ -4,6 +4,12 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { buildAddressSnapshot, parseAddressSnapshot } from '@/lib/addresses'
+import { checkoutTransaction } from '@/lib/checkout-write'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
+import { rfqSku } from '@/lib/rfq-offer'
+import { parseSampleItem, sampleItem, sampleValueStatus } from '@/lib/sample-request-terms'
+import { SampleRequestError, sampleRequestError } from '@/lib/sample-request-error'
 import { sendNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 
@@ -28,14 +34,15 @@ import { broadcastToRoom } from '@/lib/realtime-broadcast'
  *     PLUS a live 'sample:new' tap on the seller:<supplierProfileId> room.
  *
  * GET /api/samples — the buyer's own samples, newest first, product +
- * supplier embedded, shipping address served from the live row while it
- * exists and honestly flagged fromSnapshot:true afterwards (never invented).
+ * supplier embedded, original shipping snapshot preferred over later address edits.
+ * A legacy live-only address is explicitly marked unverified.
  */
 
 const SampleCreateSchema = z
   .object({
     productId: z.string().trim().min(1).max(64),
     quantity: z.number().min(1).max(100).default(1),
+    variantId: z.string().trim().min(1).max(64).nullable().optional(),
     shippingAddressId: z.string().trim().min(1).max(64).optional(),
   })
   .strict()
@@ -50,81 +57,54 @@ export async function POST(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const body = await request.json().catch(() => null)
-    const parsed = SampleCreateSchema.safeParse(body)
+    const submitted = await readPurchaseInputJson(request).catch(() => null)
+    const parsed = SampleCreateSchema.safeParse(submitted?.body)
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Invalid sample request', details: parsed.error.flatten().fieldErrors },
         { status: 400 }
       )
     }
-    const { productId, quantity, shippingAddressId } = parsed.data
-
-    const product = await db.products.findFirst({
-      where: { id: productId, isActive: true, isApproved: true },
-      select: {
-        id: true,
-        name: true,
-        supplierId: true,
-        supplier: { select: { id: true, userId: true, companyName: true } },
-      },
-    })
-    if (!product) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-    }
-    if (!product.supplier) {
-      return NextResponse.json({ error: 'This product has no supplier to ship a sample' }, { status: 409 })
-    }
-
-    let addressSnapshot: string | null = null
-    if (shippingAddressId) {
-      const address = await db.addresses.findFirst({
-        where: { id: shippingAddressId, userId: auth.user.id },
+    const { productId, variantId, shippingAddressId } = parsed.data
+    const quantity = exactPurchaseQuantity(submitted?.quantity === undefined ? parsed.data.quantity : submitted.quantity)
+    if (quantity === null) return NextResponse.json({ error: purchaseQuantityMessage }, { status: 400 })
+    const buyerId = auth.user.id
+    const result = await checkoutTransaction(true, async tx => {
+      const product = await tx.products.findFirst({
+        where: { id: productId, isActive: true, isApproved: true },
+        select: { id: true, name: true, sku: true, supplierId: true, unit: true, bundleSize: true,
+          variants: { select: { id: true, variantName: true, variantValue: true, sku: true } },
+          supplier: { select: { id: true, userId: true, companyName: true } } },
       })
-      if (!address) {
-        return NextResponse.json({ error: 'Invalid shipping address' }, { status: 400 })
+      if (!product) throw new SampleRequestError('Product not found', 404)
+      if (!product.supplier) throw new SampleRequestError('This product has no supplier to coordinate a sample')
+      const variant = variantId ? product.variants.find(v => v.id === variantId) : null
+      if (variantId && !variant) throw new SampleRequestError('Choose an actual option of this listing.', 400)
+      const sku = rfqSku(product, variant)
+      if (!sku) throw new SampleRequestError('The listing purchase unit must be clarified before requesting a sample.')
+      const requestedItem = sampleItem(sku, Boolean(product.variants.length))
+      let addressSnapshot: string | null = null
+      if (shippingAddressId) {
+        const address = await tx.addresses.findFirst({ where: { id: shippingAddressId, userId: buyerId } })
+        if (!address) throw new SampleRequestError('Invalid shipping address', 400)
+        addressSnapshot = buildAddressSnapshot(address)
       }
-      addressSnapshot = buildAddressSnapshot(address)
-    }
-
-    const activeDuplicate = await db.sampleOrders.findFirst({
-      where: { buyerId: auth.user.id, productId, status: { in: ['requested', 'shipped'] } },
-      select: { id: true },
+      const active = await tx.sampleOrders.findFirst({
+        where: { buyerId, productId, status: { in: ['requested', 'shipped'] } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true },
+      })
+      if (active) throw new SampleRequestError('You already have an active sample of this product', 409, active.id)
+      const buyerProfile = await tx.buyerProfiles.findUnique({ where: { userId: buyerId }, select: { fullName: true } })
+      const sample = await tx.sampleOrders.create({ data: {
+        buyerId, supplierId: product.supplierId, productId, quantity, status: 'requested', samplePrice: 0,
+        requestedItemSnapshot: JSON.stringify(requestedItem),
+        shippingAddressId: shippingAddressId ?? null, shippingAddressSnapshot: addressSnapshot,
+      } })
+      await tx.auditLogs.create({ data: { actorId: buyerId, action: 'sample_requested', entityType: 'sampleOrders', entityId: sample.id,
+        metadata: JSON.stringify({ productId, supplierId: product.supplierId, quantity, requestedItem }) } })
+      return { product, sample, requestedItem, buyerProfile, addressSnapshot }
     })
-    if (activeDuplicate) {
-      return NextResponse.json(
-        { error: 'You already have an active sample of this product', sampleId: activeDuplicate.id },
-        { status: 409 }
-      )
-    }
-
-    const buyerProfile = await db.buyerProfiles.findUnique({
-      where: { userId: auth.user.id },
-      select: { fullName: true },
-    })
-
-    const sample = await db.sampleOrders.create({
-      data: {
-        buyerId: auth.user.id,
-        supplierId: product.supplierId,
-        productId,
-        quantity,
-        status: 'requested',
-        samplePrice: 0,
-        shippingAddressId: shippingAddressId ?? null,
-        shippingAddressSnapshot: addressSnapshot,
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'sample_requested',
-        entityType: 'sampleOrders',
-        entityId: sample.id,
-        metadata: JSON.stringify({ productId, supplierId: product.supplierId, quantity }),
-      },
-    })
+    const { product, sample, requestedItem, buyerProfile, addressSnapshot } = result
 
     // The supplier is TOLD — durable (prefs-checked) + live user-room push:
     await sendNotification({
@@ -143,10 +123,12 @@ export async function POST(request: NextRequest) {
     })
 
     return NextResponse.json(
-      { success: true, data: { sampleId: sample.id, status: sample.status } },
+      { success: true, data: { sampleId: sample.id, status: sample.status, requestedItem, declaredValueStatus: sampleValueStatus(sample) } },
       { status: 201 }
     )
   } catch (err) {
+    const known = sampleRequestError(err)
+    if (known) return known
     console.error('POST /api/samples error:', err)
     return NextResponse.json({ error: 'Failed to request sample' }, { status: 500 })
   }
@@ -164,8 +146,9 @@ export async function GET(request: NextRequest) {
   try {
     const rows = await db.sampleOrders.findMany({
       where: { buyerId: auth.user.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: {
+        supplier: { select: { companyName: true } },
         product: {
           select: {
             id: true,
@@ -173,41 +156,45 @@ export async function GET(request: NextRequest) {
             slug: true,
             thumbnailUrl: true,
             unit: true,
-            supplier: { select: { id: true, companyName: true } },
+
           },
         },
       },
     })
 
-    // Live-address preference: serve the address book row while it exists,
-    // else the immutable snapshot, honestly flagged (Task 87's read shape).
-    const addressIds = rows.map((r) => r.shippingAddressId).filter((x): x is string => Boolean(x))
+    // A historical shipment uses its recorded address, not later address-book edits.
+    const addressIds = rows.filter(r => !parseAddressSnapshot(r.shippingAddressSnapshot)).map(r => r.shippingAddressId).filter((id): id is string => Boolean(id))
     const liveAddresses = addressIds.length
-      ? await db.addresses.findMany({ where: { id: { in: addressIds } } })
+      ? await db.addresses.findMany({ where: { id: { in: addressIds }, userId: auth.user.id } })
       : []
     const addressById = new Map(liveAddresses.map((a) => [a.id, a]))
 
     const samples = rows.map((s) => {
       const liveAddr = s.shippingAddressId ? addressById.get(s.shippingAddressId) : undefined
       const snapshot = parseAddressSnapshot(s.shippingAddressSnapshot)
+      const requestedItem = parseSampleItem(s.requestedItemSnapshot)
       return {
         id: s.id,
         quantity: s.quantity,
         status: s.status,
         samplePrice: s.samplePrice,
+        declaredValueStatus: sampleValueStatus(s),
+        valueDeclaredAt: s.valueDeclaredAt,
+        requestedItem,
+        itemEvidence: requestedItem ? 'request_snapshot' : 'legacy_unknown',
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
         product: s.product
           ? {
               id: s.product.id,
-              name: s.product.name,
+              name: requestedItem?.productName ?? s.product.name,
               slug: s.product.slug,
               thumbnail: s.product.thumbnailUrl,
-              unit: s.product.unit,
-              supplierName: s.product.supplier?.companyName ?? null,
+              unit: requestedItem?.unit ?? s.product.unit,
+              supplierName: s.supplier.companyName ?? null,
             }
           : null,
-        shippingAddress: liveAddr
+        shippingAddress: snapshot ? { live: false, ...snapshot } : liveAddr
           ? {
               live: true,
               label: liveAddr.label,
@@ -218,10 +205,9 @@ export async function GET(request: NextRequest) {
               city: liveAddr.city,
               postalCode: liveAddr.postalCode,
             }
-          : snapshot
-            ? { live: false, ...snapshot }
-            : null,
-        fromSnapshot: !liveAddr && Boolean(snapshot),
+          : null,
+        fromSnapshot: Boolean(snapshot),
+        addressEvidence: snapshot ? 'request_snapshot' : liveAddr ? 'live_unverified' : 'not_recorded',
       }
     })
 

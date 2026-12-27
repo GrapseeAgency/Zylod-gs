@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
+import { parseSampleItem, sampleValueStatus } from '@/lib/sample-request-terms'
 import { parseAddressSnapshot } from '@/lib/addresses'
 
 /**
@@ -15,8 +16,8 @@ import { parseAddressSnapshot } from '@/lib/addresses'
  * (sampleOrders.supplierId) — a supplier can never see another seller's
  * requests. Rows embed the product, the buyer's real display name, and the
  * shipping address from the immutable creation snapshot (honestly flagged
- * fromSnapshot:true when the live address row is gone — Task 87's read
- * shape; there is no live-address preference here because the address book
+ * fromSnapshot:true whenever the original snapshot exists; there is no
+ * live-address preference here because the address book
  * belongs to the buyer, not to the supplier reading it).
  */
 export async function GET(request: NextRequest) {
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
   try {
     const rows = await db.sampleOrders.findMany({
       where: { supplierId: profile.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: {
         product: {
           select: { id: true, name: true, slug: true, thumbnailUrl: true, unit: true, basePrice: true },
@@ -49,26 +50,32 @@ export async function GET(request: NextRequest) {
 
     const samples = rows.map((s) => {
       const snapshot = parseAddressSnapshot(s.shippingAddressSnapshot)
+      const requestedItem = parseSampleItem(s.requestedItemSnapshot)
       return {
         id: s.id,
         quantity: s.quantity,
         status: s.status,
         samplePrice: s.samplePrice,
+        declaredValueStatus: sampleValueStatus(s),
+        valueDeclaredAt: s.valueDeclaredAt,
+        requestedItem,
+        itemEvidence: requestedItem ? 'request_snapshot' : 'legacy_unknown',
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
         product: s.product
           ? {
               id: s.product.id,
-              name: s.product.name,
+              name: requestedItem?.productName ?? s.product.name,
               slug: s.product.slug,
               thumbnail: s.product.thumbnailUrl,
-              unit: s.product.unit,
+              unit: requestedItem?.unit ?? s.product.unit,
               basePrice: s.product.basePrice,
             }
           : null,
         buyerName: s.buyer?.buyerProfile?.fullName ?? null,
         shippingAddress: snapshot,
         fromSnapshot: Boolean(snapshot),
+        addressEvidence: snapshot ? 'request_snapshot' : 'not_recorded',
       }
     })
 
