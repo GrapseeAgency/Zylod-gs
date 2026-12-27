@@ -102,7 +102,7 @@ export function DailyDealsPage() {
 
   const hoursLeft = endsAt ? Math.max(0, Math.floor((endsAt.getTime() - nowTs) / 3600000)) : null
 
-  const handleAddToCart = (e: React.MouseEvent, deal: DailyDeal) => {
+  const handleAddToCart = async (e: React.MouseEvent, deal: DailyDeal) => {
     e.stopPropagation()
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -110,7 +110,7 @@ export function DailyDealsPage() {
       navigate('login')
       return
     }
-    addItem({
+    if (!(await addItem({
       id: deal.productId,
       productId: deal.productId,
       productName: deal.productName,
@@ -129,7 +129,7 @@ export function DailyDealsPage() {
       supplierSlug: deal.supplierId,
       unit: deal.unit,
       priceTiers: [],
-    })
+    }))) return
     toast.success(`Added ${deal.productName} to cart!`, {
       description: `Today's deal price applied — MOQ ${deal.moq} ${deal.unit}.`,
     })

@@ -435,7 +435,7 @@ export function SellerProfilePage() {
     }))
   }
 
-  const handleAddToCart = (item: Product) => {
+  const handleAddToCart = async (item: Product) => {
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
       toast.error('Sign in to add products to your cart')
@@ -443,7 +443,7 @@ export function SellerProfilePage() {
       return
     }
     const qty = getProductQuantity(item.id, item.moq)
-    addItem({
+    if (!(await addItem({
       id: item.id,
       productId: item.id,
       productName: item.name,
@@ -462,7 +462,7 @@ export function SellerProfilePage() {
       supplierSlug: profileData?.supplierProfile?.slug || 'seller',
       unit: item.unit || 'unit',
       priceTiers: [],
-    })
+    }))) return
     navigate('cart')
   }
 

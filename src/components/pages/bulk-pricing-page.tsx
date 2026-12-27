@@ -171,7 +171,7 @@ export function BulkPricingPage({ pageParams: _pageParams }: { pageParams?: Reco
   const volumePrice = unitPrice * quantity
   const savings = baseSubtotal - volumePrice
 
-  const handleAddToCart = useCallback(() => {
+  const handleAddToCart = useCallback(async () => {
     if (!product || !activeTier) return
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -179,7 +179,7 @@ export function BulkPricingPage({ pageParams: _pageParams }: { pageParams?: Reco
       navigate('login')
       return
     }
-    addItem({
+    if (!(await addItem({
       id: `cart-${product.id}-${Date.now()}`,
       productId: product.id,
       productName: product.name,
@@ -206,7 +206,7 @@ export function BulkPricingPage({ pageParams: _pageParams }: { pageParams?: Reco
         pricePerUnit: t.pricePerUnit,
       })),
       basePrice: product.basePrice,
-    })
+    }))) return
     toast.success(`Added ${quantity.toLocaleString()} ${unitLabel} of ${product.name} to cart`)
     navigate('cart')
   }, [product, activeTier, quantity, unitLabel, addItem, navigate])

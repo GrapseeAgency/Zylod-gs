@@ -166,7 +166,7 @@ export function SaveForLaterDetailPage({ pageParams }: { pageParams?: any }) {
 
       <footer className="fixed bottom-[var(--bottom-nav-h)] left-0 right-0 p-4 bg-white dark:bg-gray-900 border-t shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)] z-20 space-y-3 md:static md:bottom-auto md:border-0 md:bg-transparent md:p-0 md:shadow-none">
         <button
-          onClick={() => {
+          onClick={async () => {
             if (!item) return
             // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
             if (!useAuthStore.getState().isAuthenticated) {
@@ -174,7 +174,7 @@ export function SaveForLaterDetailPage({ pageParams }: { pageParams?: any }) {
               navigate('login')
               return
             }
-            addItem({
+            if (!(await addItem({
               id: `${item.productId}-${Date.now()}`,
               productId: item.productId,
               productName: item.name,
@@ -193,7 +193,7 @@ export function SaveForLaterDetailPage({ pageParams }: { pageParams?: any }) {
               supplierSlug: '',
               unit: 'piece',
               priceTiers: [],
-            })
+            }))) return
             toast.success('Moved to cart', { description: `${item.name} × ${item.moq} added` })
             navigate('cart')
           }}

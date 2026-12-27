@@ -219,7 +219,7 @@ export function RecentlyViewedPage() {
     }
   };
 
-  const addToCart = (item: RecentlyViewedItem) => {
+  const addToCart = async (item: RecentlyViewedItem) => {
     const p = item.product;
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -260,7 +260,7 @@ export function RecentlyViewedPage() {
       basePrice: p.basePrice,
       variantPriceOverride: null,
     };
-    addItem(cartItem);
+    if (!(await addItem(cartItem))) return;
     toast({ title: 'Added to Cart', description: `${quantity} ${p.unit} of ${p.name} added` });
   };
 

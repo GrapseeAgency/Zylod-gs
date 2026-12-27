@@ -157,7 +157,7 @@ export function ProductListPage() {
     })
   }, [products, searchQuery, filters])
 
-  const handleAddToCart = useCallback((e: React.MouseEvent, product: Product) => {
+  const handleAddToCart = useCallback(async (e: React.MouseEvent, product: Product) => {
     e.stopPropagation()
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -165,7 +165,7 @@ export function ProductListPage() {
       navigate('login')
       return
     }
-    addItem({
+    if (!(await addItem({
       id: `cart-${product.id}-${Date.now()}`,
       productId: product.id,
       productName: product.name,
@@ -185,7 +185,7 @@ export function ProductListPage() {
       unit: product.unit,
       weightKg: (product as { weightKg?: number | null }).weightKg ?? null,
       priceTiers: [],
-    })
+    }))) return
   }, [addItem])
 
   const handleToggleWishlist = useCallback((e: React.MouseEvent, product: Product) => {

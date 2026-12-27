@@ -278,7 +278,7 @@ export function WishlistPage() {
                                 if (!res.ok) throw new Error('Failed to load product')
                                 const json = await res.json()
                                 const p = json.data || json
-                                addItem({
+                                if (!(await addItem({
                                   id: `${p.id}-${Date.now()}`,
                                   productId: p.id,
                                   productName: p.name || item.productName,
@@ -302,7 +302,7 @@ export function WishlistPage() {
                                     pricePerUnit: t.pricePerUnit,
                                   })),
                                   basePrice: typeof p.basePrice === 'number' ? p.basePrice : null,
-                                })
+                                }))) return
                                 toast.success('Added to cart', { description: `${item.productName} × ${p.moq || item.moq || 1}` })
                               } catch (err) {
                                 console.error(err)
@@ -372,7 +372,7 @@ export function WishlistPage() {
                   if (!res.ok) continue
                   const json = await res.json()
                   const p = json.data || json
-                  addItem({
+                  if (!(await addItem({
                     id: `${p.id}-${Date.now()}-${added}`,
                     productId: p.id,
                     productName: p.name || it.productName,
@@ -396,11 +396,12 @@ export function WishlistPage() {
                       pricePerUnit: t.pricePerUnit,
                     })),
                     basePrice: typeof p.basePrice === 'number' ? p.basePrice : null,
-                  })
+                  }))) continue
                   added++
                 } catch (err) { console.error(err) }
               }
-              toast.success(`Added ${added} item${added !== 1 ? 's' : ''} to cart`)
+              if (!added) {toast.error('No selected items could be added');return}
+              toast.success(`Added ${added} of ${targets.length} items to cart`)
               setSelectedItems(new Set())
               setIsBatchMode(false)
               navigate('cart')

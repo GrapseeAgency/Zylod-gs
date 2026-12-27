@@ -112,7 +112,7 @@ export function ProductVariantsPage({ pageParams: _pageParams }: { pageParams?: 
     ? product.images?.[0]?.imageUrl || product.images?.[0]?.url || product.thumbnailUrl || null
     : null
 
-  const handleAddToCart = useCallback((v: VariantData) => {
+  const handleAddToCart = useCallback(async (v: VariantData) => {
     if (!product) return
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -121,7 +121,7 @@ export function ProductVariantsPage({ pageParams: _pageParams }: { pageParams?: 
       return
     }
     const quantity = Math.max(product.moq || 1, 1)
-    addItem({
+    if (!(await addItem({
       id: `cart-${product.id}-${v.id}-${Date.now()}`,
       productId: product.id,
       productName: product.name,
@@ -140,7 +140,7 @@ export function ProductVariantsPage({ pageParams: _pageParams }: { pageParams?: 
       supplierSlug: '',
       unit: product.unit || 'pcs',
       priceTiers: [],
-    })
+    }))) return
     navigate('cart')
   }, [product, productImage, addItem, navigate, pageParams.slug])
 

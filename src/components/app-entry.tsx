@@ -7,6 +7,7 @@ import { useCartStore } from '@/store/cart-store'
 import { loadPage, getChunkForPage, isRegisteredPage, warmPageChunks } from '@/lib/page-loader'
 import type { GenericPageType } from '@/lib/page-loader'
 import { AppShell } from '@/components/layout/app-shell'
+import { restoreWebScroll } from '@/lib/web-scroll'
 import { SocialConsentModal } from '@/components/shared/social-consent-modal'
 import { MandatoryUpdateGate } from '@/components/shared/mandatory-update-gate'
 import { PageLoader } from '@/components/ui/page-loader'
@@ -43,27 +44,11 @@ async function getChunkLoader() {
   return _chunkLoaderPromise
 }
 
-/** t229: belt-and-braces scroll anchor. navigation-store resets the scroll
- * synchronously inside navigate()/setCurrentPage(), but the new page MOUNTS
- * asynchronously (chunk load) — anything that grabs focus or expands layout
- * after mount (autofocus search inputs, mobile keyboards, late images) can
- * still drag the viewport away from the top. This renders with EVERY page
- * mount: one rAF pass (post-layout) and one short-timeout pass (post-async
- * side effects). Fires only on mount, never during user scrolling. */
-function ScrollTopOnMount() {
-  useEffect(() => {
-    const reset = () => {
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
-      document.documentElement.scrollTop = 0
-      document.body.scrollTop = 0
-    }
-    const raf = requestAnimationFrame(reset)
-    const late = window.setTimeout(reset, 120)
-    return () => {
-      cancelAnimationFrame(raf)
-      clearTimeout(late)
-    }
-  }, [])
+/** Restore browser shopping depth on Back/Forward, including paged feeds
+ * which must render or request more rows before their old offset exists.
+ * Fresh navigation still opens at the top. Never fight user scrolling. */
+function ScrollTopOnMount({ routeKey }: {routeKey:string}) {
+  useEffect(() => restoreWebScroll(useNavigationStore.getState().restoreScrollY), [routeKey])
   return null
 }
 
@@ -181,7 +166,7 @@ function PageRenderer({ pageId, pageParams }: { pageId: string; pageParams: Reco
   if (genericType) {
     return (
       <>
-        <ScrollTopOnMount />
+        <ScrollTopOnMount routeKey={pageId+"?"+new URLSearchParams(pageParams).toString()} />
         <GenericPageRenderer genericType={genericType} pageId={pageId} pageParams={pageParams} />
       </>
     )
@@ -195,7 +180,7 @@ function PageRenderer({ pageId, pageParams }: { pageId: string; pageParams: Reco
     // risks landing mid-page when late effects (autofocus/keyboard) scroll.
     return (
       <>
-        <ScrollTopOnMount />
+        <ScrollTopOnMount routeKey={pageId+"?"+new URLSearchParams(pageParams).toString()} />
         <PageComponent pageParams={pageParams} pageId={pageId} key={pageId + (pageParams && Object.keys(pageParams).length ? '?' + new URLSearchParams(pageParams).toString() : '')} />
       </>
     )

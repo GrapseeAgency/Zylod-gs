@@ -182,7 +182,7 @@ export function FrequentlyBoughtTogetherPage({ pageParams: _pageParams }: { page
     [selectedItems]
   )
 
-  const handleAddBundleToCart = useCallback(() => {
+  const handleAddBundleToCart = useCallback(async () => {
     if (!currentProduct) return
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -190,8 +190,9 @@ export function FrequentlyBoughtTogetherPage({ pageParams: _pageParams }: { page
       navigate('login')
       return
     }
-    selectedItems.forEach((item) => {
-      addItem({
+    let confirmed = 0
+    for (const item of selectedItems) {
+      if (!(await addItem({
         id: `cart-${item.id}-${Date.now()}`,
         productId: item.id,
         productName: item.name,
@@ -220,10 +221,10 @@ export function FrequentlyBoughtTogetherPage({ pageParams: _pageParams }: { page
             }))
           : [],
         basePrice: item.price,
-      })
-    })
-    toast.success(`${selectedItems.length} item${selectedItems.length === 1 ? '' : 's'} added to cart`)
-    navigate('cart')
+      }))) continue
+      confirmed++
+    }
+    if (confirmed) {toast.success(`${confirmed} of ${selectedItems.length} items added to cart`);navigate('cart')}
   }, [currentProduct, related, selectedItems, addItem, navigate])
 
   const browseProducts = () => navigate('product-catalog')

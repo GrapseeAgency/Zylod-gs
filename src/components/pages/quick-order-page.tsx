@@ -154,7 +154,7 @@ export function QuickOrderPage() {
     return orderItems.reduce((acc, i) => acc + i.price * i.quantity, 0)
   }, [orderItems])
 
-  const handleAddToCart = useCallback(() => {
+  const handleAddToCart = useCallback(async () => {
     if (orderItems.length === 0) return
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -162,8 +162,9 @@ export function QuickOrderPage() {
       navigate('login')
       return
     }
-    orderItems.forEach((item) => {
-      addItem({
+    let confirmed = 0
+    for (const item of orderItems) {
+      if (!(await addItem({
         id: `cart-${item.productId}-${Date.now()}`,
         productId: item.productId,
         productName: item.name,
@@ -183,9 +184,10 @@ export function QuickOrderPage() {
         unit: item.unit,
         weightKg: (item as { weightKg?: number | null }).weightKg ?? null,
         priceTiers: item.priceTiers,
-      })
-    })
-    navigate('cart')
+      }))) continue
+      confirmed++
+    }
+    if (confirmed) {toast.success(`${confirmed} of ${orderItems.length} items added to cart`);navigate('cart')}
   }, [orderItems, addItem, navigate])
 
   return (

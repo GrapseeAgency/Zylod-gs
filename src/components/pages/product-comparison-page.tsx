@@ -122,14 +122,14 @@ export function ProductComparisonPage({ pageParams: _pageParams }: { pageParams?
     setProducts((prev) => prev.filter((p) => p.id !== productId))
   }
 
-  const handleAddToCart = useCallback((product: CompareProduct) => {
+  const handleAddToCart = useCallback(async (product: CompareProduct) => {
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
       toast.error('Sign in to add products to your cart')
       navigate('login')
       return
     }
-    addItem({
+    if (!(await addItem({
       id: `cart-${product.id}-${Date.now()}`,
       productId: product.id,
       productName: product.name,
@@ -149,7 +149,7 @@ export function ProductComparisonPage({ pageParams: _pageParams }: { pageParams?
       unit: product.unit,
       weightKg: (product as { weightKg?: number | null }).weightKg ?? null,
       priceTiers: product.priceTiers || [],
-    })
+    }))) return
   }, [addItem])
 
   // Spec rows built ONLY from real data returned by the compare API

@@ -1,0 +1,20 @@
+# Website remediation evidence — 27 December 2026
+
+Corresponds to [website frontend audit](website-frontend-audit.md). Native Android/iOS builds were intentionally not changed.
+
+## Implemented and verified
+
+- **Selected cart and quote/order consistency**: actual local browser, new disposable buyer, two products from two different suppliers. Select none → checkout disabled; select one → checkout displays exactly one line; explicit separate-shipping consent; create unpaid synthetic order. Suppress first committed 201 response, reload, retry → same receipt; exactly one order, selected stock decremented once, unchecked supplier's stock/cart untouched. Quantity edit and delete persist after reload. A changed request using same key returns 409. No external order or payment.
+- **Buy Now and variants**: local mobile Chromium opens a specific variant from the real fixture, uses that variant price override and accepts separate shipping; intentionally lose the 201 response and retry; one persisted order, correct variant + product aggregate stock decremented, other variants and cart unchanged. Single/bulk cart and both ordinary/direct order endpoints reject absent variant on a variant-backed listing.
+- **Discovery**: Home rendered without document-level horizontal overflow at 360×800, 768×1024, 1024×768 and 1440×900 in local Chromium. Real category click opens populated packaging inventory. Search "rice" suggestions equal the live fixture matches (3, formerly 5); Enter opens real results. Server sorting/filtering applied before pagination. Cards have semantic links, visible 44px wishlist button, unit, MOQ and minimum goods estimate where variants/tier data allow. No placeholders pretending to be listings or fabricated verification/rating fallbacks.
+- **Public listings**: direct HTTP request for an approved product returns its title, description, minimum-order summary and readable no-JavaScript listing content. Invalid listing returns noindex metadata, never a fake listing. SPA's client-only loader and bundle identity are retained.
+- **Navigation**: actual navigation-store and scroll-restoration code tested in a lightweight Chromium fixture: history records 1,357px, new route opens at 0, Back restores 1,357px after asynchronously mounted content grows; user wheel cancels the pending restore. Full app's repeated product-detail browser sweep was interrupted by shared-runtime memory errors, so complete app Back/Forward and category-filter retention still require integrated regression.
+- **Cart clarity**: all 22 source calls to the shared cart add action now await server confirmation; success messages/counters follow actual write results; real variants direct selection. The shared cart state reflects current authoritative server rows; selected checkout and cart edit/delete verification above cover core entry points. Every auxiliary cart screen was not manually interacted with.
+- **TypeScript**: clean source no-emit typecheck; after failed dev compile, incomplete generated Next cache was isolated to avoid stale generated types. No fixture data or credentials are committed.
+
+## Remaining verification (not launch certification)
+
+- Test fully authenticated buyer RFQ → accepted quote → order, supplier fulfillment, exception/refund and admin operations through actual browser routes, not only individual API tests.
+- Test production catalog images/accuracy, real provider and shipping operation, dark/locale/Bangla and 200% zoom, physical touch/Safari/Firefox/assistive tech and representative mobile bandwidth.
+- Confirm final combined main CI and deployed bundle identity. Intermediate CI runs were cancelled by subsequent direct main pushes; this local evidence is not a production release result.
+- Confirm complete cross-device cart and all legacy action screens against an authenticated production-like fixture. Legacy native-origin orders that do not send the new retry key retain their existing API compatibility; native-client UI migration is intentionally out of scope.

@@ -142,7 +142,7 @@ export function ExclusiveDealDetailPage() {
     return { ended: false as const, label }
   }, [state, nowTs])
 
-  const handleAddToCart = (deal: DealItem) => {
+  const handleAddToCart = async (deal: DealItem) => {
     if (!useAuthStore.getState().isAuthenticated) {
       toast.error('Sign in to add products to your cart')
       navigate('login')
@@ -150,7 +150,7 @@ export function ExclusiveDealDetailPage() {
     }
     // Same payload shape as the deals page — the deal price and MOQ ride the
     // cart line exactly as they do on the deals grid.
-    addItem({
+    if (!(await addItem({
       id: deal.productId,
       productId: deal.productId,
       productName: deal.productName,
@@ -169,7 +169,7 @@ export function ExclusiveDealDetailPage() {
       supplierSlug: deal.supplierId,
       unit: deal.unit,
       priceTiers: [],
-    })
+    }))) return
     toast.success(`Added ${deal.productName} to cart!`, {
       description: `Deal price applied — MOQ ${deal.moq} ${deal.unit}.`,
     })

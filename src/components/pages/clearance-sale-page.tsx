@@ -77,7 +77,7 @@ export function ClearanceSalePage() {
     [items]
   )
 
-  const handleQuickAdd = (e: React.MouseEvent, item: ClearanceProduct) => {
+  const handleQuickAdd = async (e: React.MouseEvent, item: ClearanceProduct) => {
     e.stopPropagation()
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -85,7 +85,7 @@ export function ClearanceSalePage() {
       navigate('login')
       return
     }
-    addItem({
+    if (!(await addItem({
       id: item.id,
       productId: item.id,
       productName: item.name,
@@ -105,7 +105,7 @@ export function ClearanceSalePage() {
       unit: item.unit || 'unit',
       weightKg: (item as { weightKg?: number | null }).weightKg ?? null,
       priceTiers: [],
-    })
+    }))) return
     toast.success(`Added ${item.name} to cart!`)
   }
 

@@ -106,7 +106,7 @@ export function FlashDealsPage() {
   // devices). handleAddToCart is now stable (useCallback over stable store
   // refs) and the grid is memoized on it, so a nowTs tick re-renders ONLY the
   // header countdown spans; React bails out of the card grid entirely.
-  const handleAddToCart = useCallback((e: React.MouseEvent, deal: FlashDeal) => {
+  const handleAddToCart = useCallback(async (e: React.MouseEvent, deal: FlashDeal) => {
     e.stopPropagation()
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -114,7 +114,7 @@ export function FlashDealsPage() {
       navigate('login')
       return
     }
-    addItem({
+    if (!(await addItem({
       id: deal.productId,
       productId: deal.productId,
       productName: deal.productName,
@@ -133,7 +133,7 @@ export function FlashDealsPage() {
       supplierSlug: deal.supplierId,
       unit: deal.unit,
       priceTiers: [],
-    })
+    }))) return
     toast.success(`Added ${deal.productName} to cart!`, {
       description: `Flash deal price applied — MOQ ${deal.moq} ${deal.unit}.`,
     })

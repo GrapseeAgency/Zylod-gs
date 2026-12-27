@@ -37,6 +37,7 @@ interface Product {
   supplierName: string
   imageUrls: string[]
   priceTiers: ClientPriceTier[]
+  requiresVariant: boolean
 }
 
 function normalizeProduct(raw: Record<string, unknown>): Product {
@@ -53,6 +54,7 @@ function normalizeProduct(raw: Record<string, unknown>): Product {
     maxOrderQty: (raw.maxOrderQty as number | null) ?? null,
     basePrice: (raw.basePrice as number) ?? 0,
     stockQuantity: (raw.stockQuantity as number) ?? 0,
+    requiresVariant: Array.isArray(raw.variants) && raw.variants.length > 0,
     soldCount: (raw.soldCount as number) ?? 0,
     thumbnailUrl: (raw.thumbnailUrl as string | null) ?? null,
     supplierId: (raw.supplierId as string) ?? supplier?.id ?? '',
@@ -275,6 +277,7 @@ export function SearchResultsPage() {
       navigate('login')
       return
     }
+    if (product.requiresVariant) { navigate('product-detail',{productId:product.id});return }
     if (addingId) return
     setAddingId(product.id)
     try {
@@ -546,7 +549,7 @@ export function SearchResultsPage() {
                   <button
                     onClick={(e) => handleAddToCart(e, product)}
                     disabled={addingId === product.id || outOfStock}
-                    aria-label={`Add ${product.moq} ${product.unit} to cart`}
+                    aria-label={product.requiresVariant ? 'Choose buying options' : `Add ${product.moq} ${product.unit} to cart`}
                     title={outOfStock ? 'Out of stock' : `Add MOQ (${product.moq} ${product.unit}) to cart`}
                     className="absolute bottom-2 right-2 h-11 w-11 flex items-center justify-center rounded-full bg-red-50 text-primary hover:bg-primary hover:text-white transition-colors disabled:opacity-40 disabled:pointer-events-none"
                   >

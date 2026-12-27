@@ -42,6 +42,7 @@ interface CategoryProduct {
   supplier_slug: string
   supplier_verified: boolean
   images: { url: string }[]
+  requiresVariant?: boolean
 }
 
 function normalizeApiProduct(raw: Record<string, unknown>): CategoryProduct {
@@ -63,6 +64,7 @@ function normalizeApiProduct(raw: Record<string, unknown>): CategoryProduct {
     description: (raw.description as string) ?? '',
     base_price: (raw.base_price as number) ?? (raw.basePrice as number) ?? 0,
     moq: (raw.moq as number) ?? 1,
+    requiresVariant:Array.isArray(raw.variants) && raw.variants.length>0,
     unit: (raw.unit as string) ?? 'piece',
     rating_avg: (raw.rating_avg as number) ?? (raw.ratingAvg as number) ?? 0,
     stock: (raw.stock as number) ?? (raw.stockQuantity as number) ?? 0,
@@ -331,6 +333,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
 
   const pageParams = _pageParams || storeParams || {}
   const categorySlug = pageParams.category === 'all' ? '' : (pageParams.category || '')
+  const saved = typeof window !== 'undefined' && history.state?.catalogFilter?.slug===categorySlug ? history.state.catalogFilter : null
   const categoryName = useCategoryName(
     categorySlug,
     CATEGORY_NAME_MAP[categorySlug] ||
@@ -342,7 +345,6 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
   useEffect(() => {
     const c = new AbortController()
     setChildren([])
-    setActiveSubFilter(0)
     fetch('/api/categories', {signal:c.signal}).then(r=>r.json()).then(data=>{
       const find = (nodes: CategoryNode[]): CategoryNode | undefined => {
         for (const node of nodes) {
@@ -359,9 +361,9 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
     CATEGORY_DESCRIPTIONS[categorySlug] ||
     'Explore wholesale products and compare supplier offers.'
 
-  const [searchQuery, setSearchQuery] = useState('')
-  const [sortBy, setSortBy] = useState('popular')
-  const [activeSubFilter, setActiveSubFilter] = useState(0)
+  const [searchQuery, setSearchQuery] = useState<string>(saved?.search || '')
+  const [sortBy, setSortBy] = useState<string>(saved?.sort || 'popular')
+  const [activeSubFilter, setActiveSubFilter] = useState<number>(saved?.sub || 0)
   const [allProducts, setAllProducts] = useState<CategoryProduct[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -377,12 +379,20 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
   const [loadingMore, setLoadingMore] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
-  const [filters, setFilters] = useState<FilterState>({
+  const [filters, setFilters] = useState<FilterState>(saved?.filters || {
     priceMin: 0,
     priceMax: 9999999,
     certifications: [],
     maxMoq: 9999999,
   })
+
+  useEffect(()=>{
+    // Preserve list controls on browser Back without putting private state
+    // into a shared URL. New history entries start with the default filters.
+    if (useNavigationStore.getState().currentPage !== 'category-products') return
+    if (new URLSearchParams(location.search).get('page') !== 'category-products') return
+    history.replaceState({...history.state,catalogFilter:{slug:categorySlug,search:searchQuery,sort:sortBy,sub:activeSubFilter,filters}},'',location.href)
+  },[categorySlug,searchQuery,sortBy,activeSubFilter,filters])
 
   // All sorting and filtering is applied to the complete catalog by the
   // server before pagination. A filter/sort change aborts its previous run.
@@ -479,14 +489,15 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
   }, [hasMore, loading, loadMorePages])
 
   const handleAddToCart = useCallback(
-    (product: CategoryProduct) => {
+    async (product: CategoryProduct) => {
       // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
       if (!useAuthStore.getState().isAuthenticated) {
         toast.error('Sign in to add products to your cart')
         navigate('login')
         return
       }
-      addItem({
+      if (product.requiresVariant) { navigate('product-detail',{productId:product.id});return }
+      if (!(await addItem({
         id: `cart-${product.id}-${Date.now()}`,
         productId: product.id,
         productName: product.name,
@@ -506,7 +517,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
         unit: product.unit,
         weightKg: (product as { weightKg?: number | null }).weightKg ?? null,
         priceTiers: [],
-      })
+      }))) return
     },
     [addItem]
   )

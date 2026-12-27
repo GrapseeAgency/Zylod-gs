@@ -89,7 +89,7 @@ export function AddToCartConfirmationPage() {
   }, [])
 
   /** The PDP's canonical add shape — real fields only, real ids only. */
-  const addAddon = (p: ApiProduct) => {
+  const addAddon = async (p: ApiProduct) => {
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
       navigate('login')
@@ -102,7 +102,7 @@ export function AddToCartConfirmationPage() {
     const unitPrice = tiers.length > 0
       ? (tiers.find(t => qty >= t.minQty)?.pricePerUnit ?? p.basePrice)
       : p.basePrice
-    addItem({
+    if (!(await addItem({
       id: `cart-${p.id}-default-${Date.now()}`,
       productId: p.id,
       productName: p.name,
@@ -124,7 +124,7 @@ export function AddToCartConfirmationPage() {
       basePrice: p.basePrice,
       bundleSize: p.bundleSize ?? null,
       weightKg: p.weightKg ?? null,
-    })
+    }))) return
     setAddedAddons(prev => ({ ...prev, [p.id]: true }))
   }
 

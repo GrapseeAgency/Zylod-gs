@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { notifyNativePageChanged } from '@/lib/native-host'
+import { detectNativeHost, notifyNativePageChanged } from '@/lib/native-host'
 
 // PageId is a plain string for memory efficiency
 // 400+ union literals caused OOM in Turbopack dev server (4GB container)
@@ -10,6 +10,7 @@ interface NavigationState {
   pageParams: Record<string, string>
   previousPage: PageId | null
   previousPageParams: Record<string, string> | null
+  restoreScrollY: number
 
   navigate: (page: PageId, params?: Record<string, string>) => void
   setCurrentPage: (page: PageId, params?: Record<string, string>) => void
@@ -55,16 +56,23 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   pageParams: {},
   previousPage: null,
   previousPageParams: null,
+  restoreScrollY: 0,
 
   navigate: (page, params = {}) => {
     const { currentPage, pageParams } = get()
     const { targetPage, params: embeddedParams } = parsePage(page)
     const combinedParams = { ...embeddedParams, ...params }
 
+    // A browser Back should recover the previous shopping position; store
+    // the precise offset before switching to a different route. Native shells
+    // retain their established navigation contract.
+    if (!detectNativeHost()) {
+      window.history.replaceState({ ...window.history.state, page: currentPage, params: pageParams, scrollY: window.scrollY }, '', window.location.href)
+    }
     // User-initiated navigation pushes a real history entry so the browser
     // + Android hardware back button can traverse it.
     window.history.pushState(
-      { page: targetPage, params: combinedParams },
+      { page: targetPage, params: combinedParams, scrollY: 0 },
       '',
       window.location.pathname + pageToSearch(targetPage, combinedParams),
     )
@@ -74,6 +82,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       previousPageParams: pageParams,
       currentPage: targetPage,
       pageParams: combinedParams,
+      restoreScrollY: 0,
     })
 
     // Fresh navigation ALWAYS lands at the top of the new page. Without this
@@ -94,7 +103,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     const combinedParams = { ...embeddedParams, ...params }
 
     window.history.replaceState(
-      { page: targetPage, params: combinedParams },
+      { page: targetPage, params: combinedParams, scrollY: 0 },
       '',
       window.location.pathname + pageToSearch(targetPage, combinedParams),
     )
@@ -104,6 +113,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       previousPageParams: pageParams,
       currentPage: targetPage,
       pageParams: combinedParams,
+      restoreScrollY: 0,
     })
 
     // Fresh page always starts at the top — otherwise the new page renders
@@ -128,6 +138,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
         previousPageParams: get().pageParams,
         currentPage: 'home',
         pageParams: {},
+        restoreScrollY: 0,
       })
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
     }
@@ -153,10 +164,11 @@ if (typeof window !== 'undefined') {
         previousPageParams: pageParams,
         currentPage: parsed.page,
         pageParams: parsed.params,
+        restoreScrollY: detectNativeHost() ? 0 : Math.max(0, Number(event.state?.scrollY)||0),
       })
-      // Back navigation also lands at the top — we don't retain per-page
-      // scroll positions, so restoring depth would show mid-page content.
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+      // The destination's async-mounted content restores its position once
+      // enough rows have rendered; do not fight the old route's scroll.
+      if (detectNativeHost()) window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
     }
   })
 

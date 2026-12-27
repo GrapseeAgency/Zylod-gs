@@ -151,7 +151,7 @@ export function DealsPage() {
     }
   }, [endsAt, nowTs])
 
-  const handleAddToCart = (e: React.MouseEvent, deal: DealItem) => {
+  const handleAddToCart = async (e: React.MouseEvent, deal: DealItem) => {
     e.stopPropagation()
     // Same account wall as the PDP and flash deals — a guest never grows a cart.
     if (!useAuthStore.getState().isAuthenticated) {
@@ -159,7 +159,7 @@ export function DealsPage() {
       navigate('login')
       return
     }
-    addItem({
+    if (!(await addItem({
       id: deal.productId,
       productId: deal.productId,
       productName: deal.productName,
@@ -178,7 +178,7 @@ export function DealsPage() {
       supplierSlug: deal.supplierId,
       unit: deal.unit,
       priceTiers: [],
-    })
+    }))) return
     toast.success(`Added ${deal.productName} to cart!`, {
       description: `Deal price applied — MOQ ${deal.moq} ${deal.unit}.`,
     })

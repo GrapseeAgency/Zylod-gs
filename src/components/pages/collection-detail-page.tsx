@@ -77,7 +77,7 @@ export function CollectionDetailPage() {
 
   // Task 97: add-to-cart buttons run the REAL cart store (same canonical
   // pricing rule as the PDP — the collection page invents no prices).
-  const addLineToCart = (prod: any) => {
+  const addLineToCart = async (prod: any) => {
     const qty = prod.moq || 1
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
@@ -85,7 +85,7 @@ export function CollectionDetailPage() {
       navigate('login')
       return
     }
-    addItem({
+    if (!(await addItem({
       id: `cart-${prod.id}-default-${Date.now()}`,
       productId: prod.id,
       productName: prod.name,
@@ -106,7 +106,7 @@ export function CollectionDetailPage() {
       bundleSize: prod.bundleSize ?? null,
       weightKg: prod.weightKg ?? null,
       priceTiers: [],
-    })
+    }))) return
     toast.success(`Added ${qty} ${prod.unit} to cart`)
   }
 
