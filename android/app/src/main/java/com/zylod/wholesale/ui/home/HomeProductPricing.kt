@@ -2,6 +2,7 @@ package com.zylod.wholesale.ui.home
 
 import com.zylod.wholesale.data.api.ProductDto
 import com.zylod.wholesale.data.api.apiQty
+import com.zylod.wholesale.data.api.wholesaleUnitPrice
 
 /**
  * Display the real price for a purchasable minimum order, not a misleading
@@ -33,9 +34,9 @@ internal fun homeOffer(product: ProductDto): HomeOffer {
     val prices: List<Double> = if (moq == null || tiers == null || variants == null ||
         (product.maxOrderQty != null && moq > product.maxOrderQty)) emptyList()
     else {
-        val tierPrice = tiers.firstOrNull { moq >= it.minQty && (it.maxQty == null || moq <= it.maxQty) }?.pricePerUnit ?: product.basePrice
+        val tierPrice = wholesaleUnitPrice(product.basePrice, null, tiers, moq)
         if (variants.isEmpty()) listOf(tierPrice)
-        else variants.filter { it.stockQuantity >= moq }.map { it.priceOverride ?: tierPrice }
+        else variants.filter { minOf(product.stockQuantity, it.stockQuantity) >= moq }.map { wholesaleUnitPrice(product.basePrice, it.priceOverride, tiers, moq) }
     }
     // If a variant has a malformed price, do not manufacture an affordable
     // "from" claim from it; only finite positive amounts are displayable.

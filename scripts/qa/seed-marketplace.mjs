@@ -23,7 +23,9 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_PATH = path.join(__dirname, '..', '..', 'db', 'custom.db')
-const BASE = 'http://127.0.0.1:3000'
+const endpoint = new URL(process.env.ZYLOD_QA_BASE || 'http://127.0.0.1:3000')
+if (endpoint.protocol !== 'http:' || !['127.0.0.1','localhost'].includes(endpoint.hostname) || endpoint.pathname !== '/' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw Error('Only a disposable loopback marketplace may be seeded')
+const BASE = endpoint.origin
 const fixturePassword=process.env.ZYLOD_DEMO_PASSWORD
 if(!fixturePassword||!process.env.ADMIN_BOOTSTRAP_SECRET||process.env.ZYLOD_QA_DISPOSABLE_DB!=='1')throw Error('Explicit disposable fixture password and administrator bootstrap required')
 
@@ -155,23 +157,26 @@ const PRODUCTS = [
 
 async function createProduct(supEmail, p) {
   const sess = supplierSessions[supEmail]
-  const tiers = [
+  const tiers = p.priceTiers ?? [
     { minQty: p.moq, maxQty: Math.round(p.moq * 3) - 1, pricePerUnit: p.price },
     { minQty: Math.round(p.moq * 3), maxQty: Math.round(p.moq * 10) - 1, pricePerUnit: Math.round(p.price * 0.92) },
     { minQty: Math.round(p.moq * 10), pricePerUnit: Math.round(p.price * 0.85) },
   ]
   const res = await sess('POST', '/api/supplier/products', {
     name: p.name,
-    description: `${p.name} — wholesale supply from a verified Bangladeshi manufacturer. Bulk tier discounts apply; MOQ ${p.moq} ${p.unit}. Quality checked before dispatch, trade-assurance eligible.`,
+    description: p.name + ' — disposable wholesale catalog fixture. MOQ ' + p.moq + ' ' + p.unit + '.',
     categoryId: catIds[p.cat],
     unit: p.unit,
     moq: p.moq,
+    ...(p.bundleSize == null ? {} : { bundleSize: p.bundleSize }),
+    ...(p.maxOrderQty == null ? {} : { maxOrderQty: p.maxOrderQty }),
     basePrice: p.price,
     stockQuantity: p.stock,
     weightKg: 1,
     priceTiers: tiers,
     images: [{ imageUrl: IMG(p.img), sortOrder: 0 }],
     videos: [],
+    variants: p.skuVariants ?? [],
   })
   const id = res.json?.data?.id ?? res.json?.id
   if (!id) throw new Error(`product ${p.name} failed: ${res.status} ${JSON.stringify(res.json).slice(0, 300)}`)
@@ -215,6 +220,26 @@ for (const p of PRODUCTS) {
 }
 log(`created ${PRODUCTS.length * VARIANTS.length} variant lots (catalog depth for endless scroll)`)
 
+// Focused native buyer fixture: real API-created, disposable-only exact SKU
+// and bundle cases. Low discovery counts keep the reference Home's normal
+// catalog above them; the tests find both via genuine search.
+if (process.env.ZYLOD_NATIVE_QUANTITY_FIXTURE === '1') {
+  const focused = [
+    { name: 'Native QA Fractional Rice', cat: 'agriculture-food', sup: 'bengal.agro@zylod.bd', price: 100, moq: 0.25, stock: 0.6, maxOrderQty: 0.3,
+      img: 'basmati-rice.png', unit: 'kg', sold: 0, rating: 0, variant: true,
+      priceTiers: [{minQty:0.25,maxQty:0.29,pricePerUnit:90},{minQty:0.3,maxQty:0.3,pricePerUnit:80}],
+      skuVariants: [{variantName:'Grade',variantValue:'QA Natural',sku:'NATIVE-QA-NATURAL',stockQuantity:0.3,priceOverride:120},{variantName:'Grade',variantValue:'QA Standard',sku:'NATIVE-QA-STANDARD',stockQuantity:0.3}] },
+    { name: 'Native QA Bundle Lot', cat: 'packaging', sup: 'green.jute@zylod.bd', price: 120, moq: 2, stock: 10, bundleSize: 50,
+      img: 'jute-shopping-bags.png', unit: 'pcs', sold: 0, rating: 0, variant: true,
+      priceTiers: [{minQty:2,maxQty:4,pricePerUnit:100},{minQty:5,pricePerUnit:90}] },
+  ]
+  for (const p of focused) {
+    const id = await createProduct(p.sup, p)
+    productIds.push({id, ...p})
+    log('native quantity fixture: ' + p.name)
+  }
+}
+
 // ─── 4. Approve products + 6 of 7 suppliers ────────────────────
 for (const p of productIds) {
   const res = await admin('PATCH', '/api/admin/products', { productId: p.id, action: 'approve', reason: 'Marketplace seed' })
@@ -257,6 +282,8 @@ for (const p of productIds.filter(x => x.sold > 500 && !x.variant).slice(0, 12))
 log(`posted ${reviewCount} buyer reviews`)
 
 // ─── 6. Flash + daily deals (admin rails) ──────────────────────
+let flashCreated = 0, dailyCreated = 0, scheduledOffersPaused = false
+const explicitPause = res => res.status === 409 && res.json?.available === false && res.json?.code === "OFFER_PROGRAM_UNAVAILABLE"
 const now = Date.now()
 const H = 3600_000
 const dealTargets = productIds.filter(p => !p.variant && ['cotton-fabric.png', 'basmati-rice.png', 'jute-shopping-bags.png', 'led-panel.png'].includes(p.img))
@@ -267,23 +294,27 @@ for (const [i, p] of dealTargets.entries()) {
     startAt: new Date(now - 2 * H).toISOString(), endAt: new Date(now + 20 * H + i * 3 * H).toISOString(),
     totalStock: Math.round(p.stock * 0.2), maxPerBuyer: Math.round(p.moq * 2),
   })
-  if (res.status !== 201) throw new Error(`flash deal failed: ${JSON.stringify(res.json).slice(0, 250)}`)
+  if (explicitPause(res)) { scheduledOffersPaused = true; log('Commercial offer program explicitly paused; no synthetic flash/daily offers will be created.'); break }
+  if (res.status !== 201) throw new Error('Unexpected flash deal fixture failure (status ' + res.status + ')')
+  flashCreated++
   log(`flash deal: ${p.name} @ ${dealPrice}`)
 }
 const dailyTargets = productIds.filter(p => !p.variant && ['tshirts.png', 'solar-powerbank.png', 'towels.png'].includes(p.img))
-for (const p of dailyTargets) {
+for (const p of scheduledOffersPaused ? [] : dailyTargets) {
   const dealPrice = Math.round(p.price * 0.88)
   const day = new Date(); day.setUTCHours(0, 0, 0, 0)
   const res = await admin('POST', '/api/admin/deals', { type: 'daily', productId: p.id, dealPrice, dayDate: day.toISOString() })
-  if (res.status !== 201) throw new Error(`daily deal failed: ${JSON.stringify(res.json).slice(0, 250)}`)
+  if (explicitPause(res)) { scheduledOffersPaused = true; log('Commercial offer program explicitly paused; no synthetic daily offers will be created.'); break }
+  if (res.status !== 201) throw new Error('Unexpected daily deal fixture failure (status ' + res.status + ')')
+  dailyCreated++
   log(`daily deal: ${p.name} @ ${dealPrice}`)
 }
 
 // ─── 7. Home banners (admin rail, root-relative image URLs) ─────
 const BANNERS = [
-  { title: 'Source Textiles Direct From Mills', subtitle: 'Verified suppliers · MOQ from 100 meters · Tier discounts up to 15%', imageUrl: '/images/banners/textile-warehouse.png', linkPageId: 'category-products', linkParams: 'category=textiles-fabrics', sortOrder: 0 },
+  { title: 'Wholesale products for your business', subtitle: 'Browse available catalog products and minimum order quantities.', imageUrl: '/images/banners/bulk-goods.png', linkPageId: 'all-products', linkParams: '', sortOrder: 0 },
   { title: 'Bulk Agro & Jute Exports', subtitle: 'Basmati, jute bags & packaging — factory-direct BDT pricing', imageUrl: '/images/banners/bulk-goods.png', linkPageId: 'category-products', linkParams: 'category=agriculture-food', sortOrder: 1 },
-  { title: 'Electronics Wholesale Lots', subtitle: 'Smartphones, power banks & LED panels with trade assurance', imageUrl: '/images/banners/electronics-factory.png', linkPageId: 'category-products', linkParams: 'category=electronics', sortOrder: 2 },
+  { title: 'Electronics Wholesale Lots', subtitle: 'Discover electronics, power banks and LED products', imageUrl: '/images/banners/electronics-factory.png', linkPageId: 'category-products', linkParams: 'category=electronics', sortOrder: 2 },
 ]
 for (const b of BANNERS) {
   const res = await admin('POST', '/api/admin/banners', { ...b, position: 'home_top', isActive: true })
@@ -320,12 +351,15 @@ log(`enriched ${enriched} product counters + supplier aggregates`)
 // ─── 9. Summary ────────────────────────────────────────────────
 const chk = await fetch(`${BASE}/api/products?limit=1`).then(r => r.json())
 const sup = await fetch(`${BASE}/api/suppliers?limit=1`).then(r => r.json())
+const liveBanners = await fetch(BASE + '/api/banners?position=home_top').then(r=>r.json())
+if (!chk.success || !chk.data?.length || !liveBanners.success || !liveBanners.data?.banners?.length) throw Error('Disposable public marketplace fixture is incomplete')
 console.log(JSON.stringify({
   ok: true,
   products: chk.pagination?.total,
   suppliers: sup.pagination?.total,
-  flashDeals: dealTargets.length,
-  dailyDeals: dailyTargets.length,
+  flashDeals: flashCreated,
+  dailyDeals: dailyCreated,
+  scheduledOffersPaused,
   banners: BANNERS.length,
   accounts: 1 + SUPPLIERS.length + BUYERS.length,
 }, null, 2))

@@ -68,6 +68,41 @@ def wait_server(pred,name,seconds=45):
         time.sleep(2)
     raise AssertionError(name)
 
+def scroll_to_tag(name, attempts=7):
+    for direction in ("down","up"):
+        for _ in range(attempts):
+            n=next((n for n in ui() if tag(n)==name),None)
+            if n is not None: return n
+            start,end=("1700","680") if direction=="down" else ("680","1700")
+            adb("shell","input","swipe","540",start,"540",end,"420"); time.sleep(1.2)
+    raise AssertionError("UI scrollable tag not found: "+name)
+def hide_keyboard():
+    info=adb("shell","dumpsys","input_method").decode(errors="ignore")
+    if "mInputShown=true" in info or "mIsInputViewShown=true" in info:
+        adb("shell","input","keyevent","4"); time.sleep(.5)
+def enter_exact(node, value):
+    tap(node); adb("shell","input","keyevent","123")
+    adb("shell","input","keyevent",*["67"]*18)
+    adb("shell","input","text",value); time.sleep(.5)
+    hide_keyboard()
+def cart_lines(token):
+    data=api("/api/cart",token).get("data",{})
+    return [item for group in data.get("suppliers",[]) for item in group.get("items",[])]
+def fixture_product(name):
+    rows=api("/api/products?search="+quote(name)+"&limit=30").get("data",[])
+    found=next((p for p in rows if p.get("name")==name),None)
+    assert found,"Actual seeded listing missing: "+name
+    return found
+def search_product(product, term):
+    # Every fixture must be found via live native search, not a constructed deeplink.
+    nodes=ui()
+    clear=next((n for n in nodes if "Clear search" in label(n)),None)
+    if clear: tap(clear)
+    tap(by_tag("home-search-input"))
+    adb("shell","input","text",term.replace(" ","%s"))
+    tap(by_tag("home-suggestion-product-"+product["id"]))
+    scroll_to_tag("pdp-quantity-input")
+
 try:
     assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1"
     products=api("/api/products?sortBy=soldCount&sortOrder=desc&limit=20")["data"]
@@ -93,6 +128,12 @@ try:
     assert not any(tag(n)=="zylod-home" for n in ui()),"Category tap did not navigate"
     screenshot("03-category-route"); return_home()
     record("PASS live category navigation and return to Home")
+    tap(by_tag("home-search-action"))
+    end=time.monotonic()+35
+    while time.monotonic()<end and any(tag(n)=="zylod-home" for n in ui()): time.sleep(2)
+    assert not any(tag(n)=="zylod-home" for n in ui()),"Header search action did not navigate"
+    adb("shell","input","keyevent","4"); home()
+    record("PASS five-tab Home search action and system Back")
     # Assert a product suggestion from the actual local catalogue before tapping.
     chosen=products[0]
     term=next((x for x in re.findall(r"[A-Za-z0-9]{3,}",chosen["name"])),None)
@@ -101,7 +142,7 @@ try:
     suggestion=wait(lambda n:tag(n).startswith("home-suggestion-product-"),"real live product suggestion")
     suggestion_id=tag(suggestion).removeprefix("home-suggestion-product-")
     screenshot("04-live-search"); tap(suggestion)
-    has_text("Buy Now"); screenshot("05-search-product-detail")
+    scroll_to_tag("pdp-quantity-input"); screenshot("05-search-product-detail")
     record("PASS real live search suggestion opens native product detail")
     # Return through the existing tab; never place a live order or payment.
     return_home(); local_endpoint()
@@ -131,7 +172,7 @@ try:
     tap(by_tag("home-wish-"+pid)); wait_server(lambda:not saved(),"Wishlist removal not persisted")
     record("PASS Home heart adds and removes real wishlist data")
     local_endpoint()
-    tap(by_tag("home-buy-"+pid)); has_text("Buy Now"); screenshot("08-buying-options")
+    tap(by_tag("home-buy-"+pid)); scroll_to_tag("pdp-quantity-input"); screenshot("08-buying-options")
     record("PASS Home cart shortcut opens actual native buying options; no blind add-one")
     # UI cart addition is safe only for a sellable product without an arbitrary
     # variant choice. If variants exist, verify the selection is explicitly shown.
@@ -148,12 +189,81 @@ try:
         def valid_cart():
             data=api("/api/cart",token).get("data",{})
             items=[item for group in data.get("suppliers",[]) for item in group.get("items",[])] if isinstance(data,dict) else []
-            return any(x.get("productId")==pid and float(x.get("quantity",0))>=float(detail.get("moq") or 1) and not x.get("pricingIssue") for x in items)
+            return any(x.get("productId")==pid and float(x.get("quantity",0))==float(detail.get("moq") or 1) and not x.get("pricingIssue") for x in items)
         wait_server(valid_cart,"MOQ cart line missing or invalid")
         tap(by_tag("tab-cart")); has_text("Cart"); screenshot("09-cart")
         record("PASS native cart line persisted at MOQ with server pricing")
     else:
         record("INFO Selected fixture not in stock; buying-options navigation verified, add not attempted")
+
+    # The fixture uses a true fractional MOQ and a specific variant override.
+    return_home(); local_endpoint()
+    fractional=fixture_product("Native QA Fractional Rice")
+    frac_id=fractional["id"]
+    variant=next(v for v in fractional["variants"] if v["variantValue"]=="QA Natural")
+    assert fractional["moq"]==0.25 and variant["priceOverride"]==120
+    search_product(fractional,"Native QA Fractional")
+    tap(scroll_to_tag("pdp-variant-"+variant["id"]))
+    quantity_node=scroll_to_tag("pdp-quantity-input")
+    assert "0.25" in label(quantity_node),"PDP rounded fractional MOQ"
+    screenshot("10-fractional-minimum-and-variant")
+    enter_exact(quantity_node,"0.31")
+    issue=scroll_to_tag("pdp-quantity-issue")
+    assert "Maximum order quantity" in label(issue) or "Only 0.3" in label(issue),"Above-cap input was not rejected"
+    invalid=scroll_to_tag("pdp-add-to-cart")
+    assert invalid.get("enabled")=="false","Invalid fractional quantity can be added"
+    # The product quantity field is above the action row.
+    adb("shell","input","swipe","540","650","540","1500","420"); time.sleep(1)
+    qty=scroll_to_tag("pdp-quantity-input")
+    enter_exact(qty,"0.25")
+    # Verify the exact Buy Now handoff includes selected SKU plus unrounded
+    # quantity; stop at the form, never submit an order/payment.
+    adb("logcat","-c")
+    tap(scroll_to_tag("pdp-buy-now"))
+    end=time.monotonic()+25
+    expected="pageId=buy-now query=productId="+frac_id+"&quantity=0.25&variantId="+variant["id"]
+    while time.monotonic()<end:
+        if expected in adb("logcat","-d","-s","ZylodDeepLink:I","*:S").decode(errors="ignore"): break
+        time.sleep(2)
+    else: raise AssertionError("Native Buy Now omitted the exact SKU or quantity")
+    adb("shell","input","keyevent","4")
+    # Back must return to the same real product without losing its selection.
+    qty=scroll_to_tag("pdp-quantity-input")
+    assert "0.25" in label(qty),"Back discarded exact quantity"
+    local_endpoint()
+    tap(scroll_to_tag("pdp-add-to-cart"))
+    def fractional_line():
+        return next((x for x in cart_lines(token) if x.get("productId")==frac_id and x.get("variantId")==variant["id"]),None)
+    def frac_ok(quantity):
+        x=fractional_line()
+        return x is not None and x.get("quantity")==quantity and x.get("unitPrice")==120 and not x.get("pricingIssue")
+    wait_server(lambda:frac_ok(0.25),"Exact fractional variant cart line was not persisted")
+    record("PASS exact 0.25kg MOQ, variant required, above-cap rejected, variant price override, exact Buy Now SKU/quantity and Back")
+    tap(by_tag("tab-cart")); has_text("Your Cart")
+    item_id=fractional_line()["id"]
+    tap(scroll_to_tag("cart-quantity-edit-"+item_id))
+    enter_exact(by_tag("cart-quantity-input"),"0.26")
+    tap(by_tag("cart-quantity-apply"))
+    wait_server(lambda:frac_ok(0.26),"Cart edit rounded or changed the variant price")
+    time.sleep(2); screenshot("11-fractional-cart-edited")
+    record("PASS native cart preserves 0.26kg and exact server-resolved variant price")
+    return_home(); local_endpoint()
+    bundle=fixture_product("Native QA Bundle Lot")
+    assert bundle["bundleSize"]==50 and bundle["moq"]==2
+    search_product(bundle,"Native QA Bundle")
+    if not any("Bundle of 50" in label(n) for n in ui()):
+        adb("shell","input","swipe","540","680","540","1300","420")
+        has_text("Bundle of 50",30)
+    qty=scroll_to_tag("pdp-quantity-input")
+    assert "2" in label(qty),"Bundle MOQ not shown in purchasing units"
+    screenshot("12-bundle-buying-options")
+    tap(scroll_to_tag("pdp-add-to-cart"))
+    def bundle_ok():
+        return any(x.get("productId")==bundle["id"] and x.get("quantity")==2 and x.get("unitPrice")==100 and not x.get("pricingIssue") for x in cart_lines(token))
+    wait_server(bundle_ok,"Two purchase bundles were not added at their applicable tier")
+    tap(by_tag("tab-cart")); has_text("Your Cart")
+    has_text("Bundle of 50"); screenshot("13-bundle-cart")
+    record("PASS bundle of 50 pieces is priced per purchase bundle; exactly 2 bundles persisted at tier price")
     record("No live order or payment was created.")
 except Exception:
     try:screenshot("failure-diagnostic")

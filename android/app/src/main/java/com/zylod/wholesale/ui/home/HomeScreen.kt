@@ -305,7 +305,13 @@ private fun HeroSlideCard(slide: HeroSlide, openPage: (String, String) -> Unit) 
         Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.61f).padding(start = 18.dp, end = 7.dp, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.Center) {
             Text(buildAnnotatedString {
                 if (slide.deals) { append("Wholesale Deals\nfor "); withStyle(SpanStyle(color = p.red)) { append("Your Business") } }
-                else append(slide.title)
+                else {
+                    val emphasis = slide.title.indexOf("for your business", ignoreCase = true)
+                    if (emphasis >= 0) {
+                        append(slide.title.substring(0, emphasis))
+                        withStyle(SpanStyle(color = p.red)) { append(slide.title.substring(emphasis)) }
+                    } else append(slide.title)
+                }
             }, color = p.ink, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
             slide.subtitle?.takeIf(String::isNotBlank)?.let { Text(it, color = p.ink, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
             slide.pageId?.takeIf(String::isNotBlank)?.let { page ->

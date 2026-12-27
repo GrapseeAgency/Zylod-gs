@@ -39,12 +39,15 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ShoppingCart
@@ -83,6 +86,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +106,14 @@ import com.zylod.wholesale.data.api.ProductQaItemDto
 import com.zylod.wholesale.data.api.ReviewDto
 import com.zylod.wholesale.data.api.ServerConfig
 import com.zylod.wholesale.data.api.apiQty
+import com.zylod.wholesale.data.api.exactQuantityText
+import com.zylod.wholesale.data.api.purchaseIssue
+import com.zylod.wholesale.data.api.purchaseStock
+import com.zylod.wholesale.data.api.purchaseStep
+import com.zylod.wholesale.data.api.selectedVariant
+import com.zylod.wholesale.data.api.wholesaleBundleLabel
+import com.zylod.wholesale.data.api.wholesaleOrderUnit
+import com.zylod.wholesale.data.api.wholesaleQuantityCap
 import com.zylod.wholesale.ui.components.InfoTile
 import com.zylod.wholesale.ui.components.StarRow
 import com.zylod.wholesale.ui.theme.LocalZylodExtra
@@ -184,7 +198,7 @@ fun ProductDetailScreen(
     // RouteOwnership.resolve sends it to Destination.Web → WebScreen renders
     // the SPA buy-now page, which enforces the buyer session, a real shipping
     // address and payment. Query contract = web handleBuyNow
-    // (product-detail-page.tsx:627): productId + quantity — values are passed
+    // (product-detail-page.tsx:627): productId + exact quantity + variantId — values are passed
     // RAW (SupplierCard convention); WebScreen.encodeQueryValues does the
     // wire encoding.
     //
@@ -200,9 +214,9 @@ fun ProductDetailScreen(
     // login route via RouteOwnership.
     LaunchedEffect(state.buyNowRequested) {
         if (!state.buyNowRequested) return@LaunchedEffect
+        val query = state.buyNowQuery
         vm.consumeBuyNowRequested()
-        val current = state.product ?: return@LaunchedEffect
-        openPage("buy-now", "productId=${current.id}&quantity=${state.quantity}")
+        if (!query.isNullOrBlank()) openPage("buy-now", query)
     }
     // Share → Android system share sheet.
     LaunchedEffect(shareRequested) {
@@ -210,7 +224,8 @@ fun ProductDetailScreen(
         shareRequested = false
         val product = state.product ?: return@LaunchedEffect
         val url = productUrl(product.id, state.serverUrl, context)
-        val text = "Check out ${product.name} - ${formatBdt(vm.applicablePrice())} on Zylod — " +
+        val priceText = vm.applicablePrice()?.let { " - " + formatBdt(it) }.orEmpty()
+        val text = "Check out " + product.name + priceText + " on Zylod — " +
             "Bangladesh's B2B Wholesale Marketplace!\n$url"
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -258,14 +273,17 @@ fun ProductDetailScreen(
                         ProductInfo(
                             product = product,
                             wishlisted = state.wishlisted,
+                            quantityInput = state.quantityInput,
                             quantity = state.quantity,
                             selectedVariantId = state.selectedVariantId,
+                            applicablePrice = vm.applicablePrice(),
                             vm = vm,
                         )
                     }
                     item(key = "actions") {
                         ActionRow(
-                            product = product,
+                            canPurchase = product.purchaseIssue(state.quantityInput, state.selectedVariantId) == null && vm.applicablePrice() != null,
+                            adding = state.addingToCart,
                             justAdded = state.justAdded,
                             onAddToCart = vm::addToCart,
                             onBuyNow = vm::buyNow,
@@ -300,7 +318,7 @@ fun ProductDetailScreen(
             // or qa refresh no longer recomposes the sticky buy bar. let
             // keeps the old `state.product ?: return` null contract.
             product?.let { nonNull ->
-                StickyBuyBar(product = nonNull, quantity = state.quantity, vm = vm)
+                StickyBuyBar(product = nonNull, quantity = state.quantity, price = vm.applicablePrice(), adding = state.addingToCart, vm = vm)
             }
         }
 
@@ -492,8 +510,10 @@ private fun BadgeChip(text: String, modifier: Modifier = Modifier, destructive: 
 private fun ProductInfo(
     product: ProductDetailDto,
     wishlisted: Boolean,
-    quantity: Int,
+    quantityInput: String,
+    quantity: Double?,
     selectedVariantId: String?,
+    applicablePrice: Double?,
     vm: ProductDetailViewModel,
 ) {
     Surface(
@@ -534,29 +554,28 @@ private fun ProductInfo(
                 }
             }
 
-            // Applicable price (variant override → active tier → base).
+            // Price belongs to the exact valid selected SKU and quantity.
+            val orderUnit = wholesaleOrderUnit(product.unit, product.bundleSize)
+            val selected = product.selectedVariant(selectedVariantId)
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 10.dp)) {
                 Text(
-                    formatBdt(vm.applicablePrice()),
-                    fontSize = 22.sp,
+                    applicablePrice?.let(::formatBdt) ?: if (product.variants.isNotEmpty() && selected == null) "Choose a variant" else "Check quantity",
+                    fontSize = if (applicablePrice != null) 22.sp else 16.sp,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "/ ${product.unit ?: "piece"}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (applicablePrice != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("/ " + orderUnit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-
-            if (product.priceTiers.isNotEmpty()) {
-                TierTable(
-                    tiers = product.priceTiers,
-                    quantity = quantity,
-                    basePrice = product.basePrice,
-                    unit = product.unit ?: "piece",
-                )
+            wholesaleBundleLabel(product.unit, product.bundleSize)?.let {
+                Text(it, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+            if (selected?.priceOverride != null) {
+                Text("Selected variant has its own unit price.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            } else if (product.priceTiers.isNotEmpty()) {
+                TierTable(tiers = product.priceTiers, quantity = quantity, basePrice = product.basePrice, unit = orderUnit)
             }
 
             if (product.variants.isNotEmpty()) {
@@ -575,7 +594,7 @@ private fun ProductInfo(
                     // selecting a variant only recomposes the affected chips.
                     items(product.variants, key = { it.id }, contentType = { "variant" }) { variant ->
                         val selected = selectedVariantId == variant.id
-                        val outOfStock = variant.stockQuantity <= 0.0
+                        val outOfStock = minOf(product.stockQuantity, variant.stockQuantity) < product.moq
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = when {
@@ -591,10 +610,10 @@ private fun ProductInfo(
                                     MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                 },
                             ),
-                            modifier = Modifier.clickable(enabled = !outOfStock) { vm.selectVariant(variant.id) },
+                            modifier = Modifier.testTag("pdp-variant-" + variant.id).clickable(enabled = !outOfStock) { vm.selectVariant(variant.id) },
                         ) {
                             Text(
-                                variant.variantValue ?: variant.variantName ?: variant.id,
+                                listOfNotNull(variant.variantName, variant.variantValue).distinct().joinToString(": ").ifBlank { "Variant" } + (if (outOfStock) " · below MOQ" else ""),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = when {
@@ -609,28 +628,26 @@ private fun ProductInfo(
                 }
             }
 
-            // Quantity selector — MOQ floor enforced by the VM (mobile web steps ±10).
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 14.dp),
-            ) {
-                Text(
-                    "Quantity (MOQ: ${product.moq.apiQty()})",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
+            // The literal MOQ is never ceiled. Input accepts exact decimals
+            // on the server's 0.01 grid, with explicit bounds/variant errors.
+            val stock = product.purchaseStock(selectedVariantId)
+            val cap = wholesaleQuantityCap(stock, product.maxOrderQty)
+            val issue = product.purchaseIssue(quantityInput, selectedVariantId)
+            val selectedValid = product.variants.isEmpty() || selected != null
+            Column(Modifier.fillMaxWidth().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Quantity (MOQ: " + exactQuantityText(product.moq) + ")", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Text(orderUnit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 QuantityStepper(
-                    quantity = quantity,
-                    enabled = product.stockQuantity > 0,
+                    quantityInput = quantityInput,
+                    enabled = selectedValid && cap >= product.moq,
+                    inputError = issue != null && selectedValid,
+                    onInputChange = vm::setQuantityInput,
                     onAdjust = vm::adjustQuantity,
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    product.unit ?: "piece",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (selectedValid && cap >= product.moq) Text("Available up to " + exactQuantityText(cap) + " " + orderUnit, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (issue != null) Text(issue, fontSize = 11.sp, color = if (selectedValid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("pdp-quantity-issue"))
             }
         }
     }
@@ -662,7 +679,7 @@ private fun WishlistHeart(wishlisted: Boolean, onToggle: () -> Unit) {
 
 /** Tier table with the active row highlighted (mobile-product-detail-page.tsx:296-333). */
 @Composable
-private fun TierTable(tiers: List<PriceTierDto>, quantity: Int, basePrice: Double, unit: String) {
+private fun TierTable(tiers: List<PriceTierDto>, quantity: Double?, basePrice: Double, unit: String) {
     val extra = LocalZylodExtra.current
     Column(Modifier.padding(top = 14.dp)) {
         Text(
@@ -704,7 +721,7 @@ private fun TierTable(tiers: List<PriceTierDto>, quantity: Int, basePrice: Doubl
                     )
                 }
                 tiers.forEachIndexed { index, tier ->
-                    val active = quantity >= tier.minQty && (tier.maxQty == null || quantity <= tier.maxQty)
+                    val active = quantity != null && quantity >= tier.minQty && (tier.maxQty == null || quantity <= tier.maxQty)
                     val discount = if (basePrice > 0) ((1 - tier.pricePerUnit / basePrice) * 100).toInt() else 0
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -754,40 +771,41 @@ private fun TierTable(tiers: List<PriceTierDto>, quantity: Int, basePrice: Doubl
 }
 
 @Composable
-private fun QuantityStepper(quantity: Int, enabled: Boolean, onAdjust: (Int) -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.border(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-            RoundedCornerShape(8.dp),
-        ),
-    ) {
-        TextButton(onClick = { onAdjust(-10) }, enabled = enabled) {
-            Text("−10", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+private fun QuantityStepper(
+    quantityInput: String,
+    enabled: Boolean,
+    inputError: Boolean,
+    onInputChange: (String) -> Unit,
+    onAdjust: (Int) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { onAdjust(-1) }, enabled = enabled, modifier = Modifier.size(48.dp).testTag("pdp-quantity-minus")) {
+            Icon(Icons.Outlined.Remove, "Decrease quantity")
         }
-        Text(
-            quantity.toString(),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier.widthIn(min = 44.dp),
+        OutlinedTextField(
+            value = quantityInput,
+            onValueChange = onInputChange,
+            singleLine = true,
+            enabled = enabled,
+            isError = inputError,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+            modifier = Modifier.weight(1f).testTag("pdp-quantity-input"),
         )
-        TextButton(onClick = { onAdjust(10) }, enabled = enabled) {
-            Text("+10", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        IconButton(onClick = { onAdjust(1) }, enabled = enabled, modifier = Modifier.size(48.dp).testTag("pdp-quantity-plus")) {
+            Icon(Icons.Outlined.Add, "Increase quantity")
         }
     }
 }
 
 @Composable
 private fun ActionRow(
-    product: ProductDetailDto,
+    canPurchase: Boolean,
+    adding: Boolean,
     justAdded: Boolean,
     onAddToCart: () -> Unit,
     onBuyNow: () -> Unit,
 ) {
-    val outOfStock = product.stockQuantity <= 0.0
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
@@ -796,15 +814,19 @@ private fun ActionRow(
     ) {
         Button(
             onClick = onAddToCart,
-            enabled = !outOfStock,
+            enabled = canPurchase && !adding,
             shape = MaterialTheme.shapes.small,
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .weight(1f)
-                .height(44.dp),
+                .height(44.dp).testTag("pdp-add-to-cart"),
         ) {
-            if (justAdded) {
+            if (adding) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(5.dp))
+                Text("Adding…", fontSize = 12.sp)
+            } else if (justAdded) {
                 Icon(Icons.Filled.CheckCircle, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("In Cart ✓", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -816,7 +838,7 @@ private fun ActionRow(
         }
         Button(
             onClick = onBuyNow,
-            enabled = !outOfStock,
+            enabled = canPurchase && !adding,
             shape = MaterialTheme.shapes.small,
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -824,7 +846,7 @@ private fun ActionRow(
             ),
             modifier = Modifier
                 .weight(1.5f)
-                .height(44.dp),
+                .height(44.dp).testTag("pdp-buy-now"),
         ) {
             Text(
                 "Buy Now",
@@ -1337,45 +1359,18 @@ private fun SupplierCard(product: ProductDetailDto, openPage: (String, String) -
 
 /** Sticky bar (product-detail-page.tsx:1628-1668): total + Buy Now. */
 @Composable
-private fun StickyBuyBar(product: ProductDetailDto, quantity: Int, vm: ProductDetailViewModel) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f),
-        shadowElevation = 8.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-        ) {
+private fun StickyBuyBar(product: ProductDetailDto, quantity: Double?, price: Double?, adding: Boolean, vm: ProductDetailViewModel) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f), shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    formatBdt(vm.applicablePrice() * quantity),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    "$quantity ${product.unit ?: "piece"} × ${formatBdt(vm.applicablePrice())}",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text(if (price != null && quantity != null) formatBdt(price * quantity) else "Check buying options",
+                    fontSize = 18.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                if (price != null && quantity != null) Text(exactQuantityText(quantity) + " " + wholesaleOrderUnit(product.unit, product.bundleSize) + " × " + formatBdt(price),
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(
-                onClick = vm::buyNow,
-                enabled = product.stockQuantity > 0,
-                shape = MaterialTheme.shapes.small,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                modifier = Modifier.height(44.dp),
-            ) {
-                Text(
-                    "Buy Now",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            Button(onClick = vm::buyNow, enabled = price != null && quantity != null && !adding, shape = MaterialTheme.shapes.small,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
+                modifier = Modifier.height(44.dp)) { Text("Buy Now", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }

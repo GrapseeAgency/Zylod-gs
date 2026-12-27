@@ -42,22 +42,19 @@ data class CartItemData(
      *  null = priced normally. Rendered honestly by the cart row instead of a
      *  fabricated price. */
     val pricingIssue: String? = null,
+    val bundleSize: Double? = null,
+    val baseUnitPrice: Double? = null,
+    val variantUnitPrice: Double? = null,
+    val stockQuantity: Double? = null,
 ) {
+    val purchaseUnit: String get() = wholesaleOrderUnit(unit, bundleSize)
     val mergeKey: String get() = "$productId::${variantId ?: "null"}"
 }
 
 /** cart-store.ts:43-56 — tier-priced total, ported verbatim. */
 fun calculatePrice(item: CartItemData, quantity: Double): Double {
-    var applicablePrice = item.unitPrice
-    if (item.priceTiers.isNotEmpty()) {
-        for (tier in item.priceTiers) {
-            if (quantity >= tier.minQty && (tier.maxQty == null || quantity <= tier.maxQty)) {
-                applicablePrice = tier.pricePerUnit
-                break
-            }
-        }
-    }
-    return applicablePrice * quantity
+    val applicable = wholesaleUnitPrice(item.baseUnitPrice ?: item.unitPrice, item.variantUnitPrice, item.priceTiers, quantity)
+    return applicable * quantity
 }
 
 /* ─── GET /api/cart (cart/route.ts:71-79) ─── */
@@ -119,6 +116,7 @@ data class ServerCartProductDto(
     val weightKg: Double? = null,
     val bundleSize: Double? = null,
     val maxOrderQty: Double? = null,
+    val stockQuantity: Double? = null,
 )
 
 @Serializable
@@ -126,6 +124,7 @@ data class ServerCartVariantDto(
     val variantName: String? = null,
     val variantValue: String? = null,
     val priceOverride: Double? = null,
+    val stockQuantity: Double? = null,
 )
 
 /**
@@ -149,16 +148,7 @@ fun ServerCartItemDto.toCartItemData(supplierName: String): CartItemData? {
     // the UI renders the issue instead of a fabricated price.
     val unpriceable = !pricingIssue.isNullOrBlank()
     val unitPrice = if (unpriceable) 0.0 else this.unitPrice
-        ?: run {
-            var applicable = product?.basePrice ?: 0.0
-            for (tier in product?.priceTiers.orEmpty()) {
-                if (qty >= tier.minQty && (tier.maxQty == null || qty <= tier.maxQty)) {
-                    applicable = tier.pricePerUnit
-                    break
-                }
-            }
-            applicable
-        }
+        ?: wholesaleUnitPrice(product?.basePrice ?: 0.0, variant?.priceOverride, product?.priceTiers.orEmpty(), qty)
     val lineTotal = if (unpriceable) 0.0 else (totalPrice ?: qty * unitPrice)
     return CartItemData(
         id = id, // server cartItem id — real, so PUT/DELETE target it
@@ -181,6 +171,10 @@ fun ServerCartItemDto.toCartItemData(supplierName: String): CartItemData? {
         priceTiers = product?.priceTiers.orEmpty(),
         weightKg = product?.weightKg,
         pricingIssue = pricingIssue,
+        bundleSize = product?.bundleSize,
+        baseUnitPrice = product?.basePrice,
+        variantUnitPrice = variant?.priceOverride,
+        stockQuantity = listOfNotNull(product?.stockQuantity, variant?.stockQuantity).minOrNull(),
     )
 }
 

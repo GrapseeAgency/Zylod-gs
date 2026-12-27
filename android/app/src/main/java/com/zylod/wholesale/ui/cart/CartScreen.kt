@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -27,6 +28,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import com.zylod.wholesale.ui.icons.Icon
@@ -42,12 +45,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +68,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.zylod.wholesale.data.api.CartItemData
 import com.zylod.wholesale.data.api.apiQty
+import com.zylod.wholesale.data.api.exactQuantityText
+import com.zylod.wholesale.data.api.normalizedQuantityInput
+import com.zylod.wholesale.data.api.wholesaleBundleLabel
+import com.zylod.wholesale.data.api.wholesaleQuantityIssue
 import com.zylod.wholesale.ui.wallet.formatBdt
 import kotlinx.coroutines.launch
 
@@ -148,6 +162,7 @@ fun CartScreen(
                                 item = item,
                                 error = itemErrors[item.id],
                                 onChange = { delta -> vm.changeQuantity(item, delta) },
+                                onSetQuantity = { raw -> vm.setQuantityInput(item, raw) },
                                 onRemove = {
                                     vm.removeItem(item)
                                     scope.launch { snackbar.showSnackbar("Removed from cart") }
@@ -236,6 +251,7 @@ private fun CartItemCard(
     item: CartItemData,
     error: String?,
     onChange: (Int) -> Unit,
+    onSetQuantity: (String) -> Unit,
     onRemove: () -> Unit,
     onOpenProduct: () -> Unit,
 ) {
@@ -301,13 +317,19 @@ private fun CartItemCard(
                         )
                     } else {
                         Text(
-                            "${item.supplierName.ifBlank { "Supplier" }} · MOQ ${item.moq} ${item.unit.ifBlank { "units" }}",
+                            item.supplierName.ifBlank { "Supplier" } + " · MOQ " + exactQuantityText(item.moq) + " " + item.purchaseUnit,
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 2.dp),
                         )
+                        wholesaleBundleLabel(item.unit, item.bundleSize)?.let {
+                            Text(it, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        listOfNotNull(item.variantName, item.variantValue).distinct().joinToString(": ").takeIf(String::isNotBlank)?.let {
+                            Text(it, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                        }
                         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 6.dp)) {
                             Text(
                                 formatBdt(item.unitPrice),
@@ -316,7 +338,7 @@ private fun CartItemCard(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                " / ${item.unit.ifBlank { "unit" }}",
+                                " / " + item.purchaseUnit,
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -332,8 +354,9 @@ private fun CartItemCard(
                     .padding(top = 10.dp),
             ) {
                 QuantityStepper(
-                    quantity = item.quantity,
+                    item = item,
                     onChange = onChange,
+                    onSetQuantity = onSetQuantity,
                 )
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.End) {
@@ -345,7 +368,7 @@ private fun CartItemCard(
                         )
                     }
                     Text(
-                        "${item.quantity.apiQty()} ${item.unit.ifBlank { "units" }}",
+                        exactQuantityText(item.quantity) + " " + item.purchaseUnit,
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -369,28 +392,37 @@ private fun CartItemCard(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun QuantityStepper(quantity: Double, onChange: (Int) -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                RoundedCornerShape(12.dp),
-            )
-            .padding(4.dp),
-    ) {
-        StepperIcon(Icons.Outlined.Remove, "Decrease quantity", enabled = true) { onChange(-1) }
-        Text(
-            quantity.apiQty(),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier.widthIn(min = 44.dp),
-        )
+private fun QuantityStepper(item: CartItemData, onChange: (Int) -> Unit, onSetQuantity: (String) -> Unit) {
+    var editOpen by remember { mutableStateOf(false) }
+    var raw by remember(item.quantity) { mutableStateOf(exactQuantityText(item.quantity)) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(4.dp)) {
+        StepperIcon(Icons.Outlined.Remove, "Decrease quantity", enabled = item.quantity > item.moq) { onChange(-1) }
+        Text(exactQuantityText(item.quantity), fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1,
+            modifier = Modifier.widthIn(min = 44.dp).testTag("cart-quantity-edit-" + item.id).clickable(onClickLabel = "Edit exact quantity") {
+                raw = exactQuantityText(item.quantity); editOpen = true
+            }.padding(7.dp))
         StepperIcon(Icons.Outlined.Add, "Increase quantity", enabled = true) { onChange(1) }
+    }
+    if (editOpen) {
+        val issue = wholesaleQuantityIssue(raw, item.moq, item.stockQuantity, item.maxOrderQty)
+        AlertDialog(
+            onDismissRequest = { editOpen = false },
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
+            title = { Text("Edit quantity") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Minimum " + exactQuantityText(item.moq) + " " + item.purchaseUnit)
+                    OutlinedTextField(value = raw, onValueChange = { raw = normalizedQuantityInput(it).take(32) }, singleLine = true,
+                        isError = issue != null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth().testTag("cart-quantity-input"))
+                    if (issue != null) Text(issue, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = { TextButton(onClick = { editOpen = false; onSetQuantity(raw) }, enabled = issue == null, modifier = Modifier.testTag("cart-quantity-apply")) { Text("Apply") } },
+            dismissButton = { TextButton(onClick = { editOpen = false }) { Text("Cancel") } },
+        )
     }
 }
 

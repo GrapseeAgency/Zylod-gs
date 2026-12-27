@@ -16,8 +16,24 @@ import com.zylod.wholesale.data.api.ServerConfig
 import com.zylod.wholesale.data.api.SpecificationsDto
 import com.zylod.wholesale.data.api.WishlistAddRequest
 import com.zylod.wholesale.data.api.apiQty
-import com.zylod.wholesale.data.api.apiQtyInt
-import com.zylod.wholesale.data.api.calculatePrice
+import com.zylod.wholesale.data.api.CartItemData
+import com.zylod.wholesale.data.api.adjustedWholesaleQuantity
+import com.zylod.wholesale.data.api.coveringPriceTier
+import com.zylod.wholesale.data.api.exactQuantityText
+import com.zylod.wholesale.data.api.normalizedQuantityInput
+import com.zylod.wholesale.data.api.parseWholesaleQuantity
+import com.zylod.wholesale.data.api.purchaseIssue
+import com.zylod.wholesale.data.api.purchaseStep
+import com.zylod.wholesale.data.api.purchaseStock
+import com.zylod.wholesale.data.api.selectedVariant
+import com.zylod.wholesale.data.api.toCartItemData
+import com.zylod.wholesale.data.api.wholesaleQuantityCap
+import com.zylod.wholesale.data.api.wholesaleUnitPrice
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import com.zylod.wholesale.data.session.SessionManager
 import com.zylod.wholesale.ui.cart.CartStore
 import kotlinx.coroutines.CancellationException
@@ -44,7 +60,7 @@ data class PdpUiState(
     val serverUrl: String = "",
     val product: ProductDetailDto? = null,
     val specifications: Map<String, String> = emptyMap(),
-    val quantity: Int = 1,
+    val quantityInput: String = "1",
     val selectedVariantId: String? = null,
     val wishlisted: Boolean = false,
     val addingToCart: Boolean = false,
@@ -64,6 +80,7 @@ data class PdpUiState(
      * the screen routes guests to the native login screen).
      */
     val buyNowRequested: Boolean = false,
+    val buyNowQuery: String? = null,
     /** t209: the REAL product Q&A rail (public GET /api/products/{id}/qa). */
     val qa: List<ProductQaItemDto> = emptyList(),
     val qaLoading: Boolean = false,
@@ -71,7 +88,9 @@ data class PdpUiState(
     val askingQuestion: Boolean = false,
     /** t209: guest tried to ask a question — one-shot sign-in nudge. */
     val qaNeedsLogin: Boolean = false,
-)
+) {
+    val quantity: Double? get() = parseWholesaleQuantity(quantityInput)
+}
 
 class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
 
@@ -139,8 +158,8 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                         // t216: a same-product silent refresh must not reset
                         // the stepper/variant the user already chose (Back
                         // from login/buy-now used to snap both back to MOQ).
-                        quantity = if (alreadyLoaded) it.quantity else product.moq.apiQtyInt(),
-                        selectedVariantId = if (alreadyLoaded) it.selectedVariantId else null,
+                        quantityInput = if (alreadyLoaded) it.quantityInput else exactQuantityText(product.moq),
+                        selectedVariantId = if (alreadyLoaded) it.selectedVariantId?.takeIf { id -> product.selectedVariant(id) != null } else null,
                     )
                 }
                 // Optional sub-fetch: specifications (mobile PDP L83-95).
@@ -236,47 +255,47 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 
-    fun setQuantity(quantity: Int) {
-        val product = _state.value.product ?: return
-        _state.update { it.copy(quantity = quantity.coerceAtLeast(product.moq.apiQtyInt())) }
+    fun setQuantityInput(raw: String) {
+        // Preserve partial input and display an explicit validation error.
+        // The parsed order quantity is never silently rounded or coerced.
+        _state.update { it.copy(quantityInput = normalizedQuantityInput(raw).take(32)) }
     }
 
     fun adjustQuantity(delta: Int) {
-        val product = _state.value.product ?: return
-        _state.update { it.copy(quantity = (it.quantity + delta).coerceAtLeast(product.moq.apiQtyInt())) }
+        val state = _state.value
+        val product = state.product ?: return
+        val cap = wholesaleQuantityCap(product.purchaseStock(state.selectedVariantId), product.maxOrderQty)
+        setQuantityInput(adjustedWholesaleQuantity(state.quantityInput, product.moq, cap, product.purchaseStep(state.selectedVariantId), delta))
     }
 
     fun selectVariant(variantId: String?) {
+        val product = _state.value.product ?: return
+        if (variantId != null && product.selectedVariant(variantId) == null) return
         _state.update { it.copy(selectedVariantId = variantId) }
     }
 
-    fun consumeToast() {
-        _state.update { it.copy(toast = null) }
-    }
+    fun consumeToast() { _state.update { it.copy(toast = null) } }
 
-    /** Consumes the buy-now navigation request (screen opens the buy-now page). */
-    fun consumeBuyNowRequested() {
-        _state.update { it.copy(buyNowRequested = false) }
-    }
+    /** Consume an already validated, exact purchase handoff, never recompute it from changing UI. */
+    fun consumeBuyNowRequested() { _state.update { it.copy(buyNowRequested = false, buyNowQuery = null) } }
 
-    fun selectedVariant(): ProductVariantDto? =
-        _state.value.product?.variants?.firstOrNull { it.id == _state.value.selectedVariantId }
+    fun selectedVariant(): ProductVariantDto? = _state.value.product?.selectedVariant(_state.value.selectedVariantId)
 
-    /** activeTier — mobile-product-detail-page.tsx:104-111 (last tier with minQty ≤ qty). */
     fun activeTier(): PriceTierDto? {
-        val product = _state.value.product ?: return null
-        val tiers = product.priceTiers
-        if (tiers.isEmpty()) return null
-        for (i in tiers.indices.reversed()) {
-            if (_state.value.quantity >= tiers[i].minQty) return tiers[i]
-        }
-        return tiers.first()
+        val state = _state.value
+        val product = state.product ?: return null
+        val quantity = state.quantity ?: return null
+        if (selectedVariant()?.priceOverride != null) return null
+        return coveringPriceTier(product.priceTiers, quantity)
     }
 
-    fun applicablePrice(): Double {
-        val product = _state.value.product ?: return 0.0
-        val variant = selectedVariant()
-        return variant?.priceOverride ?: activeTier()?.pricePerUnit ?: product.basePrice
+    fun applicablePrice(): Double? {
+        val state = _state.value
+        val product = state.product ?: return null
+        val quantity = state.quantity ?: return null
+        if (product.purchaseIssue(state.quantityInput, state.selectedVariantId) != null) return null
+        return wholesaleUnitPrice(product.basePrice, selectedVariant()?.priceOverride, product.priceTiers, quantity)
+            .takeIf { it.isFinite() && it > 0 }
     }
 
     fun toggleWishlist() {
@@ -376,170 +395,109 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
         _state.update { it.copy(cartNeedsLogin = false) }
     }
 
-    /** mobile-product-detail-page.tsx handleAddToCart (L116-148) + server sync. */
+    /** Confirm the additive server write before adopting any local cart row.
+     * A rejected or unconfirmed request never creates a pending duplicate.
+     */
     fun addToCart() {
-        val product = _state.value.product ?: return
-        // t195 ACCOUNT WALL (web parity — product-detail-page.tsx handleAddToCart):
-        // the cart is account-scoped (server sync, MOQ enforcement, checkout).
-        // The OLD flow stored the line in the local CartStore FIRST and only
-        // skipped the server sync for guests — a guest could build a whole
-        // cart, buy and never once sign in. The gate now runs FIRST: no
-        // token, no stored item — the flag routes the screen to the native
-        // login wall (web forced-login parity); the toast resurfaces as
-        // context if the user backs out of login.
-        if (SessionManager.token() == null) {
+        val state = _state.value
+        val product = state.product ?: return
+        if (state.addingToCart) return
+        val startToken = SessionManager.token()
+        if (startToken == null) {
             _state.update { it.copy(cartNeedsLogin = true, toast = "Sign in to add products to your cart") }
             return
         }
-        val quantity = _state.value.quantity
-        // Variant-aware stock contract (mobile-product-detail-page.tsx:260-266
-        // currentVariantStock, :291-299 zero-stock gate, :317-319 honest cap):
-        // the SELECTED variant's own stock governs add-to-cart — the product
-        // row's stock is only the no-variant fallback. The old guard read
-        // product.stockQuantity, so a variant holding 5 under a product row
-        // of 100 passed the gate, the line landed in the local store, and
-        // the server 400 arrived too late — a phantom unshippable row that
-        // re-POSTed (and re-failed) on every later cart entry.
-        val variant = selectedVariant()
-        val stock = variant?.stockQuantity ?: product.stockQuantity
-        if (stock <= 0) {
-            val variantLabel = variant?.let { v ->
-                listOfNotNull(v.variantName, v.variantValue)
-                    .joinToString(": ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                    .takeIf(String::isNotBlank)
-            }
-            _state.update {
-                it.copy(
-                    toast = if (variantLabel != null) {
-                        "$variantLabel is out of stock — pick another option"
-                    } else {
-                        "Out of stock — set a restock watch to be notified when it returns"
-                    },
-                )
-            }
+        val issue = product.purchaseIssue(state.quantityInput, state.selectedVariantId)
+        if (issue != null) {
+            _state.update { it.copy(toast = issue) }
             return
         }
-        if (stock >= 1 && stock < quantity) {
-            _state.update { it.copy(toast = "Quantity exceeds available stock (${stock.apiQty()})") }
+        val quantity = state.quantity ?: return
+        val variant = product.selectedVariant(state.selectedVariantId)
+        val unitPrice = wholesaleUnitPrice(product.basePrice, variant?.priceOverride, product.priceTiers, quantity)
+        if (!unitPrice.isFinite() || unitPrice <= 0) {
+            _state.update { it.copy(toast = "This selection has no valid price") }
             return
         }
-        if (quantity < product.moq) {
-            _state.update { it.copy(toast = "Minimum order quantity is ${product.moq.apiQty()}") }
+        val mergeKeyValue = product.id + "::" + (variant?.id ?: "null")
+        if (!CartStore.serverAddInFlight.add(mergeKeyValue)) {
+            _state.update { it.copy(toast = "This cart line is already syncing") }
             return
         }
-        // The line's honest cap (web parity: currentVariantStock, never the
-        // product row's stock), still respecting a server-set per-order max.
-        val honestCap = product.maxOrderQty?.let { minOf(it, stock) } ?: stock
-        // Pre-add snapshot for the server-rejection rollback: addItem MERGES
-        // by productId::variantId, so a blind removeItem would also delete a
-        // previously valid quantity — restore the exact pre-add line instead.
-        val mergeKeyValue = "${product.id}::${variant?.id ?: "null"}"
-        val existingBefore = com.zylod.wholesale.ui.cart.CartStore.state.value.items
-            .firstOrNull { it.mergeKey == mergeKeyValue }
-        val unitPrice = applicablePrice()
-        val stored = CartStore.addItem(
-            com.zylod.wholesale.data.api.CartItemData(
-                id = "${product.id}-${System.currentTimeMillis()}",
-                productId = product.id,
-                productName = product.name,
-                productSlug = product.slug.orEmpty(),
-                productImage = product.thumbnailUrl ?: product.galleryImages.firstOrNull(),
-                variantId = variant?.id,
-                variantName = variant?.variantName,
-                variantValue = variant?.variantValue,
-                quantity = quantity.toDouble(),
-                unitPrice = unitPrice,
-                totalPrice = unitPrice * quantity,
-                moq = product.moq,
-                maxOrderQty = honestCap,
-                supplierId = product.supplier?.id.orEmpty(),
-                supplierName = product.supplier?.companyName.orEmpty(),
-                supplierSlug = product.supplier?.slug.orEmpty(),
-                unit = product.unit ?: "piece",
-                priceTiers = product.priceTiers,
-                weightKg = product.weightKg,
-            ),
-        )
-        _state.update { it.copy(justAdded = true, toast = "Added to cart — ${product.name}") }
+        val buyerId = currentBuyerId()
+        fun sameAccount(): Boolean {
+            val token = SessionManager.token() ?: return false
+            return if (buyerId != null) currentBuyerId() == buyerId else token == startToken
+        }
+        _state.update { it.copy(addingToCart = true, justAdded = false) }
         viewModelScope.launch {
-            kotlinx.coroutines.delay(2000)
-            _state.update { it.copy(justAdded = false) }
-        }
-        viewModelScope.launch {
-            // t280 4-a#2: one POST per merge key at a time — a concurrent
-            // cart-entry pull pushing the same local row to the ADDITIVE
-            // server route would double-count this line into checkout money.
-            // Skipped here, the next cart pull adopts the server's truth.
-            if (!CartStore.serverAddInFlight.add(mergeKeyValue)) return@launch
             try {
                 val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-                val buyerId = SessionManager.userJson()?.let { raw ->
-                    runCatching {
-                        ApiClient.json.decodeFromString(
-                            com.zylod.wholesale.data.api.UserProfileSeed.serializer(),
-                            raw,
-                        )
-                    }.getOrNull()?.id
-                }
-                val response = ApiClient.cartApi(base).addItem(
-                    AddCartRequest(
-                        buyerId = buyerId,
-                        productId = stored.productId,
-                        variantId = stored.variantId,
-                        // t280 4-a#1: the server POST route is ADDITIVE (cart
-                        // route.ts: existingItem.quantity + safeQuantity — web
-                        // cart-store.ts:181 sends the DELTA it was handed, not
-                        // the post-merge total). stored.quantity is the merged
-                        // local TOTAL: sending it with 10 already on the server
-                        // row and the buyer adding 10 landed 10+20=30 server
-                        // side, which pullServerCart then adopted — checkout
-                        // ordered 30. Send exactly what this tap added.
-                        quantity = quantity.toDouble(),
-                        supplierId = stored.supplierId,
-                    ),
-                )
-                if (!response.isSuccessful) {
+                val cartApi = ApiClient.cartApi(base)
+                val response = cartApi.addItem(AddCartRequest(
+                    buyerId = buyerId, productId = product.id, variantId = variant?.id,
+                    quantity = quantity, supplierId = product.supplier?.id.orEmpty(),
+                ))
+                val envelope = response.body()
+                if (!response.isSuccessful || envelope?.success != true) {
                     val err = com.zylod.wholesale.data.api.parseErrorBody(response.errorBody())
-                    if (err.stockAvailable != null) {
-                        // The server's stock is the truth this line violated —
-                        // roll the local line back (merge-aware: restore the
-                        // pre-add quantity when the add landed on an existing
-                        // line) instead of leaving a phantom unshippable row,
-                        // and clamp the stepper to the honest ceiling.
-                        val available = err.stockAvailable ?: 0.0
-                        if (existingBefore != null) {
-                            CartStore.updateQuantity(stored.id, existingBefore.quantity)
-                        } else {
-                            CartStore.removeItem(stored.id)
-                        }
-                        if (available >= product.moq) setQuantity(minOf(quantity, available.apiQtyInt()))
-                        _state.update {
-                            it.copy(
-                                justAdded = false,
-                                toast = "Only ${available.apiQty()} available in stock — the item was not added",
-                            )
-                        }
-                    } else {
-                        _state.update {
-                            it.copy(
-                                toast = when {
-                                    err.moq != null -> "Minimum order quantity is ${err.moq.apiQty()}"
-                                    else -> err.error ?: "Cart sync failed — kept locally"
-                                },
-                            )
-                        }
-                    }
+                    _state.update { it.copy(toast = err.error ?: envelope?.error ?: "Cart addition was not accepted") }
+                    return@launch
+                }
+                if (!sameAccount()) return@launch
+                // The accepted POST is additive and returns the new TOTAL and
+                // real cartItem id — not a guessed local line or the delta.
+                val data = envelope.data as? JsonObject
+                val storedId = (data?.get("id") as? JsonPrimitive)?.contentOrNull
+                val storedQty = (data?.get("quantity") as? JsonPrimitive)?.doubleOrNull
+                if (!storedId.isNullOrBlank() && storedQty != null && storedQty.isFinite() && storedQty > 0) {
+                    val pricedUnit = wholesaleUnitPrice(product.basePrice, variant?.priceOverride, product.priceTiers, storedQty)
+                    CartStore.upsertServerLine(CartItemData(
+                        id = storedId, productId = product.id, productName = product.name,
+                        productSlug = product.slug.orEmpty(), productImage = product.thumbnailUrl ?: product.galleryImages.firstOrNull(),
+                        variantId = variant?.id, variantName = variant?.variantName, variantValue = variant?.variantValue,
+                        quantity = storedQty, unitPrice = pricedUnit, totalPrice = pricedUnit * storedQty,
+                        moq = product.moq, maxOrderQty = product.maxOrderQty, supplierId = product.supplier?.id.orEmpty(),
+                        supplierName = product.supplier?.companyName.orEmpty(), supplierSlug = product.supplier?.slug.orEmpty(),
+                        unit = product.unit.orEmpty(), priceTiers = product.priceTiers, weightKg = product.weightKg,
+                        bundleSize = product.bundleSize, baseUnitPrice = product.basePrice,
+                        variantUnitPrice = variant?.priceOverride, stockQuantity = product.purchaseStock(variant?.id),
+                    ))
+                }
+                // Read back the server's authoritative unit/total, including
+                // the actual merged variant line. A transient GET failure does
+                // not turn a documented POST receipt into a pending add.
+                val confirmed = try {
+                    val cart = cartApi.getCart().body()?.takeIf { it.success }?.data
+                    cart?.suppliers?.flatMap { supplier ->
+                        supplier.items.mapNotNull { it.toCartItemData(supplier.supplierName.orEmpty()) }
+                    }?.firstOrNull { it.mergeKey == mergeKeyValue }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) { null }
+                if (!sameAccount()) return@launch
+                if (confirmed != null) CartStore.upsertServerLine(confirmed)
+                val identifiable = confirmed != null || (!storedId.isNullOrBlank() && storedQty != null && storedQty > 0)
+                _state.update { it.copy(justAdded = identifiable, toast = if (identifiable) "Added to cart — " + product.name else "Cart accepted the request. Open your cart to confirm the quantity.") }
+                if (identifiable) viewModelScope.launch {
+                    kotlinx.coroutines.delay(2000)
+                    _state.update { it.copy(justAdded = false) }
                 }
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (e: Exception) {
-                // Offline-tolerant: local cart keeps working (web parity).
+            } catch (_: Exception) {
+                // An additive POST may have reached the server before a
+                // connection failed. Never silently replay it or claim failure.
+                _state.update { it.copy(toast = "Could not confirm the cart addition. Check your cart before trying again.") }
             } finally {
                 CartStore.serverAddInFlight.remove(mergeKeyValue)
+                _state.update { it.copy(addingToCart = false) }
             }
         }
+    }
+
+    private fun currentBuyerId(): String? = SessionManager.userJson()?.let { raw ->
+        runCatching { ApiClient.json.decodeFromString(com.zylod.wholesale.data.api.UserProfileSeed.serializer(), raw).id }.getOrNull()
     }
 
     /**
@@ -560,25 +518,26 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
      * web handleBuyNow parity (product-detail-page.tsx:621-631).
      */
     fun buyNow() {
-        val product = _state.value.product ?: return
+        val state = _state.value
+        val product = state.product ?: return
         if (SessionManager.token() == null) {
-            _state.update {
-                it.copy(
-                    cartNeedsLogin = true,
-                    toast = "Sign in required — You need a buyer account to place an order.",
-                )
-            }
+            _state.update { it.copy(cartNeedsLogin = true, toast = "Sign in required — You need a buyer account to place an order.") }
             return
         }
-        if (product.stockQuantity <= 0) {
-            _state.update { it.copy(toast = "This product is out of stock") }
+        val issue = product.purchaseIssue(state.quantityInput, state.selectedVariantId)
+        if (issue != null) {
+            _state.update { it.copy(toast = issue) }
             return
         }
-        val quantity = _state.value.quantity
-        if (quantity < product.moq) {
-            _state.update { it.copy(toast = "Minimum order quantity is ${product.moq.apiQty()}") }
+        val quantity = state.quantity ?: return
+        val variant = product.selectedVariant(state.selectedVariantId)
+        val price = wholesaleUnitPrice(product.basePrice, variant?.priceOverride, product.priceTiers, quantity)
+        if (!price.isFinite() || price <= 0) {
+            _state.update { it.copy(toast = "This selection has no valid price") }
             return
         }
-        _state.update { it.copy(buyNowRequested = true) }
+        val query = "productId=" + product.id + "&quantity=" + exactQuantityText(quantity) +
+            (variant?.let { "&variantId=" + it.id } ?: "")
+        _state.update { it.copy(buyNowRequested = true, buyNowQuery = query) }
     }
 }

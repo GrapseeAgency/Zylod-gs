@@ -787,7 +787,7 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
                                 ""
                             }
                         Text(
-                            "Qty: ${item.quantity.apiQty()} · ${item.supplierName.ifBlank { "Supplier" }}$variantSuffix",
+                            "Qty: " + item.quantity.apiQty() + " " + item.purchaseUnit + " · " + item.supplierName.ifBlank { "Supplier" } + variantSuffix,
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

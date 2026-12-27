@@ -9,7 +9,7 @@ import org.junit.Test
 class HomeProductPricingTest {
     private val basic = ProductDto(
         id = "qa", name = "Wholesale fixture", basePrice = 100.0, moq = 10.0,
-        unit = "pcs", priceTiers = emptyList(), variants = emptyList(),
+        unit = "pcs", stockQuantity = 100.0, priceTiers = emptyList(), variants = emptyList(),
     )
 
     @Test fun minimumQuantityUsesMatchingPriceTier() {

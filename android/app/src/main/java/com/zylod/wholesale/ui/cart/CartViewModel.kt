@@ -9,6 +9,11 @@ import com.zylod.wholesale.data.api.CartItemData
 import com.zylod.wholesale.data.api.ServerConfig
 import com.zylod.wholesale.data.api.UpdateCartRequest
 import com.zylod.wholesale.data.api.apiQty
+import com.zylod.wholesale.data.api.adjustedWholesaleQuantity
+import com.zylod.wholesale.data.api.exactQuantityText
+import com.zylod.wholesale.data.api.parseWholesaleQuantity
+import com.zylod.wholesale.data.api.wholesaleQuantityCap
+import com.zylod.wholesale.data.api.wholesaleQuantityIssue
 import com.zylod.wholesale.data.api.parseErrorBody
 import com.zylod.wholesale.data.api.toCartItemData
 import com.zylod.wholesale.data.session.SessionManager
@@ -211,26 +216,29 @@ class CartViewModel(private val appContext: Context) : ViewModel() {
         }.getOrNull()?.id
     }
 
-    /** cart-page.tsx handleQtyChange: step = max(1, round(moq/5)), floor = MOQ. */
-    // t281 5-f: web parity CLOSED (cart-page.tsx:87-88) — "kg lines step in
-    // 0.5 kg; discrete units keep the MOQ-derived integer step". The t279
-    // note assumed whole-unit stepping was designed parity; the web contract
-    // says otherwise, and the Decimal-quantity parse side (t279-C) already
-    // renders "2.5" — the stepper can now produce it.
+    /** Exact grid; normal integer lots keep the familiar MOQ-derived step.
+     * Fractional lots and kilogram quantities can adjust one hundredth.
+     */
     fun stepFor(item: CartItemData): Double =
-        if (item.unit.equals("kg", ignoreCase = true)) {
-            0.5
-        } else {
-            maxOf(1.0, Math.round(item.moq.coerceAtLeast(1.0) / 5.0).toDouble())
-        }
+        if (item.purchaseUnit.equals("kg", ignoreCase = true) ||
+            listOfNotNull(item.quantity, item.moq, item.stockQuantity, item.maxOrderQty).any { it.isFinite() && it % 1.0 != 0.0 })
+            0.01
+        else maxOf(1.0, Math.round(item.moq / 5.0).toDouble())
 
     fun changeQuantity(item: CartItemData, delta: Int) {
-        val step = if (delta < 0) -stepFor(item) else stepFor(item)
-        setQuantity(item, item.quantity + step)
+        val cap = wholesaleQuantityCap(item.stockQuantity, item.maxOrderQty)
+        val exact = adjustedWholesaleQuantity(exactQuantityText(item.quantity), item.moq, cap, stepFor(item), delta)
+        setQuantityInput(item, exact)
     }
 
-    fun setQuantity(item: CartItemData, rawQuantity: Double) {
-        val quantity = maxOf(item.moq.coerceAtLeast(1.0), rawQuantity)
+    fun setQuantityInput(item: CartItemData, raw: String) {
+        val issue = wholesaleQuantityIssue(raw, item.moq, item.stockQuantity, item.maxOrderQty)
+        if (issue != null) {
+            _itemErrors.update { it + (item.id to issue) }
+            return
+        }
+        val quantity = parseWholesaleQuantity(raw) ?: return
+        if (quantity == item.quantity) { clearItemError(item.id); return }
         clearItemError(item.id)
         val isServer = CartStore.isServerItem(item)
         if (!isServer) {
@@ -254,7 +262,7 @@ class CartViewModel(private val appContext: Context) : ViewModel() {
             try {
                 val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
                 val response = ApiClient.cartApi(base).updateItem(item.id, UpdateCartRequest(quantity))
-                if (!response.isSuccessful) {
+                if (!response.isSuccessful || response.body()?.success != true) {
                     // Revert ONLY when the store still shows the value this PUT
                     // carried — a newer tap has since changed it, and reverting
                     // to this tap's pre-state would clobber the newer intent.
@@ -267,6 +275,17 @@ class CartViewModel(private val appContext: Context) : ViewModel() {
                             else -> err.error ?: "Could not update quantity"
                         })
                     }
+                } else {
+                    // Re-read the same authoritative cart line so variant,
+                    // tier and exact quantity totals match the server.
+                    try {
+                        val cart = ApiClient.cartApi(base).getCart().body()?.takeIf { it.success }?.data
+                        val line = cart?.suppliers?.flatMap { supplier ->
+                            supplier.items.mapNotNull { it.toCartItemData(supplier.supplierName.orEmpty()) }
+                        }?.firstOrNull { it.id == item.id }
+                        if (line != null) CartStore.upsertServerLine(line)
+                    } catch (ce: CancellationException) { throw ce }
+                    catch (_: Exception) { /* confirmed PUT; exact local arithmetic stays */ }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -307,7 +326,7 @@ class CartViewModel(private val appContext: Context) : ViewModel() {
                 val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
                 val response = ApiClient.cartApi(base).deleteItem(item.id)
                 if (!response.isSuccessful && response.code() != 404) {
-                    CartStore.addItem(item)
+                    CartStore.upsertServerLine(item)
                     _notice.value = parseErrorBody(response.errorBody()).error ?: "Could not remove the item"
                 }
                 // 404 → the row is already gone server-side: idempotent
@@ -316,7 +335,7 @@ class CartViewModel(private val appContext: Context) : ViewModel() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
-                CartStore.addItem(item)
+                CartStore.upsertServerLine(item)
                 _notice.value = "Network error — item kept in cart"
             } finally {
                 removing.remove(item.id)

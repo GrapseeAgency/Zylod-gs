@@ -74,6 +74,7 @@ data class ProductDetailDto(
     val description: String? = null,
     val brand: String? = null,
     val unit: String? = null,
+    val bundleSize: Double? = null,
     val basePrice: Double = 0.0,
     val currency: String? = null,
     val moq: Double = 1.0,

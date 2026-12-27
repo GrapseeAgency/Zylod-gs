@@ -134,7 +134,7 @@ object CartStore {
         if (SessionManager.token() == null) return item
         val existing = _state.value.items.firstOrNull { it.mergeKey == item.mergeKey }
         if (existing != null) {
-            val newQuantity = maxOf(existing.quantity + item.quantity, item.moq)
+            val newQuantity = maxOf(java.math.BigDecimal.valueOf(existing.quantity).add(java.math.BigDecimal.valueOf(item.quantity)).toDouble(), item.moq)
             val newPrice = calculatePrice(item, newQuantity)
             val updated = existing.copy(
                 quantity = newQuantity,
@@ -156,6 +156,19 @@ object CartStore {
         _state.update { s -> s.copy(items = s.items + stored) }
         persist(_state.value.items)
         return stored
+    }
+
+    /** Adopt a confirmed server line without inventing a pending local add.
+     * A POST response's real ID/merged quantity prevents replaying an
+     * additive request on a later cart refresh. Other merge keys are kept. */
+    fun upsertServerLine(item: CartItemData) {
+        if (SessionManager.token() == null || !isServerItem(item)) return
+        _state.update { state ->
+            val index = state.items.indexOfFirst { it.mergeKey == item.mergeKey }
+            if (index < 0) state.copy(items = state.items + item)
+            else state.copy(items = state.items.mapIndexed { i, row -> if (i == index) item else row })
+        }
+        persist(_state.value.items)
     }
 
     fun removeItem(itemId: String) {

@@ -6,6 +6,7 @@ on:
     paths:
       - 'android/**'
       - 'scripts/qa/home-native-smoke.py'
+      - 'scripts/qa/seed-marketplace.mjs'
       - '.github/workflows/android-home-visual.yml'
   workflow_dispatch:
 
@@ -19,6 +20,7 @@ jobs:
     timeout-minutes: 70
     env:
       ZYLOD_QA_DISPOSABLE_DB: "1"
+      ZYLOD_NATIVE_QUANTITY_FIXTURE: "1"
       DATABASE_URL: file:../db/custom.db
     steps:
       - uses: actions/checkout@v4
