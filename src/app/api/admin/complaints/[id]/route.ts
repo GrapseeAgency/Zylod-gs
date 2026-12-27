@@ -97,35 +97,41 @@ export async function PATCH(
       )
     }
 
-    const now = new Date()
-    const updated = await db.complaints.update({
-      where: { id },
-      data:
-        action === 'start_review'
+    const adminId = auth.user.id
+    // Compare-and-set the reviewed state, and commit the decision and its
+    // audit trail in the same transaction. A concurrent decision/withdrawal
+    // must win at most once and cannot overwrite a terminal outcome.
+    const updated = await db.$transaction(async tx => {
+      const change = await tx.complaints.updateMany({
+        where: { id, status: existing.status },
+        data: action === 'start_review'
           ? { status: 'in_review' }
           : {
-              status: action === 'resolve' ? 'resolved' : 'rejected',
-              resolutionNote: trimmedNote,
-              resolvedById: auth.user.id,
-              resolvedAt: now,
-            },
+            status: action === 'resolve' ? 'resolved' : 'rejected',
+            resolutionNote: trimmedNote,
+            resolvedById: adminId,
+            resolvedAt: new Date(),
+          },
+      })
+      if (change.count !== 1) return null
+      const row = await tx.complaints.findUniqueOrThrow({ where: { id } })
+      await tx.auditLogs.create({
+        data: {
+          actorId: adminId,
+          action: 'complaint_reviewed',
+          entityType: 'complaints',
+          entityId: row.id,
+          metadata: JSON.stringify({
+            action, before: existing.status, after: row.status, adminId,
+            ...(trimmedNote ? { resolutionNote: row.resolutionNote } : {}),
+          }),
+        },
+      })
+      return row
     })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'complaint_reviewed',
-        entityType: 'complaints',
-        entityId: updated.id,
-        metadata: JSON.stringify({
-          action,
-          before: existing.status,
-          after: updated.status,
-          adminId: auth.user.id,
-          ...(trimmedNote.length > 0 ? { resolutionNote: updated.resolutionNote } : {}),
-        }),
-      },
-    })
+    if (!updated) {
+      return NextResponse.json({ error: 'Complaint status changed during review. Reload before deciding.' }, { status: 409 })
+    }
 
     // Task 86 cohesion rail — the filer HEARS every move: start_review,
     // resolve and reject each land a durable notification on the buyer AND a
@@ -150,8 +156,8 @@ export async function PATCH(
         action === 'start_review'
           ? 'Complaint moved into review.'
           : action === 'resolve'
-            ? 'Complaint resolved. The buyer can see the resolution note on their complaint.'
-            : 'Complaint rejected. The buyer can see the resolution note on their complaint.',
+            ? 'Complaint decision recorded as resolved. The buyer can see the note. This does not process a refund or release funds.'
+            : 'Complaint decision recorded as rejected. The buyer can see the note. This does not process a refund or release funds.',
     })
   } catch (error) {
     console.error('Admin complaints PATCH error:', error)

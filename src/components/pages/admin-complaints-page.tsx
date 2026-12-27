@@ -524,6 +524,11 @@ export function AdminComplaintsPage() {
               </DialogHeader>
 
               <div className="space-y-3 py-1">
+                {dialog.complaint.orderId && (
+                  <p className="rounded-xl border border-amber-300/60 bg-amber-50 dark:bg-amber-950/30 p-2 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                    Record the actual remedy before closing a dispute. Closing removes this complaint's settlement hold, but does not issue a refund or release money. Complete any approved return or refund in its own workflow; funds still require buyer receipt confirmation and other settlement checks.
+                  </p>
+                )}
                 <div className="rounded-xl bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 px-3 py-2 text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-words">
                   <span className="font-black">{dialog.complaint.title}</span> · {dialog.complaint.categoryLabel} · buyer {dialog.complaint.buyerName ?? dialog.complaint.buyerId}
                 </div>

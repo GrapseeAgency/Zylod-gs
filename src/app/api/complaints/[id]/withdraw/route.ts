@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
-import { serializeComplaint } from '@/lib/complaints'
+import { serializeComplaint, notifyComplaintWithdrawn } from '@/lib/complaints'
 
 /**
  * POST /api/complaints/[id]/withdraw — the complaint's OWNER pulls it back.
@@ -53,24 +53,26 @@ export async function POST(
       )
     }
 
-    const updated = await db.complaints.update({
-      where: { id },
-      data: { status: 'withdrawn' },
+    const buyerId = auth.user.id
+    const updated = await db.$transaction(async tx => {
+      const change = await tx.complaints.updateMany({
+        where: { id, buyerId, status: 'open' }, data: { status: 'withdrawn' },
+      })
+      if (change.count !== 1) return null
+      const row = await tx.complaints.findUniqueOrThrow({ where: { id } })
+      await tx.auditLogs.create({
+        data: {
+          actorId: buyerId, action: 'complaint_withdrawn',
+          entityType: 'complaints', entityId: row.id,
+          metadata: JSON.stringify({ previousStatus: 'open', newStatus: row.status, buyerId }),
+        },
+      })
+      return row
     })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'complaint_withdrawn',
-        entityType: 'complaints',
-        entityId: updated.id,
-        metadata: JSON.stringify({
-          previousStatus: complaint.status,
-          newStatus: updated.status,
-          buyerId: auth.user.id,
-        }),
-      },
-    })
+    if (!updated) {
+      return NextResponse.json({ error: 'Complaint status changed. Reload before withdrawing.' }, { status: 409 })
+    }
+    await notifyComplaintWithdrawn(updated)
 
     return NextResponse.json({
       success: true,

@@ -53,37 +53,29 @@ export async function DELETE(
       )
     }
 
-    // Scoped to THIS complaint + THIS buyer — a foreign photo id is honestly 404.
-    const photo = await db.evidencePhotos.findFirst({
-      where: {
-        id: photoId,
-        ownerType: 'complaint',
-        complaintId: id,
-        buyerId: auth.user.id,
-      },
+    const buyerId = auth.user.id
+    const result = await db.$transaction(async tx => {
+      const guard = await tx.complaints.updateMany({
+        where: { id, buyerId, status: 'open' }, data: { updatedAt: new Date() },
+      })
+      if (guard.count !== 1) return 'locked' as const
+      // Scoped to THIS complaint + THIS buyer.
+      const photo = await tx.evidencePhotos.findFirst({
+        where: { id: photoId, ownerType: 'complaint', complaintId: id, buyerId },
+      })
+      if (!photo) return 'not_found' as const
+      await tx.evidencePhotos.delete({ where: { id: photo.id } })
+      await tx.auditLogs.create({
+        data: {
+          actorId: buyerId, action: 'evidence_deleted', entityType: 'evidencePhotos', entityId: photo.id,
+          metadata: JSON.stringify({ ownerType: 'complaint', complaintId: id, buyerId, mimeType: photo.mimeType,
+            sizeBytes: photo.sizeBytes, note: photo.note }),
+        },
+      })
+      return 'removed' as const
     })
-    if (!photo) {
-      return NextResponse.json({ error: 'Evidence photo not found' }, { status: 404 })
-    }
-
-    await db.evidencePhotos.delete({ where: { id: photo.id } })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'evidence_deleted',
-        entityType: 'evidencePhotos',
-        entityId: photo.id,
-        metadata: JSON.stringify({
-          ownerType: 'complaint',
-          complaintId: id,
-          buyerId: auth.user.id,
-          mimeType: photo.mimeType,
-          sizeBytes: photo.sizeBytes,
-          note: photo.note,
-        }),
-      },
-    })
+    if (result === 'locked') return NextResponse.json({ error: 'Complaint status changed; evidence is locked.' }, { status: 409 })
+    if (result === 'not_found') return NextResponse.json({ error: 'Evidence photo not found' }, { status: 404 })
 
     return NextResponse.json({
       success: true,

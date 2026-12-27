@@ -105,19 +105,6 @@ export async function POST(
       )
     }
 
-    // Real count for the per-complaint cap — never a fabricated limit.
-    const existingCount = await db.evidencePhotos.count({
-      where: { ownerType: 'complaint', complaintId: id },
-    })
-    if (existingCount >= EVIDENCE_MAX_PHOTOS) {
-      return NextResponse.json(
-        {
-          error: `This complaint already has ${existingCount} evidence photos — the maximum is ${EVIDENCE_MAX_PHOTOS}. Delete one to upload another.`,
-        },
-        { status: 409 }
-      )
-    }
-
     // Validate the declared type AND the real bytes (magic-byte sniff).
     const bytes = await fileField.arrayBuffer()
     const check = validateEvidenceFile({
@@ -130,35 +117,36 @@ export async function POST(
       return NextResponse.json({ error: check.error }, { status })
     }
 
-    const created = await db.evidencePhotos.create({
-      data: {
-        ownerType: 'complaint',
-        returnRequestId: null,
-        complaintId: id,
-        buyerId: auth.user.id,
-        mimeType: check.mimeType,
-        sizeBytes: bytes.byteLength,
-        data: Buffer.from(bytes),
-        note: note.length > 0 ? note : null,
-      },
+    const buyerId = auth.user.id
+    const result = await db.$transaction(async tx => {
+      // Obtain the open-state write guard before counting or inserting. This
+      // serializes with review, withdrawal and other evidence writes.
+      const guard = await tx.complaints.updateMany({
+        where: { id, buyerId, status: 'open' }, data: { updatedAt: new Date() },
+      })
+      if (guard.count !== 1) return { error: 'Complaint status changed; evidence is locked.' }
+      const existingCount = await tx.evidencePhotos.count({ where: { ownerType: 'complaint', complaintId: id } })
+      if (existingCount >= EVIDENCE_MAX_PHOTOS) {
+        return { error: `This complaint already has ${existingCount} evidence photos — the maximum is ${EVIDENCE_MAX_PHOTOS}. Delete one to upload another.` }
+      }
+      const created = await tx.evidencePhotos.create({
+        data: {
+          ownerType: 'complaint', returnRequestId: null, complaintId: id,
+          buyerId, mimeType: check.mimeType, sizeBytes: bytes.byteLength,
+          data: Buffer.from(bytes), note: note || null,
+        },
+      })
+      await tx.auditLogs.create({
+        data: {
+          actorId: buyerId, action: 'evidence_uploaded', entityType: 'evidencePhotos', entityId: created.id,
+          metadata: JSON.stringify({ ownerType: 'complaint', complaintId: id, buyerId,
+            mimeType: created.mimeType, sizeBytes: created.sizeBytes, note: created.note }),
+        },
+      })
+      return { created }
     })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'evidence_uploaded',
-        entityType: 'evidencePhotos',
-        entityId: created.id,
-        metadata: JSON.stringify({
-          ownerType: 'complaint',
-          complaintId: id,
-          buyerId: auth.user.id,
-          mimeType: created.mimeType,
-          sizeBytes: created.sizeBytes,
-          note: created.note,
-        }),
-      },
-    })
+    if ('error' in result) return NextResponse.json({ error: result.error }, { status: 409 })
+    const { created } = result
 
     return NextResponse.json(
       {

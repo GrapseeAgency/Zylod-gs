@@ -98,6 +98,26 @@ export interface ComplaintNoticeInput {
   subOrderId: string | null
 }
 
+/** Scope seller notifications to the actual shipment where one was named. */
+async function notifyComplaintSuppliers(complaint: ComplaintNoticeInput, title: string, body: string): Promise<void> {
+  if (!complaint.orderId) return
+  const subs = await db.subOrders.findMany({
+    where: { orderId: complaint.orderId, ...(complaint.subOrderId ? { id: complaint.subOrderId } : {}) },
+    select: { supplierId: true },
+    distinct: ['supplierId'],
+  })
+  const profiles = await db.supplierProfiles.findMany({
+    where: { id: { in: subs.map(s => s.supplierId) } },
+    select: { userId: true },
+  })
+  // Sequential writes avoid avoidable SQLite write contention. Realtime
+  // delivery remains best effort; the persisted complaint is authoritative.
+  for (const p of profiles) {
+    await sendNotification({ userId: p.userId, type: 'system', title, body,
+      relatedEntityId: complaint.id, relatedShipmentId: complaint.subOrderId })
+  }
+}
+
 /** Fired by POST /api/complaints after the row is persisted. */
 export async function notifyComplaintFiled(
   complaint: ComplaintNoticeInput,
@@ -134,37 +154,10 @@ export async function notifyComplaintFiled(
       ),
     ])
 
-    // Sellers implicated through the named order: every supplier with a
-    // sub-order on it hears about the complaint against their shipment.
-    // subOrders.supplierId is a supplierProfiles id — the notification needs
-    // the profile's userId (users.id), exactly the Task-82 id-space join.
-    if (complaint.orderId) {
-      const subs = await db.subOrders.findMany({
-        where: { orderId: complaint.orderId },
-        select: { supplierId: true },
-        distinct: ['supplierId'],
-      })
-      const supplierIds = subs.map((s) => s.supplierId).filter(Boolean)
-      if (supplierIds.length > 0) {
-        const profiles = await db.supplierProfiles.findMany({
-          where: { id: { in: supplierIds } },
-          select: { id: true, userId: true, companyName: true },
-        })
-        await Promise.all(
-          profiles.map((p) =>
-            sendNotification({
-              userId: p.userId,
-              type: 'system',
-              title: 'Complaint filed on your order',
-              body: `A buyer filed a ${categoryLabel.toLowerCase()} complaint${
-                ctx.orderNumber ? ` on order ${ctx.orderNumber}` : ''
-              }: “${complaint.title}”. The Zylod team will review it and contact you if your input is needed.`,
-              relatedEntityId: complaint.id,
-            })
-          )
-        )
-      }
-    }
+    // Shipment-specific complaints must reach only that shipment's supplier.
+    // Keep buyer-authored private evidence and notes out of seller notices.
+    await notifyComplaintSuppliers(complaint, 'Complaint filed on your order',
+      `A buyer filed a ${categoryLabel.toLowerCase()} complaint.${orderSuffix} The Zylod team will review it and contact you if your input is needed.`)
   } catch (error) {
     console.error('notifyComplaintFiled error:', error)
   }
@@ -194,7 +187,20 @@ export async function notifyComplaintDecided(
       payload.body = `“${complaint.title}” was reviewed and rejected. Note from the team: ${complaint.resolutionNote ?? ''}`
     }
     await sendNotification(payload)
+    if (action !== 'start_review') {
+      await notifyComplaintSuppliers(complaint, 'Complaint decision recorded',
+        'The Zylod team recorded a decision for the complaint on your order. Contact the team if further action is required. A complaint decision is not a payment or refund confirmation.')
+    }
   } catch (error) {
     console.error('notifyComplaintDecided error:', error)
+  }
+}
+
+/** A withdrawal closes the scope of the notice, not a payment. */
+export async function notifyComplaintWithdrawn(complaint: ComplaintNoticeInput): Promise<void> {
+  try {
+    await notifyComplaintSuppliers(complaint, 'Complaint withdrawn', 'The buyer withdrew the complaint on your order. Continue through the ordinary order and settlement workflow.')
+  } catch (error) {
+    console.error('notifyComplaintWithdrawn error:', error)
   }
 }
