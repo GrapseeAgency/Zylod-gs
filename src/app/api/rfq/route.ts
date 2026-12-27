@@ -1,3 +1,4 @@
+import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { basketRequestSchema, createBasket, sourcingRequestSchema, createSourcingBasket, basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { checkoutTransaction } from '@/lib/checkout-write'
 import { rfqErrorResponse } from '@/lib/rfq-write'
@@ -79,6 +80,7 @@ export async function GET(request: NextRequest) {
       deliveryCity: r.deliveryCity,
       deadline: r.deadline,
       status: r.status,
+      submissionWindow:rfqSubmissionWindow(r.status,r.deadline),
       // Task 55-b (additive): product link + conversion state so the buyer UI
       // can show the 'Order placed' chip and gate 'Convert to order'.
       productId: r.productId,

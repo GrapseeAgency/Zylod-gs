@@ -1,3 +1,4 @@
+import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { latestRevisionRequest,revisionRequestView } from '@/lib/rfq-revision-request'
 import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
@@ -86,6 +87,7 @@ export async function GET(
       deliveryCity: rfq.deliveryCity,
       deadline: rfq.deadline,
       status: rfq.status,
+      submissionWindow:rfqSubmissionWindow(rfq.status,rfq.deadline),
       requestMode:rfq.requestMode,items:rfq.items.map(basketItemView),
       quotes: rfq.quotes.map((q) => ({
         id: q.id,

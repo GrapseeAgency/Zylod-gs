@@ -1,3 +1,6 @@
+import { Prisma } from '@prisma/client'
+import { rfqOpportunityPage } from '@/lib/rfq-opportunity-page'
+import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { basketItemView } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
@@ -24,8 +27,8 @@ import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplie
  *  - Suppliers resolve their real profile via resolveSupplierProfile — none →
  *    403 SUPPLIER_PROFILE_REQUIRED (the lib's documented convention). Admin
  *    bypasses as trusted role.
- *  - Default view: status = 'open' (the real schema values are
- *    open | quoted | awarded | closed | expired — documented on the model).
+ *  - Supplier default: accepting submissions (open or quoted, within the
+ *    deadline and seller/own-quote scope). Explicit stored status views remain.
  *    ?status=<value|all> filters; ?all=true (ADMIN ONLY) ignores the status
  *    filter and returns everything.
  *  - ?q= title search (contains — SQLite LIKE, ASCII case-insensitive).
@@ -70,15 +73,16 @@ export async function GET(request: NextRequest) {
     // Status filter — validated against the REAL schema values.
     const allParam = searchParams.get('all') === 'true' && isAdmin
     const statusParam = searchParams.get('status') || ''
-    let statusFilter: string | null = 'open' // marketplace default: what sellers can act on
+    const accepting=!isAdmin&&(!statusParam||statusParam==='accepting')
+    let statusFilter: string | null = 'open'
     if (allParam) {
       statusFilter = null // admin ?all=true sees everything
     } else if (statusParam) {
-      if (statusParam === 'all') {
+      if (statusParam === 'all' || (statusParam==='accepting'&&accepting)) {
         statusFilter = null
       } else if (!(RFQ_STATUSES as readonly string[]).includes(statusParam)) {
         return NextResponse.json(
-          { error: `Invalid status. Allowed values: ${RFQ_STATUSES.join(' | ')} | all` },
+          { error: `Invalid status. Allowed values: ${RFQ_STATUSES.join(' | ')} | all | accepting (supplier)` },
           { status: 400 }
         )
       } else {
@@ -97,20 +101,19 @@ export async function GET(request: NextRequest) {
     }else if (statusFilter) where.status = statusFilter
     if (q) where.title = { contains: q }
 
-    const [rfqs, total] = await Promise.all([
-      db.rfqRequests.findMany({
-        where,
-        orderBy: { createdAt: 'desc' }, // newest first
-        skip,
-        take: limit,
-        include: {
-          items: true,
-          _count: { select: { quotes: true } },
-          buyer: { select: { buyerProfile: { select: { fullName: true } } } },
-        },
-      }),
-      db.rfqRequests.count({ where }),
-    ])
+    const now=new Date()
+    const include={items:true,_count:{select:{quotes:true}},buyer:{select:{buyerProfile:{select:{fullName:true}}}}} as const
+    const orderBy=[{createdAt:'desc'},{id:'desc'}] satisfies Prisma.rfqRequestsOrderByWithRelationInput[]
+    const [rfqs,total]=accepting&&!needsRevision&&supplierScope
+      ? await db.$transaction(async tx=>{
+          const page=await rfqOpportunityPage(tx,supplierScope,q,limit,skip,now)
+          const rows=await tx.rfqRequests.findMany({where:{id:{in:page.ids}},orderBy,include})
+          return [rows,page.total] as const
+        },{maxWait:5000,timeout:10000})
+      : await Promise.all([
+          db.rfqRequests.findMany({where,orderBy,skip,take:limit,include}),
+          db.rfqRequests.count({where}),
+        ])
 
     const data = rfqs.map((r) => ({
       id: r.id,
@@ -126,6 +129,7 @@ export async function GET(request: NextRequest) {
       deliveryCity: r.deliveryCity,
       deadline: r.deadline,
       status: r.status,
+      submissionWindow:rfqSubmissionWindow(r.status,r.deadline,now),
       itemCount: r.items.length,
       quoteCount: r._count.quotes,
       // PRIVACY: display name only — the users row's email/phone never cross this boundary.

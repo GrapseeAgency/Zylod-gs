@@ -1,3 +1,4 @@
+import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { latestRevisionRequest,revisionRequestView } from '@/lib/rfq-revision-request'
 import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
@@ -112,6 +113,7 @@ export async function GET(
       deliveryCity: rfq.deliveryCity,
       deadline: rfq.deadline,
       status: rfq.status,
+      submissionWindow:rfqSubmissionWindow(rfq.status,rfq.deadline),
       itemCount: rfq.items.length,
       quoteCount: rfq._count.quotes,
       // PRIVACY: display name only — the users row's email/phone never cross this boundary.
