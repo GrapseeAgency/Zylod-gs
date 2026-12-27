@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
+import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
 import { resolveClientUnitPrice } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import {
@@ -18,6 +19,7 @@ interface ProductData {
   slug?: string
   basePrice?: number
   unit?: string
+  bundleSize?: number | null
   moq?: number
   stockQuantity?: number
   maxOrderQty?: number | null
@@ -73,7 +75,6 @@ interface ShippingOption {
 
 export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const { user } = useAuthStore()
   const pageParams = _pageParams || storeParams || {}
   const productId = pageParams.productId || pageParams.id || ''
@@ -149,9 +150,12 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
       const p: ProductData = data?.data
       setProduct(p || null)
       const moq = p?.moq || 1
-      const paramQty = Math.round(parseFloat(pageParams.quantity || '') * 100) / 100
-      const initial = isNaN(paramQty) || paramQty < moq ? moq : paramQty
-      setQuantity(p?.stockQuantity && p.stockQuantity > 0 ? Math.min(initial, p.stockQuantity) : initial)
+      const suppliedQuantity=pageParams.quantity
+      const ticks=suppliedQuantity===undefined ? null : explicitWholesaleHundredths(suppliedQuantity,10000)
+      if(suppliedQuantity!==undefined&&(ticks===null||ticks<=0)){setProduct(null);setError('The requested quantity is not an exact valid amount. Open the product to choose the quantity again.');return}
+      // The provided quantity is the buyer's purchase intent, not a stock
+      // estimate. Keep it exact even if today's MOQ/stock requires review.
+      setQuantity(ticks===null?moq:ticks/100)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Network error while loading product')
       setProduct(null)
@@ -175,7 +179,9 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
         if (res.ok) {
           const list: AddressData[] = Array.isArray(data?.data) ? data.data : []
           setAddresses(list)
-          setSelectedAddressId(list.find((a) => a.isDefault)?.id || list[0]?.id || '')
+          const requested = pageParams.shippingAddressId
+          const chosen = requested ? list.find(a=>a.id===requested) : list.find(a=>a.isDefault) || list[0]
+          setSelectedAddressId(chosen?.id || '')
         } else if (res.status === 401) {
           // Server verdict: no valid session — show the explicit guest wall
           // (t191) instead of a silently-disabled Place Order button.
@@ -190,7 +196,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     }
     loadAddresses()
     return () => { mounted = false }
-  }, [])
+  }, [pageParams.shippingAddressId])
 
   // t194: fetch the REAL wallet balance so the wallet option can be shown
   // with the actual spendable amount (and honestly disabled when short).
@@ -219,13 +225,17 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   const requiresVariant = Boolean(product?.variants?.length)
   const validVariant = !requiresVariant || Boolean(selectedVariant)
   const moq = product?.moq || 1
+  const orderUnit = purchasableUnitLabel(product?.unit,product?.bundleSize)
   const stock = Math.min(product?.stockQuantity ?? 0, selectedVariant?.stockQuantity ?? product?.stockQuantity ?? 0, product?.maxOrderQty ?? 10000, 10000)
   const unitPrice = resolveClientUnitPrice({basePrice:product?.basePrice,variantPriceOverride:selectedVariant?.priceOverride,priceTiers:product?.priceTiers || [],quantity:quantity || moq})
   const subtotal = useMemo(() => unitPrice * (quantity || 0), [unitPrice, quantity])
-  useEffect(()=>{setQuantity(q=>Math.max(moq,Math.min(q??moq,stock||moq)));setAcceptSeparateShipping(false)},[variantId,stock,moq,selectedAddressId])
+  const validQuantity=quantity!==null&&quantity>=moq&&quantity<=stock
+  // Do not mutate requested quantity when a product/variant/address resolves.
+  // Initial default stock is zero and would clamp a real handoff to MOQ.
+  useEffect(()=>{setAcceptSeparateShipping(false)},[variantId,stock,moq,selectedAddressId,quantity])
   // Task 95: this shipment's weight — null when the supplier never filed one.
   const shipmentWeightKg =
-    product?.weightKg != null && quantity != null ? Math.round(quantity * product.weightKg * 100) / 100 : null
+    product?.weightKg != null && quantity != null ? quantity * product.weightKg : null
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId) || null
   const quotedOption = useMemo(
     () => quote?.options.find((o) => o.methodId === shippingMethodId) ?? null,
@@ -240,7 +250,9 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   // district, the product or the quantity changes. A pick the fresh quote
   // no longer offers is pruned, never silently kept.
   useEffect(() => {
-    if (!selectedAddress || shipmentWeightKg === null) {
+    setShippingMethodId('')
+    setAcceptSeparateShipping(false)
+    if (!selectedAddress || shipmentWeightKg === null || !validQuantity || !validVariant) {
       setQuote(null)
       return
     }
@@ -269,7 +281,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     return () => {
       cancelled = true
     }
-  }, [selectedAddress, shipmentWeightKg, subtotal, quoteTick])
+  }, [selectedAddress, shipmentWeightKg, subtotal, quoteTick, validQuantity, validVariant])
 
   const handleQtyChange = (delta: number) => {
     setQuantity((prev) => {
@@ -522,6 +534,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
           {/* Order Summary Card */}
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
             <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Order Summary</h2>
+            <p className="text-xs text-muted-foreground">Settlement amounts are in BDT (Bangladeshi taka).</p>
 
             <div className="flex gap-3.5 items-center pt-1">
               <div className="w-16 h-16 rounded-2xl overflow-hidden shrink-0 border border-slate-200 dark:border-neutral-800">
@@ -542,10 +555,10 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
                 )}
                 <div className="flex items-baseline justify-between mt-2">
                   <span className="text-xs font-bold text-primary">
-                    {formatPrice(unitPrice)} / {product.unit || 'pcs'}
+                    {formatPrice(unitPrice)} / {orderUnit}
                   </span>
                   <span className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">
-                    {outOfStock ? 'Out of stock' : stock > 0 ? `${stock.toLocaleString()} in stock` : null}
+                    {outOfStock ? 'Out of stock' : stock > 0 ? `${stock.toLocaleString()} ${orderUnit} in stock` : null}
                   </span>
                 </div>
               </div>
@@ -555,34 +568,37 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             {requiresVariant && <label className="block text-sm font-medium space-y-2">Choose product option
               <select className="w-full min-h-11 rounded-xl border border-border bg-background px-3" value={variantId} onChange={e=>setVariantId(e.target.value)}>
                 <option value="">Select a variant</option>
-                {product.variants?.map(v=><option value={v.id} key={v.id}>{v.variantName}: {v.variantValue} ({v.stockQuantity} available)</option>)}
+                {product.variants?.map(v=><option value={v.id} key={v.id}>{v.variantName}: {v.variantValue} ({v.stockQuantity} {orderUnit} available)</option>)}
               </select>
             </label>}
-            <div className="flex items-center justify-between bg-slate-50 dark:bg-background/70 border border-slate-100 dark:border-neutral-800 rounded-2xl p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-background/70 border border-slate-100 dark:border-neutral-800 rounded-2xl p-3">
               <div>
-                <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 uppercase block">Quantity</span>
-                <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">MOQ: {moq}</span>
+                <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 uppercase block">Quantity · {orderUnit}</span>
+                <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">MOQ: {moq} {orderUnit}</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => handleQtyChange(-1)}
+                  aria-label="Decrease quantity"
                   disabled={outOfStock || (quantity ?? moq) <= moq}
-                  className="w-7 h-7 rounded-lg bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500 disabled:opacity-40"
+                  className="w-11 h-11 shrink-0 rounded-lg bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500 disabled:opacity-40"
                 >
-                  <Minus className="h-3 w-3" />
+                  <Minus className="h-4 w-4" />
                 </button>
                 <span className="w-12 text-center text-sm font-black text-slate-900 dark:text-neutral-100">
                   {(quantity ?? moq).toLocaleString()}
                 </span>
                 <button
                   onClick={() => handleQtyChange(1)}
+                  aria-label="Increase quantity"
                   disabled={outOfStock || (stock > 0 && (quantity ?? moq) >= stock)}
-                  className="w-7 h-7 rounded-lg bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500 disabled:opacity-40"
+                  className="w-11 h-11 shrink-0 rounded-lg bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500 disabled:opacity-40"
                 >
-                  <Plus className="h-3 w-3" />
+                  <Plus className="h-4 w-4" />
                 </button>
               </div>
             </div>
+            {!outOfStock && quantity!==null && !validQuantity && <p role="alert" className="text-sm text-destructive">The requested quantity is outside the current MOQ or available stock. Adjust the quantity explicitly before placing the order.</p>}
           </div>
 
           {/* Shipping Details Card — real saved addresses only */}
@@ -599,7 +615,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
                 <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">No saved delivery address found.</p>
                 <Button
                   variant="outline"
-                  onClick={() => navigate('add-address')}
+                  onClick={() => navigate('add-address',pageParams)}
                   className="h-9 px-4 rounded-xl text-xs font-bold bg-white dark:bg-gray-900 text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800"
                 >
                   Add an Address
@@ -646,14 +662,18 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Truck className="h-4 w-4 text-primary" />
-                <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Courier</h2>
+                <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Configured delivery options</h2>
               </div>
               {selectedAddress?.district && (
                 <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">to {selectedAddress.district}</span>
               )}
             </div>
 
-            {shipmentWeightKg === null ? (
+            {!validQuantity || !validVariant ? (
+              <p className="text-xs text-muted-foreground">Choose an available product option and quantity to quote shipping.</p>
+            ) : !selectedAddress ? (
+              <p className="text-xs text-muted-foreground">Choose a current delivery address for a configured quote.</p>
+            ) : shipmentWeightKg === null ? (
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
                 No weight on file for this product — shipping settles directly with the supplier.
               </p>
@@ -674,7 +694,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
               </div>
             ) : quote.options.length === 0 ? (
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                No courier covers {shipmentWeightKg} kg to {selectedAddress?.district ?? 'this district'} — place the order and settle shipping with the supplier.
+                No configured rate matches {shipmentWeightKg} kg to {selectedAddress?.district ?? 'this district'} — review separate supplier delivery terms.
               </p>
             ) : (
               <div className="space-y-1.5" role="radiogroup" aria-label="Shipping method">
@@ -732,7 +752,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
               </div>
             )}
             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-              Re-quoted server-side from the live rate book when the order is placed.
+              Configured estimates are recalculated from the actual shipment weight and destination. These do not book a carrier.
             </p>
           </div>
 
@@ -827,7 +847,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             <div className="space-y-1 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
               <div className="flex justify-between">
                 <span>
-                  {(quantity ?? moq).toLocaleString()} {product.unit || 'pcs'} × {formatPrice(unitPrice)}
+                  {(quantity ?? moq).toLocaleString()} {orderUnit} × {formatPrice(unitPrice)}
                 </span>
                 <span className="font-semibold text-slate-800 dark:text-neutral-200">{formatPrice(subtotal)}</span>
               </div>
@@ -850,7 +870,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
 
             <Button
               onClick={handlePlaceOrder}
-              disabled={submitting || outOfStock || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping)}
+              disabled={submitting || outOfStock || !validQuantity || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping)}
               className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md disabled:opacity-50"
             >
               {submitting ? 'Placing Order…' : outOfStock ? 'Out of Stock' : 'Place Order'}
@@ -875,7 +895,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
           <div className="space-y-1 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
             <div className="flex justify-between">
               <span>
-                {(quantity ?? moq).toLocaleString()} {product.unit || 'pcs'} × {formatPrice(unitPrice)}
+                {(quantity ?? moq).toLocaleString()} {orderUnit} × {formatPrice(unitPrice)}
               </span>
               <span className="font-semibold text-slate-800 dark:text-neutral-200">{formatPrice(subtotal)}</span>
             </div>
@@ -895,7 +915,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
 
           <Button
             onClick={handlePlaceOrder}
-            disabled={submitting || outOfStock || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping)}
+            disabled={submitting || outOfStock || !validQuantity || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping)}
             className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md disabled:opacity-50"
           >
             {submitting ? 'Placing Order…' : outOfStock ? 'Out of Stock' : 'Place Order'}

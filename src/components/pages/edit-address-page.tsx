@@ -108,7 +108,8 @@ export function EditAddressPage({ pageParams: _pageParams }: { pageParams?: Reco
     try {
       const res = await fetch(`/api/addresses/${addressId}`, { method: 'DELETE' })
       if (res.ok) {
-        navigate('shipping-address')
+        const {addressId: _addressId, id: _id, ...remaining} = pageParams
+        navigate('shipping-address', remaining)
       } else {
         setErrors({ _server: 'Failed to delete address.' })
       }

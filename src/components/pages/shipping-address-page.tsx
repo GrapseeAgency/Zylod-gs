@@ -1,262 +1,72 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
-import { Button } from '@/components/ui/button'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { AccountGate } from '@/components/shared/account-gate'
-import { ArrowLeft, Phone, Pencil, Plus, CheckCircle2 } from 'lucide-react'
+import React,{useEffect,useState} from 'react'
+import {ArrowLeft,Pencil,Plus} from 'lucide-react'
+import {Button} from '@/components/ui/button'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {AccountGate} from '@/components/shared/account-gate'
 
-interface ShippingAddress {
-  id: string
-  label: string
-  isDefault: boolean
-  companyName: string
-  contactName: string
-  streetLine1: string
-  area: string
-  city: string
-  country: string
-  phone: string
-}
+type Address={id:string;label:string;isDefault:boolean;companyName?:string|null;contactName?:string|null;contactPhone?:string|null;addressLine1:string;addressLine2?:string|null;city:string;district:string;postalCode:string;country:string}
 
-export function ShippingAddressPage() {
-  const { navigate, goBack } = useNavigationStore()
-
-  const [addresses, setAddresses] = useState<ShippingAddress[]>([])
-  const [loading, setLoading] = useState(true)
-  const [selected, setSelected] = useState<string>('')
-  // t216 honesty fix: a guest's 401 must show a sign-in gate — never an
-  // "empty address book" that implies the visitor's data was read.
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const { isAuthenticated } = useAuthStore()
-
-  // Deep links can mount before the boot session probe settles.
-  useEffect(() => {
-    if (isAuthenticated) return
-    const t = setTimeout(() => setLoading(false), 1500)
-    return () => clearTimeout(t)
-  }, [isAuthenticated])
-
-  useEffect(() => {
-    if (!isAuthenticated) return
-    let mounted = true
-    const fetchAddresses = async () => {
-      setLoading(true)
-      try {
-        const res = await fetch('/api/addresses')
-        if (res.status === 401) {
-          if (mounted) { setNeedsAuth(true); setLoading(false) }
-          return
-        }
-        if (res.ok) {
-          const data = await res.json()
-          const list: ShippingAddress[] = (data.data || data || []).map((a: any) => ({
-            id: a.id,
-            label: a.label || a.name || 'Address',
-            isDefault: a.is_default || false,
-            companyName: a.company_name || a.companyName || '',
-            contactName: a.contact_name || a.contactName || '',
-            streetLine1: a.address_line1 || a.streetLine1 || '',
-            area: a.district || a.area || '',
-            city: a.city || '',
-            country: a.country || 'Bangladesh',
-            phone: a.phone || a.contact_phone || '',
-          }))
-          if (mounted) {
-            setAddresses(list)
-            setSelected(list.find((a) => a.isDefault)?.id || list[0].id || '')
-            setLoading(false)
-            return
-          }
-        }
-      } catch (e) {
-        console.error('Addresses fetch error:', e)
-      }
-      if (mounted) {
-        // Authenticated fetch failure — honest error, not a fake empty book
-        setAddresses([])
-        setLoading(false)
-      }
-    }
-    fetchAddresses()
-    return () => { mounted = false }
-  }, [isAuthenticated])
-
-  if (needsAuth || (!loading && !isAuthenticated)) {
-    return (
-      <AccountGate
-        title="Sign in to view your addresses"
-        message="Your address book is tied to your account. Sign in to view, add, and manage your delivery addresses."
-      />
-    )
+export function ShippingAddressPage({pageParams}: {pageParams?:Record<string,string>}){
+  const {navigate,goBack,setCurrentPage,pageParams:storeParams}=useNavigationStore()
+  const params=pageParams??storeParams??{}
+  const {isAuthenticated}=useAuthStore()
+  const [addresses,setAddresses]=useState<Address[]>([]),[selected,setSelected]=useState(''),[loading,setLoading]=useState(true),[needsAuth,setNeedsAuth]=useState(false),[error,setError]=useState('')
+  const [retry,setRetry]=useState(0)
+  const requested=params.shippingAddressId??''
+  useEffect(()=>{
+    if(!isAuthenticated){const t=setTimeout(()=>setLoading(false),1500);return()=>clearTimeout(t)}
+    const controller=new AbortController()
+    setLoading(true);setError('');setNeedsAuth(false)
+    void(async()=>{
+      try{
+        const res=await fetch('/api/addresses',{credentials:'include',signal:controller.signal,cache:'no-store'})
+        const json=await res.json().catch(()=>null)
+        if(controller.signal.aborted)return
+        if(res.status===401){setNeedsAuth(true);return}
+        if(!res.ok||!json?.success||!Array.isArray(json.data))throw Error(json?.error||'Could not load your recorded addresses.')
+        const list:Address[]=json.data
+        setAddresses(list)
+        if(requested){
+          const exact=list.find(a=>a.id===requested)
+          setSelected(exact?.id??'')
+          if(!exact)setError('The previously selected address is unavailable. Choose a current address before continuing.')
+        }else setSelected((list.find(a=>a.isDefault)??list[0])?.id??'')
+      }catch(e){if(!controller.signal.aborted){setAddresses([]);setSelected('');setError(e instanceof Error?e.message:'Could not load your recorded addresses.')}}
+      finally{if(!controller.signal.aborted)setLoading(false)}
+    })()
+    return()=>controller.abort()
+  },[isAuthenticated,requested,retry])
+  if(needsAuth||(!loading&&!isAuthenticated))return <AccountGate title="Sign in to view your addresses" message="Your address book is tied to your account. Sign in to manage actual delivery addresses."/>
+  const selectedAddress=addresses.find(a=>a.id===selected)
+  const hasCheckoutSelection=!!params.cartItems!==!!params.productId
+  const continueToDelivery=()=>{
+    if(!selectedAddress||!hasCheckoutSelection)return
+    // Persist the exact selected address in this history entry too; Browser
+    // Back restores the buyer's chooser state rather than an initial default.
+    const next={...params,shippingAddressId:selectedAddress.id}
+    setCurrentPage('shipping-address',next)
+    navigate('delivery-method',next)
   }
-
-  const selectedAddress = addresses.find((a) => a.id === selected)
-
-  return (
-    <div className="min-h-screen bg-background pb-[calc(var(--bottom-nav-h)+140px)] text-slate-900 dark:text-neutral-100">
-      {/* Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-            <ArrowLeft className="h-5 w-5" />
-          </button>
-          <h1 className="text-base font-bold text-slate-900 dark:text-neutral-100">Shipping Address</h1>
-        </div>
-      </header>
-      <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100">Shipping Address</h1>
-
-      <main className="px-4 py-5 space-y-4 max-w-lg mx-auto">
-        {/* 3-step mini progress bar */}
-        <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs">
-          <div className="flex flex-col items-center">
-            <div className="w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center text-xs font-black shadow-xs">
-              1
-            </div>
-            <span className="text-[10px] font-bold text-primary mt-1 uppercase tracking-wide">Address</span>
-          </div>
-          <div className="flex-1 h-0.5 bg-slate-200 mx-2" />
-          <div className="flex flex-col items-center">
-            <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-card text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-center justify-center text-xs font-bold">
-              2
-            </div>
-            <span className="text-[10px] font-medium text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-1 uppercase tracking-wide">Delivery</span>
-          </div>
-          <div className="flex-1 h-0.5 bg-slate-200 mx-2" />
-          <div className="flex flex-col items-center">
-            <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-card text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-center justify-center text-xs font-bold">
-              3
-            </div>
-            <span className="text-[10px] font-medium text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-1 uppercase tracking-wide">Payment</span>
-          </div>
-        </div>
-
-        {/* Select Address header + New address link */}
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-black text-slate-900 dark:text-neutral-100">Select Address</h2>
-          <button
-            onClick={() => navigate('add-address')}
-            className="flex items-center gap-1 text-xs font-bold text-primary hover:underline"
-          >
-            <Plus className="h-4 w-4" />
-            New Address
-          </button>
-        </div>
-
-        {/* Address Cards */}
-        {loading && (
-          <div className="space-y-3">
-            {[1, 2].map((i) => (
-              <div key={i} className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 h-28 animate-pulse" />
-            ))}
-          </div>
-        )}
-
-        {!loading && addresses.length === 0 && (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center space-y-3">
-            <p className="text-sm font-semibold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">No saved addresses yet.</p>
-            <Button
-              onClick={() => navigate('add-address')}
-              className="bg-primary hover:bg-primary/90 text-white text-xs font-bold h-10 px-6 rounded-2xl"
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              Add New Address
-            </Button>
-          </div>
-        )}
-
-        {!loading && addresses.length > 0 && (
-          <div className="space-y-3">
-            {addresses.map((addr) => {
-              const isSelected = selected === addr.id
-              return (
-                <button
-                  key={addr.id}
-                  onClick={() => setSelected(addr.id)}
-                  className={`w-full text-left bg-white dark:bg-gray-900 rounded-3xl p-5 border transition-all shadow-2xs ${
-                    isSelected
-                      ? 'border-primary ring-2 ring-primary/20'
-                      : 'border-slate-200 dark:border-neutral-800 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      {/* Radio circle */}
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
-                          isSelected ? 'border-primary bg-white dark:bg-gray-900' : 'border-slate-300 bg-white dark:bg-gray-900'
-                        }`}
-                      >
-                        {isSelected && (
-                          <div className="w-2.5 h-2.5 rounded-full bg-primary" />
-                        )}
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-black text-slate-900 dark:text-neutral-100">{addr.label}</span>
-                          {addr.isDefault && (
-                            <span className="bg-slate-100 dark:bg-card text-slate-600 dark:text-neutral-400 dark:text-neutral-500 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                              Default
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 mt-1.5 space-y-0.5 leading-relaxed">
-                          <p className="font-bold text-slate-800 dark:text-neutral-200">{addr.companyName}</p>
-                          {addr.contactName && <p>Attn: {addr.contactName}</p>}
-                          <p>{addr.streetLine1}</p>
-                          {addr.area && <p>{addr.area}</p>}
-                          <p>{addr.city}, {addr.country}</p>
-                          {addr.phone && (
-                            <p className="flex items-center gap-1 text-slate-500 dark:text-neutral-400 dark:text-neutral-500 text-[11px] pt-0.5">
-                              <Phone className="h-3 w-3" />
-                              {addr.phone}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        navigate('edit-address', { addressId: addr.id })
-                      }}
-                      className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 hover:text-slate-700 dark:text-neutral-300 p-1 shrink-0"
-                      title="Edit address"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </main>
-
-      {/* Bottom sticky Continue */}
-      <div className="fixed bottom-[var(--bottom-nav-h)] left-0 right-0 bg-white dark:bg-gray-900 border-t border-slate-100 dark:border-neutral-800 p-4 shadow-xl z-30 md:static md:bottom-auto md:border-0 md:bg-transparent md:p-0 md:shadow-none">
-        <div className="max-w-lg mx-auto space-y-2">
-          {selectedAddress && (
-            <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-              Shipping to: <strong className="text-slate-800 dark:text-neutral-200">{selectedAddress.companyName || selectedAddress.label}</strong>
-            </p>
-          )}
-          <Button
-            onClick={() => navigate('delivery-method')}
-            disabled={!selected}
-            className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
-          >
-            Continue to Delivery
-            <span className="text-base leading-none">→</span>
-          </Button>
-        </div>
-      </div>
-    </div>
-  )
+  return <main className="min-h-screen max-w-2xl mx-auto px-4 md:px-6 py-4 pb-24 md:pb-10 space-y-4">
+    <button onClick={goBack} className="min-h-11 px-2 inline-flex gap-2 items-center text-sm font-medium"><ArrowLeft size={18}/> Back</button>
+    <header className="flex flex-wrap justify-between items-center gap-3"><div><h1 className="text-xl md:text-2xl font-bold">Shipping address</h1><p className="text-sm text-muted-foreground">{hasCheckoutSelection?'Choose the actual address for the recorded checkout selection.':'Manage your recorded delivery addresses.'}</p></div><Button onClick={()=>navigate('add-address',params)} className="min-h-11 gap-2"><Plus size={16}/> Add address</Button></header>
+    {loading?<p role="status" className="text-sm text-muted-foreground">Loading actual addresses…</p>:<>
+      {error&&<p role="alert" className="text-sm text-destructive">{error} <button onClick={()=>setRetry(n=>n+1)} className="min-h-11 underline">Retry</button></p>}
+      {addresses.length===0&&!error?<p className="text-sm text-muted-foreground">No delivery addresses are recorded. Add an actual address to continue.</p>:<fieldset className="space-y-3"><legend className="sr-only">Choose a recorded address</legend>
+        {addresses.map(a=><div key={a.id} className="rounded-xl border border-border bg-card p-4 flex flex-col sm:flex-row items-start gap-3 min-w-0">
+          <label className="min-w-0 flex-1 flex gap-3 items-start cursor-pointer"><input type="radio" name="shipping-address" value={a.id} checked={selected===a.id} onChange={()=>setSelected(a.id)} className="shrink-0 mt-1" aria-label={a.label}/>
+            <span className="min-w-0 block space-y-1"><span className="block font-semibold break-words">{a.label}{a.isDefault?' · Default':''}</span>{a.companyName&&<span className="block text-sm break-words">{a.companyName}</span>}{a.contactName&&<span className="block text-sm break-words">{a.contactName}</span>}
+              <span className="block text-sm break-words">{[a.addressLine1,a.addressLine2,a.city,a.district,a.postalCode,a.country].filter(Boolean).join(', ')}</span>{a.contactPhone&&<span className="block text-sm text-muted-foreground">{a.contactPhone}</span>}
+            </span>
+          </label>
+          <Button variant="outline" className="min-h-11 gap-2 shrink-0" aria-label={'Edit '+a.label} onClick={()=>navigate('edit-address',{...params,...(selectedAddress?{shippingAddressId:selectedAddress.id}:{}),addressId:a.id})}><Pencil size={15}/> Edit</Button>
+        </div>)}
+      </fieldset>}
+      {hasCheckoutSelection?<><p className="text-sm text-muted-foreground">{selectedAddress?'Shipping to '+selectedAddress.label:'Choose a current address.'}</p><Button disabled={!selectedAddress} onClick={continueToDelivery} className="min-h-11 w-full md:w-auto">Continue to delivery and checkout</Button></>:<Button variant="outline" onClick={()=>navigate('cart')} className="min-h-11">Go to cart</Button>}
+    </>}
+  </main>
 }
-
 export default ShippingAddressPage

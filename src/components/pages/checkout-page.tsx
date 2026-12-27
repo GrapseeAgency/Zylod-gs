@@ -5,7 +5,7 @@ import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-a
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import {
@@ -76,7 +76,6 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   const { language, t } = useWebLocale()
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const params = _pageParams || storeParams || {}
-  const { formatPrice } = useCurrencyStore()
   const { items: allItems, syncing, isSynced, syncError } = useCartStore()
   const ids = useMemo(() => (params.cartItems || '').split(',').filter(Boolean), [params.cartItems])
   const items = useMemo(() => allItems.filter(item => ids.includes(item.id)), [allItems, ids])
@@ -154,11 +153,14 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
 
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId) || null
 
-  const loadAddresses = useCallback(async () => {
+  const loadAddresses = useCallback(async (signal:AbortSignal) => {
     setAddressesLoading(true)
     setAddressesError('')
+    setAddresses([])
+    setSelectedAddressId('')
     try {
-      const res = await fetch('/api/addresses', { credentials: 'include' })
+      const res = await fetch('/api/addresses', { credentials: 'include', signal, cache: 'no-store' })
+      if (signal.aborted) return
       if (res.status === 401) {
         setNeedsAuth(true)
         setAddressesError('You must be signed in as a buyer before checking out.')
@@ -166,27 +168,30 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         return
       }
       const data = await res.json().catch(() => null)
+      if (signal.aborted) return
       if (!res.ok || !data?.success) {
         setAddressesError(data?.error || `Could not load addresses (HTTP ${res.status})`)
         setAddresses([])
         return
       }
       const list: AddressData[] = Array.isArray(data.data) ? data.data : []
+      setNeedsAuth(false)
       setAddresses(list)
-      const def = list.find((a) => a.isDefault || a.is_default) || list[0]
-      if (def) setSelectedAddressId(def.id)
-      if (list.length === 0) {
-        setAddressesError('No shipping address on file. Add a real delivery address to continue.')
-      }
+      const requested = params.shippingAddressId
+      const def = requested ? list.find(a => a.id === requested) : list.find(a => a.isDefault || a.is_default) || list[0]
+      setSelectedAddressId(def?.id || '')
+      if (!def) setAddressesError(requested ? 'The selected address is unavailable. Edit to choose a current address before checking out.' : 'No shipping address on file. Add a real delivery address to continue.')
     } catch {
-      setAddressesError('Network error while loading your addresses. Check your connection and retry.')
+      if (!signal.aborted) setAddressesError('Network error while loading your addresses. Check your connection and retry.')
     } finally {
-      setAddressesLoading(false)
+      if (!signal.aborted) setAddressesLoading(false)
     }
-  }, [])
+  }, [params.shippingAddressId])
 
   useEffect(() => {
-    loadAddresses()
+    const controller = new AbortController()
+    void loadAddresses(controller.signal)
+    return () => controller.abort()
   }, [loadAddresses])
 
   // Task 70: courtesy fetch — a failing wallet read NEVER blocks checkout
@@ -248,7 +253,11 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   // delivery district or the shipment contents change. Choices that the
   // fresh quote no longer offers are pruned (never silently kept).
   useEffect(() => {
-    if (!selectedAddress || supplierGroups.length === 0) return
+    // An edited address must not retain a previous lane's configured rate
+    // or the buyer's selection. Require review of the current quote.
+    setShippingChoices({})
+    setSeparateShippingAccepted(false)
+    if (!selectedAddress || supplierGroups.length === 0) { setQuotes({}); return }
     let cancelled = false
     const district = selectedAddress.district
     setQuotes(
@@ -674,6 +683,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         <h1 className="text-xl md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">
           {t("Review Order (")}{items.length}{" "}{t("item")}{language === 'en' && items.length > 1 ? 's' : ''})
         </h1>
+        <p className="text-xs text-muted-foreground">{t("Settlement amounts are in BDT (Bangladeshi taka).")}</p>
 
         {/* Error banner — real backend errors shown verbatim */}
         {(error || needsAuth) && (
@@ -701,7 +711,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
               <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Shipping Address")}</h2>
             </div>
             <button
-              onClick={() => navigate('shipping-address')}
+              onClick={() => navigate('shipping-address', {...params,...(selectedAddressId ? {shippingAddressId:selectedAddressId} : {})})}
               className="text-xs font-bold text-primary hover:underline"
             >
               {t("Edit")}
@@ -729,7 +739,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
               <div className="space-y-2">
                 <p className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{addressesError ? t(addressesError) : t('No shipping address on file.')}</p>
                 <Button
-                  onClick={() => navigate('add-address')}
+                  onClick={() => navigate('add-address', params)}
                   className="h-9 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-xl"
                 >
                   <Plus className="h-3.5 w-3.5 mr-1" />{" "}{t("Add Address")}
@@ -755,7 +765,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                 <div className="min-w-0">
                   <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100 line-clamp-1">{item.productName}</h3>
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                    {t("Qty:")}{" "}{item.quantity} · {item.supplierName}
+                    {t("Qty:")}{" "}{item.quantity} {purchasableUnitLabel(item.unit,item.bundleSize)} · {item.supplierName}
                     {item.variantName ? ` · ${item.variantName}: ${item.variantValue}` : ''}
                   </p>
                 </div>
@@ -791,7 +801,9 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   </p>
                 </div>
 
-                {g.weightKg === null ? (
+                {!selectedAddress ? (
+                  <p className="text-xs text-muted-foreground">{t("Choose a current delivery address for a configured quote.")}</p>
+                ) : g.weightKg === null ? (
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
                     {t("A product in this shipment has no weight on file — shipping settles directly with the supplier.")}
                   </p>
@@ -812,7 +824,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   </div>
                 ) : q.options.length === 0 ? (
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                    No courier covers {g.weightKg} kg to {selectedAddress?.district ?? 'this district'} — place the order and settle shipping with the supplier.
+                    No configured rate matches {g.weightKg} kg to {selectedAddress?.district ?? 'this district'} — review separate supplier delivery terms.
                   </p>
                 ) : (
                   <div className="space-y-1.5" role="radiogroup" aria-label={`Shipping method for ${g.supplierName}`}>
@@ -882,7 +894,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           })}
 
           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-            {t("Quotes are re-computed server-side from the live rate book when the order is placed — what you see is what the couriers charge today, not a stored estimate.")}
+            {t("Configured estimates are recalculated for actual shipment weight and destination at checkout; they do not prove carrier booking or arrival.")}
           </p>
         </div>
 
