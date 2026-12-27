@@ -4,7 +4,7 @@ import { formatSettlementBdt } from '@/lib/settlement-display'
 
 import { ReturnReceiptFacts, type ReturnReceiptMeasurements } from '@/components/shared/return-receipt-measurements'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { EvidenceManager } from '@/components/pages/evidence-manager'
@@ -76,7 +76,7 @@ const STATUS_META: Record<string, { label: string; className: string; icon: type
     label: 'Refunded',
     className: 'bg-emerald-100 text-emerald-800',
     icon: CheckCircle2,
-    note: 'A refund has been recorded for this return — the actual transfer details are shown below. Zylod documents refunds that were sent manually (bank transfer / mobile banking / cash); it does not move money itself.',
+    note: 'This request is marked refunded. Recorded transfer entries, if available, are shown below; bank arrival is not confirmed here.',
   },
 }
 
@@ -92,7 +92,7 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
-  const returnId = pageParams.returnId || pageParams.id || ''
+  const returnId = pageParams.returnId || (pageParams.orderId ? pageParams.id || '' : '')
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -100,39 +100,45 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
   const [needsAuth, setNeedsAuth] = useState(false)
   const [returns, setReturns] = useState<ReturnRequest[] | null>(null)
 
-  const fetchReturns = useCallback(async () => {
-    if (!orderId) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    setError(null)
-    setNotFound(false)
-    setNeedsAuth(false)
-    try {
-      const res = await fetch(`/api/returns?orderId=${encodeURIComponent(orderId)}`)
-      const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        if (res.status === 404) setNotFound(true)
-        else if (res.status === 401) setNeedsAuth(true)
-        else setError(data?.error || `Failed to load returns (${res.status})`)
-        setReturns(null)
-        return
+  const [nextCursor,setNextCursor]=useState<string|null>(null)
+  const [loadingMore,setLoadingMore]=useState(false)
+  const [moreError,setMoreError]=useState('')
+  const seq=useRef(0),pending=useRef<AbortController|null>(null)
+  const scope=`${orderId}:${returnId}`,scopeRef=useRef(scope);scopeRef.current=scope
+  const loadPage=useCallback(async(cursor?:string)=>{
+    if(!orderId){setLoading(false);return}
+    pending.current?.abort()
+    const ctrl=new AbortController();pending.current=ctrl
+    const n=++seq.current,append=Boolean(cursor)
+    setMoreError('')
+    if(append)setLoadingMore(true)
+    else{setLoading(true);setNextCursor(null);setLoadingMore(false);setError(null);setNotFound(false);setNeedsAuth(false)}
+    try{
+      const params=new URLSearchParams({orderId,limit:'50',...(returnId?{q:returnId}:{}),...(cursor?{cursor}:{})})
+      const res=await fetch(`/api/returns?${params}`,{credentials:'include',signal:ctrl.signal,cache:'no-store'})
+      const data=await res.json().catch(()=>null)
+      if(ctrl.signal.aborted||n!==seq.current||scopeRef.current!==scope)return
+      if(!res.ok||!data?.success||!Array.isArray(data.data)){
+        const message=data?.error||`Failed to load returns (${res.status})`
+        if(append){setMoreError(message);return}
+        if(res.status===404)setNotFound(true)
+        else if(res.status===401)setNeedsAuth(true)
+        else setError(message)
+        setReturns(null);return
       }
-      const list: ReturnRequest[] = data?.data || []
-      const filtered = returnId ? list.filter(r => r.id === returnId || r.returnNumber === returnId) : list
-      setReturns(filtered)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Network error while loading the return')
-      setReturns(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [orderId, returnId])
-
-  useEffect(() => {
-    fetchReturns()
-  }, [fetchReturns])
+      const list:ReturnRequest[]=data.data
+      const filtered=returnId?list.filter(r=>r.id===returnId||r.returnNumber===returnId):list
+      setReturns(old=>append?Array.from(new Map([...(old??[]),...filtered].map(r=>[r.id,r])).values()):filtered)
+      setNextCursor(!returnId&&data.pagination?.hasMore?data.pagination.nextCursor??null:null)
+    }catch(e){
+      if(!ctrl.signal.aborted&&n===seq.current&&scopeRef.current===scope){
+        const message=e instanceof Error?e.message:'Network error while loading the return'
+        if(append)setMoreError(message);else{setError(message);setReturns(null)}
+      }
+    }finally{if(!ctrl.signal.aborted&&n===seq.current){setLoading(false);setLoadingMore(false)}}
+  },[orderId,returnId,scope])
+  const fetchReturns=useCallback(()=>loadPage(),[loadPage])
+  useEffect(()=>{void fetchReturns();return ()=>pending.current?.abort()},[fetchReturns])
 
   /* ─── No order reference — honest state ─── */
   if (!orderId) {
@@ -306,7 +312,7 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
                 {ret.refunds.length > 0 && (
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-emerald-200 shadow-2xs space-y-3">
                     <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100 flex items-center gap-1.5">
-                      <Banknote className="h-3.5 w-3.5 text-emerald-600" /> Refund issued
+                      <Banknote className="h-3.5 w-3.5 text-emerald-600" /> Recorded refund ledger
                     </h2>
                     {ret.refunds.map((f) => (
                       <div key={f.id} className="p-3 bg-emerald-50/60 dark:bg-emerald-950/20 rounded-2xl border border-emerald-100 dark:border-emerald-900 space-y-1">
@@ -314,6 +320,7 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
                           <span className="text-base font-black text-emerald-700 tabular-nums">{formatSettlementBdt(f.amount)}</span>
                           <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">{new Date(f.processedAt).toLocaleString()}</span>
                         </div>
+                        <p className="text-xs text-muted-foreground">Recorded status: {f.status}</p>
                         <p className="text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
                           <span className="font-semibold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Method: </span>{refundMethodLabel(f.method)}
                         </p>
@@ -375,11 +382,11 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
                       <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">Estimated refund</span>
                       <span className="text-base font-black text-slate-900 dark:text-neutral-100">{formatSettlementBdt(ret.estimatedRefund)}</span>
                     </div>
-                    {ret.refunds.length > 0 && (
+                    {ret.refunds.some(f=>f.status==='processed') && (
                       <div className="flex justify-between items-baseline">
-                        <span className="text-xs font-bold text-emerald-700">Refunded so far</span>
+                        <span className="text-xs font-bold text-emerald-700">Recorded processed refunds</span>
                         <span className="text-sm font-black text-emerald-700 tabular-nums">
-                          {formatSettlementBdt(ret.refunds.reduce((sum, f) => sum + f.amount, 0))}
+                          {formatSettlementBdt(ret.refunds.filter(f => f.status === 'processed').reduce((sum, f) => sum + f.amount, 0))}
                         </span>
                       </div>
                     )}
@@ -408,6 +415,8 @@ export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Rec
             )
           })
         )}
+        {moreError&&<p role="alert" className="text-sm text-destructive">{moreError}</p>}
+        {nextCursor&&<Button variant="outline" className="w-full min-h-11" disabled={loadingMore} onClick={()=>void loadPage(nextCursor)}>{loadingMore?'Loading…':'Load more return requests'}</Button>}
       </main>
     </div>
   )

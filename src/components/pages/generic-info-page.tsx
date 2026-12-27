@@ -1,4 +1,6 @@
 'use client'
+import {BuyerReturnsArchive} from '@/components/returns/buyer-returns-archive'
+import {useWebLocale} from '@/lib/web-locale'
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { motion } from 'framer-motion'
@@ -865,97 +867,7 @@ function SuppliersPage({ navigate }: { navigate: (page: string, params?: Record<
 }
 
 function BuyerReturnsPage() {
-  const { navigate } = useNavigationStore()
-  const { user } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [returns, setReturns] = useState<Array<{
-    id: string; returnNumber: string; orderId: string; orderNumber: string | null
-    status: string; estimatedRefund: number; createdAt: string
-    refunds: Array<{ id: string; amount: number; method: string; reference: string; status: string; processedAt: string; note: string | null }>
-  }>>([])
-
-  const load = useCallback(async () => {
-    if (!user?.id) { setNeedsAuth(true); setLoading(false); return }
-    setLoading(true)
-    setError(null)
-    setNeedsAuth(false)
-    try {
-      const res = await fetch('/api/returns')
-      const json = await res.json().catch(() => null)
-      if (res.status === 401) { setNeedsAuth(true); setReturns([]) }
-      else if (!res.ok) setError(json?.error || `Failed to load returns (${res.status})`)
-      else setReturns(json?.data || [])
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Network error while loading returns')
-    } finally {
-      setLoading(false)
-    }
-  }, [user?.id])
-
-  useEffect(() => { load() }, [load])
-
-  const statusBadge: Record<string, string> = {
-    pending: 'bg-amber-100 text-amber-800',
-    approved: 'bg-emerald-100 text-emerald-800',
-    rejected: 'bg-rose-100 text-rose-800',
-    refunded: 'bg-emerald-100 text-emerald-800',
-  }
-
-  return (
-    <div className="space-y-4">
-      <Card className="border border-border">
-        <CardContent className="p-4 space-y-3">
-          <h3 className="text-sm font-semibold">Your return requests</h3>
-          {loading && (
-            <div className="space-y-2">{[1, 2].map(i => <Skeleton key={i} className="h-14 w-full rounded-lg" />)}</div>
-          )}
-          {!loading && needsAuth && (
-            <div className="p-4 text-center space-y-2">
-              <p className="text-xs text-muted-foreground">Sign in to see your return requests.</p>
-              <Button onClick={() => navigate('login')} className="h-8 text-xs">Sign In</Button>
-            </div>
-          )}
-          {!loading && error && (
-            <div className="p-3 rounded-md border border-destructive/30 bg-destructive/5 text-xs text-destructive">{error}</div>
-          )}
-          {!loading && !needsAuth && !error && returns.length === 0 && (
-            <div className="p-4 text-center space-y-2">
-              <p className="text-xs text-muted-foreground">No return requests yet. Paid, delivered orders can start one from your order history.</p>
-              <Button onClick={() => navigate('buyer-orders')} className="h-8 text-xs"><Package className="h-3 w-3 mr-1" />Go to My Orders</Button>
-            </div>
-          )}
-          {!loading && !needsAuth && !error && returns.length > 0 && (
-            <div className="space-y-2">
-              {returns.map(r => {
-                const refundedTotal = (r.refunds ?? []).reduce((sum, f) => sum + f.amount, 0)
-                return (
-                  <button key={r.id} className="w-full text-left flex items-center justify-between p-2.5 rounded-md border border-border bg-muted/30 hover:border-primary/50 transition-colors" onClick={() => navigate('return-detail', { orderId: r.orderId, returnId: r.id })}>
-                    <div>
-                      <p className="text-xs font-medium">{r.returnNumber}</p>
-                      <p className="text-[10px] text-muted-foreground">{r.orderNumber ? `Order ${r.orderNumber} · ` : ''}{new Date(r.createdAt).toLocaleDateString()}</p>
-                      {refundedTotal > 0 && (
-                        <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">{formatPrice(refundedTotal)} refunded</p>
-                      )}
-                    </div>
-                    <Badge className={`text-[10px] ${statusBadge[r.status] || 'bg-secondary text-secondary-foreground'}`}>{r.status}</Badge>
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      <Card className="border border-border">
-        <CardContent className="p-4 text-center">
-          <p className="text-xs text-muted-foreground">Returns are submitted per order. Open the order in your order history and choose the items to return — the request goes to the Zylod team for review.</p>
-          <Button onClick={() => navigate('buyer-orders')} className="h-9 text-xs mt-3"><Package className="h-3 w-3 mr-1" />Go to My Orders</Button>
-        </CardContent>
-      </Card>
-    </div>
-  )
+  return <BuyerReturnsArchive/>
 }
 
 function BuyerSettingsPage() {
@@ -3811,7 +3723,8 @@ function CategoryBrowserPage() {
 // ========== MAIN COMPONENT ==========
 
 export function GenericInfoPage({ pageId }: { pageId?: string }) {
-  const { navigate, currentPage } = useNavigationStore()
+  const { navigate, currentPage,goBack } = useNavigationStore()
+  const {t}=useWebLocale()
   // t278: chunk-direct mounts (the chat-list/chat-detail rows in
   // chunk-misc now point HERE) render this component with NO props — the
   // live pageId comes from the navigation store in that case; the
@@ -3823,6 +3736,13 @@ export function GenericInfoPage({ pageId }: { pageId?: string }) {
   // absence, never a fabricated address.
   const { settings } = usePublicSettings()
   const supportEmail = settings['support.email'] ?? ''
+  if(resolvedPageId==='buyer-returns')return <div className="min-h-screen bg-background pb-24 md:pb-8">
+    <header className="sticky top-0 z-10 bg-card border-b px-4 py-3 flex items-center gap-2">
+      <Button variant="ghost" size="icon" className="size-11" onClick={goBack} aria-label={t('Back')}><ArrowLeft size={20}/></Button>
+      <h1 className="text-lg font-semibold">{t('Return requests')}</h1>
+    </header>
+    <main className="max-w-4xl mx-auto p-4 md:p-6"><BuyerReturnsArchive/></main>
+  </div>
 
   const renderSpecialContent = () => {
     switch (config.specialType) {

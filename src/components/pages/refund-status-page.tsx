@@ -5,7 +5,9 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { formatSettlementBdt } from '@/lib/settlement-display'
+import { ReturnReceiptFacts, type ReturnReceiptMeasurements } from '@/components/shared/return-receipt-measurements'
+import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 import {
   ArrowLeft, HelpCircle, Check, RotateCw, Landmark, Info, Clock,
   LogIn, Search, AlertCircle, Loader2, Package, Receipt,
@@ -36,7 +38,7 @@ interface ApiRefund {
   processedAt: string
   note: string | null
 }
-interface ApiReceipt {
+interface ApiReceipt extends ReturnReceiptMeasurements {
   supplierId: string
   itemsRestored: number
   restoredValue: number
@@ -54,7 +56,7 @@ interface ApiReturn {
   resolutionNote: string | null
   resolvedAt: string | null
   createdAt: string
-  items: { id: string; reason: string; quantity: number; comments: string | null }[]
+  items: { id: string; reason: string; quantity: number; purchaseBasis?:RecordedPurchaseBasis|null; comments: string | null }[]
   refunds: ApiRefund[]
   receipts: ApiReceipt[]
   supplierCount: number
@@ -80,7 +82,6 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
 
 export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const pageParams = _pageParams || storeParams || {}
   const returnId = pageParams.refundId || pageParams.returnId || pageParams.id || ''
 
@@ -191,62 +192,32 @@ export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Rec
   }
 
   // ── Honest timeline derived from REAL fields ──
-  const refundedRow = data.refunds.find(f => f.status === 'success') || data.refunds[0] || null
-  const steps: { title: string; subtitle: string; time: string; state: 'done' | 'active' | 'pending'; tag?: string }[] = [
+  const processedRefunds = data.refunds.filter(f=>f.status==='processed'&&Number.isFinite(f.amount))
+  const refundedTotal = processedRefunds.reduce((sum,f)=>sum+f.amount,0)
+  const lastRecorded = [...processedRefunds].sort((a,b)=>Date.parse(b.processedAt)-Date.parse(a.processedAt))[0]
+  const steps: { title: string; subtitle: string; time: string; state: 'done' | 'active' | 'pending' }[] = [
     {
       title: 'Return requested',
-      subtitle: `Request ${data.returnNumber} submitted${data.items.length ? ` — ${data.items.length} item${data.items.length === 1 ? '' : 's'}` : ''}.`,
-      time: fmt(data.createdAt),
-      state: 'done',
+      subtitle: `Request ${data.returnNumber} submitted${data.items.length ? ` — ${data.items.length} order line(s)` : ''}.`,
+      time: fmt(data.createdAt), state: 'done',
     },
   ]
-  if (data.status === 'rejected') {
+  if(data.status==='rejected'){
+    steps.push({title:'Request rejected',subtitle:data.resolutionNote||'The return was rejected in the review record.',time:fmt(data.resolvedAt),state:'done'})
+  }else if(data.status==='approved'||data.status==='refunded'){
+    steps.push({title:'Return approved',subtitle:data.resolutionNote||'The return approval is recorded. Follow the recorded instructions.',time:fmt(data.resolvedAt),state:'done'})
     steps.push({
-      title: 'Request rejected',
-      subtitle: data.resolutionNote || 'The supplier or admin rejected this return request.',
-      time: fmt(data.resolvedAt),
-      state: 'active',
+      title:processedRefunds.length?'Processed refund records':'No processed refund record yet',
+      subtitle:processedRefunds.length
+        ?`${processedRefunds.length} recorded processed refund(s) totaling ${formatSettlementBdt(refundedTotal)}. This is recorded transfer evidence, not a guarantee of bank arrival.`
+        :data.status==='refunded'?'The request is marked refunded, but no processed refund record is available. Ask support to reconcile this history.'
+        :'No processed transfer is recorded. Review the actual decision and refund ledger; no bank processing time is confirmed.',
+      time:lastRecorded?fmt(lastRecorded.processedAt):'—',
+      state:processedRefunds.length?'done':data.status==='refunded'?'active':'pending',
     })
-  } else if (data.status === 'approved') {
-    steps.push({
-      title: 'Return approved',
-      subtitle: data.resolutionNote || 'Approved — ship the goods back per the return instructions.',
-      time: fmt(data.resolvedAt),
-      state: data.refunds.length > 0 ? 'done' : 'active',
-    })
-    steps.push({
-      title: 'Refund processing',
-      subtitle: data.estimatedRefund > 0
-        ? `Estimated refund ${formatPrice(data.estimatedRefund)}. Processing times vary by bank.`
-        : 'Refund is being processed.',
-      time: '—',
-      state: data.refunds.length > 0 ? 'active' : 'pending',
-    })
-  } else if (data.status === 'refunded') {
-    steps.push({
-      title: 'Return approved',
-      subtitle: data.resolutionNote || 'Approved and processed.',
-      time: fmt(data.resolvedAt),
-      state: 'done',
-    })
-    steps.push({
-      title: 'Funds released',
-      subtitle: refundedRow
-        ? `Refunded via ${refundedRow.method}${refundedRow.reference ? ` · ref ${refundedRow.reference}` : ''}.`
-        : 'Refund recorded.',
-      time: fmt(refundedRow?.processedAt ?? data.resolvedAt),
-      state: 'done',
-      tag: refundedRow ? `Credit · ${refundedRow.method}` : undefined,
-    })
-  } else {
-    steps.push({
-      title: 'Awaiting review',
-      subtitle: `Pending status: ${STATUS_BADGE[data.status]?.label ?? data.status}.`,
-      time: fmt(data.createdAt),
-      state: 'active',
-    })
+  }else{
+    steps.push({title:'Awaiting review',subtitle:`Recorded request status: ${STATUS_BADGE[data.status]?.label??data.status}.`,time:'—',state:'active'})
   }
-
   const badge = STATUS_BADGE[data.status] ?? { label: data.status, className: 'bg-slate-100 dark:bg-card text-slate-700 dark:text-neutral-300' }
 
   return (
@@ -255,7 +226,7 @@ export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Rec
       <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back" aria-label="Back">
+            <button onClick={goBack} className="min-h-11 min-w-11 flex items-center justify-center text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back" aria-label="Back">
               <ArrowLeft className="h-5 w-5 text-primary" />
             </button>
             <h1 className="text-base font-bold text-slate-900 dark:text-neutral-100">Refund Status</h1>
@@ -291,15 +262,12 @@ export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Rec
           </div>
           <div className="p-4 bg-slate-50 dark:bg-background/80 rounded-2xl border border-slate-100 dark:border-neutral-800">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">
-              {data.status === 'refunded' ? 'Total refunded' : 'Estimated refund'}
+              Estimated refund
             </span>
             <span className="text-2xl font-black text-primary mt-1 block">
-              {formatPrice(
-                data.status === 'refunded' && refundedRow
-                  ? refundedRow.amount
-                  : data.estimatedRefund,
-              )}
+              {formatSettlementBdt(data.estimatedRefund)}
             </span>
+            <p className="mt-2 text-sm font-medium">Recorded processed refunds: {processedRefunds.length ? formatSettlementBdt(refundedTotal):'None recorded'}</p>
             {data.supplierCount > 0 && (
               <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1">
                 {data.supplierCount} supplier{data.supplierCount === 1 ? '' : 's'} involved in this return
@@ -327,7 +295,7 @@ export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Rec
                   {step.state === 'done'
                     ? <Check className="h-3.5 w-3.5" />
                     : step.state === 'active'
-                      ? <RotateCw className="h-3.5 w-3.5 animate-spin" />
+                      ? <Clock className="h-3.5 w-3.5" />
                       : <Clock className="h-3.5 w-3.5" />}
                 </div>
                 <div className="min-w-0 pt-0.5 space-y-1 flex-1">
@@ -335,12 +303,6 @@ export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Rec
                     {step.title}
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">{step.subtitle}</p>
-                  {step.tag && (
-                    <div className="mt-2 p-2.5 bg-slate-50 dark:bg-background rounded-xl border border-slate-100 dark:border-neutral-800 flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-neutral-300">
-                      <Landmark className="h-3.5 w-3.5 text-slate-500 dark:text-neutral-400 dark:text-neutral-500 shrink-0" />
-                      <span className="truncate">{step.tag}</span>
-                    </div>
-                  )}
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium pt-0.5">{step.time}</p>
                 </div>
               </div>
@@ -357,14 +319,14 @@ export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Rec
             {data.refunds.map(f => (
               <div key={f.id} className="flex items-center justify-between gap-3 py-2 border-t border-slate-100 dark:border-neutral-800 first:border-0 text-xs">
                 <div className="min-w-0">
-                  <p className="font-bold text-slate-800 dark:text-neutral-200">{formatPrice(f.amount)} · {f.method}</p>
-                  {f.reference && <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-mono truncate">ref {f.reference}</p>}
+                  <p className="font-bold text-slate-800 dark:text-neutral-200">{formatSettlementBdt(f.amount)} · {f.method}</p>
+                  {f.reference && <p className="text-xs text-muted-foreground font-mono break-all">ref {f.reference}</p>}
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{fmt(f.processedAt)}</p>
                 </div>
                 <span
                   className={
                     'text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ' +
-                    (f.status === 'success' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 dark:bg-card text-slate-600 dark:text-neutral-400')
+                    (f.status === 'processed' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 dark:bg-card text-slate-600 dark:text-neutral-400')
                   }
                 >
                   {f.status}
@@ -374,13 +336,22 @@ export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Rec
           </div>
         )}
 
+        {data.receipts.length>0&&<section className="bg-card rounded-2xl p-4 border space-y-3">
+          <h2 className="font-semibold">Recorded physical receipts</h2>
+          {data.receipts.map((receipt,index)=><div key={`${receipt.supplierId}-${index}`} className="rounded-lg border p-3 space-y-2">
+            <ReturnReceiptFacts receipt={receipt} lines={data.items}/>
+            <p className="text-xs text-muted-foreground">Recorded {fmt(receipt.receivedAt)}{receipt.note?` — ${receipt.note}`:''}</p>
+          </div>)}
+          {data.supplierCount>data.receipts.length&&<p className="text-xs text-muted-foreground">Waiting for {data.supplierCount-data.receipts.length} more seller receipt(s).</p>}
+        </section>}
+
         {/* Card 4: real items */}
         {data.items.length > 0 && (
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
             <h2 className="text-xs font-black text-slate-900 dark:text-neutral-100">Returned items</h2>
             {data.items.map(it => (
               <div key={it.id} className="py-2 border-t border-slate-100 dark:border-neutral-800 first:border-0 text-xs">
-                <p className="font-semibold text-slate-800 dark:text-neutral-200">Qty {it.quantity} — {it.reason}</p>
+                <p className="font-semibold text-slate-800 dark:text-neutral-200">Qty {it.quantity} {recordedPurchaseBasisLabel(it.purchaseBasis)??"Original purchasing unit not recorded"} — {it.reason}</p>
                 {it.comments && <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 break-words">{it.comments}</p>}
               </div>
             ))}
@@ -393,8 +364,7 @@ export function RefundStatusPage({ pageParams: _pageParams }: { pageParams?: Rec
           <div className="space-y-1 text-xs min-w-0">
             <h3 className="font-bold text-slate-900 dark:text-neutral-100">Need assistance with this refund?</h3>
             <p className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500 text-[11px] leading-relaxed">
-              If the funds have not appeared in your account after 5 business days of the refund being
-              recorded, please contact your bank or open a dispute.
+              If a recorded processed transfer is not reflected in your account, use the actual transfer reference to ask your bank or Zylod support to reconcile it. No bank arrival time is confirmed here.
             </p>
             <Button onClick={() => navigate('dispute-center')} variant="outline" size="sm" className="h-8 text-[11px] font-bold">
               Open dispute center
