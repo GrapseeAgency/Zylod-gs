@@ -184,19 +184,19 @@ private val MORE_LINKS = listOf(
 
 /** Brand row + the real unread-notification bell (web top-nav parity). */
 @Composable
-fun HomeHeaderRow(unread: Int, openPage: (pageId: String, query: String) -> Unit) {
+fun HomeHeaderRow(unread: Int, openPage: (pageId: String, query: String) -> Unit, narrow: Boolean = false) {
     val p = homePalette()
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        ZylodMark(Modifier.size(28.dp))
+        ZylodMark(Modifier.size(if (narrow) 25.dp else 28.dp))
         Spacer(Modifier.width(7.dp))
         Column(Modifier.weight(1f)) {
-            Text("Zylod", fontSize = 20.sp, lineHeight = 22.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Black, color = p.ink, maxLines = 1)
-            Text("Wholesale Marketplace", fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Zylod", fontSize = if (narrow) 18.sp else 20.sp, lineHeight = if (narrow) 20.sp else 22.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Black, color = p.ink, maxLines = 1)
+            Text("Wholesale Marketplace", fontSize = if (narrow) 9.sp else 10.sp, lineHeight = if (narrow) 11.sp else 12.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            ReferenceAction(ZylodIcons.glyph("Search"), "Search", { openPage("search-home", "") }, modifier = Modifier.testTag("home-search-action"))
-            ReferenceAction(ZylodIcons.glyph("Notifications"), if (unread > 0) "Notifications, $unread unread" else "Notifications", { openPage("notifications", "") }, badge = unread > 0)
-            ReferenceAction(ZylodIcons.glyph("Message"), "Messages", { openPage("chat-list", "") })
+            ReferenceAction(ZylodIcons.glyph("Search"), "Search", { openPage("search-home", "") }, modifier = Modifier.testTag("home-search-action"), narrow = narrow)
+            ReferenceAction(ZylodIcons.glyph("Notifications"), if (unread > 0) "Notifications, $unread unread" else "Notifications", { openPage("notifications", "") }, badge = unread > 0, narrow = narrow)
+            ReferenceAction(ZylodIcons.glyph("Message"), "Messages", { openPage("chat-list", "") }, narrow = narrow)
         }
     }
 }
@@ -209,6 +209,7 @@ fun HomeSearchSection(
     loading: Boolean,
     onQueryChange: (String) -> Unit,
     openPage: (pageId: String, query: String) -> Unit,
+    narrow: Boolean = false,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -238,21 +239,22 @@ fun HomeSearchSection(
 
     val p = homePalette()
     Column(modifier = Modifier.animateContentSize()) {
-        Surface(
-            shape = RoundedCornerShape(40.dp),
-            color = p.card,
-            shadowElevation = 1.dp,
-            border = BorderStroke(.8.dp, if (focused) p.red else p.border),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 44.dp).padding(start = 11.dp, end = 3.dp)) {
+        // Reference-sized visual capsule sits behind the actual 44dp
+        // search, clear and scan hit targets. Do not shrink the controls.
+        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+            Surface(
+                shape = RoundedCornerShape(40.dp), color = p.card, shadowElevation = .7.dp,
+                border = BorderStroke(.8.dp, if (focused) p.red else p.border),
+                modifier = Modifier.fillMaxWidth().height(if (narrow) 34.dp else 38.dp),
+            ) {}
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 11.dp, end = 3.dp)) {
                 Icon(ZylodIcons.glyph("Search"), contentDescription = null, tint = p.ink, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(7.dp))
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
                             "Search products, brands, or suppliers…",
-                            fontSize = 12.sp,
+                            fontSize = if (narrow) 11.sp else 12.sp,
                             lineHeight = 16.sp,
                             letterSpacing = 0.sp,
                             color = p.muted,
@@ -265,7 +267,7 @@ fun HomeSearchSection(
                         onValueChange = onQueryChange,
                         singleLine = true,
                         textStyle = TextStyle(
-                            fontSize = 12.sp,
+                            fontSize = if (narrow) 11.sp else 12.sp,
                             lineHeight = 20.sp,
                             letterSpacing = 0.sp,
                             lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
@@ -279,7 +281,7 @@ fun HomeSearchSection(
                     )
                 }
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(44.dp).testTag("home-clear-search")) {
                         Icon(ZylodIcons.glyph("Close"), contentDescription = "Clear search", tint = p.muted, modifier = Modifier.size(18.dp))
                     }
                 }

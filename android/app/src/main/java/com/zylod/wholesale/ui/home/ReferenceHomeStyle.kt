@@ -70,6 +70,7 @@ internal fun ReferenceAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     badge: Boolean = false,
+    narrow: Boolean = false,
 ) {
     val p = homePalette()
     // Keep the real 44dp interaction region while matching the smaller,
@@ -78,9 +79,9 @@ internal fun ReferenceAction(
         modifier.size(44.dp).clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(35.dp).shadow(1.4.dp, CircleShape).clip(CircleShape).background(p.card),
+        Box(Modifier.size(if (narrow) 30.dp else 33.dp).shadow(.9.dp, CircleShape).clip(CircleShape).background(p.card),
             contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = p.ink, modifier = Modifier.size(20.dp))
+            Icon(icon, label, tint = p.ink, modifier = Modifier.size(if (narrow) 18.dp else 19.dp))
             if (badge) Box(
                 Modifier.align(Alignment.TopEnd).size(10.dp).clip(CircleShape).background(p.card),
                 contentAlignment = Alignment.Center,

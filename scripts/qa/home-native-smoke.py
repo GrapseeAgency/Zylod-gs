@@ -210,6 +210,18 @@ def first_fold_purchase_terms():
             return pid
     raise AssertionError("Initial Home fold does not expose a complete actual price and MOQ")
 
+def assert_reference_hit_target(node):
+    x1,y1,x2,y2=map(int,re.findall(r"\d+",node.get("bounds","")))
+    # Real physical density is asserted by screen(); allow only the two-pixel
+    # integer rounding margin, not a visibly shrunk control's own bounds.
+    minimum=round(44*(480 if VIEWPORT=="compact" else 420)/160)-2
+    assert x2-x1>=minimum and y2-y1>=minimum, "Reference hit target below 44dp: "+tag(node)
+
+def assert_reference_home_targets(pid):
+    for name in ("home-search-action","home-delivery-address","home-wholesale-menu","home-scan-action","home-wish-"+pid,"home-buy-"+pid):
+        assert_reference_hit_target(by_tag(name,20))
+    record("PASS reference Home's actual header, scan, wishlist and buying controls retain 44dp hit targets")
+
 def category_catalog_for(product, expected_moq, expected_price=None):
     category=product.get("category") or {}
     cid,slug=category.get("id"),category.get("slug")
@@ -350,11 +362,15 @@ await sharp(Buffer.from(svg)).png().toFile(process.argv[2]);"""
 
 def search_product(product, term):
     # Every fixture must be found via live native search, not a constructed deeplink.
-    nodes=ui()
-    clear=next((n for n in nodes if "Clear search" in label(n)),None)
-    if clear: tap(clear)
+    field=by_tag("home-search-input")
+    if field.get("text","").strip():
+        clear=by_tag("home-clear-search",15)
+        assert_reference_hit_target(clear)
+        tap(clear)
+        wait(lambda n:tag(n)=="home-search-input" and not n.get("text","").strip(),"actual Home search text cleared",20)
     tap(by_tag("home-search-input"))
     adb("shell","input","text",term.replace(" ","%s"))
+    wait(lambda n:tag(n)=="home-search-input" and n.get("text")==term,"exact new live search term",30)
     tap(by_tag("home-suggestion-product-"+product["id"]))
     scroll_to_tag("pdp-quantity-input")
 
@@ -375,7 +391,8 @@ try:
     time.sleep(4)
     name="01-home-compact-360dp" if VIEWPORT=="compact" else "02-home-tall-411dp"
     assert screenshot(name)==(VIEW_W,VIEW_H), "Physical screenshot does not match requested phone viewport"
-    first_fold_purchase_terms()
+    pid_in_fold=first_fold_purchase_terms()
+    assert_reference_home_targets(pid_in_fold)
     if VIEWPORT=="compact":
         record("PASS guest compact Home: complete live price/MOQ visible in original fold, local backend")
         open_home_scanner()
