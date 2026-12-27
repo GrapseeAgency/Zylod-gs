@@ -1,4 +1,5 @@
 import { transferEvidenceSchema, validateExternalTransfer, recordExternalTransfer, assertUnusedTransferReference, TransferEvidenceConflict } from '@/lib/outbound-transfers'
+import { inventoryChange, InventoryGridError } from '@/lib/inventory-quantity-grid'
 import { restorationBasisConflict } from '@/lib/order-restoration-basis'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -151,31 +152,25 @@ export async function POST(
       // only the watches pinned to THAT variant.
       const variantFeed = new Map<string, string>() // variantId → productId
       for (const item of items) {
+        if (!Number.isFinite(item.quantity) || item.quantity <= 0) throw new CancelReconcileError('The recorded order quantity must be reconciled before cancellation.')
+        const owner = await tx.products.findUnique({ where: { id: item.productId },
+          select: { stockQuantity: true, soldCount: true, inventoryRevision: true, unit: true, bundleSize: true } })
+        if (!owner) throw new CancelReconcileError('Original inventory is missing; reconcile before cancellation.')
+        const stock = inventoryChange(owner.stockQuantity, item.quantity), sold = inventoryChange(owner.soldCount, -item.quantity)
         if (item.variantId) {
-          await tx.productVariants.update({
-            where: { id: item.variantId },
-            data: { stockQuantity: { increment: item.quantity } },
-          })
+          const variant = await tx.productVariants.findFirst({ where: { id: item.variantId, productId: item.productId }, select: { stockQuantity: true } })
+          if (!variant) throw new CancelReconcileError('The original inventory option must be reconciled before cancellation.')
+          const restored = inventoryChange(variant.stockQuantity, item.quantity)
+          const changed = await tx.productVariants.updateMany({ where: { id: item.variantId, productId: item.productId, stockQuantity: restored.matches },
+            data: { stockQuantity: restored.next } })
+          if (changed.count !== 1) throw new ConcurrentCancelError()
           variantFeed.set(item.variantId, item.productId)
         }
-        // A legacy inconsistent sold-count cannot be repaired by this cancellation.
-        const stockOwner=await tx.products.findUnique({where:{id:item.productId},select:{soldCount:true}})
-        if(!stockOwner || stockOwner.soldCount+1e-8<item.quantity) throw new CancelReconcileError('Stock counters are inconsistent; reconcile inventory before cancellation.')
-        const restoredProduct = await tx.products.update({
-          where: { id: item.productId },
-          data: {
-            stockQuantity: { increment: item.quantity },
-            soldCount: { decrement: item.quantity },
-            inventoryRevision:{increment:1},
-          },
-          select: { stockQuantity: true, soldCount: true, unit: true, bundleSize: true },
-        })
-        stockFeed.set(item.productId, {
-          stockQuantity: restoredProduct.stockQuantity,
-          unit: restoredProduct.unit,
-          bundleSize: restoredProduct.bundleSize,
-          soldCount: restoredProduct.soldCount,
-        })
+        const changed = await tx.products.updateMany({ where: { id: item.productId, inventoryRevision: owner.inventoryRevision,
+          stockQuantity: stock.matches, soldCount: sold.matches },
+          data: { stockQuantity: stock.next, soldCount: sold.next, inventoryRevision: { increment: 1 } } })
+        if (changed.count !== 1) throw new ConcurrentCancelError()
+        stockFeed.set(item.productId, { stockQuantity: stock.next, unit: owner.unit, bundleSize: owner.bundleSize, soldCount: sold.next })
       }
 
       await tx.auditLogs.create({
@@ -286,6 +281,7 @@ export async function POST(
       },
     })
   } catch (error) {
+    if (error instanceof InventoryGridError) return NextResponse.json({ error: 'Stock counters are inconsistent; reconcile inventory before cancellation.' }, { status: 409 })
     if(error instanceof CancelReconcileError||error instanceof TransferEvidenceConflict) return NextResponse.json({error:error.message},{status:error.status})
     if (error instanceof ConcurrentCancelError) {
       return NextResponse.json(

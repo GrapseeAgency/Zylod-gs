@@ -1,4 +1,7 @@
 import { Prisma } from '@prisma/client'
+import { inventoryChange, InventoryGridError } from '@/lib/inventory-quantity-grid'
+import { exactNonNegativePurchaseQuantity } from '@/lib/purchase-quantity'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { restorationBasisConflict } from '@/lib/order-restoration-basis'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -49,13 +52,8 @@ export async function POST(
   try {
     const { id } = await params
 
-    let body: unknown = {}
-    try {
-      body = await request.json()
-    } catch {
-      body = {}
-    }
-    const parsed = BodySchema.safeParse(body ?? {})
+    const submitted = await readPurchaseInputJson(request).catch(() => null)
+    const parsed = BodySchema.safeParse(submitted?.body ?? {})
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Invalid payload', issues: parsed.error.flatten().fieldErrors },
@@ -120,11 +118,11 @@ export async function POST(
     const declaration=parsed.data.restockItems
     const byReturnItem=new Map(declaration?.map(i=>[i.returnItemId,i.quantity])??[])
     if(!declaration||declaration.length!==myReturnItems.length||byReturnItem.size!==myReturnItems.length||
-       myReturnItems.some(i=>!byReturnItem.has(i.id)||qty(byReturnItem.get(i.id)!)!==byReturnItem.get(i.id)||byReturnItem.get(i.id)!>i.quantity)){
-      return NextResponse.json({error:'Specify the inspected resellable quantity (0 to received quantity, up to 3 decimals) for every own returned line.'},{status:422})
+       myReturnItems.some(i=>!byReturnItem.has(i.id)||byReturnItem.get(i.id)!>i.quantity)){
+      return NextResponse.json({error:'Specify the inspected resellable quantity for every returned item, from zero up to its physically received quantity.'},{status:422})
     }
-    if(myReturnItems.some(i=>byReturnItem.get(i.id)!<i.quantity)&&(!note||note.length<3)){
-      return NextResponse.json({error:'Record an inspection note for received goods not returned to sellable stock.'},{status:422})
+    if(declaration.some((entry,index)=>exactNonNegativePurchaseQuantity(submitted?.restockItemQuantities[index])!==entry.quantity)){
+      return NextResponse.json({error:'Sellable inventory must be declared in exact hundredths of the original purchasing unit (including zero). Reconcile any smaller physical remainder separately; the receipt has not been recorded.'},{status:422})
     }
     const restockedLines=myReturnItems.filter(i=>byReturnItem.get(i.id)!>0).length
     const inspectionDetails=myReturnItems.map(i=>({returnItemId:i.id,orderItemId:i.orderItemId,receivedQuantity:i.quantity,restockQuantity:byReturnItem.get(i.id)!}))
@@ -208,18 +206,25 @@ export async function POST(
         const oi = orderItemById.get(ri.orderItemId)
         if (!oi) continue
         const restock=byReturnItem.get(ri.id)!
-        const before=await tx.products.findUnique({where:{id:oi.productId},select:{stockQuantity:true,soldCount:true}})
-        if(!before||before.soldCount+1e-8<ri.quantity) throw new ReceiptReconcileError('Inconsistent inventory/sold counters; reconcile before confirming receipt.')
-        const afterStock=qty(before.stockQuantity+restock)
-        const afterSold=qty(before.soldCount-ri.quantity)
-        await tx.products.update({where:{id:oi.productId},data:{stockQuantity:afterStock,soldCount:afterSold,inventoryRevision:{increment:1}}})
-        productBefore.set(oi.productId,{stockQuantity:afterStock,soldCount:afterSold})
+        const before=await tx.products.findUnique({where:{id:oi.productId},select:{stockQuantity:true,soldCount:true,inventoryRevision:true}})
+        if(!before) throw new ReceiptReconcileError('Original inventory is missing; reconcile before confirming receipt.')
+        // Zero sellable quantity is an actual declaration, not permission to
+        // round a legacy stock count. Leave that count exactly untouched.
+        const stock=restock>0?inventoryChange(before.stockQuantity,restock):null
+        const sold=inventoryChange(before.soldCount,-ri.quantity)
+        const changed=await tx.products.updateMany({where:{id:oi.productId,inventoryRevision:before.inventoryRevision,
+          soldCount:sold.matches,...(stock?{stockQuantity:stock.matches}:{})},
+          data:{...(stock?{stockQuantity:stock.next}:{}),soldCount:sold.next,inventoryRevision:{increment:1}}})
+        if(changed.count!==1) throw new ReceiptReconcileError('Inventory changed; review the current return receipt and retry.')
+        productBefore.set(oi.productId,{stockQuantity:stock?.next??before.stockQuantity,soldCount:sold.next})
         if(oi.variantId && restock>0){
-          const variant=await tx.productVariants.findUnique({where:{id:oi.variantId},select:{stockQuantity:true}})
+          const variant=await tx.productVariants.findFirst({where:{id:oi.variantId,productId:oi.productId},select:{stockQuantity:true}})
           if(!variant) throw new ReceiptReconcileError('Variant inventory is missing; reconcile before receipt.')
-          const value=qty(variant.stockQuantity+restock)
-          await tx.productVariants.update({where:{id:oi.variantId},data:{stockQuantity:value}})
-          variantBefore.set(oi.variantId,{id:oi.variantId,stockQuantity:value})
+          const restored=inventoryChange(variant.stockQuantity,restock)
+          const changed=await tx.productVariants.updateMany({where:{id:oi.variantId,productId:oi.productId,stockQuantity:restored.matches},
+            data:{stockQuantity:restored.next}})
+          if(changed.count!==1) throw new ReceiptReconcileError('Variant inventory changed; review the current return receipt and retry.')
+          variantBefore.set(oi.variantId,{id:oi.variantId,stockQuantity:restored.next})
           variantFeed.set(oi.variantId,oi.productId)
         }
       }
@@ -341,6 +346,7 @@ export async function POST(
       message: `Receipt confirmed for ${existing.returnNumber} — ${restockedLines} inspected item line(s) returned to sellable stock.`,
     })
   } catch (error) {
+    if(error instanceof InventoryGridError) return NextResponse.json({error:'Stock counters or the original return quantity are outside the supported purchase grid. Reconcile inventory before receipt.'},{status:409})
     if(error instanceof ReceiptReconcileError) return NextResponse.json({error:error.message},{status:error.status})
     if(error instanceof Prisma.PrismaClientKnownRequestError&&error.code==='P2002') return NextResponse.json({error:'Receipt was already confirmed'},{status:409})
     console.error('Seller return receipt error:', error)

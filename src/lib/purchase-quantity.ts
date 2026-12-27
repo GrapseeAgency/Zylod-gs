@@ -37,3 +37,10 @@ export const purchaseQuantityMessage = 'Enter a positive quantity in hundredths 
 // values must still reach historical fingerprint comparison, not become a
 // different accepted purchase. Fresh writes validate the original input.
 export const normalizeExactPurchaseInput = (value: unknown): unknown => exactPurchaseQuantity(value) ?? value
+
+/** Sellable stock declarations also allow an explicitly entered zero. Reject
+ * a tiny nonzero decimal lost in a Number conversion; never round it to zero. */
+export function exactNonNegativePurchaseQuantity(value: unknown): number | null {
+  if (value === 0 || (typeof value === 'string' && /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?$/i.test(value.trim()))) return 0
+  return exactPurchaseQuantity(value)
+}

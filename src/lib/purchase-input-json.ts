@@ -23,7 +23,8 @@ export function parsePurchaseInputJson(text: string) {
   const original = (row: unknown): unknown => row && typeof row === 'object'
     ? digits.get(row) ?? (row as { quantity?: unknown }).quantity : undefined
   return { body, quantity: original(sourceBody),
-    itemQuantities: Array.isArray(sourceBody?.items) ? sourceBody.items.map(original) as unknown[] : [] as unknown[] }
+    itemQuantities: Array.isArray(sourceBody?.items) ? sourceBody.items.map(original) as unknown[] : [] as unknown[],
+    restockItemQuantities: Array.isArray(sourceBody?.restockItems) ? sourceBody.restockItems.map(original) as unknown[] : [] as unknown[] }
 }
 
 export async function readPurchaseInputJson(request: Request) {
