@@ -12,7 +12,8 @@
 
 import {SampleEvidence,sampleAddressEvidenceText,type SampleEvidenceData} from '@/components/shared/sample-evidence'
 import {useWebLocale} from '@/lib/web-locale'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import {useServiceHistory,ServiceHistoryControls,ServiceHistoryPageControls,serviceHistoryFilters,type ServiceHistoryFilters} from '@/components/shared/use-service-history'
+import React, { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -43,53 +44,20 @@ function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
-export function MySamplesPage() {
+export function MySamplesPage(){
+  const params=useNavigationStore(s=>s.pageParams)
+  const owner=useAuthStore(s=>s.user?.userType==='buyer'?s.user.id:null)
+  const seed=serviceHistoryFilters(params.sampleId??'',params.productId??'')
+  return <BuyerSampleHistory key={JSON.stringify([owner,seed])} owner={owner} seed={seed}/>
+}
+function BuyerSampleHistory({owner,seed}:{owner:string|null;seed:ServiceHistoryFilters}){
   const {t}=useWebLocale()
-  const navigate = useNavigationStore((s) => s.navigate)
-  const selectedSampleId=useNavigationStore(s=>s.pageParams?.sampleId)
+  const navigate=useNavigationStore(s=>s.navigate)
+  const selectedSampleId=seed.recordId
   const selectedRef=useRef<HTMLDivElement|null>(null)
-  const user = useAuthStore((s) => s.user)
-  const [samples, setSamples] = useState<SampleRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [busyId, setBusyId] = useState<string | null>(null)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
-  const inflightRef = useRef(false)
-
-  const load = useCallback(async (background = false) => {
-    if (background && inflightRef.current) return
-    inflightRef.current = true
-    if (!background) { setLoading(true); setError('') }
-    try {
-      const res = await fetch('/api/samples', { credentials: 'include' })
-      if (res.status === 401 || res.status === 403) {
-        setNeedsAuth(true)
-        setSamples([])
-        return
-      }
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        setError(json?.error || `Failed to load samples (HTTP ${res.status})`)
-        return
-      }
-      setSamples(Array.isArray(json.data?.samples) ? json.data.samples : [])
-      setNeedsAuth(false)
-      setError('')
-      setLastUpdated(new Date())
-    } catch {
-      setError('Network error while loading samples')
-    } finally {
-      inflightRef.current = false
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    load()
-    const id = setInterval(() => { if (!document.hidden) load(true) }, 30_000)
-    return () => clearInterval(id)
-  }, [load])
+  const history=useServiceHistory<SampleRow>('/api/samples',owner,seed)
+  const {rows:samples,loading,error,needsAuth}=history
+  const [busyId,setBusyId]=useState<string|null>(null)
 
   useEffect(()=>{
     if(selectedSampleId&&!loading&&selectedRef.current){selectedRef.current.scrollIntoView({block:'center'});selectedRef.current.focus()}
@@ -110,7 +78,7 @@ export function MySamplesPage() {
         return
       }
       toast.success(action === 'cancel' ? 'Sample cancelled' : 'Delivery confirmed')
-      void load(true)
+      void history.reloadRecord(s.id)
     } catch {
       toast.error('Network error while updating the sample')
     } finally {
@@ -118,7 +86,7 @@ export function MySamplesPage() {
     }
   }
 
-  if (needsAuth) {
+  if(!owner||needsAuth){
     return (
       <div className="max-w-[1280px] mx-auto px-4 py-10 text-center">
         <PackageOpen className="h-10 w-10 text-muted-foreground/40 mx-auto mb-3" />
@@ -141,13 +109,15 @@ export function MySamplesPage() {
             <p className="text-muted-foreground text-sm">{t("Review your recorded sample requests and supplier shipment status")}</p>
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => load()} className="text-muted-foreground">
+        <Button variant="ghost" size="sm" onClick={()=>void history.refresh()} disabled={history.refreshing} className="text-muted-foreground min-h-11">
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           <span className="sr-only">Refresh</span>
         </Button>
       </div>
 
-      {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+      <ServiceHistoryControls kind="sample" filters={history.filters} onApply={history.setFilters} statuses={['requested','shipped','delivered','cancelled']}/>
+      {error&&<div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{t(error)}</div>}
+
 
       {loading ? (
         <div className="space-y-3">
@@ -156,7 +126,7 @@ export function MySamplesPage() {
       ) : samples.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center">
           <div className="flex justify-center mb-2"><PackageOpen className="h-8 w-8 text-muted-foreground/40" /></div>
-          <p className="font-medium">{t("No samples yet")}</p>
+          <p className="font-medium">{t(history.filters.recordId||history.filters.parentId||history.filters.status?"No matching sample requests":"No samples yet")}</p>
           <p className="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
             On any product page, use "Order a sample first" to ask the supplier for one — a request is recorded for the supplier.
           </p>
@@ -177,13 +147,15 @@ export function MySamplesPage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="font-medium text-sm break-words">{s.product?.name || '(deleted product)'}</p>
+                      <p className="font-medium text-sm break-words">{s.requestedItem?.productName??s.product?.name??t('Product unavailable')}</p>
                       <Badge variant="outline" className={`text-[10px] capitalize ${STATUS_STYLES[s.status]}`}>{s.status}</Badge>
 
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
                       {s.product?.supplierName || "Unknown supplier"} · {t("Requested")} {fmtDate(s.createdAt)}
                     </p>
+                    <p className="text-xs text-muted-foreground break-all">{t('Sample reference')}: {s.id}</p>
+                    {(s.requestedItem?.productId??s.product?.id)&&<p className="text-xs text-muted-foreground break-all">{t('Product reference')}: {s.requestedItem?.productId??s.product?.id}</p>}
                     <SampleEvidence sample={s}/>
                     {s.shippingAddress ? (
                       <p className="text-[11px] text-muted-foreground mt-1 flex items-start gap-1">
@@ -217,9 +189,7 @@ export function MySamplesPage() {
         </div>
       )}
 
-      <p className="text-[11px] text-muted-foreground text-right">
-        {lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString('en-GB')} · auto-refreshes every 30s` : ''}
-      </p>
+      <ServiceHistoryPageControls kind="sample" loaded={samples.length} page={history.page} loadingMore={history.loadingMore} refreshing={history.refreshing} onMore={()=>void history.loadMore()} loadedPages={history.loadedPages} lastUpdated={history.lastUpdated}/>
     </div>
   )
 }

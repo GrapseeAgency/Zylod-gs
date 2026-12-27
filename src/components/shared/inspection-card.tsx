@@ -15,6 +15,8 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {useAuthStore} from '@/store/auth-store'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useServiceHistory,ServiceHistoryPageControls,serviceHistoryFilters} from '@/components/shared/use-service-history'
 import {useServiceRequestAttempt,ServiceAttemptReview,ServiceReceiptPanel,serviceReceiptFromResponse,type ServiceAttempt,type RecordedServiceReceipt} from '@/components/shared/service-request-attempt'
 import {InspectionEvidence,inspectionLocalTime,validReportLocation,type InspectionEvidenceData} from '@/components/shared/inspection-evidence'
 import {useWebLocale} from '@/lib/web-locale'
@@ -42,56 +44,44 @@ const STATUS_STYLES: Record<string, string> = {
 
 export function InspectionCard(props:{orderId:string;orderNumber:string}){
   const owner=useAuthStore(s=>s.user?.userType==='buyer'?s.user.id:null)
-  return <InspectionCardContent key={String(owner)+':'+props.orderId} {...props} owner={owner}/>
+  const inspectionId=useNavigationStore(s=>s.pageParams?.inspectionId??'')
+  return <InspectionCardContent key={JSON.stringify([owner,props.orderId,inspectionId])} {...props} owner={owner} selectedInspectionId={inspectionId}/>
 }
 
-function InspectionCardContent({orderId,orderNumber,owner}:{orderId:string;orderNumber:string;owner:string|null}){
+function InspectionCardContent({orderId,orderNumber,owner,selectedInspectionId}:{orderId:string;orderNumber:string;owner:string|null;selectedInspectionId:string}){
   const {t}=useWebLocale()
   const recovery=useServiceRequestAttempt(owner,'inspection',orderId)
   const [receipt,setReceipt]=useState<RecordedServiceReceipt|null>(null)
   const [existingInspectionId,setExistingInspectionId]=useState<string|null>(null)
-  const [rows, setRows] = useState<InspectionRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [signedIn, setSignedIn] = useState(true)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [inspectorType, setInspectorType] = useState<'self' | 'third_party'>('third_party')
-  const [note, setNote] = useState('')
-  const [error, setError] = useState('')
-  const [readError,setReadError]=useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const readSequence=useRef(0)
-
-  const load = useCallback(async () => {
-    const seq=++readSequence.current
-    setReadError('')
-    try {
-      const res = await fetch('/api/inspections', { credentials: 'include' })
-      if(seq!==readSequence.current)return
-      if (res.status === 401 || res.status === 403) {
-        setSignedIn(false)
-        setRows([])
-        return
-      }
-      const json = await res.json().catch(() => null)
-      if(seq!==readSequence.current)return
-      if (res.ok && json?.success) {
-        const all: InspectionRow[] = Array.isArray(json.data?.inspections) ? json.data.inspections : []
-        setRows(all.filter((r) => r.orderId === orderId))
-        setSignedIn(true)
-      }else setReadError(json?.error||"Could not load inspection records.")
-    } catch {
-      if(seq===readSequence.current)setReadError("Network error while loading inspection records.")
-    } finally {
-      if(seq===readSequence.current)setLoading(false)
-    }
-  }, [orderId])
-
-  useEffect(() => {
-    setRows([]);setLoading(true);void load()
-    return()=>{readSequence.current++}
-  }, [load])
-
-  const inProgress = rows.some((r) => r.status === 'pending' || r.status === 'scheduled')
+  const history=useServiceHistory<InspectionRow>('/api/inspections',owner,serviceHistoryFilters(selectedInspectionId,orderId),false)
+  const {rows,loading,needsAuth}=history
+  const signedIn=!!owner&&!needsAuth
+  const [dialogOpen,setDialogOpen]=useState(false)
+  const [inspectorType,setInspectorType]=useState<'self'|'third_party'>('third_party')
+  const [note,setNote]=useState('')
+  const [error,setError]=useState('')
+  const [submitting,setSubmitting]=useState(false)
+  const [active,setActive]=useState<{known:boolean;active:boolean;error:string}>({known:false,active:false,error:''})
+  const activeSeq=useRef(0)
+  const focused=useRef<HTMLDivElement|null>(null)
+  useEffect(()=>{if(selectedInspectionId&&!loading&&focused.current){focused.current.scrollIntoView({block:'center'});focused.current.focus()}},[selectedInspectionId,loading])
+  const checkActive=useCallback(async()=>{
+    const seq=++activeSeq.current
+    setActive(old=>({...old,known:false,error:''}))
+    if(!owner)return
+    try{
+      const results=await Promise.all(['pending','scheduled'].map(status=>fetch('/api/inspections?'+new URLSearchParams({orderId,status,limit:'1'}),{credentials:'include'})))
+      const data=await Promise.all(results.map(r=>r.json().catch(()=>null)))
+      if(seq!==activeSeq.current)return
+      if(results.some((r,i)=>!r.ok||!data[i]?.success||typeof data[i]?.pagination?.total!=='number'))throw Error('Could not verify whether an inspection is already active.')
+      setActive({known:true,active:data.some(j=>j.pagination.total>0),error:''})
+    }catch(e){if(seq===activeSeq.current)setActive({known:false,active:false,error:e instanceof Error?e.message:'Could not verify whether an inspection is already active.'})}
+  },[owner,orderId])
+  useEffect(()=>{void checkActive();return()=>{activeSeq.current++}},[checkActive,history.lastUpdated])
+  const readError=history.error||active.error
+  const inProgress=active.known&&active.active
+  const canStart=signedIn&&!loading&&!readError&&active.known&&!inProgress
+  const load=()=>history.refresh()
 
   const send=async(attempt:ServiceAttempt)=>{
     setError('');setExistingInspectionId(null);setSubmitting(true)
@@ -101,14 +91,14 @@ function InspectionCardContent({orderId,orderNumber,owner}:{orderId:string;order
       const actual=res.ok?serviceReceiptFromResponse(json,'inspection'):null
       if(actual)recovery.clear(attempt.key)
       if(!recovery.isCurrent())return
-      if(actual){setReceipt(actual);setNote('');void load();return}
+      if(actual){setReceipt(actual);setNote('');setActive(old=>({...old,known:false}));if(history.filters.recordId&&actual.id!==history.filters.recordId)history.setFilters(serviceHistoryFilters(actual.id,orderId));else void load();return}
       setError(json?.error||t('Could not verify the request response. Recover the exact earlier request.'))
-      if(res.status===409&&typeof json?.inspectionId==='string'){setExistingInspectionId(json.inspectionId);void load()}
+      if(res.status===409&&typeof json?.inspectionId==='string'){setExistingInspectionId(json.inspectionId);history.setFilters(serviceHistoryFilters(json.inspectionId,orderId));void checkActive()}
     }catch{if(recovery.isCurrent())setError(t('Could not verify the request response. Recover the exact earlier request.'))}
     finally{if(recovery.isCurrent())setSubmitting(false)}
   }
   const submit=()=>{
-    if(!owner||!signedIn||inProgress||loading||!!readError||!recovery.ready||recovery.attempt||recovery.needsReview)return
+    if(!owner||!canStart||!recovery.ready||recovery.attempt||recovery.needsReview)return
     const trimmed=note.trim()
     const body={orderId,inspectorType,...(trimmed?{note:trimmed}:{})}
     const attempt=recovery.reserve(body,[
@@ -131,7 +121,7 @@ function InspectionCardContent({orderId,orderNumber,owner}:{orderId:string;order
           variant="outline"
           size="sm"
           className="min-h-11 text-xs"
-          disabled={!owner||!recovery.ready||(!recovery.attempt&&!recovery.needsReview&&(inProgress||!signedIn||loading||!!readError))}
+          disabled={!owner||!recovery.ready||(!recovery.attempt&&!recovery.needsReview&&!canStart)}
           onClick={()=>{setError('');setReceipt(null);setExistingInspectionId(null);setDialogOpen(true)}}
         >
           {t(recovery.attempt?'Recover earlier inspection request':recovery.needsReview?'Review earlier request':inProgress?'Inspection in progress':'Request inspection')}
@@ -145,14 +135,16 @@ function InspectionCardContent({orderId,orderNumber,owner}:{orderId:string;order
 
       {!signedIn&&<p className="text-sm text-muted-foreground mt-3">{t("Sign in as the order buyer to view inspections.")}</p>}
       {readError&&<div role="alert" className="mt-3 text-sm text-destructive space-y-2"><p>{readError}</p><Button variant="outline" className="min-h-11" onClick={()=>void load()}>{t("Retry")}</Button></div>}
-      {signedIn&&!readError&&(loading ? (
+      {signedIn&&!active.known&&!active.error&&<p role="status" className="text-xs text-muted-foreground mt-2">{t('Checking active inspection history…')}</p>}
+      {history.filters.recordId&&<Button type="button" variant="outline" className="min-h-11 mt-2" onClick={()=>history.setFilters(serviceHistoryFilters('',orderId))}>{t('Show all inspections for this order')}</Button>}
+      {signedIn&&(loading ? (
         <div className="h-10 rounded-lg bg-muted animate-pulse mt-3" role="status" aria-label={t("Loading inspection records…")} />
       ) : rows.length === 0 ? (
-        <p className="text-[11px] text-slate-600 dark:text-neutral-300 mt-3">{t("No inspections requested for this order yet.")}</p>
+        <p className="text-[11px] text-slate-600 dark:text-neutral-300 mt-3">{t(history.filters.recordId?"No matching inspections":"No inspections requested for this order yet.")}</p>
       ) : (
         <div className="mt-3 space-y-2">
           {rows.map((r) => (
-            <div key={r.id} data-testid="inspection-record-row" data-inspection-id={r.id} className="rounded-xl border border-slate-200 dark:border-neutral-800 p-3 flex flex-wrap items-start gap-2 justify-between">
+            <div key={r.id} data-testid="inspection-record-row" data-inspection-id={r.id} ref={selectedInspectionId===r.id?focused:undefined} tabIndex={selectedInspectionId===r.id?-1:undefined} className="rounded-xl border border-slate-200 dark:border-neutral-800 p-3 flex flex-wrap items-start gap-2 justify-between">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge variant="outline" className={`text-[10px] capitalize ${STATUS_STYLES[r.status]}`}>{r.status}</Badge>
@@ -161,6 +153,7 @@ function InspectionCardContent({orderId,orderNumber,owner}:{orderId:string;order
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">{t('Requested')}: {inspectionLocalTime(r.createdAt)}</p>
+                <p className="text-xs text-muted-foreground break-all">{t('Inspection reference')}: {r.id}</p>
                 <InspectionEvidence inspection={r}/>
               </div>
               {validReportLocation(r.reportUrl) && (
@@ -178,6 +171,7 @@ function InspectionCardContent({orderId,orderNumber,owner}:{orderId:string;order
         </div>
       ))}
 
+      {signedIn&&<ServiceHistoryPageControls kind="inspection" loaded={rows.length} page={history.page} loadingMore={history.loadingMore} refreshing={history.refreshing} onMore={()=>void history.loadMore()} loadedPages={history.loadedPages} lastUpdated={history.lastUpdated} auto={false}/>}
       <Dialog open={dialogOpen} onOpenChange={(v) => { if (!submitting) setDialogOpen(v) }}>
         <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
           <DialogHeader>
@@ -218,7 +212,7 @@ function InspectionCardContent({orderId,orderNumber,owner}:{orderId:string;order
           </div>
           <DialogFooter>
             <Button variant="outline" className="min-h-11" disabled={submitting} onClick={()=>setDialogOpen(false)}>{t(receipt?'Close':'Cancel')}</Button>
-            {!receipt&&<Button className="min-h-11 whitespace-normal h-auto" onClick={()=>recovery.attempt?void send(recovery.attempt):submit()} disabled={submitting||!recovery.ready||recovery.needsReview||(!recovery.attempt&&(!signedIn||loading||!!readError||inProgress))}>
+            {!receipt&&<Button className="min-h-11 whitespace-normal h-auto" onClick={()=>recovery.attempt?void send(recovery.attempt):submit()} disabled={submitting||!recovery.ready||recovery.needsReview||(!recovery.attempt&&!canStart)}>
               {submitting?<><Loader2 className="h-4 w-4 mr-1.5 animate-spin"/>{t('Requesting…')}</>:t(recovery.attempt?'Recover previous request':'Request inspection')}
             </Button>}
           </DialogFooter>

@@ -17,7 +17,8 @@
 import {InspectionEvidence,inspectionLocalTime,validReportLocation,type InspectionEvidenceData} from '@/components/shared/inspection-evidence'
 import {formatSettlementBdt} from '@/lib/settlement-display'
 import {useWebLocale} from '@/lib/web-locale'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import {useServiceHistory,ServiceHistoryControls,ServiceHistoryPageControls,serviceHistoryFilters,type ServiceHistoryFilters} from '@/components/shared/use-service-history'
+import React, { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -56,18 +57,20 @@ const STATUS_STYLES: Record<string, string> = {
 type Tab = 'all' | 'pending' | 'scheduled' | 'completed' | 'failed'
 const TABS: Tab[] = ['all', 'pending', 'scheduled', 'completed', 'failed']
 
-export function AdminInspectionsPage() {
+export function AdminInspectionsPage(){
+  const params=useNavigationStore(s=>s.pageParams)
+  const owner=useAuthStore(s=>s.user?.userType==='admin'?s.user.id:null)
+  const seed=serviceHistoryFilters(params.inspectionId??'',params.orderId??'')
+  return <AdminInspectionHistory key={JSON.stringify([owner,seed])} owner={owner} seed={seed}/>
+}
+function AdminInspectionHistory({owner,seed}:{owner:string|null;seed:ServiceHistoryFilters}){
   const {t}=useWebLocale()
-  const navigate = useNavigationStore((s) => s.navigate)
-  const [tab, setTab] = useState<Tab>('all')
-  const [rows, setRows] = useState<AdminInspectionRow[]>([])
-  const [stats, setStats] = useState<Stats | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
+  const navigate=useNavigationStore(s=>s.navigate)
+  const history=useServiceHistory<AdminInspectionRow,Stats>('/api/admin/inspections',owner,seed)
+  const {rows,stats,loading,refreshing,error,needsAuth}=history
+  const tab=history.filters.status||'all'
+  const selectedRef=useRef<HTMLDivElement|null>(null)
+  useEffect(()=>{if(seed.recordId&&!loading&&selectedRef.current){selectedRef.current.scrollIntoView({block:'center'});selectedRef.current.focus()}},[seed.recordId,loading])
 
   const [dialog, setDialog] = useState<{ row: AdminInspectionRow; action: 'schedule' | 'complete' | 'fail' } | null>(null)
   const [scheduledAt, setScheduledAt] = useState('')
@@ -76,57 +79,7 @@ export function AdminInspectionsPage() {
   const [dialogError, setDialogError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const inflightRef = useRef(false)
-  const seqRef = useRef(0)
-  const dialogOpenRef = useRef(false)
-  useEffect(() => { dialogOpenRef.current = dialog !== null }, [dialog])
-
-  const load = useCallback(async (which: Tab, background = false) => {
-    if (background && inflightRef.current) return
-    inflightRef.current = true
-    const seq = ++seqRef.current
-    const apply = (fn: () => void) => { if (seq === seqRef.current) fn() }
-    if (background) apply(() => setRefreshing(true))
-    else { setLoading(true); setError('') }
-    try {
-      const qs = which === 'all' ? '' : `?status=${which}`
-      const res = await fetch(`/api/admin/inspections${qs}`, { credentials: 'include' })
-      if (res.status === 401 || res.status === 403) {
-        apply(() => { setNeedsAuth(true); setRows([]); setStats(null) })
-        return
-      }
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        apply(() => setError(json?.error || `Failed to load inspections (HTTP ${res.status})`))
-        return
-      }
-      apply(() => {
-        setRows(Array.isArray(json.data?.inspections) ? json.data.inspections : [])
-        setStats(json.data?.stats ?? null)
-        setNeedsAuth(false)
-        setLastUpdated(new Date())
-      })
-    } catch {
-      apply(() => setError('Network error while loading inspections'))
-    } finally {
-      if (seq === seqRef.current) {
-        inflightRef.current = false
-        setRefreshing(false)
-        setLoading(false)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    load(tab)
-    const id = setInterval(() => { if (!document.hidden && !dialogOpenRef.current) load(tab, true) }, 30_000)
-    return () => clearInterval(id)
-  }, [load, tab])
-
-  // Live tap on the session admin's token-gated room (Task 91): a new buyer
-  // request refreshes the queue instantly — polling is only the degradation.
-  const sessionUser = useAuthStore((s) => s.user)
-  const adminRoom = sessionUser?.userType === 'admin' && sessionUser.id ? `admin:${sessionUser.id}` : ''
+  const adminRoom=owner?'admin:'+owner:''
   const lastEventRef = useRef('')
   useRealtimeRoom(adminRoom ? [adminRoom] : [], {
     onEvent: (message) => {
@@ -134,8 +87,8 @@ export function AdminInspectionsPage() {
       if (key === lastEventRef.current) return
       lastEventRef.current = key
       if (message.event === 'inspection:new') {
-        toast('New inspection requested', { description: 'A buyer asked for an inspection — the queue is refreshing.' })
-        void load(tab, true)
+        toast(t('New inspection requested'),{description:t(history.loadedPages>1?'Refresh the latest page to review new requests.':'The latest page is refreshing.')})
+        void history.refreshLatest()
       }
     },
   })
@@ -187,7 +140,7 @@ export function AdminInspectionsPage() {
         : dialog.action === 'complete' ? 'Inspection completed — report attached'
         : 'Marked failed — the buyer has been notified with your finding')
       setDialog(null)
-      void load(tab, true)
+      void history.reloadRecord(dialog.row.id)
     } catch {
       setDialogError('Network error while updating the inspection')
     } finally {
@@ -203,42 +156,40 @@ export function AdminInspectionsPage() {
             <ArrowRight className="h-4 w-4 mr-1 rotate-180" /> Dashboard
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Inspections</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{t("Inspections")}</h1>
             <p className="text-muted-foreground text-sm">Buyers asking for quality checks before accepting bulk orders</p>
           </div>
         </div>
         <Badge className="bg-primary hover:bg-[#C62828] dark:hover:bg-primary/90 text-white">Admin Panel</Badge>
       </div>
 
-      {needsAuth ? (
+      {(!owner||needsAuth) ? (
         <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 p-6 text-center">
           <p className="font-semibold text-amber-900 dark:text-amber-100">Admin access required</p>
           <p className="text-sm text-amber-800 dark:text-amber-200 mt-1">Sign in with an admin account to run inspections.</p>
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <p className="text-xs text-muted-foreground">{t('Counts cover the full recorded inspection registry before filters.')}</p>
+          <div className="flex flex-wrap items-center gap-2 text-xs" data-inspection-global-stats>
             <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Total</span><span className="font-semibold tabular-nums">{stats?.total ?? '…'}</span></span>
-            <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Pending</span><span className="font-semibold tabular-nums text-amber-700 dark:text-amber-300">{stats?.pending ?? 0}</span></span>
-            <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Scheduled</span><span className="font-semibold tabular-nums text-primary">{stats?.scheduled ?? 0}</span></span>
-            <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Completed</span><span className="font-semibold tabular-nums text-green-700 dark:text-green-300">{stats?.completed ?? 0}</span></span>
-            <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Failed</span><span className="font-semibold tabular-nums text-red-700 dark:text-red-300">{stats?.failed ?? 0}</span></span>
+            <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Pending</span><span className="font-semibold tabular-nums text-amber-700 dark:text-amber-300">{stats?(stats.pending??0):'…'}</span></span>
+            <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Scheduled</span><span className="font-semibold tabular-nums text-primary">{stats?(stats.scheduled??0):'…'}</span></span>
+            <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Completed</span><span className="font-semibold tabular-nums text-green-700 dark:text-green-300">{stats?(stats.completed??0):'…'}</span></span>
+            <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Failed</span><span className="font-semibold tabular-nums text-red-700 dark:text-red-300">{stats?(stats.failed??0):'…'}</span></span>
             <div className="flex-1" />
-            <Button variant="ghost" size="sm" onClick={() => load(tab)} disabled={refreshing} className="text-muted-foreground">
+            <Button variant="ghost" size="sm" onClick={()=>void history.refresh()} disabled={refreshing} className="text-muted-foreground min-h-11">
               <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
               <span className="sr-only">Refresh</span>
             </Button>
           </div>
 
+          <ServiceHistoryControls kind="inspection" filters={history.filters} onApply={history.setFilters} statuses={TABS.filter(s=>s!=='all')} showStatus={false}/>
           <div className="flex flex-wrap gap-2">
-            {TABS.map((t) => (
-              <Button key={t} variant={tab === t ? 'default' : 'outline'} size="sm" className="min-h-11 text-xs capitalize" onClick={() => setTab(t)}>
-                {t}
-              </Button>
-            ))}
+            {TABS.map(s=><Button key={s} variant={tab===s?'default':'outline'} size="sm" className="min-h-11 text-xs capitalize" aria-pressed={tab===s} onClick={()=>history.setFilters({...history.filters,status:s==='all'?'':s})}>{t(s)}</Button>)}
           </div>
 
-          {error && <div className="rounded-md border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-700 dark:text-red-300">{error}</div>}
+          {error && <div role="alert" className="rounded-md border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-700 dark:text-red-300">{error}</div>}
 
           {loading ? (
             <div className="space-y-3">
@@ -247,15 +198,15 @@ export function AdminInspectionsPage() {
           ) : rows.length === 0 ? (
             <div className="rounded-lg border border-dashed p-8 text-center">
               <div className="flex justify-center mb-2"><ClipboardCheck className="h-8 w-8 text-muted-foreground/40" /></div>
-              <p className="font-medium">No inspections here</p>
+              <p className="font-medium">{t("No matching inspections")}</p>
               <p className="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
-                When a buyer requests an inspection on their order, it lands here live — schedule it, complete it with the report, or fail it with the finding.
+                {t("Review actual inspection requests, recorded slots and outcomes.")}
               </p>
             </div>
           ) : (
             <div className="rounded-lg border divide-y">
               {rows.map((r) => (
-                <div key={r.id} data-testid="admin-inspection-row" data-inspection-id={r.id} className="p-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
+                <div key={r.id} data-testid="admin-inspection-row" data-inspection-id={r.id} ref={seed.recordId===r.id?selectedRef:undefined} tabIndex={seed.recordId===r.id?-1:undefined} className={`p-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3 ${seed.recordId===r.id?"bg-muted/40":""}`}>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <p className="font-medium text-sm">#{r.orderNumber || r.orderId}</p>
@@ -266,6 +217,8 @@ export function AdminInspectionsPage() {
                     <p className="text-xs text-muted-foreground mt-0.5">
                       {r.buyerName || 'A buyer'} · {t('Requested')} {inspectionLocalTime(r.createdAt)}
                     </p>
+                    <p className="text-xs text-muted-foreground break-all">{t('Inspection reference')}: {r.id}</p>
+                    <p className="text-xs text-muted-foreground break-all">{t('Related order reference')}: {r.orderId}</p>
                     <InspectionEvidence inspection={r}/>
                     {validReportLocation(r.reportUrl) && (
                       <a href={r.reportUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 text-xs text-primary hover:underline mt-1">
@@ -275,12 +228,12 @@ export function AdminInspectionsPage() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {r.status === 'pending' && (
-                      <Button size="sm" className="min-h-11 text-xs" disabled={busyId === r.id} onClick={() => openDialog(r, 'schedule')}>Schedule</Button>
+                      <Button size="sm" className="min-h-11 text-xs" disabled={submitting} onClick={() => openDialog(r, 'schedule')}>Schedule</Button>
                     )}
                     {r.status === 'scheduled' && (
                       <>
-                        <Button size="sm" className="min-h-11 text-xs" disabled={busyId === r.id} onClick={() => openDialog(r, 'complete')}>Complete</Button>
-                        <Button variant="outline" size="sm" className="min-h-11 text-xs text-red-600 hover:text-red-700" disabled={busyId === r.id} onClick={() => openDialog(r, 'fail')}>Fail</Button>
+                        <Button size="sm" className="min-h-11 text-xs" disabled={submitting} onClick={() => openDialog(r, 'complete')}>Complete</Button>
+                        <Button variant="outline" size="sm" className="min-h-11 text-xs text-red-600 hover:text-red-700" disabled={submitting} onClick={() => openDialog(r, 'fail')}>Fail</Button>
                       </>
                     )}
                   </div>
@@ -289,9 +242,7 @@ export function AdminInspectionsPage() {
             </div>
           )}
 
-          <p className="text-[11px] text-muted-foreground text-right">
-            {lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString('en-GB')} · auto-refreshes every 30s · live taps on admin room` : ''}
-          </p>
+          <ServiceHistoryPageControls kind="inspection" loaded={rows.length} page={history.page} loadingMore={history.loadingMore} refreshing={refreshing} onMore={()=>void history.loadMore()} loadedPages={history.loadedPages} lastUpdated={history.lastUpdated}/>
         </>
       )}
 

@@ -12,8 +12,9 @@
 
 import {SampleEvidence,sampleAddressEvidenceText,sampleQuantityLabel,type SampleEvidenceData} from '@/components/shared/sample-evidence'
 import {useWebLocale} from '@/lib/web-locale'
+import {useServiceHistory,ServiceHistoryControls,ServiceHistoryPageControls,serviceHistoryFilters,type ServiceHistoryFilters} from '@/components/shared/use-service-history'
 import {exactNonNegativePurchaseQuantity} from '@/lib/purchase-quantity'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -58,70 +59,26 @@ function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
-export function SupplierSamplesPage() {
+export function SupplierSamplesPage(){
+  const params=useNavigationStore(s=>s.pageParams)
+  const {user,isAuthenticated}=useAuthStore()
+  const owner=user?.userType==='supplier'?user.id:null
+  const seed=serviceHistoryFilters(params.sampleId??'',params.productId??'')
+  return <SellerSampleHistory key={JSON.stringify([owner,seed])} owner={owner} authenticated={isAuthenticated} seed={seed}/>
+}
+function SellerSampleHistory({owner,authenticated:isAuthenticated,seed}:{owner:string|null;authenticated:boolean;seed:ServiceHistoryFilters}){
   const {t}=useWebLocale()
-  const navigate = useNavigationStore((s) => s.navigate)
-  const { isAuthenticated } = useAuthStore()
-  const [sellerId, setSellerId] = useState('')
-  const [samples, setSamples] = useState<SupplierSampleRow[]>([])
-  const [stats, setStats] = useState<SampleStats | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState('')
-  const [needsProfile, setNeedsProfile] = useState(false)
-  const [busyId, setBusyId] = useState<string | null>(null)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
-
-  // Ship dialog: declared sample value (0 = free — honest default).
-  const [shipDialog, setShipDialog] = useState<SupplierSampleRow | null>(null)
-  const [shipPrice, setShipPrice] = useState('')
-  const [shipError, setShipError] = useState('')
-  const [shipping, setShipping] = useState(false)
-
-  const inflightRef = useRef(false)
-  const seqRef = useRef(0)
-
-  const load = useCallback(async (background = false) => {
-    if (background && inflightRef.current) return
-    inflightRef.current = true
-    const seq = ++seqRef.current
-    const apply = (fn: () => void) => { if (seq === seqRef.current) fn() }
-    if (background) apply(() => setRefreshing(true))
-    else { setLoading(true); setError('') }
-    try {
-      const res = await fetch('/api/supplier/samples', { credentials: 'include' })
-      if (res.status === 401 || res.status === 403) {
-        apply(() => { setNeedsProfile(true); setSamples([]); setStats(null) })
-        return
-      }
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        apply(() => setError(json?.error || `Failed to load sample requests (HTTP ${res.status})`))
-        return
-      }
-      apply(() => {
-        setSamples(Array.isArray(json.data?.samples) ? json.data.samples : [])
-        setStats(json.data?.stats ?? null)
-        setLastUpdated(new Date())
-        setNeedsProfile(false)
-        setError('')
-      })
-    } catch {
-      apply(() => setError('Network error while loading sample requests'))
-    } finally {
-      if (seq === seqRef.current) {
-        inflightRef.current = false
-        setRefreshing(false)
-        setLoading(false)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    load()
-    const id = setInterval(() => { if (!document.hidden) load(true) }, 30_000)
-    return () => clearInterval(id)
-  }, [load])
+  const navigate=useNavigationStore(s=>s.navigate)
+  const [sellerId,setSellerId]=useState('')
+  const history=useServiceHistory<SupplierSampleRow,SampleStats>('/api/supplier/samples',owner,seed)
+  const {rows:samples,stats,loading,refreshing,error,needsAuth:needsProfile}=history
+  const [busyId,setBusyId]=useState<string|null>(null)
+  const selectedRef=useRef<HTMLDivElement|null>(null)
+  useEffect(()=>{if(seed.recordId&&!loading&&selectedRef.current){selectedRef.current.scrollIntoView({block:'center'});selectedRef.current.focus()}},[seed.recordId,loading])
+  const [shipDialog,setShipDialog]=useState<SupplierSampleRow|null>(null)
+  const [shipPrice,setShipPrice]=useState('')
+  const [shipError,setShipError]=useState('')
+  const [shipping,setShipping]=useState(false)
 
   // Session seller room id — from the real profile projection (no fabrication;
   // the same projection the seller order console uses).
@@ -129,6 +86,7 @@ export function SupplierSamplesPage() {
     let cancelled = false
     ;(async () => {
       try {
+        if(!owner)return
         const res = await fetch('/api/profile/me', { credentials: 'include' })
         if (!res.ok) return // signed out → no live feed, honest
         const data = await res.json()
@@ -139,7 +97,7 @@ export function SupplierSamplesPage() {
       }
     })()
     return () => { cancelled = true }
-  }, [])
+  },[owner])
 
   // Live taps on the supplier's own token-gated seller room (Task 90):
   // a buyer's new request ('sample:new') or a status change ('sample:status')
@@ -151,10 +109,10 @@ export function SupplierSamplesPage() {
       if (key === lastEventRef.current) return
       lastEventRef.current = key
       if (message.event === 'sample:new') {
-        toast('New sample request', { description: 'A buyer asked for a sample — the queue is refreshing.' })
-        void load(true)
+        toast(t('New sample request'),{description:t(history.loadedPages>1?'Refresh the latest page to review new requests.':'The latest page is refreshing.')})
+        void history.refreshLatest()
       } else if (message.event === 'sample:status') {
-        void load(true)
+        void history.refreshLatest()
       }
     },
   })
@@ -174,7 +132,7 @@ export function SupplierSamplesPage() {
         return
       }
       toast.success('Sample request cancelled — the buyer has been notified')
-      void load(true)
+      void history.reloadRecord(s.id)
     } catch {
       toast.error('Network error while cancelling')
     } finally {
@@ -214,7 +172,7 @@ export function SupplierSamplesPage() {
       }
       toast.success('Marked shipped — the buyer has been notified')
       setShipDialog(null)
-      void load(true)
+      void history.reloadRecord(shipDialog.id)
     } catch {
       setShipError('Network error while shipping')
     } finally {
@@ -222,7 +180,7 @@ export function SupplierSamplesPage() {
     }
   }
 
-  if (!loading && !isAuthenticated) {
+  if(!owner||(!loading&&!isAuthenticated)) {
     return <AccountGate title="Sign in as a supplier to view sample requests" message="Sample requests are tied to your supplier account. Sign in to continue." showBecomeSupplier />
   }
 
@@ -234,11 +192,11 @@ export function SupplierSamplesPage() {
             <ArrowRight className="h-4 w-4 mr-1 rotate-180" /> Dashboard
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Sample Requests</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{t("Sample Requests")}</h1>
             <p className="text-muted-foreground text-sm">Buyers trying your products before bulk cartons</p>
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => load()} disabled={refreshing} className="text-muted-foreground">
+        <Button variant="ghost" size="sm" onClick={()=>void history.refresh()} disabled={refreshing} className="text-muted-foreground min-h-11">
           <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
           <span className="sr-only">Refresh</span>
         </Button>
@@ -251,7 +209,8 @@ export function SupplierSamplesPage() {
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <p className="text-xs text-muted-foreground">{t('Counts cover your full recorded sample history before filters.')}</p>
+          <div className="flex flex-wrap items-center gap-2 text-xs" data-sample-global-stats>
             <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Total</span><span className="font-semibold tabular-nums">{stats?.total ?? '…'}</span></span>
             <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Awaiting shipment</span><span className="font-semibold tabular-nums text-amber-700 dark:text-amber-300">{stats?.requested ?? '…'}</span></span>
             <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Shipped</span><span className="font-semibold tabular-nums text-primary">{stats?.shipped ?? '…'}</span></span>
@@ -259,7 +218,8 @@ export function SupplierSamplesPage() {
             <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1"><span className="text-muted-foreground">Cancelled</span><span className="font-semibold tabular-nums">{stats?.cancelled ?? '…'}</span></span>
           </div>
 
-          {error && <div className="rounded-md border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-700 dark:text-red-300">{error}</div>}
+          <ServiceHistoryControls kind="sample" filters={history.filters} onApply={history.setFilters} statuses={['requested','shipped','delivered','cancelled']}/>
+          {error && <div role="alert" className="rounded-md border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-700 dark:text-red-300">{error}</div>}
 
           {loading ? (
             <div className="space-y-3">
@@ -268,15 +228,15 @@ export function SupplierSamplesPage() {
           ) : samples.length === 0 ? (
             <div className="rounded-lg border border-dashed p-8 text-center">
               <div className="flex justify-center mb-2"><PackageOpen className="h-8 w-8 text-muted-foreground/40" /></div>
-              <p className="font-medium">No sample requests yet</p>
+              <p className="font-medium">{t(history.filters.recordId||history.filters.parentId||history.filters.status?"No matching sample requests":"No sample requests yet")}</p>
               <p className="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
-                When a buyer taps "Order a sample first" on one of your products, the request lands here — live, with their address snapshot.
+                {t("Review actual buyer sample requests and recorded delivery details.")}
               </p>
             </div>
           ) : (
             <div className="rounded-lg border divide-y">
               {samples.map((s) => (
-                <div key={s.id} data-testid="sample-request-row" data-sample-id={s.id} className="p-3">
+                <div key={s.id} data-testid="sample-request-row" data-sample-id={s.id} ref={seed.recordId===s.id?selectedRef:undefined} tabIndex={seed.recordId===s.id?-1:undefined} className={`p-3 ${seed.recordId===s.id?"bg-muted/40":""}`}>
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
                     <div className="flex items-start gap-3 min-w-0 flex-1">
                       <div className="h-14 w-14 rounded-md overflow-hidden bg-muted shrink-0 flex items-center justify-center">
@@ -288,13 +248,15 @@ export function SupplierSamplesPage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-medium text-sm break-words">{s.product?.name || '(deleted product)'}</p>
+                          <p className="font-medium text-sm break-words">{s.requestedItem?.productName??s.product?.name??t('Product unavailable')}</p>
                           <Badge variant="outline" className={`text-[10px] capitalize ${STATUS_STYLES[s.status]}`}>{s.status}</Badge>
 
                         </div>
                         <p className="text-xs text-muted-foreground mt-0.5">
                           {s.buyerName || 'A buyer'} · {fmtDate(s.createdAt)}
                         </p>
+                        <p className="text-xs text-muted-foreground break-all">{t('Sample reference')}: {s.id}</p>
+                        {(s.requestedItem?.productId??s.product?.id)&&<p className="text-xs text-muted-foreground break-all">{t('Product reference')}: {s.requestedItem?.productId??s.product?.id}</p>}
                         <SampleEvidence sample={s}/>
                         {s.shippingAddress ? (
                           <p className="text-[11px] text-muted-foreground mt-1 flex items-start gap-1">
@@ -333,9 +295,8 @@ export function SupplierSamplesPage() {
             </div>
           )}
 
-          <p className="text-[11px] text-muted-foreground text-right">
-            {lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString('en-GB')} · auto-refreshes every 30s · live taps on seller room` : ''}
-          </p>
+          <ServiceHistoryPageControls kind="sample" loaded={samples.length} page={history.page} loadingMore={history.loadingMore} refreshing={history.refreshing} onMore={()=>void history.loadMore()} loadedPages={history.loadedPages} lastUpdated={history.lastUpdated}/>
+
         </>
       )}
 
