@@ -3,13 +3,26 @@ import {readRfqOutcome,rfqOutcomeLink,type RfqOutcome} from './rfq-notification-
 export type ServiceTarget =
  | {kind:'sample';id:string;evidence:'recorded'|'legacy_exact_reference'}
  | {kind:'inspection';id:string;orderId:string;evidence:'recorded'|'legacy_exact_reference'}
+export type ComplaintTarget =
+ | {kind:'complaint';id:string;evidence:'recorded'|'legacy_exact_reference'}
+ | {kind:'shipment';orderId:string;shipmentId:string;evidence:'recorded'|'legacy_exact_reference'}
+ | {kind:'notice_only';evidence:'recorded'|'legacy_exact_reference'}
 export type RfqRevisionTarget =
  | {rfqId:string;quoteId:string;revision:number;revisionRequestId:string;event:'requested'|'declined'|'revised';evidence:'recorded'}
  | {rfqId:string;evidence:'legacy_exact_request'}
 export type NoticeDestination={page:string;params?:Record<string,string>}
-type TargetFields={serviceTarget?:unknown;rfqRevisionTarget?:unknown;rfqOutcome?:unknown;unavailableTypedTarget?:boolean}
+type TargetFields={complaintTarget?:unknown;serviceTarget?:unknown;rfqRevisionTarget?:unknown;rfqOutcome?:unknown;unavailableTypedTarget?:boolean}
 type LegacyFields={type?:string;relatedId?:string|null;relatedShipmentId?:string|null;relatedPaymentId?:string|null;actionUrl?:string|null}
 const id=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0
+export function readComplaintTarget(value:unknown):ComplaintTarget|null{
+  if(!value||typeof value!=='object')return null
+  const v=value as Record<string,unknown>
+  if(v.evidence!=='recorded'&&v.evidence!=='legacy_exact_reference')return null
+  if(v.kind==='complaint'&&id(v.id))return {kind:'complaint',id:v.id,evidence:v.evidence}
+  if(v.kind==='shipment'&&id(v.orderId)&&id(v.shipmentId))return {kind:'shipment',orderId:v.orderId,shipmentId:v.shipmentId,evidence:v.evidence}
+  if(v.kind==='notice_only')return {kind:'notice_only',evidence:v.evidence}
+  return null
+}
 export function readServiceTarget(value:unknown):ServiceTarget|null{
   if(!value||typeof value!=='object')return null
   const v=value as Record<string,unknown>
@@ -26,19 +39,25 @@ export function readRfqRevisionTarget(value:unknown):RfqRevisionTarget|null{
   if(v.evidence!=='recorded'||!id(v.quoteId)||!id(v.revisionRequestId)||typeof v.revision!=='number'||!Number.isSafeInteger(v.revision)||v.revision<0||!(v.event==='requested'||v.event==='declined'||v.event==='revised'))return null
   return {rfqId:v.rfqId,quoteId:v.quoteId,revision:v.revision,revisionRequestId:v.revisionRequestId,event:v.event,evidence:v.evidence}
 }
-export function typedNoticeFields(v:TargetFields):{serviceTarget:ServiceTarget|null;rfqRevisionTarget:RfqRevisionTarget|null;rfqOutcome:RfqOutcome|null;unavailableTypedTarget:boolean}{
-  const serviceTarget=readServiceTarget(v.serviceTarget),rfqRevisionTarget=readRfqRevisionTarget(v.rfqRevisionTarget),rfqOutcome=readRfqOutcome(v.rfqOutcome)
-  return {serviceTarget,rfqRevisionTarget,rfqOutcome,unavailableTypedTarget:!!v.unavailableTypedTarget||v.serviceTarget!=null&&!serviceTarget||v.rfqRevisionTarget!=null&&!rfqRevisionTarget||v.rfqOutcome!=null&&!rfqOutcome}
+export function typedNoticeFields(v:TargetFields):{complaintTarget:ComplaintTarget|null;serviceTarget:ServiceTarget|null;rfqRevisionTarget:RfqRevisionTarget|null;rfqOutcome:RfqOutcome|null;unavailableTypedTarget:boolean}{
+  const complaintTarget=readComplaintTarget(v.complaintTarget),serviceTarget=readServiceTarget(v.serviceTarget),rfqRevisionTarget=readRfqRevisionTarget(v.rfqRevisionTarget),rfqOutcome=readRfqOutcome(v.rfqOutcome)
+  return {complaintTarget,serviceTarget,rfqRevisionTarget,rfqOutcome,unavailableTypedTarget:!!v.unavailableTypedTarget||v.complaintTarget!=null&&!complaintTarget||v.serviceTarget!=null&&!serviceTarget||v.rfqRevisionTarget!=null&&!rfqRevisionTarget||v.rfqOutcome!=null&&!rfqOutcome}
 }
 export function hasTypedNoticeTarget(v:TargetFields){
-  return !!v.unavailableTypedTarget||v.serviceTarget!=null||v.rfqRevisionTarget!=null||v.rfqOutcome!=null
+  return !!v.unavailableTypedTarget||v.complaintTarget!=null||v.serviceTarget!=null||v.rfqRevisionTarget!=null||v.rfqOutcome!=null
 }
 export function typedNoticeDestination(v:TargetFields,userType?:string|null):NoticeDestination|null{
   const target=typedNoticeFields(v)
   // Conflicting or malformed typed relations are not a reason to guess a
   // generic legacy route. Let the recipient inspect the actual notice.
-  const count=Number(!!target.serviceTarget)+Number(!!target.rfqRevisionTarget)+Number(!!target.rfqOutcome)
+  const count=Number(!!target.complaintTarget)+Number(!!target.serviceTarget)+Number(!!target.rfqRevisionTarget)+Number(!!target.rfqOutcome)
   if(target.unavailableTypedTarget||count!==1)return null
+  const complaint=target.complaintTarget
+  if(complaint){
+    if(complaint.kind==='complaint'&&(userType==='buyer'||userType==='admin'))return {page:userType==='admin'?'admin-complaints':'buyer-complaints',params:{complaintId:complaint.id}}
+    if(complaint.kind==='shipment'&&userType==='supplier')return {page:'seller-order-detail',params:{orderId:complaint.orderId,subOrderId:complaint.shipmentId}}
+    return null
+  }
   const service=target.serviceTarget
   if(service){
     if(service.kind==='sample'){
@@ -66,6 +85,8 @@ export function typedNoticeDestination(v:TargetFields,userType?:string|null):Not
 }
 export function typedNoticeActionLabel(v:TargetFields,userType?:string|null):string|null{
   if(!typedNoticeDestination(v,userType))return hasTypedNoticeTarget(v)?'Back to notifications':null
+  const complaint=readComplaintTarget(v.complaintTarget)
+  if(complaint)return complaint.kind==='shipment'?'View related shipment':'View recorded complaint'
   const service=readServiceTarget(v.serviceTarget)
   if(service)return service.kind==='sample'?'View this sample request':'View this inspection request'
   const revision=readRfqRevisionTarget(v.rfqRevisionTarget)

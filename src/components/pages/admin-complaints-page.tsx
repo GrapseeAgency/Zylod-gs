@@ -1,6 +1,8 @@
 'use client'
+import {useWebLocale} from '@/lib/web-locale'
+import {ComplaintArchiveFilters,ComplaintArchivePageControls,complaintFilters,useComplaintArchive} from '@/components/complaints/complaint-archive'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {useRef,useState} from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
@@ -72,8 +74,6 @@ const TAB_LABELS: Record<ComplaintTab, string> = {
   withdrawn: 'Withdrawn',
 }
 
-const REFRESH_INTERVAL_MS = 30_000
-
 const chipClass = 'text-[10px] font-bold bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-lg px-2 py-1 text-slate-500 dark:text-neutral-400'
 
 // Complaint status → shadcn Badge tone (real statuses only)
@@ -92,18 +92,12 @@ function formatTimestamp(iso: string): string {
 }
 
 export function AdminComplaintsPage() {
-  const { navigate } = useNavigationStore()
-
-  const [complaints, setComplaints] = useState<ApiAdminComplaint[]>([])
-  const [counts, setCounts] = useState<ApiComplaintCounts | null>(null)
-  const [dataNotes, setDataNotes] = useState<string[]>([])
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState('')
-  const [refreshError, setRefreshError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
-  const [tab, setTab] = useState<ComplaintTab>('all')
+  const actor=useAuthStore(s=>s.user?.id),params=useNavigationStore(s=>s.pageParams)
+  return <AdminComplaintHistory key={JSON.stringify([actor,params])}/>
+}
+function AdminComplaintHistory() {
+  const {navigate,pageParams}=useNavigationStore(),{t:translate}=useWebLocale()
+  const owner=useAuthStore(s=>s.user?.id)
 
   // Review dialog state (no optimistic moves — server response applied on 200)
   const [dialog, setDialog] = useState<{ complaint: ApiAdminComplaint; action: 'resolve' | 'reject' } | null>(null)
@@ -118,63 +112,12 @@ export function AdminComplaintsPage() {
   // Start-review single-flight
   const [startingId, setStartingId] = useState<string | null>(null)
 
-  const inflightRef = useRef(false)
-  const seqRef = useRef(0)
-  const dialogOpenRef = useRef(false)
-  useEffect(() => {
-    dialogOpenRef.current = dialog !== null
-  }, [dialog])
-
-  const loadComplaints = useCallback(async (background = false) => {
-    // A background refresh never fights a foreground load; a tab switch always wins.
-    if (background && inflightRef.current) return
-    inflightRef.current = true
-    const seq = ++seqRef.current
-    const apply = (fn: () => void) => { if (seq === seqRef.current) fn() }
-    if (background) apply(() => setRefreshing(true))
-    else {
-      setLoading(true)
-      setError('')
-      setRefreshError('')
-    }
-    apply(() => setRefreshError(''))
-    try {
-      const res = await fetch(`/api/admin/complaints?status=${tab}&take=100`, { credentials: 'include' })
-      if (res.status === 401 || res.status === 403) {
-        apply(() => { setNeedsAuth(true); setComplaints([]); setCounts(null) })
-        return
-      }
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        const msg = json?.error || `Failed to load complaints (HTTP ${res.status})`
-        apply(() => { if (background) setRefreshError(msg); else setError(msg) })
-        return
-      }
-      apply(() => {
-        setComplaints(Array.isArray(json.data?.complaints) ? json.data.complaints : [])
-        setCounts(json.data?.counts ?? null)
-        setDataNotes(Array.isArray(json.data?.dataNotes) ? json.data.dataNotes : [])
-        setLastUpdated(new Date())
-        setNeedsAuth(false)
-      })
-    } catch {
-      const msg = 'Network error while loading complaints. Check your connection and retry.'
-      apply(() => { if (background) setRefreshError(msg); else setError(msg) })
-    } finally {
-      if (seq === seqRef.current) {
-        inflightRef.current = false
-        setRefreshing(false)
-        setLoading(false)
-      }
-    }
-  }, [tab])
-
-  // Initial load + auto-refresh every 30s (cleared on unmount, paused while the review dialog is open)
-  useEffect(() => {
-    loadComplaints()
-    const id = setInterval(() => { if (!dialogOpenRef.current) loadComplaints(true) }, REFRESH_INTERVAL_MS)
-    return () => clearInterval(id)
-  }, [loadComplaints])
+  const history=useComplaintArchive<ApiAdminComplaint,ApiComplaintCounts>('admin',owner,complaintFilters(pageParams),dialog!==null)
+  const {rows:complaints,counts,notes:dataNotes,loading,refreshing,needsAuth,lastUpdated}=history
+  const tab=history.filters.status
+  const setTab=(status:ComplaintTab)=>history.setFilters(f=>({...f,status}))
+  const error=complaints.length?'':history.error,refreshError=complaints.length?history.error:''
+  const loadComplaints=()=>history.refresh()
 
   // Task 86 — live tap on the session admin's own token-gated admin:<id> room:
   // the moment any buyer files a complaint the queue refreshes itself (no
@@ -189,7 +132,7 @@ export function AdminComplaintsPage() {
       lastEventRef.current = key
       if (message.event === 'complaint:new') {
         toast('New complaint filed', { description: 'A buyer filed a complaint — the queue is refreshing.' })
-        void loadComplaints(true)
+        void history.refreshLatest()
       }
     },
   })
@@ -237,11 +180,8 @@ export function AdminComplaintsPage() {
       }
       // Real 2xx — apply the server-serialized row, then refresh counts.
       const updated = json.data as ApiAdminComplaint
-      setComplaints((prev) =>
-        prev.map((c) => (c.id === updated.id ? { ...updated, buyerName: c.buyerName, categoryLabel: c.categoryLabel } : c))
-      )
       toast.success(json.message || 'Complaint moved into review.')
-      loadComplaints(true)
+      void history.reloadRecord(updated.id)
     } catch {
       const msg = 'Network error while starting the review. Check your connection and retry.'
       toast.error(msg)
@@ -280,12 +220,9 @@ export function AdminComplaintsPage() {
       }
       // Real 2xx — apply the server's serialized row, toast, then refresh counts.
       const updated = json.data as ApiAdminComplaint
-      setComplaints((prev) =>
-        prev.map((c) => (c.id === updated.id ? { ...updated, buyerName: c.buyerName, categoryLabel: c.categoryLabel } : c))
-      )
       toast.success(json.message || `Complaint ${action === 'resolve' ? 'resolved' : 'rejected'}.`)
       closeDialog()
-      loadComplaints(true)
+      void history.reloadRecord(updated.id)
     } catch {
       const msg = 'Network error while submitting the decision. Check your connection and retry.'
       setDialogError(msg)
@@ -322,17 +259,17 @@ export function AdminComplaintsPage() {
             <Scale className="h-5 w-5 text-amber-600 dark:text-amber-400" />
           </div>
           <div>
-            <h1 className="text-lg md:text-xl font-black tracking-tight">Complaints</h1>
+            <h1 className="text-lg md:text-xl font-black tracking-tight">{translate('Complaints')}</h1>
             <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Every decision is audit-logged. Resolve or reject only with a real note — the buyer sees it verbatim.</p>
           </div>
         </div>
         <div className="flex items-center gap-3">
           {lastUpdated && (
-            <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">Updated {lastUpdated.toLocaleTimeString('en-GB')} · auto-refreshes every 30s</span>
+            <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">Updated {lastUpdated.toLocaleTimeString('en-GB')}</span>
           )}
           <Button
             variant="outline"
-            onClick={() => loadComplaints(true)}
+            onClick={() => loadComplaints()}
             disabled={refreshing}
             className="min-h-11 px-3 rounded-xl text-xs font-bold gap-1.5 border-slate-200 dark:border-neutral-800 dark:border-neutral-700"
           >
@@ -346,21 +283,22 @@ export function AdminComplaintsPage() {
         <div className="flex items-start gap-2 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-900 rounded-2xl px-4 py-3 text-xs text-amber-700 dark:text-amber-400 font-bold">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
           <span className="break-words">{refreshError}</span>
-          <button onClick={() => loadComplaints(true)} className="ml-auto underline underline-offset-2 shrink-0">Retry</button>
+          <button onClick={() => loadComplaints()} className="ml-auto underline underline-offset-2 shrink-0">Retry</button>
         </div>
       )}
 
+      <ComplaintArchiveFilters filters={history.filters} onApply={history.setFilters} showStatus={false}/>
       {/* Status tabs with real counts */}
       <div className="flex flex-wrap items-center gap-2">
         {(Object.keys(TAB_LABELS) as ComplaintTab[]).map((t) => {
           const n = tabCount(t)
           return (
             <button
-              key={t}
+              key={t} aria-pressed={tab===t}
               onClick={() => setTab(t)}
               className={`min-h-11 px-4 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${tab === t ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300 hover:border-slate-300 dark:hover:border-slate-600'}`}
             >
-              {TAB_LABELS[t]}
+              {translate(TAB_LABELS[t])}
               <span className={`tabular-nums ${tab === t ? 'text-white/80' : 'text-slate-400 dark:text-neutral-500'}`}>{n == null ? '' : n.toLocaleString('en-BD')}</span>
             </button>
           )
@@ -389,9 +327,9 @@ export function AdminComplaintsPage() {
           {tab === 'all' ? (
             <>
               <Inbox className="h-10 w-10 text-slate-300 dark:text-neutral-700 dark:text-neutral-300 mx-auto" />
-              <h2 className="text-sm font-black">No complaints yet</h2>
+              <h2 className="text-sm font-black">{translate('No matching complaints')}</h2>
               <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-md mx-auto leading-relaxed">
-                The complaints table currently holds zero rows — real counts, not a placeholder. When a buyer files a complaint it will appear here for review.
+                {translate('No recorded complaints match these filters.')}
               </p>
             </>
           ) : (
@@ -399,7 +337,7 @@ export function AdminComplaintsPage() {
               <CheckCircle2 className={`h-10 w-10 mx-auto ${tab === 'resolved' || tab === 'rejected' || tab === 'withdrawn' ? 'text-emerald-500' : 'text-slate-300 dark:text-neutral-700'}`} />
               <h2 className="text-sm font-black">No {TAB_LABELS[tab].toLowerCase()} complaints</h2>
               <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-md mx-auto leading-relaxed">
-                No complaint currently has status &ldquo;{tab}&rdquo;. Switch to All to see every complaint in the database.
+                {translate('No recorded complaints match these filters.')}
               </p>
             </>
           )}
@@ -408,7 +346,7 @@ export function AdminComplaintsPage() {
         <div className="max-h-[70vh] overflow-y-auto scrollbar-thin pr-1 space-y-3">
           {complaints.map((c) => (
             <div
-              key={c.id}
+              key={c.id} data-complaint-id={c.id}
               className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 p-4 md:p-5 space-y-3 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
             >
               {/* Top row: category chip + title + status badge */}
@@ -442,11 +380,11 @@ export function AdminComplaintsPage() {
                   <div className="min-w-0">
                     <p className="text-[10px] uppercase tracking-wider font-black text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Order</p>
                     {c.orderId ? (
-                      <p className="text-xs font-bold text-slate-700 dark:text-neutral-300 truncate font-mono">{c.orderId}</p>
+                      <p className="text-xs font-bold text-slate-700 dark:text-neutral-300 break-all font-mono">{c.orderId}</p>
                     ) : (
                       <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Not order-related</p>
                     )}
-                    {c.subOrderId && <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 truncate font-mono">sub {c.subOrderId}</p>}
+                    {c.subOrderId && <p className="text-[10px] text-slate-600 dark:text-neutral-400 break-all font-mono">{translate('Shipment reference')}: {c.subOrderId}</p>}
                   </div>
                 </div>
               </div>
@@ -465,7 +403,7 @@ export function AdminComplaintsPage() {
                 <div className="rounded-xl border px-3 py-2 space-y-1 text-xs">
                   {c.remedy?.kind==='recorded_external_refunds'? <><p className="font-semibold">Linked completed external refunds (no new transfer)</p>
                     {c.remedy.transfers.map(t=><p key={t.id}>৳{t.amount.toLocaleString('en-BD',{maximumFractionDigits:2})} · {t.rail==='return_refund'?'Return refund':'Cancellation refund'} · ref {t.reference} · {new Date(t.settledAt).toLocaleString()}</p>)}
-                    </>:<p className="text-muted-foreground">Review decision recorded; no financial transfer linked.</p>}
+                    </>:<p className="text-muted-foreground">{translate('Review decision recorded; no financial transfer linked.')}</p>}
                 </div>
               )}
               {c.resolutionNote && (
@@ -519,6 +457,7 @@ export function AdminComplaintsPage() {
         </div>
       )}
 
+      <ComplaintArchivePageControls loaded={complaints.length} page={history.page} pages={history.pages} loadingMore={history.loadingMore} refreshing={refreshing} onMore={history.loadMore}/>
       {/* Honest data notes straight from the API */}
       {!loading && dataNotes.length > 0 && complaints.length > 0 && (
         <div className="rounded-2xl border border-slate-100 dark:border-neutral-800 bg-slate-50/60 dark:bg-background/40 p-4 space-y-1">

@@ -284,6 +284,7 @@ export function HelpCenterPage() {
           )}
         </div>
 
+        {userRole==='buyer'&&<div className="flex flex-wrap gap-2"><button type="button" onClick={()=>navigate('dispute-center',{})} className="min-h-11 rounded-xl px-3 border bg-card text-sm font-semibold">{t('File a complaint')}</button><button type="button" onClick={()=>navigate('buyer-complaints',{})} className="min-h-11 rounded-xl px-3 border bg-card text-sm font-semibold">{t('View recorded complaints')}</button></div>}
         {/* Direct Actions (Tickets & Reports) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <button

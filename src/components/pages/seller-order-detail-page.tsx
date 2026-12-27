@@ -101,6 +101,7 @@ export function SellerOrderDetailPage() {
           </section>
         </div>
         <OrderProcurementDetails source={order.procurement}/>
+        {selectedShipment&&!order.subOrders.some(s=>s.id===selectedShipment)&&<p role="alert" className="text-sm text-destructive">{t('The referenced shipment is not available in this order.')}</p>}
         {order.subOrders.length===0&&<p className="text-sm text-muted-foreground">No shipments were returned for your account.</p>}
         {order.subOrders.map((shipment,i)=><section key={shipment.id} data-ship-detail-id={shipment.id} className={`rounded-xl border p-4 bg-card space-y-4 ${selectedShipment===shipment.id?'border-primary ring-1 ring-primary/25':''}`}>
           <header className="flex flex-wrap items-center justify-between gap-2">

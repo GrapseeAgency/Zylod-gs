@@ -787,6 +787,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                         </button>
                       )}
                     </div>
+                    {isBuyerOwner&&<Button variant="outline" className="min-h-11 w-full sm:w-auto h-auto whitespace-normal" onClick={()=>navigate('raise-complaint',{orderId:order.id,subOrderId:so.id})}>{t('File complaint about this shipment')}</Button>}
                     {isBuyerOwner && ['delivered','returned'].includes(soStatus) && order.paymentStatus === 'paid' && (so.receiptConfirmed&&so.settlementReleased ? <p className="text-xs text-emerald-600">Receipt confirmed</p> : <Button variant="outline" size="sm" disabled={confirmingReceipt !== null} onClick={() => confirmReceipt(so.id)}>{so.receiptConfirmed?'Retry confirmed settlement':soStatus==='returned'?'Confirm resolved return':'Confirm goods received'}</Button>)}
                     <div className="divide-y divide-slate-100 dark:divide-neutral-800">
                       {(so.items || []).map((item) => {
@@ -1007,6 +1008,8 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
               </Button>
             )}
 
+            {isBuyerOwner&&<><Button variant="outline" className="w-full min-h-11 rounded-2xl text-sm font-semibold whitespace-normal" onClick={()=>navigate('buyer-complaints',{orderId:order.id})}>{t('Recorded complaints for this order')}</Button>
+            <Button variant="outline" className="w-full min-h-11 rounded-2xl text-sm font-semibold whitespace-normal" onClick={()=>navigate('raise-complaint',{orderId:order.id})}>{t('File complaint about this order')}</Button></>}
             <Button variant="outline" className="w-full min-h-11 rounded-2xl text-sm font-semibold whitespace-normal"
               onClick={()=>navigate('support-tickets',{relatedOrderId:orderId})}>
               {t('Support tickets for this order')}
@@ -1018,7 +1021,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                 className="py-2 px-3 bg-red-50 hover:bg-red-100 dark:bg-red-950 dark:hover:bg-red-900 text-red-700 dark:text-red-400 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5"
               >
                 <AlertTriangle className="h-3.5 w-3.5" />
-                Raise Dispute Ticket
+                {t('Submit support ticket')}
               </button>
 
               <button

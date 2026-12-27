@@ -1,6 +1,9 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {useState} from 'react'
+import {useAuthStore} from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {ComplaintArchiveFilters,ComplaintArchivePageControls,complaintFilters,useComplaintArchive} from '@/components/complaints/complaint-archive'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -31,8 +34,6 @@ interface ApiComplaint {
   createdAt: string
   updatedAt: string
 }
-
-const REFRESH_INTERVAL_MS = 30_000
 
 const chipClass = 'text-[10px] font-bold bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-lg px-2 py-1 text-slate-500 dark:text-neutral-400'
 
@@ -65,15 +66,12 @@ function categoryLabel(category: string): string {
 }
 
 export function BuyerComplaintsPage() {
-  const { navigate } = useNavigationStore()
-
-  const [complaints, setComplaints] = useState<ApiComplaint[]>([])
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState('')
-  const [refreshError, setRefreshError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+  const actor=useAuthStore(s=>s.user?.id),params=useNavigationStore(s=>s.pageParams)
+  return <BuyerComplaintHistory key={JSON.stringify([actor,params])}/>
+}
+function BuyerComplaintHistory() {
+  const {navigate,pageParams}=useNavigationStore()
+  const owner=useAuthStore(s=>s.user?.id),{t}=useWebLocale()
 
   // Withdraw confirm dialog (no optimistic writes — server response applied on 200)
   const [withdrawing, setWithdrawing] = useState<ApiComplaint | null>(null)
@@ -84,60 +82,10 @@ export function BuyerComplaintsPage() {
   const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({})
   const [evidenceCounts, setEvidenceCounts] = useState<Record<string, number>>({})
 
-  const inflightRef = useRef(false)
-  const seqRef = useRef(0)
-  const dialogOpenRef = useRef(false)
-  useEffect(() => {
-    dialogOpenRef.current = withdrawing !== null
-  }, [withdrawing])
-
-  const loadComplaints = useCallback(async (background = false) => {
-    if (background && inflightRef.current) return
-    inflightRef.current = true
-    const seq = ++seqRef.current
-    const apply = (fn: () => void) => { if (seq === seqRef.current) fn() }
-    if (background) apply(() => setRefreshing(true))
-    else {
-      setLoading(true)
-      setError('')
-      setRefreshError('')
-    }
-    apply(() => setRefreshError(''))
-    try {
-      const res = await fetch('/api/complaints?take=100', { credentials: 'include' })
-      if (res.status === 401 || res.status === 403) {
-        apply(() => { setNeedsAuth(true); setComplaints([]) })
-        return
-      }
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        const msg = json?.error || `Failed to load your complaints (HTTP ${res.status})`
-        apply(() => { if (background) setRefreshError(msg); else setError(msg) })
-        return
-      }
-      apply(() => {
-        setComplaints(Array.isArray(json.data) ? json.data : [])
-        setLastUpdated(new Date())
-        setNeedsAuth(false)
-      })
-    } catch {
-      const msg = 'Network error while loading your complaints. Check your connection and retry.'
-      apply(() => { if (background) setRefreshError(msg); else setError(msg) })
-    } finally {
-      if (seq === seqRef.current) {
-        inflightRef.current = false
-        setRefreshing(false)
-        setLoading(false)
-      }
-    }
-  }, [])
-
-  // Initial load + auto-refresh every 30s (cleared on unmount, paused while the withdraw dialog is open)
-  useEffect(() => {
-    loadComplaints()
-    const id = setInterval(() => { if (!dialogOpenRef.current) loadComplaints(true) }, REFRESH_INTERVAL_MS)
-    return () => clearInterval(id)
-  }, [loadComplaints])
+  const history=useComplaintArchive<ApiComplaint>('buyer',owner,complaintFilters(pageParams),withdrawing!==null)
+  const {rows:complaints,loading,refreshing,needsAuth,lastUpdated}=history
+  const error=complaints.length?'':history.error,refreshError=complaints.length?history.error:''
+  const loadComplaints=()=>history.refresh()
 
   const closeWithdraw = () => {
     setWithdrawing(null)
@@ -167,10 +115,9 @@ export function BuyerComplaintsPage() {
       }
       // Real 2xx — apply the server-serialized row, toast, refresh counts.
       const updated = json.data as ApiComplaint
-      setComplaints((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
       toast.success(json.message || 'Complaint withdrawn.')
       closeWithdraw()
-      loadComplaints(true)
+      void history.reloadRecord(updated.id)
     } catch {
       const msg = 'Network error while withdrawing the complaint. Check your connection and retry.'
       setWithdrawError(msg)
@@ -205,17 +152,17 @@ export function BuyerComplaintsPage() {
             <Scale className="h-5 w-5 text-amber-600 dark:text-amber-400" />
           </div>
           <div>
-            <h1 className="text-lg md:text-xl font-black tracking-tight">My Complaints</h1>
+            <h1 className="text-lg md:text-xl font-black tracking-tight">{t('My Complaints')}</h1>
             <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Every complaint here is a real record. You can withdraw a complaint while it is still open — after that it belongs to the review queue.</p>
           </div>
         </div>
         <div className="flex items-center gap-3">
           {lastUpdated && (
-            <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">Updated {lastUpdated.toLocaleTimeString('en-GB')} · auto-refreshes every 30s</span>
+            <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">Updated {lastUpdated.toLocaleTimeString('en-GB')}</span>
           )}
           <Button
             variant="outline"
-            onClick={() => loadComplaints(true)}
+            onClick={() => loadComplaints()}
             disabled={refreshing}
             className="min-h-11 px-3 rounded-xl text-xs font-bold gap-1.5 border-slate-200 dark:border-neutral-800 dark:border-neutral-700"
           >
@@ -229,10 +176,12 @@ export function BuyerComplaintsPage() {
         <div className="flex items-start gap-2 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-900 rounded-2xl px-4 py-3 text-xs text-amber-700 dark:text-amber-400 font-bold">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
           <span className="break-words">{refreshError}</span>
-          <button onClick={() => loadComplaints(true)} className="ml-auto underline underline-offset-2 shrink-0">Retry</button>
+          <button onClick={() => loadComplaints()} className="ml-auto underline underline-offset-2 shrink-0">Retry</button>
         </div>
       )}
 
+      <div className="flex flex-wrap gap-2"><Button onClick={()=>navigate('dispute-center',{})} className="min-h-11">{t('File a complaint')}</Button></div>
+      <ComplaintArchiveFilters filters={history.filters} onApply={history.setFilters}/>
       {/* States */}
       {loading ? (
         <div className="space-y-3">
@@ -253,16 +202,16 @@ export function BuyerComplaintsPage() {
         // Honest empty state — this account truly has zero complaints
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-10 border border-slate-200 dark:border-neutral-800 text-center space-y-2">
           <Inbox className="h-10 w-10 text-slate-300 dark:text-neutral-700 dark:text-neutral-300 mx-auto" />
-          <h2 className="text-sm font-black">No complaints filed yet</h2>
+          <h2 className="text-sm font-black">{t('No matching complaints')}</h2>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-md mx-auto leading-relaxed">
-            Your account has no complaints on record — this list only shows real complaints you have filed.
+            {t('No recorded complaints match these filters.')}
           </p>
         </div>
       ) : (
         <div className="max-h-[70vh] overflow-y-auto scrollbar-thin pr-1 space-y-3">
           {complaints.map((c) => (
             <div
-              key={c.id}
+              key={c.id} data-complaint-id={c.id}
               className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 p-4 md:p-5 space-y-3 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
             >
               {/* Top row: category chip + title + status badge */}
@@ -285,7 +234,7 @@ export function BuyerComplaintsPage() {
               {c.orderId && (
                 <div className="flex items-start gap-2 rounded-xl bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 px-3 py-2">
                   <Package className="h-3.5 w-3.5 text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 shrink-0" />
-                  <p className="text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300 break-all font-mono">{c.orderId}</p>
+                  <p className="text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300 break-all font-mono">{t('Order reference')}: {c.orderId}{c.subOrderId&&<><br/>{t('Shipment reference')}: {c.subOrderId}</>}</p>
                 </div>
               )}
 
@@ -297,7 +246,7 @@ export function BuyerComplaintsPage() {
                 <div className="rounded-xl border px-3 py-2 space-y-1 text-xs">
                   {c.remedy?.kind==='recorded_external_refunds'? <><p className="font-semibold">Linked completed external refunds (no new transfer)</p>
                     {c.remedy.transfers.map(t=><p key={t.id}>৳{t.amount.toLocaleString('en-BD',{maximumFractionDigits:2})} · {t.rail==='return_refund'?'Return refund':'Cancellation refund'} · ref {t.reference} · {new Date(t.settledAt).toLocaleString()}</p>)}
-                    </>:<p className="text-muted-foreground">Review decision recorded; no financial transfer linked.</p>}
+                    </>:<p className="text-muted-foreground">{t('Review decision recorded; no financial transfer linked.')}</p>}
                 </div>
               )}
               {c.resolutionNote && (
@@ -366,6 +315,7 @@ export function BuyerComplaintsPage() {
         </div>
       )}
 
+      <ComplaintArchivePageControls loaded={complaints.length} page={history.page} pages={history.pages} loadingMore={history.loadingMore} refreshing={refreshing} onMore={history.loadMore}/>
       {/* Withdraw confirm dialog */}
       <Dialog open={withdrawing !== null} onOpenChange={(open) => { if (!open) closeWithdraw() }}>
         <DialogContent className="sm:max-w-md rounded-2xl max-h-[85vh] overflow-y-auto">
