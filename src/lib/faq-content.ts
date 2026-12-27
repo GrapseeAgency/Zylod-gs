@@ -94,7 +94,7 @@ export const FALLBACK_FAQ_ITEMS: FaqContentItem[] = [
     id: 'faq-static-shipping-1',
     category: 'shipping',
     questionEn: 'How are wholesale products delivered across Bangladesh?',
-    answerEn: 'Products are shipped via partner courier networks (Steadfast, Pathao, RedX, eCourier, SA Paribahan, Sundarban Courier) or supplier self-logistics. Read the full [Logistics & Courier Delivery Policy](/logistics-delivery-policy).',
+    answerEn: 'Suppliers arrange shipment using the options available for the order; automatic carrier booking and named courier availability are not guaranteed. Read the full [Logistics & Courier Delivery Policy](/logistics-delivery-policy).',
     questionBn: 'সারা দেশে কীভাবে পণ্য ডেলিভারি দেওয়া হয়?',
     answerBn: 'আমাদের অনুমোদিত কুরিয়ার পার্টনার (স্টিডফাস্ট, পাঠাও, রেডএক্স, এসএ পরিবহন, সুন্দরবন কুরিয়ার) বা সেলারের নিজস্ব পরিবহনে পণ্য পাঠানো হয়। বিস্তারিত জানতে [লজিস্টিকস নীতিমালা](/logistics-delivery-policy) দেখুন।',
     helpfulYes: 0,

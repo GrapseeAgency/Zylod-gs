@@ -781,7 +781,7 @@ export function BuyerProfilePage() {
                       Trade Credit Facility
                     </h2>
                     <p className="text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-                      Zylod Trade Credit enables verified wholesale buyers to place bulk orders with flexible payment terms (Net-30 / Net-60) after credit verification.
+                      Online trade credit is currently unavailable. Contact support for an existing arrangement.
                     </p>
                     <div className="bg-slate-50 dark:bg-background rounded-2xl p-4 border border-slate-100 dark:border-neutral-800 space-y-2">
                       <div className="flex justify-between text-xs">
