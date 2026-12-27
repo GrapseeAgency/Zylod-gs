@@ -1283,6 +1283,7 @@ model warehouseLocations {
   lat          Float?
   lng          Float?
   isActive     Boolean  @default(true)
+  locationRevision Int @default(0)
   createdAt    DateTime @default(now())
 
   supplier supplierProfiles @relation(fields: [supplierId], references: [id], onDelete: Cascade)
@@ -1303,6 +1304,8 @@ model warehouseSkuStocks {
   // Non-null key avoids SQLite's nullable unique-pair ambiguity: base or variant:<id>.
   skuKey              String
   inventoryRevision   Int
+  // Exact active location identities/revisions when zero and positive counts were declared.
+  locationScope       String   @default("[]")
   aggregateQuantity   Float
   unallocatedQuantity Float
   allocationRevision  Int      @default(1)

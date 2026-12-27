@@ -23,6 +23,7 @@ import { ArrowLeft, MapPin, RefreshCw, AlertTriangle, Navigation } from 'lucide-
 import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
 import { Skeleton } from '@/components/ui/skeleton';
+import { WarehouseStockPanel } from '@/components/supplier/warehouse-stock-panel';
 
 interface Warehouse {
   id: string;
@@ -155,7 +156,7 @@ export function InventoryWarehouseLocationsPage() {
           </button>
         </div>
         <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 -mt-2">
-          Your real ship-from locations. Manage them in the self-pickup settings. Utilization is not tracked — the warehouse model carries no capacity column.
+          Your real ship-from locations. Manage addresses and activation in self-pickup settings. Reconciled SKU counts below are not capacity or pickup promises.
         </p>
 
         {warehouses.length === 0 ? (
@@ -202,6 +203,7 @@ export function InventoryWarehouseLocationsPage() {
             ))}
           </div>
         )}
+        <WarehouseStockPanel token={token ?? null} />
       </div>
     </motion.div>
   );

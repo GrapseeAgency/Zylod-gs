@@ -67,7 +67,11 @@ export async function GET(request: NextRequest) {
       districts,
       count: shaped.length,
       total: matched,
+      // Historical public flag: still no live location-specific sellable
+      // stock or pickup reservation is offered. Supplier counts are private.
       locationInventoryTracked: false,
+      locationInventoryMode: 'private_reconciled_snapshot',
+      locationReservationsEnabled: false,
     })
   } catch (error) {
     console.error('Public warehouses GET error:', error)

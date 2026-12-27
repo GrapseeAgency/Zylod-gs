@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -60,40 +61,37 @@ export async function POST(request: NextRequest) {
     }
     const data = parsed.data
 
-    const existing = await db.warehouseLocations.findMany({
-      where: { supplierId: profile.id },
-      select: { id: true },
+    const actorId = auth.user.id
+    const row = await db.$transaction(async tx => {
+      // Serialize the cap check with other location creation/reconciliation.
+      const locked = await tx.$executeRaw`UPDATE "supplierProfiles" SET "id"="id" WHERE "id"=${profile.id}`
+      if (locked !== 1) return null
+      const count = await tx.warehouseLocations.count({ where: { supplierId: profile.id } })
+      if (count >= WAREHOUSE_CAP) return null
+      const created = await tx.warehouseLocations.create({
+        data: {
+          supplierId: profile.id,
+          name: data.name,
+          addressLine1: data.addressLine1,
+          addressLine2: data.addressLine2 || null,
+          city: data.city,
+          district: data.district,
+          lat: data.lat ?? null,
+          lng: data.lng ?? null,
+          isActive: data.isActive ?? true,
+        },
+      })
+      await tx.auditLogs.create({
+        data: {
+          actorId, action: 'warehouse_added', entityType: 'warehouseLocations', entityId: created.id,
+          metadata: JSON.stringify({ name: created.name, city: created.city, district: created.district }),
+        },
+      })
+      return created
     })
-    if (existing.length >= WAREHOUSE_CAP) {
-      return NextResponse.json(
-        { error: `A store can list at most ${WAREHOUSE_CAP} warehouse locations — remove one to add another` },
-        { status: 409 }
-      )
-    }
-
-    const row = await db.warehouseLocations.create({
-      data: {
-        supplierId: profile.id,
-        name: data.name,
-        addressLine1: data.addressLine1,
-        addressLine2: data.addressLine2 || null,
-        city: data.city,
-        district: data.district,
-        lat: data.lat ?? null,
-        lng: data.lng ?? null,
-        isActive: data.isActive ?? true,
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'warehouse_added',
-        entityType: 'warehouseLocations',
-        entityId: row.id,
-        metadata: JSON.stringify({ name: row.name, city: row.city, district: row.district }),
-      },
-    })
+    if (!row) return NextResponse.json({
+      error: `A store can list at most ${WAREHOUSE_CAP} warehouse locations — remove one to add another`,
+    }, { status: 409 })
     await tapAllAdmins('warehouse:changed', {
       action: 'added',
       supplierId: profile.id,
@@ -105,6 +103,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: shapeOwner(row), message: 'Warehouse location added' }, { status: 201 })
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ['P1008', 'P2028', 'P2034'].includes(error.code)) {
+      return NextResponse.json({ error: 'Warehouse locations changed. Reload before adding one.' }, { status: 409 })
+    }
     console.error('Warehouses POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
