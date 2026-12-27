@@ -3,13 +3,16 @@
 /**
  * SupplierSamplesPage — the seller side of the sample rail (Task 90):
  * incoming sample requests for THIS supplier's products, with the real
- * state machine actions (ship with an optional declared value; cancel while
+ * state machine actions (record shipment with its declared value; cancel while
  * unshipped), the buyer's real display name, and the immutable creation-time
  * address snapshot. The seller console joins its token-gated seller:<id>
  * room — a new request lands a 'sample:new' tap that refreshes the queue
  * live; otherwise the 30s poll degrades honestly.
  */
 
+import {SampleEvidence,sampleAddressEvidenceText,sampleQuantityLabel,type SampleEvidenceData} from '@/components/shared/sample-evidence'
+import {useWebLocale} from '@/lib/web-locale'
+import {exactNonNegativePurchaseQuantity} from '@/lib/purchase-quantity'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -23,7 +26,7 @@ import { useRealtimeRoom } from '@/hooks/use-realtime-room'
 import { toast } from 'sonner'
 import { ArrowRight, PackageOpen, RefreshCw, Truck, Trash2, MapPin } from 'lucide-react'
 
-interface SupplierSampleRow {
+interface SupplierSampleRow extends SampleEvidenceData {
   id: string
   quantity: number
   status: 'requested' | 'shipped' | 'delivered' | 'cancelled'
@@ -56,6 +59,7 @@ function fmtDate(iso: string): string {
 }
 
 export function SupplierSamplesPage() {
+  const {t}=useWebLocale()
   const navigate = useNavigationStore((s) => s.navigate)
   const { isAuthenticated } = useAuthStore()
   const [sellerId, setSellerId] = useState('')
@@ -100,6 +104,7 @@ export function SupplierSamplesPage() {
         setStats(json.data?.stats ?? null)
         setLastUpdated(new Date())
         setNeedsProfile(false)
+        setError('')
       })
     } catch {
       apply(() => setError('Network error while loading sample requests'))
@@ -179,22 +184,22 @@ export function SupplierSamplesPage() {
 
   const openShip = (s: SupplierSampleRow) => {
     setShipDialog(s)
-    setShipPrice('')
+    setShipPrice("0")
     setShipError('')
   }
 
   const submitShip = async () => {
     if (!shipDialog) return
-    const price = shipPrice.trim() === '' ? 0 : Number(shipPrice)
-    if (!(price >= 0)) {
-      setShipError('Declared value must be 0 or a positive number.')
+    const price=exactNonNegativePurchaseQuantity(shipPrice)
+    if(price===null||price>100000){
+      setShipError(t('Enter an exact non-negative BDT declared value, up to 100000.'))
       return
     }
     setShipping(true)
     setShipError('')
     try {
       const body: Record<string, unknown> = { action: 'ship' }
-      if (price > 0) body.samplePrice = price
+      body.samplePrice=price
       const res = await fetch(`/api/samples/${shipDialog.id}`, {
         method: 'PATCH',
         credentials: 'include',
@@ -270,7 +275,7 @@ export function SupplierSamplesPage() {
           ) : (
             <div className="rounded-lg border divide-y">
               {samples.map((s) => (
-                <div key={s.id} className="p-3">
+                <div key={s.id} data-testid="sample-request-row" data-sample-id={s.id} className="p-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
                     <div className="flex items-start gap-3 min-w-0 flex-1">
                       <div className="h-14 w-14 rounded-md overflow-hidden bg-muted shrink-0 flex items-center justify-center">
@@ -282,13 +287,14 @@ export function SupplierSamplesPage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-medium text-sm truncate">{s.product?.name || '(deleted product)'}</p>
+                          <p className="font-medium text-sm break-words">{s.product?.name || '(deleted product)'}</p>
                           <Badge variant="outline" className={`text-[10px] capitalize ${STATUS_STYLES[s.status]}`}>{s.status}</Badge>
-                          {s.samplePrice > 0 && <span className="text-[11px] text-muted-foreground whitespace-nowrap">declared ৳{s.samplePrice}</span>}
+
                         </div>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          {s.buyerName || 'A buyer'} · {s.quantity} {s.product?.unit || 'unit'}{s.quantity > 1 ? 's' : ''} (bulk base ৳{s.product?.basePrice ?? '—'}) · {fmtDate(s.createdAt)}
+                          {s.buyerName || 'A buyer'} · {fmtDate(s.createdAt)}
                         </p>
+                        <SampleEvidence sample={s}/>
                         {s.shippingAddress ? (
                           <p className="text-[11px] text-muted-foreground mt-1 flex items-start gap-1">
                             <MapPin className="h-3 w-3 mt-0.5 shrink-0" />
@@ -297,7 +303,7 @@ export function SupplierSamplesPage() {
                               {s.shippingAddress.addressLine1}
                               {s.shippingAddress.city ? `, ${s.shippingAddress.city}` : ''}
                               {s.shippingAddress.contactPhone ? ` · ${s.shippingAddress.contactPhone}` : ''}
-                              {s.fromSnapshot ? ' · snapshot from request time' : ''}
+                              <span className="block">{t(sampleAddressEvidenceText(s.addressEvidence))}</span>
                             </span>
                           </p>
                         ) : (
@@ -308,10 +314,10 @@ export function SupplierSamplesPage() {
                     <div className="flex items-center gap-2 shrink-0">
                       {s.status === 'requested' && (
                         <>
-                          <Button size="sm" className="h-8 text-xs" disabled={busyId === s.id} onClick={() => openShip(s)}>
+                          <Button size="sm" className="min-h-11 text-xs" disabled={busyId === s.id} onClick={() => openShip(s)}>
                             <Truck className="h-3.5 w-3.5 mr-1" /> Ship
                           </Button>
-                          <Button variant="outline" size="sm" className="h-8 text-xs text-red-600 hover:text-red-700" disabled={busyId === s.id} onClick={() => void cancel(s)}>
+                          <Button variant="outline" size="sm" className="min-h-11 text-xs text-red-600 hover:text-red-700" disabled={busyId === s.id} onClick={() => void cancel(s)}>
                             <Trash2 className="h-3.5 w-3.5 mr-1" /> Cancel
                           </Button>
                         </>
@@ -335,22 +341,22 @@ export function SupplierSamplesPage() {
       <Dialog open={shipDialog !== null} onOpenChange={(v) => { if (!v) setShipDialog(null) }}>
         <DialogContent className="sm:max-w-sm max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Ship sample</DialogTitle>
+            <DialogTitle>{t("Record sample shipment")}</DialogTitle>
             <DialogDescription>
-              {shipDialog?.product?.name ? `${shipDialog.product.name} — ${shipDialog.quantity} ${shipDialog.product.unit}` : ''}
+              {shipDialog?.product?.name ? `${shipDialog.product.name} — ${sampleQuantityLabel(shipDialog)}` : ''}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid gap-1.5">
-              <Label htmlFor="ship-price">Declared value (৳, optional)</Label>
-              <Input id="ship-price" type="number" min={0} step="0.01" value={shipPrice} onChange={(e) => setShipPrice(e.target.value)} placeholder="0 = free sample" />
-              <p className="text-xs text-muted-foreground">Informational — the value shown to the buyer and on your records. Money handling stays outside the sample rail.</p>
+              <Label htmlFor="ship-price">{t("Declared value (BDT)")}</Label>
+              <Input id="ship-price" inputMode="decimal" value={shipPrice} onChange={(e) => setShipPrice(e.target.value)} placeholder="0.00" />
+              <p className="text-xs text-muted-foreground">{t("Record the actual declared value, including zero if appropriate. This does not record payment or book a courier.")}</p>
             </div>
             {shipError && <p className="text-sm text-red-600" role="alert">{shipError}</p>}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShipDialog(null)}>Back</Button>
-            <Button onClick={() => void submitShip()} disabled={shipping}>{shipping ? 'Shipping…' : 'Mark shipped'}</Button>
+            <Button onClick={() => void submitShip()} disabled={shipping}>{shipping ? 'Shipping…' : 'Record shipped'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

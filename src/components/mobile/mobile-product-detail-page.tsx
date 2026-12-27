@@ -66,7 +66,7 @@ interface ApiProduct {
   supplier: { id: string; userId: string; companyName: string; slug: string; city: string; ratingAvg: number; ratingCount: number; verificationStatus: string }
   images: { id: string; imageUrl: string; sortOrder: number }[]
   priceTiers: { id: string; minQty: number; maxQty: number | null; pricePerUnit: number }[]
-  variants: { id: string; variantName: string; variantValue: string; stockQuantity: number; priceOverride: number | null }[]
+  variants: { id: string; variantName: string; variantValue: string; sku?:string|null; stockQuantity: number; priceOverride: number | null }[]
   videos: { id: string; videoUrl: string; thumbnailUrl: string | null; title: string | null; sortOrder: number }[]
   reviews: {
     id: string; rating: number; comment: string | null; images: string[]; verifiedPurchase: boolean; createdAt: string
@@ -729,7 +729,7 @@ export function MobileProductDetailPage() {
           onClick={() => setSampleOpen(true)}
         >
           <PackageOpen className="w-4 h-4 mr-1.5 text-primary" />
-          {t("Order a sample first")}
+          {t("Request a sample first")}
         </Button>
 
         <Button variant="outline" className="w-full min-h-11 mt-2 text-sm" disabled={!canRequestQuote} onClick={()=>navigate('quote-request',{productId:product.id,quantity:String(quantity),...(selectedVariantId?{variantId:selectedVariantId}:{})})}>
@@ -1099,6 +1099,9 @@ export function MobileProductDetailPage() {
         productName={product.name}
         unit={product.unit}
         moq={product.moq}
+                  bundleSize={product.bundleSize}
+                  variants={product.variants}
+                  selectedVariantId={selectedVariantId}
       />
     </div>
   )

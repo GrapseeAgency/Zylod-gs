@@ -762,6 +762,9 @@ function DesktopProductDetailPage() {
                   productName={productName}
                   unit={product.unit}
                   moq={product.moq}
+                  bundleSize={product.bundleSize}
+                  variants={product.variants}
+                  selectedVariantId={selectedVariantId}
                 />
               )}
             </div>
@@ -1039,7 +1042,7 @@ function DesktopProductDetailPage() {
               onClick={() => setSampleOpen(true)}
             >
               <PackageOpen className="h-4 w-4 mr-2 text-primary" />
-              {t("Order a sample first")}
+              {t("Request a sample first")}
             </Button>
             <BackInStockButton
               productId={product.id}

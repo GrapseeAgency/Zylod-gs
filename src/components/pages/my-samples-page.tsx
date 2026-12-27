@@ -4,12 +4,14 @@
  * MySamplesPage — the buyer's side of the sample rail (Task 90): every
  * sample this buyer requested, with the REAL state machine actions
  * (cancel while requested, confirm delivery while shipped), the product,
- * the supplier, and the shipping address served from the live row while it
- * exists and honestly flagged fromSnapshot:true after deletion (the Task 87
+ * the supplier, and the shipping address from the original request snapshot when recorded, with
+ * explicit evidence for older live-only addresses (the Task 87
  * read shape). Auth failure renders the honest sign-in gate, never a fake
  * empty list.
  */
 
+import {SampleEvidence,sampleAddressEvidenceText,type SampleEvidenceData} from '@/components/shared/sample-evidence'
+import {useWebLocale} from '@/lib/web-locale'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -18,7 +20,7 @@ import { useAuthStore } from '@/store/auth-store'
 import { toast } from 'sonner'
 import { ArrowRight, PackageOpen, RefreshCw, Trash2, Truck, CircleCheck, MapPin } from 'lucide-react'
 
-interface SampleRow {
+interface SampleRow extends SampleEvidenceData {
   id: string
   quantity: number
   status: 'requested' | 'shipped' | 'delivered' | 'cancelled'
@@ -42,7 +44,10 @@ function fmtDate(iso: string): string {
 }
 
 export function MySamplesPage() {
+  const {t}=useWebLocale()
   const navigate = useNavigationStore((s) => s.navigate)
+  const selectedSampleId=useNavigationStore(s=>s.pageParams?.sampleId)
+  const selectedRef=useRef<HTMLDivElement|null>(null)
   const user = useAuthStore((s) => s.user)
   const [samples, setSamples] = useState<SampleRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -70,6 +75,7 @@ export function MySamplesPage() {
       }
       setSamples(Array.isArray(json.data?.samples) ? json.data.samples : [])
       setNeedsAuth(false)
+      setError('')
       setLastUpdated(new Date())
     } catch {
       setError('Network error while loading samples')
@@ -84,6 +90,10 @@ export function MySamplesPage() {
     const id = setInterval(() => { if (!document.hidden) load(true) }, 30_000)
     return () => clearInterval(id)
   }, [load])
+
+  useEffect(()=>{
+    if(selectedSampleId&&!loading&&selectedRef.current){selectedRef.current.scrollIntoView({block:'center'});selectedRef.current.focus()}
+  },[selectedSampleId,loading])
 
   const act = async (s: SampleRow, action: 'cancel' | 'deliver') => {
     setBusyId(s.id)
@@ -127,8 +137,8 @@ export function MySamplesPage() {
             <ArrowRight className="h-4 w-4 mr-1 rotate-180" /> Home
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">My Samples</h1>
-            <p className="text-muted-foreground text-sm">Try one before the bulk carton — request, receive, then order wholesale</p>
+            <h1 className="text-2xl font-bold tracking-tight">{t("My Samples")}</h1>
+            <p className="text-muted-foreground text-sm">{t("Review your recorded sample requests and supplier shipment status")}</p>
           </div>
         </div>
         <Button variant="ghost" size="sm" onClick={() => load()} className="text-muted-foreground">
@@ -146,16 +156,16 @@ export function MySamplesPage() {
       ) : samples.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center">
           <div className="flex justify-center mb-2"><PackageOpen className="h-8 w-8 text-muted-foreground/40" /></div>
-          <p className="font-medium">No samples yet</p>
+          <p className="font-medium">{t("No samples yet")}</p>
           <p className="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
-            On any product page, use "Order a sample first" to ask the supplier for one — the supplier is notified instantly.
+            On any product page, use "Order a sample first" to ask the supplier for one — a request is recorded for the supplier.
           </p>
-          <Button variant="outline" size="sm" className="mt-4" onClick={() => navigate('home')}>Browse products</Button>
+          <Button variant="outline" size="sm" className="mt-4" onClick={() => navigate('home')}>{t("Browse products")}</Button>
         </div>
       ) : (
         <div className="rounded-lg border divide-y">
           {samples.map((s) => (
-            <div key={s.id} className="p-3">
+            <div key={s.id} data-testid="sample-request-row" data-sample-id={s.id} ref={selectedSampleId===s.id?selectedRef:undefined} tabIndex={selectedSampleId===s.id?-1:undefined} className={`p-3 ${selectedSampleId===s.id?"bg-muted/40":""}`}>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                   <div className="h-14 w-14 rounded-md overflow-hidden bg-muted shrink-0 flex items-center justify-center">
@@ -167,20 +177,21 @@ export function MySamplesPage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="font-medium text-sm truncate">{s.product?.name || '(deleted product)'}</p>
+                      <p className="font-medium text-sm break-words">{s.product?.name || '(deleted product)'}</p>
                       <Badge variant="outline" className={`text-[10px] capitalize ${STATUS_STYLES[s.status]}`}>{s.status}</Badge>
-                      {s.samplePrice > 0 && <span className="text-[11px] text-muted-foreground whitespace-nowrap">declared value ৳{s.samplePrice}</span>}
+
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      {s.quantity} {s.product?.unit || 'unit'}{s.quantity > 1 ? 's' : ''} · {s.product?.supplierName || 'unknown supplier'} · requested {fmtDate(s.createdAt)}
+                      {s.product?.supplierName || "Unknown supplier"} · {t("Requested")} {fmtDate(s.createdAt)}
                     </p>
+                    <SampleEvidence sample={s}/>
                     {s.shippingAddress ? (
                       <p className="text-[11px] text-muted-foreground mt-1 flex items-start gap-1">
                         <MapPin className="h-3 w-3 mt-0.5 shrink-0" />
                         <span>
                           {s.shippingAddress.addressLine1}
                           {s.shippingAddress.city ? `, ${s.shippingAddress.city}` : ''}
-                          {s.fromSnapshot ? ' (from your address book — original entry deleted)' : ''}
+                          <span className="block">{t(sampleAddressEvidenceText(s.addressEvidence))}</span>
                         </span>
                       </p>
                     ) : (
@@ -190,13 +201,13 @@ export function MySamplesPage() {
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {s.status === 'requested' && (
-                    <Button variant="outline" size="sm" className="h-8 text-xs text-red-600 hover:text-red-700" disabled={busyId === s.id} onClick={() => void act(s, 'cancel')}>
-                      <Trash2 className="h-3.5 w-3.5 mr-1" /> Cancel
+                    <Button variant="outline" size="sm" className="min-h-11 text-xs text-red-600 hover:text-red-700" disabled={busyId === s.id} onClick={() => void act(s, 'cancel')}>
+                      <Trash2 className="h-3.5 w-3.5 mr-1" /> {t("Cancel")}
                     </Button>
                   )}
                   {s.status === 'shipped' && (
-                    <Button size="sm" className="h-8 text-xs" disabled={busyId === s.id} onClick={() => void act(s, 'deliver')}>
-                      <CircleCheck className="h-3.5 w-3.5 mr-1" /> Confirm delivery
+                    <Button size="sm" className="min-h-11 text-xs" disabled={busyId === s.id} onClick={() => void act(s, 'deliver')}>
+                      <CircleCheck className="h-3.5 w-3.5 mr-1" /> {t("Confirm delivery")}
                     </Button>
                   )}
                 </div>
