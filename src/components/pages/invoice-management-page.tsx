@@ -18,7 +18,7 @@ import { PageLoader } from '@/components/ui/page-loader'
 interface InvoiceItem {
   id: string
   invoiceNumber: string
-  mushakNumber: string
+  mushakNumber: string | null
   orderNumber: string
   date: string
   dueDate: string
@@ -36,14 +36,16 @@ interface InvoiceItem {
 // the 15% VAT company invoice on the order-invoice page).
 interface MushakDoc {
   invoiceNumber: string
-  mushakNumber: string
+  mushakNumber: string | null
   orderNumber: string
   date: string
   buyer: { name: string; email: string | null; phone: string | null; address: string; tin: string }
   seller: { name: string; tin: string; bin: string; address: string }
   items: Array<{ name: string; quantity: number; unitPrice: number; totalPrice: number; unit: string }>
   subtotal: number
-  vatRate: string
+  vatRate: string | null
+  discount: number
+  otherCharge: number
   vatAmount: number
   shippingCost: number
   grandTotal: number
@@ -139,7 +141,7 @@ export function InvoiceManagementPage() {
     return (
       <AccountGate
         title="Sign in to view invoices"
-        message="Commercial invoices are real VAT documents issued against your orders. Sign in to continue."
+        message="Order statements reflect recorded purchases. Sign in to continue."
       />
     )
   }
@@ -163,9 +165,9 @@ export function InvoiceManagementPage() {
               <FileText className="h-5 w-5 text-rose-600 dark:text-rose-300" />
             </div>
             <div>
-              <h1 className="text-base md:text-lg font-black">VAT &amp; Tax Commercial Invoices</h1>
+              <h1 className="text-base md:text-lg font-black">Order Statements</h1>
               <p className="text-xs text-slate-600 dark:text-neutral-300">
-                Mushak 6.3 compliant tax documents for corporate audit filing.
+                Actual order charges; statutory VAT documents are not issued here.
               </p>
             </div>
           </div>
@@ -222,7 +224,7 @@ export function InvoiceManagementPage() {
                           </span>
                         </div>
                         <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono block mt-0.5">
-                          {inv.mushakNumber} • PO #{inv.orderNumber}
+                          PO #{inv.orderNumber}
                         </span>
                       </div>
 
@@ -242,7 +244,7 @@ export function InvoiceManagementPage() {
                         className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-10 rounded-xl text-xs flex items-center justify-center gap-1.5"
                       >
                         <Receipt className="h-3.5 w-3.5" />
-                        View Mushak 6.3
+                        View statement
                       </Button>
                       <Button
                         onClick={() => navigate('order-invoice', { orderId: inv.id })}
@@ -263,7 +265,7 @@ export function InvoiceManagementPage() {
                   <thead>
                     <tr className="bg-red-50/50 text-left text-xs uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
                       <th className="px-4 py-3 font-semibold">Invoice</th>
-                      <th className="px-4 py-3 font-semibold">Mushak / PO</th>
+                      <th className="px-4 py-3 font-semibold">Order / PO</th>
                       <th className="px-4 py-3 font-semibold">Client</th>
                       <th className="px-4 py-3 font-semibold">Issued</th>
                       <th className="px-4 py-3 font-semibold">Total</th>
@@ -282,7 +284,7 @@ export function InvoiceManagementPage() {
                           </div>
                         </td>
                         <td className="px-4 py-3 text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">
-                          {inv.mushakNumber} • PO #{inv.orderNumber}
+                          PO #{inv.orderNumber}
                         </td>
                         <td className="px-4 py-3 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{inv.buyerName}</td>
                         <td className="px-4 py-3 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{new Date(inv.date).toLocaleDateString()}</td>
@@ -294,7 +296,7 @@ export function InvoiceManagementPage() {
                               className="bg-primary hover:bg-primary/90 text-white font-bold h-8 px-3 rounded-xl text-xs flex items-center gap-1.5"
                             >
                               <Receipt className="h-3.5 w-3.5" />
-                              Mushak 6.3
+                              View statement
                             </Button>
                             <Button
                               onClick={() => navigate('order-invoice', { orderId: inv.id })}
@@ -326,10 +328,10 @@ export function InvoiceManagementPage() {
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto" data-testid="mushak-dialog">
           <DialogHeader>
             <DialogTitle className="text-sm font-black flex items-center gap-2">
-              <Receipt className="h-4 w-4 text-primary" /> Mushak 6.3 — Commercial Invoice
+              <Receipt className="h-4 w-4 text-primary" /> Order charge statement
             </DialogTitle>
             <DialogDescription className="text-xs">
-              NBR-compliant tax document for corporate audit filing.
+              Commercial order statement, not a statutory tax invoice.
             </DialogDescription>
           </DialogHeader>
 
@@ -350,7 +352,7 @@ export function InvoiceManagementPage() {
               <div className="flex items-start justify-between border-b border-slate-100 dark:border-neutral-800 pb-3">
                 <div>
                   <p className="font-black text-sm">{mushakDoc.invoiceNumber}</p>
-                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">{mushakDoc.mushakNumber} · PO #{mushakDoc.orderNumber}</p>
+                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">PO #{mushakDoc.orderNumber}</p>
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Issued {new Date(mushakDoc.date).toLocaleDateString()}</p>
                 </div>
                 <span className={`text-[9px] font-black px-2 py-0.5 rounded-full border uppercase ${mushakDoc.paymentStatus === 'paid' ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-amber-700 bg-amber-50 border-amber-100'}`}>
@@ -363,13 +365,13 @@ export function InvoiceManagementPage() {
                   <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Seller</p>
                   <p className="font-bold">{mushakDoc.seller.name}</p>
                   <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{mushakDoc.seller.address}</p>
-                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">TIN {mushakDoc.seller.tin} · BIN {mushakDoc.seller.bin}</p>
+                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">TIN/BIN not verified for statutory invoicing</p>
                 </div>
                 <div className="bg-slate-50 dark:bg-background rounded-xl p-3 space-y-0.5">
                   <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Buyer</p>
                   <p className="font-bold">{mushakDoc.buyer.name}</p>
                   <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{mushakDoc.buyer.address}</p>
-                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">TIN {mushakDoc.buyer.tin}</p>
+                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400"></p>
                 </div>
               </div>
 
@@ -395,7 +397,9 @@ export function InvoiceManagementPage() {
               <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-neutral-800 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
                 <div className="flex justify-between"><span>Subtotal</span><span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(mushakDoc.subtotal)}</span></div>
                 <div className="flex justify-between"><span>Shipping</span><span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(mushakDoc.shippingCost)}</span></div>
-                <div className="flex justify-between"><span>VAT ({mushakDoc.vatRate})</span><span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(mushakDoc.vatAmount)}</span></div>
+                <div className="flex justify-between"><span>VAT</span><span>Not separately recorded</span></div>
+                {mushakDoc.discount > 0 && <div className="flex justify-between"><span>Discounts</span><span>− {formatPrice(mushakDoc.discount)}</span></div>}
+                {mushakDoc.otherCharge > 0 && <div className="flex justify-between"><span>Other recorded charge</span><span>{formatPrice(mushakDoc.otherCharge)}</span></div>}
                 <div className="flex justify-between items-baseline pt-1.5 border-t border-slate-200 dark:border-neutral-800">
                   <span className="font-bold text-slate-900 dark:text-neutral-100">Grand Total</span>
                   <span className="text-lg font-black text-primary">{formatPrice(mushakDoc.grandTotal)}</span>

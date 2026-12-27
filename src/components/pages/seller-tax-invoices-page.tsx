@@ -14,10 +14,10 @@ import { Badge } from '@/components/ui/badge';
 interface InvoiceRow {
   id: string;
   invoiceNumber: string;
-  mushakNumber: string;
+  mushakNumber: string | null;
   orderNumber: string;
   date: string;
-  dueDate: string;
+  dueDate: string | null;
   subtotal: number;
   vatAmount: number;
   shipping: number;
@@ -30,8 +30,8 @@ interface InvoiceRow {
 const bdt = (n: number) =>
   `৳${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const fmtDate = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Not recorded';
 
 function statusChip(status: string) {
   switch (status) {
@@ -125,10 +125,10 @@ export function SellerTaxInvoicesPagePage() {
           <CardContent className="p-4 flex items-start gap-3">
             <FileText className="w-5 h-5 text-primary mt-0.5 shrink-0" />
             <div className="space-y-1 min-w-0">
-              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Mushak 6.3 Commercial Invoices</p>
+              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Supplier order statements</p>
               <p className="text-xs text-gray-500 leading-relaxed dark:text-gray-400 dark:text-gray-500">
                 Tax invoices issued for every order you receive. Each carries a real MUSHAK-6.3 number,
-                server-computed subtotal, VAT, shipping and grand total — ready for corporate audit filing.
+                Recorded charges for your own shipments. Not statutory VAT documents.
               </p>
             </div>
           </CardContent>
@@ -172,7 +172,7 @@ export function SellerTaxInvoicesPagePage() {
               <Lock className="w-10 h-10 text-gray-300 mx-auto dark:text-gray-600 dark:text-gray-400 dark:text-gray-500" />
               <h2 className="text-base font-bold text-gray-900 dark:text-gray-100">Sign-in required</h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                Sign in to view the Mushak 6.3 tax invoices issued for your orders.
+                Sign in to view the order statements for your orders.
               </p>
               <Button onClick={() => navigate('login')} className="h-11">Sign In</Button>
             </CardContent>
@@ -196,7 +196,7 @@ export function SellerTaxInvoicesPagePage() {
                 {filter === 'all' ? 'No tax invoices yet' : `No ${filter} invoices`}
               </p>
               <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 max-w-xs mx-auto">
-                When buyers place orders on your products, the corresponding Mushak 6.3 invoices will appear here.
+                When buyers place orders on your products, the corresponding order statements will appear here.
               </p>
             </CardContent>
           </Card>
@@ -216,7 +216,7 @@ export function SellerTaxInvoicesPagePage() {
                         {statusChip(inv.paymentStatus)}
                       </div>
                       <span className="text-[11px] text-gray-400 font-mono block mt-0.5 dark:text-gray-500 dark:text-gray-400">
-                        {inv.mushakNumber} · PO #{inv.orderNumber}
+                        PO #{inv.orderNumber}
                       </span>
                     </div>
                     <div className="text-right shrink-0">
@@ -248,8 +248,8 @@ export function SellerTaxInvoicesPagePage() {
                       <span className="text-gray-700 dark:text-gray-300">{bdt(inv.subtotal)}</span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">VAT (5%)</span>
-                      <span className="text-gray-700 dark:text-gray-300">{bdt(inv.vatAmount)}</span>
+                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">VAT</span>
+                      <span className="text-gray-700 dark:text-gray-300">Not separately recorded</span>
                     </div>
                     <div className="flex justify-between gap-2">
                       <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">Shipping</span>

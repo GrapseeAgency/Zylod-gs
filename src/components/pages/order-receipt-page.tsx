@@ -34,6 +34,9 @@ interface ApiReceipt {
   subtotal: number
   shipping: number
   tax: number
+  discount: number
+  otherCharge: number
+  documentType: string
   total: number
   currency: string
   buyer: { name: string; businessName: string | null }
@@ -290,16 +293,17 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
             <div className="flex justify-between">
               <span>Shipping (freight)</span>
               <span className="font-semibold text-slate-900 dark:text-neutral-100">
-                {receipt.shipping > 0 ? formatPrice(receipt.shipping) : 'FREE'}
+                {receipt.shipping > 0 ? formatPrice(receipt.shipping) : 'No recorded freight charge'}
               </span>
             </div>
+            {receipt.discount > 0 && <div className="flex justify-between"><span>Discounts applied</span><span>− {formatPrice(receipt.discount)}</span></div>}
+            {receipt.otherCharge > 0 && <div className="flex justify-between"><span>Other recorded charge</span><span>{formatPrice(receipt.otherCharge)}</span></div>}
             <div className="pt-2 border-t border-slate-200 dark:border-neutral-800 flex justify-between items-baseline">
-              <span className="text-base font-bold text-slate-900 dark:text-neutral-100">Total (as charged)</span>
+              <span className="text-base font-bold text-slate-900 dark:text-neutral-100">{receipt.documentType === "supplier_order_statement" ? "Supplier shipment statement total" : "Total (as charged)"}</span>
               <span className="text-2xl font-black text-primary">{formatPrice(receipt.total)}</span>
             </div>
             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-              VAT (15%) regulatory reference: {formatPrice(receipt.tax)}. This total is the amount
-              actually charged for the order.
+              Order statement only. Separately charged VAT is not recorded.
             </p>
           </div>
         </div>

@@ -106,13 +106,13 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
 
   const toggleItem = (id: string) => {
     setSelectedItems((prev) => ({ ...prev, [id]: !prev[id] }))
-    setQuantities((prev) => ({ ...prev, [id]: prev[id] || 1 }))
+    setQuantities((prev) => ({ ...prev, [id]: prev[id] || Math.min(1, items.find(item => item.id === id)?.quantity || 1) }))
   }
 
   const handleQtyChange = (id: string, delta: number, max: number) => {
     setQuantities((prev) => ({
       ...prev,
-      [id]: Math.max(1, Math.min(max, (prev[id] || 1) + delta)),
+      [id]: Math.round(Math.max(0.01, Math.min(max, (prev[id] || Math.min(1, max)) + delta)) * 100) / 100,
     }))
   }
 
@@ -121,7 +121,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
   const selectedQty = selectedIds.reduce((acc, id) => acc + (quantities[id] || 1), 0)
   const totalRefund = items.reduce((acc, item) => {
     if (selectedItems[item.id]) {
-      return acc + item.unitPrice * (quantities[item.id] || 1)
+      return acc + item.unitPrice * (quantities[item.id] || Math.min(1, item.quantity))
     }
     return acc
   }, 0)
@@ -293,7 +293,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
 
           {items.map((item) => {
             const isSelected = !!selectedItems[item.id]
-            const qty = quantities[item.id] || 1
+            const qty = quantities[item.id] || Math.min(1, item.quantity)
             const orderedQty = item.quantity
             const image = item.product?.thumbnailUrl || null
 
@@ -379,9 +379,10 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                           >
                             <Minus className="h-3 w-3" />
                           </button>
-                          <span className="w-10 text-center text-xs font-bold text-slate-900 dark:text-neutral-100">
-                            {qty}
-                          </span>
+                          <input aria-label="Return quantity" type="number" inputMode="decimal" min={0.01} max={orderedQty} step={0.01} value={qty}
+                            onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n)) setQuantities(prev => ({ ...prev, [item.id]: n })) }}
+                            onBlur={() => handleQtyChange(item.id, 0, orderedQty)}
+                            className="w-20 text-center text-xs font-bold text-slate-900 dark:text-neutral-100 bg-transparent" />
                           <button
                             onClick={() => handleQtyChange(item.id, 1, orderedQty)}
                             className="w-7 h-7 rounded-lg bg-slate-50 dark:bg-background hover:bg-slate-100 dark:bg-card dark:hover:bg-card flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500"

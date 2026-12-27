@@ -526,6 +526,8 @@ model orders {
   // create-direct, rfq convert-order); read as the fallback when the live
   // relation is gone.
   shippingAddressSnapshot String?
+  // Immutable line prices and order-time document identities; null for legacy orders.
+  financialSnapshot       String?
   placedAt                DateTime @default(now())
   createdAt               DateTime @default(now())
 

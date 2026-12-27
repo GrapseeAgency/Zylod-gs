@@ -1,3 +1,4 @@
+import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -475,6 +476,7 @@ export async function POST(request: NextRequest) {
           },
         })
 
+        await snapshotOrderFinancials(tx, newOrder.id)
         return { order: newOrder, subOrder, supplierId, appliedPromotion, walletPaymentId, manualPaymentId }
       })
 

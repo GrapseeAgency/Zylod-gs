@@ -51,6 +51,8 @@ interface InvoiceApiData {
   subtotal: number
   shipping: number
   tax: number
+  otherCharge: number
+  documentType: string
   discount: number
   grandTotal: number
   paymentMethod: string
@@ -319,6 +321,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
               <span>Shipping &amp; Handling</span>
               <span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(invoice.shipping)}</span>
             </div>
+            {invoice.otherCharge > 0 && <div className="flex justify-between"><span>Other recorded charge</span><span>{formatPrice(invoice.otherCharge)}</span></div>}
             {invoice.discount > 0 && (
               <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
                 <span>Discounts applied</span>
@@ -327,11 +330,11 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
             )}
 
             <div className="pt-2 border-t border-slate-200 dark:border-neutral-800 dark:border-neutral-700 flex justify-between items-baseline">
-              <span className="text-sm font-bold text-slate-900 dark:text-neutral-100">Total (as charged)</span>
+              <span className="text-sm font-bold text-slate-900 dark:text-neutral-100">{invoice.documentType === "supplier_order_statement" ? "Supplier shipment statement total" : "Total (as charged)"}</span>
               <span className="text-xl font-black text-primary">{formatPrice(invoice.grandTotal)}</span>
             </div>
             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-              VAT (15%) regulatory reference: {formatPrice(invoice.tax)}. This total is the amount actually charged for the order.
+              Order statement only. Separately charged VAT is not recorded. A statutory tax invoice requires verified issuer and tax details.
             </p>
           </div>
 
@@ -342,7 +345,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
               Method: <span className="font-bold uppercase">{invoice.paymentMethod || '—'}</span> · Status:{' '}
               <span className="font-bold uppercase">{invoice.paymentStatus || '--'}</span> · Reference: Order #{invoice.orderNumber || '--'}
             </p>
-            <p>For any discrepancies regarding this invoice, contact {invoice.company.email} within 14 days of receipt. All goods remain the property of the supplier until fully paid.</p>
+            <p>For discrepancies, contact {invoice.company.email || "Zylod support"}.</p>
           </div>
         </div>
       </main>
