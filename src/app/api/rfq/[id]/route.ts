@@ -1,3 +1,4 @@
+import { rfqFulfillmentLinks } from '@/lib/rfq-fulfillment-link'
 import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { latestRevisionRequest,revisionRequestView } from '@/lib/rfq-revision-request'
 import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
@@ -72,6 +73,7 @@ export async function GET(
       return NextResponse.json({ error: 'RFQ request not found' }, { status: 404 })
     }
 
+    const fulfillment = isOwner ? (await rfqFulfillmentLinks([rfq])).get(rfq.id) : null
     const data = {
       id: rfq.id,
       buyerId: rfq.buyerId,
@@ -109,6 +111,7 @@ export async function GET(
       quoteCount: rfq.quotes.length,
       convertedOrderId:rfq.convertedOrderId,
       convertedOrderNumber:rfq.convertedOrderNumber,
+      convertedFulfillment: fulfillment ?? null,
       buyerName: rfq.buyer?.buyerProfile?.fullName ?? null,
       // Task 82: the buyer learns their RFQ became a real order — the
       // denormalized order number rides the row itself (id + payment status

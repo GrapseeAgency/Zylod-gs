@@ -1,3 +1,4 @@
+import { rfqFulfillmentLinks } from '@/lib/rfq-fulfillment-link'
 import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { basketRequestSchema, createBasket, sourcingRequestSchema, createSourcingBasket, basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { checkoutTransaction } from '@/lib/checkout-write'
@@ -68,6 +69,7 @@ export async function GET(request: NextRequest) {
       db.rfqRequests.count({ where }),
     ])
 
+    const fulfillment = await rfqFulfillmentLinks(role === 'buyer' ? rfqs.filter(r => r.buyerId === userId) : [])
     const data = rfqs.map(r => ({
       id: r.id,
       buyerId: r.buyerId,
@@ -88,6 +90,7 @@ export async function GET(request: NextRequest) {
       requestedSku: parseRequestedSku(r.requestedSkuSnapshot),
       convertedOrderId: r.convertedOrderId,
       convertedOrderNumber: r.convertedOrderNumber,
+      convertedFulfillment: fulfillment.get(r.id) ?? null,
       requestMode:r.requestMode,items:r.items.map(basketItemView),
       quotes: r.quotes.map(q => ({ ...q, offer:parseRfqOffer(q.offerSnapshot),lines:parseBasketOffer(q.offerSnapshot,q.offerMode) })),
       quoteCount: r._count.quotes,

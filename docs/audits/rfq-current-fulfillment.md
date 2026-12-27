@@ -1,0 +1,9 @@
+# Current shipment outcome from a converted RFQ
+
+An RFQ remains awarded after its order is cancelled: the award and original order reference are historical facts, not the shipment's current status. Previously buyers only received that old “placed” reference and a winning supplier had no link to its resulting shipment from the RFQ.
+
+The owning buyer's RFQ list/detail and the winning supplier's RFQ detail now include `convertedFulfillment`. Before conversion (and for the other supplier's own rejected quote), this is null. A proven link returns `{ evidence: "verified_shipment", orderId, orderNumber, shipmentId, status }`; status follows the actual shipment using the order history's status convention. An incomplete historical link yields `{ evidence: "unknown", orderId: null, orderNumber: null, shipmentId: null, status: null }`, not an inferred pending or cancelled order. Existing historical fields remain available to their existing callers.
+
+The projection requires a unique request/order reference, the buyer and original order number, an accepted quote matching the one supplier shipment, and the conversion event for that exact quote/revision and order. It reads only reference/status data, in page-wide batches. It does not reopen an award, create another order, change payment, restock, or reveal an unselected supplier's competitor details.
+
+Standalone `scripts/qa/rfq-fulfillment-link-smoke.mjs` passed seven loopback cases: pre-conversion, buyer active detail/list, winning supplier, other supplier's own outcome, actual buyer cancellation, no read-side mutations, and a historical link missing its conversion evidence. The existing sourcing/award/provenance suite passed 15/15 and scoped types/lint passed. The new standalone check is not wired into the broad launch runner. No live payments, orders or deployment.

@@ -1,3 +1,4 @@
+import { rfqFulfillmentLinks } from '@/lib/rfq-fulfillment-link'
 import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { latestRevisionRequest,revisionRequestView } from '@/lib/rfq-revision-request'
 import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
@@ -99,6 +100,8 @@ export async function GET(
       }
     }
 
+    const fulfillment = supplierScope && myQuote?.status === 'accepted'
+      ? (await rfqFulfillmentLinks([rfq], supplierScope)).get(rfq.id) : null
     const data = {
       id: rfq.id,
       title: rfq.title,
@@ -120,6 +123,7 @@ export async function GET(
       buyer: { displayName: rfq.buyer?.buyerProfile?.fullName ?? null },
       requestMode:rfq.requestMode,items:rfq.items.map(basketItemView),
       myQuote,
+      convertedFulfillment: fulfillment ?? null,
       createdAt: rfq.createdAt,
       updatedAt: rfq.updatedAt,
     }
