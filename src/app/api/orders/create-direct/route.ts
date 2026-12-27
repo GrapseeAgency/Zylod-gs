@@ -16,6 +16,7 @@ import { notifyOrderMilestone } from '@/lib/notifications'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { buildAddressSnapshot } from '@/lib/addresses'
+import { assertReviewedOrdinaryUnitPrice, OrdinaryPriceChangedError, isReviewedOrdinaryUnitPrice, matchesReviewedOrdinaryPriceDigits } from '@/lib/ordinary-price-precondition'
 import { assertExpectedShippingQuote, ShippingQuoteChangedError, isExactExpectedShippingPrice, matchesExpectedShippingDigits } from '@/lib/shipping-quote-precondition'
 import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { activePromotionFilter, resolveBestPromotionApplication, claimPromotionUsage } from '@/lib/promotions'
@@ -48,6 +49,7 @@ const createDirectSchema = z.object({
     .number()
     .positive('Quantity must be greater than 0')
     .max(10000, 'Quantity exceeds the per-line limit of 10000')),
+  expectedUnitPrice: z.number().refine(isReviewedOrdinaryUnitPrice,'Reviewed ordinary unit price must be a positive exact recorded amount.').optional(),
   variantId: z.string().min(1).optional().nullable(),
   // t190 SECURITY HARDENING: a wholesale order ships physical goods — an
   // order without a real shipping address can never be fulfilled, so the
@@ -108,7 +110,10 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping, expectedShippingPrice } = parsed.data
+    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping, expectedShippingPrice, expectedUnitPrice } = parsed.data
+    if(expectedUnitPrice!==undefined&&!matchesReviewedOrdinaryPriceDigits(submitted?.expectedUnitPrice,expectedUnitPrice)){
+      return NextResponse.json({error:'Reviewed ordinary unit price must preserve the recorded decimal amount.'},{status:400})
+    }
     if(expectedShippingPrice!==undefined&&(!shippingMethodId||!matchesExpectedShippingDigits(submitted?.expectedShippingPrice,expectedShippingPrice))) {
       return NextResponse.json({error:'A reviewed shipping price requires a selected method and an exact nonnegative BDT amount.'},{status:400})
     }
@@ -218,6 +223,7 @@ export async function POST(request: NextRequest) {
         // rule. MOQ and maxOrderQty are enforced here (PricingError → 422
         // with the real limit in `details`).
         const resolved = await resolveUnitPrice(tx, productId, qty, variantRef)
+        assertReviewedOrdinaryUnitPrice(productId,variantId??null,qty,expectedUnitPrice,resolved)
 
         // SECURITY: supplier always comes from the product row (anti-manipulation)
         const supplierId = product.supplierId
@@ -549,6 +555,9 @@ export async function POST(request: NextRequest) {
       if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
+      if (txError instanceof OrdinaryPriceChangedError) {
+        return NextResponse.json(txError.response(),{status:409})
       }
       if (txError instanceof ShippingQuoteChangedError) {
         return NextResponse.json(txError.response(),{status:409})

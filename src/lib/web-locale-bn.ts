@@ -181,6 +181,8 @@ export const bnMessages: Record<string, string> = {
   "Items (": "পণ্যসমূহ (",
   "Qty:": "পরিমাণ:",
   "to": "গন্তব্য",
+  "Ordinary unit price:": "সাধারণ ইউনিট মূল্য:",
+  "Recorded price before settlement rounding:": "পরিশোধের জন্য রাউন্ড করার আগের রেকর্ড করা মূল্য:",
   "Free shipping threshold:": "বিনামূল্যে ডেলিভারির সীমা:",
   "Exact goods value used for this estimate:": "এই হিসাবের জন্য ব্যবহৃত পণ্যের সঠিক মূল্য:",
   "No usable weight": "ব্যবহারযোগ্য ওজন নেই",

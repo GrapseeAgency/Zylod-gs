@@ -19,6 +19,7 @@ import { notifyPaymentVerified, notifySellerNewOrder, notifyAdminNewOrder } from
 import { holdEscrowInTx } from '@/lib/escrow'
 import { roundQty } from '@/lib/product-contract'
 import { buildAddressSnapshot } from '@/lib/addresses'
+import { assertReviewedOrdinaryUnitPrice, OrdinaryPriceChangedError, isReviewedOrdinaryUnitPrice, matchesReviewedOrdinaryPriceDigits } from '@/lib/ordinary-price-precondition'
 import { assertExpectedShippingQuote, ShippingQuoteChangedError, isExactExpectedShippingPrice, matchesExpectedShippingDigits } from '@/lib/shipping-quote-precondition'
 import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal, type ShippingGoodsBasis } from '@/lib/shipping'
 import { activePromotionFilter, resolveBestPromotionApplication, claimPromotionUsage } from '@/lib/promotions'
@@ -89,7 +90,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/* ─── Body schema: the client never sends prices — only what it wants to buy ─── */
+/* Body schema: optional reviewed ordinary price is only a precondition; charges are server-derived. */
 const orderItemSchema = z.object({
   productId: z.string().min(1, 'productId is required'),
   variantId: z.string().min(1).optional().nullable(),
@@ -97,6 +98,7 @@ const orderItemSchema = z.object({
     .number()
     .positive('Quantity must be greater than 0')
     .max(10000, 'Quantity exceeds the per-line limit of 10000')),
+  expectedUnitPrice: z.number().refine(isReviewedOrdinaryUnitPrice,'Reviewed ordinary unit price must be a positive exact recorded amount.').optional(),
 })
 
 const createOrderSchema = z.object({
@@ -202,6 +204,11 @@ export async function POST(request: NextRequest) {
       )
     }
     const { shippingAddressId, couponCode, items, payWithWallet, paymentMethod, shippingChoices, cartItemIds, acceptSeparateShipping } = parsed.data
+    for(const [index,item] of items.entries()){
+      if(item.expectedUnitPrice!==undefined&&!matchesReviewedOrdinaryPriceDigits(submitted?.itemExpectedUnitPrices[index],item.expectedUnitPrice)){
+        return NextResponse.json({error:'Reviewed ordinary unit price must preserve the recorded decimal amount.'},{status:400})
+      }
+    }
     for (const [index,choice] of (shippingChoices??[]).entries()) {
       if(choice.expectedPrice!==undefined&&!matchesExpectedShippingDigits(submitted?.shippingChoiceExpectedPrices[index],choice.expectedPrice)) {
         return NextResponse.json({error:'Reviewed shipping price must be an exact nonnegative BDT amount.'},{status:400})
@@ -361,6 +368,7 @@ export async function POST(request: NextRequest) {
           // pricing rule (variant priceOverride → matching tier → basePrice).
           // MOQ and maxOrderQty are enforced here too (PricingError 422).
           const resolved = await resolveUnitPrice(tx, item.productId, item.quantity, variantRef)
+          assertReviewedOrdinaryUnitPrice(item.productId,item.variantId??null,item.quantity,item.expectedUnitPrice,resolved)
 
           const pool = await applyHistoricalPoolPrice(tx,{buyerId,productId:item.productId,variantId:item.variantId,quantity:item.quantity,unitPrice:resolved.unitPrice,currency:resolved.currency,orderNumber})
           const poolSavings=pool.savings
@@ -1066,6 +1074,9 @@ export async function POST(request: NextRequest) {
       if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
+      if (txError instanceof OrdinaryPriceChangedError) {
+        return NextResponse.json(txError.response(),{status:409})
       }
       if (txError instanceof ShippingQuoteChangedError) {
         return NextResponse.json(txError.response(),{status:409})

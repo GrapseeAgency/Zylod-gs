@@ -6,6 +6,7 @@ import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
 import { shipmentWeightKg as calculateShipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
+import { isReviewedOrdinaryUnitPrice } from '@/lib/ordinary-price-precondition'
 import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
 import { resolveClientUnitPrice } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -126,7 +127,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   const [shippingMethodId, setShippingMethodId] = useState<string>('')
   const [quoteTick, setQuoteTick] = useState(0)
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (preserveQuantity?:number) => {
     if (!productId) {
       setLoading(false)
       return
@@ -136,7 +137,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     setNotFound(false)
     setSubmitError(null)
     try {
-      const res = await fetch(`/api/products/${productId}`)
+      const res = await fetch(`/api/products/${productId}`,{cache:'no-store'})
       const data = await res.json().catch(() => null)
       if (!res.ok) {
         if (res.status === 404) {
@@ -152,7 +153,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
       const p: ProductData = data?.data
       setProduct(p || null)
       const moq = p?.moq || 1
-      const suppliedQuantity=pageParams.quantity
+      const suppliedQuantity=preserveQuantity===undefined?pageParams.quantity:String(preserveQuantity)
       const ticks=suppliedQuantity===undefined ? null : explicitWholesaleHundredths(suppliedQuantity,10000)
       if(suppliedQuantity!==undefined&&(ticks===null||ticks<=0)){setProduct(null);setError('The requested quantity is not an exact valid amount. Open the product to choose the quantity again.');return}
       // The provided quantity is the buyer's purchase intent, not a stock
@@ -317,9 +318,12 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
       setShippingMethodId('');setAcceptSeparateShipping(false);setQuoteTick(t=>t+1)
       setSubmitError('Review and select a current shipping quote before placing this order.');return
     }
+    if(!pending&&!isReviewedOrdinaryUnitPrice(unitPrice)){
+      setSubmitError('A current ordinary product price is unavailable. Refresh the item before placing an order.');return
+    }
     const intent = pending || {
       key:crypto.randomUUID(),
-      body:JSON.stringify({productId,quantity,variantId:selectedVariant?.id || null,shippingAddressId:selectedAddressId,paymentMethod,
+      body:JSON.stringify({productId,quantity,variantId:selectedVariant?.id || null,expectedUnitPrice:unitPrice,shippingAddressId:selectedAddressId,paymentMethod,
         ...(shippingMethodId ? {shippingMethodId,expectedShippingPrice:quotedOption?.price} : {}),acceptSeparateShipping})
     }
     setPending(intent)
@@ -338,6 +342,21 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
           // The server re-checked the REAL balance at write time — trust it.
           setPaymentMethod('')
           setSubmitError(data?.error || 'Insufficient wallet balance — pick another payment method.')
+        } else if(res.status===409&&data?.code==='PRODUCT_PRICE_CHANGED'){
+          setShippingMethodId('');setAcceptSeparateShipping(false)
+          // The definitive rejection created nothing. Preserve the same
+          // requested qty/option while refreshing its actual current price.
+          let requestedQuantity=quantity??undefined
+          try{
+            const requested=JSON.parse(intent.body)
+            if(requested.productId===productId){
+              if(typeof requested.quantity==='number')requestedQuantity=requested.quantity
+              setVariantId(typeof requested.variantId==='string'?requested.variantId:'')
+            }
+          }catch{}
+          await fetchData(requestedQuantity)
+          setQuoteTick(t=>t+1)
+          setSubmitError(data?.error||'The product price changed. Review the current goods price and delivery options.')
         } else if(res.status===409&&data?.code==='SHIPPING_QUOTE_CHANGED'){
           const mid=data.methodId,current=data.currentQuote
           setShippingMethodId('');setAcceptSeparateShipping(false)
@@ -502,7 +521,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             ) : (
               <Button
                 variant="outline"
-                onClick={fetchData}
+                onClick={()=>void fetchData()}
                 className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold text-xs h-11 rounded-2xl flex items-center justify-center gap-1.5"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -571,6 +590,11 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
                 <div className="flex items-baseline justify-between mt-2">
                   <span className="text-xs font-bold text-primary">
                     {formatPrice(unitPrice)} / {orderUnit}
+                    {isReviewedOrdinaryUnitPrice(unitPrice)&&Number(unitPrice.toFixed(2))!==unitPrice&&(
+                      <span className="block text-[11px] font-normal text-slate-600 dark:text-neutral-300 break-words">
+                        Recorded ordinary unit price before settlement rounding: ৳{String(unitPrice)}
+                      </span>
+                    )}
                   </span>
                   <span className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">
                     {outOfStock ? 'Out of stock' : stock > 0 ? `${stock.toLocaleString()} ${orderUnit} in stock` : null}

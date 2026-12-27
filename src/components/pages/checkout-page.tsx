@@ -8,6 +8,7 @@ import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
 import { shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
+import { isReviewedOrdinaryUnitPrice } from '@/lib/ordinary-price-precondition'
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import {
@@ -412,6 +413,9 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       setError('One or more selected products are unavailable. Return to the cart.')
       return
     }
+    if(!pendingIntent&&items.some(item=>!isReviewedOrdinaryUnitPrice(item.unitPrice))){
+      setError('A current ordinary product price is unavailable. Refresh the selected cart before placing an order.');return
+    }
     const reviewedChoices = Object.entries(shippingChoices)
       .filter(([sid])=>supplierGroups.some(g=>g.supplierId===sid))
       .map(([supplierId,methodId])=>({
@@ -430,7 +434,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         shippingChoices: reviewedChoices,
         acceptSeparateShipping: separateShippingAccepted,
         cartItemIds: items.map(i => i.id),
-        items: items.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity })),
+        items: items.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity,expectedUnitPrice:i.unitPrice })),
       })
     }
     // Retain the exact request across a network error/reload. A retry never
@@ -461,6 +465,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         setPaymentMethod('')
         setError(data?.error || 'Insufficient wallet balance.')
         return
+      }
+      if(res.status===409&&data?.code==='PRODUCT_PRICE_CHANGED'){
+        setShippingChoices({});setSeparateShippingAccepted(false)
+        if(user?.id)await useCartStore.getState().syncWithApi(user.id)
+        setQuoteTick(t=>t+1)
+        setError(data?.error||'The product price changed. Review the current goods price and delivery options.');return
       }
       if (res.status===409 && data?.code==='SHIPPING_QUOTE_CHANGED') {
         const sid=data.supplierId,mid=data.methodId,current=data.currentQuote
@@ -784,6 +794,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   <p className="text-[10px] text-slate-600 dark:text-neutral-300 mt-0.5">
                     {t("Qty:")}{" "}{item.quantity} {purchasableUnitLabel(item.unit,item.bundleSize)} · {item.supplierName}
                     {item.variantName ? ` · ${item.variantName}: ${item.variantValue}` : ''}
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-neutral-300 break-words">
+                    {t("Ordinary unit price:")} {formatPrice(item.unitPrice)}
+                    {isReviewedOrdinaryUnitPrice(item.unitPrice)&&Number(item.unitPrice.toFixed(2))!==item.unitPrice&&(
+                      <span className="block">{t("Recorded price before settlement rounding:")} ৳{String(item.unitPrice)}</span>
+                    )}
                   </p>
                 </div>
               </div>
