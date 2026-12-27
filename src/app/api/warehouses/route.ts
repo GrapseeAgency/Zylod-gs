@@ -18,13 +18,15 @@ export async function GET(request: NextRequest) {
 
   try {
     const { searchParams } = new URL(request.url)
-    const q = (searchParams.get('q') || '').trim().toLowerCase()
+    const q = (searchParams.get('q') || '').trim().toLowerCase().slice(0,120)
+    const district=(searchParams.get('district')||'').trim().slice(0,60)
 
+    const eligible={isActive:true,supplier:{verificationStatus:'approved',user:{accountStatus:'active'}}}
+    const where={...eligible,...(district?{district}:{}),...(q?{OR:[
+      {name:{contains:q}},{city:{contains:q}},{district:{contains:q}},{addressLine1:{contains:q}},{supplier:{companyName:{contains:q}}}
+    ]}:{})}
     const rows = await db.warehouseLocations.findMany({
-      where: {
-        isActive: true,
-        supplier: { verificationStatus: 'approved' },
-      },
+      where,
       select: {
         id: true,
         name: true,
@@ -55,23 +57,17 @@ export async function GET(request: NextRequest) {
       verificationStatus: r.supplier.verificationStatus,
     }))
 
-    // Honest search across the REAL fields only (name/city/district/company).
-    const filtered = q
-      ? shaped.filter((r) =>
-          [r.name, r.city, r.district, r.companyName, r.addressLine1]
-            .filter((v): v is string => typeof v === 'string')
-            .some((v) => v.toLowerCase().includes(q))
-        )
-      : shaped
-
-    const districts = [...new Set(shaped.map((r) => r.district))].sort()
+    const matched=await db.warehouseLocations.count({where})
+    const districtRows=await db.warehouseLocations.findMany({where:eligible,select:{district:true},distinct:['district'],orderBy:{district:'asc'}})
+    const districts=districtRows.map(r=>r.district)
 
     return NextResponse.json({
       success: true,
-      data: filtered,
+      data: shaped,
       districts,
-      count: filtered.length,
-      total: shaped.length,
+      count: shaped.length,
+      total: matched,
+      locationInventoryTracked: false,
     })
   } catch (error) {
     console.error('Public warehouses GET error:', error)

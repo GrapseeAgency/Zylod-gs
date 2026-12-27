@@ -272,7 +272,7 @@ export function SellerEditProductPage() {
       ...(maxOrderQty !== null ? { maxOrderQty } : { maxOrderQty: null }),
       basePrice: form.basePrice.trim() === '' ? NaN : Number(form.basePrice),
       currency: 'BDT' as const,
-      stockQuantity: form.stockQuantity.trim() === '' ? NaN : Number(form.stockQuantity),
+      stockQuantity: variants.length ? variants.reduce((sum,v)=>sum+Number(v.stockQuantity),0) : form.stockQuantity.trim() === '' ? NaN : Number(form.stockQuantity),
       // Task 57-b: '' = platform default (null); otherwise decimal ≥ 0.
       stockAlertThreshold: form.stockAlertThreshold.trim() === '' ? null : Number(form.stockAlertThreshold),
       isCustomizable: form.isCustomizable,

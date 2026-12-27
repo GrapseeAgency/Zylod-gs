@@ -707,12 +707,14 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
               type="number"
               min="0"
               step="any"
-              value={form.stockQuantity}
+              value={variants.length ? variants.reduce((sum,v)=>sum+(Number(v.stockQuantity)||0),0) : form.stockQuantity}
               onChange={(e) => onFormChange({ stockQuantity: e.target.value })}
-              required
+              readOnly={variants.length>0}
+              required={!variants.length}
               className={inputClass}
               placeholder={form.unit === 'kg' ? 'e.g., 250.5' : 'e.g., 1200'}
             />
+            {variants.length>0 && <p className="text-xs text-muted-foreground">Total stock is calculated from the variant rows below.</p>}
             {serverIssues.stockQuantity?.[0] && <FieldError message={serverIssues.stockQuantity[0]} />}
           </div>
           <div className="space-y-1 col-span-2">

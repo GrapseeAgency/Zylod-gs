@@ -49,7 +49,8 @@ export function WarehouseLocatorPage() {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/warehouses')
+      const params=new URLSearchParams({q:searchQuery.trim(),...(activeDistrict?{district:activeDistrict}:{})})
+      const res = await fetch('/api/warehouses?'+params)
       const json = await res.json().catch(() => null)
       if (res.ok && json?.success && Array.isArray(json.data)) {
         setRows(json.data)
@@ -63,20 +64,14 @@ export function WarehouseLocatorPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [searchQuery,activeDistrict])
 
   useEffect(() => {
-    load()
+    const timeout=setTimeout(()=>void load(),250)
+    return ()=>clearTimeout(timeout)
   }, [load])
 
-  const q = searchQuery.trim().toLowerCase()
-  const filtered = rows.filter((r) => {
-    if (activeDistrict && r.district !== activeDistrict) return false
-    if (!q) return true
-    return [r.name, r.city, r.district, r.companyName, r.addressLine1]
-      .filter((v): v is string => typeof v === 'string')
-      .some((v) => v.toLowerCase().includes(q))
-  })
+  const filtered=rows
 
   return (
     <div className="min-h-screen bg-background pb-24 md:pb-10 text-slate-900 dark:text-neutral-100">
@@ -94,7 +89,7 @@ export function WarehouseLocatorPage() {
         <div>
           <h1 className="text-xl md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">Warehouse Directory</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-            Ship-from locations suppliers publish on Zylod — real rows, no invented distances.
+            Supplier-listed ship-from locations. Confirm stock and pickup arrangements with the supplier; SKU stock is not tracked per warehouse.
           </p>
         </div>
 
@@ -149,7 +144,7 @@ export function WarehouseLocatorPage() {
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 text-center">
             <Warehouse className="h-8 w-8 text-slate-300 mx-auto mb-2" />
             <p className="text-sm font-bold text-slate-800 dark:text-neutral-200">
-              {total === 0 ? 'No warehouses published yet' : 'Nothing matches that search'}
+              {searchQuery || activeDistrict ? 'Nothing matches that search' : 'No warehouses published yet'}
             </p>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 leading-relaxed">
               {total === 0

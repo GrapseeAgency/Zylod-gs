@@ -1,3 +1,4 @@
+import { roundQty } from '@/lib/product-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -195,7 +196,7 @@ export async function POST(request: NextRequest) {
         maxOrderQty: payload.maxOrderQty ?? null,
         basePrice: payload.basePrice,
         currency: payload.currency,
-        stockQuantity: payload.stockQuantity,
+        stockQuantity: payload.variants?.length ? roundQty(payload.variants.reduce((sum,v)=>sum+roundQty(v.stockQuantity),0)) : roundQty(payload.stockQuantity),
         // Task 57-b: seller-tuned PDP low-stock threshold (null = platform default 5).
         stockAlertThreshold: payload.stockAlertThreshold ?? null,
         isApproved: false, // moderation queue decides visibility — creation never self-approves
@@ -240,7 +241,7 @@ export async function POST(request: NextRequest) {
                   variantName: v.variantName,
                   variantValue: v.variantValue,
                   sku: v.sku || null,
-                  stockQuantity: v.stockQuantity,
+                  stockQuantity: roundQty(v.stockQuantity),
                   priceOverride: v.priceOverride ?? null,
                 })),
               }

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { PRODUCT_UNITS, roundQty } from '@/lib/product-contract'
+import { randomUUID } from 'node:crypto'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -21,15 +23,16 @@ import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplie
 
 const MAX_ROWS = 100
 const EXPECTED_HEADER = ['name', 'categoryid', 'unit', 'moq', 'baseprice', 'stockquantity']
-const UNITS = ['pcs', 'dozen', 'kg', 'carton', 'box', 'set'] as const
+const UNITS = PRODUCT_UNITS
+const decimalCell=z.string().trim().regex(/^\d+(?:\.\d{1,2})?$/, 'Enter a number with up to two decimal places').transform(Number).pipe(z.number().finite().max(1000000000))
 
 const csvRowSchema = z.object({
   name: z.string().trim().min(1, 'name is required').max(200),
   categoryId: z.string().trim().min(1, 'categoryId is required'),
-  unit: z.enum(UNITS, { message: 'unit must be one of: pcs, dozen, kg, carton, box, set' }),
-  moq: z.coerce.number().positive('moq must be greater than 0'),
-  basePrice: z.coerce.number().min(0, 'basePrice cannot be negative'),
-  stockQuantity: z.coerce.number().min(0, 'stockQuantity cannot be negative'),
+  unit: z.enum(UNITS),
+  moq: decimalCell.refine(x=>x>0,'moq must be greater than 0'),
+  basePrice: decimalCell.refine(x=>x>0,'basePrice must be greater than 0'),
+  stockQuantity: decimalCell,
 })
 
 interface RowError {
@@ -41,12 +44,27 @@ function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 60) || 'product'
 }
 
-function parseCsv(text: string): { header: string[]; rows: string[][] } | null {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0)
-  if (lines.length === 0) return null
-  const header = lines[0].split(',').map((h) => h.trim().toLowerCase())
-  const rows = lines.slice(1).map((l) => l.split(',').map((c) => c.trim()))
-  return { header, rows }
+function parseCsv(text:string):{header:string[];rows:string[][]}|null {
+  // Parse CSV quoting, including escaped quotes and commas. Reject malformed
+  // files rather than silently shifting quantities/prices to another column.
+  text=text.replace(/^\uFEFF/,'')
+  const rows:string[][]=[]
+  let row:string[]=[],cell='',quoted=false,closed=false
+  const finish=()=>{row.push(cell.trim());cell='';closed=false}
+  const endRow=()=>{finish();if(row.some(v=>v!==''))rows.push(row);row=[]}
+  for(let i=0;i<text.length;i++){
+    const c=text[i]
+    if(quoted){if(c==='"'){if(text[i+1]==='"'){cell+='"';i++}else{quoted=false;closed=true}}else cell+=c;continue}
+    if(c===','){finish();continue}
+    if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;endRow();continue}
+    if(closed){if(c===' '||c==='\t')continue;return null}
+    if(c==='"'){if(cell.trim()!=='')return null;cell='';quoted=true;continue}
+    cell+=c
+  }
+  if(quoted)return null
+  if(cell||row.length)endRow()
+  if(!rows.length)return null
+  return {header:rows[0].map(c=>c.toLowerCase()),rows:rows.slice(1)}
 }
 
 export async function GET(request: NextRequest) {
@@ -112,6 +130,7 @@ export async function POST(request: NextRequest) {
       const formData = await request.formData().catch(() => null)
       const file = formData?.get('file')
       if (file instanceof File && file.size > 0) {
+        if(file.size>1024*1024)return NextResponse.json({error:'CSV exceeds 1MB'},{status:413})
         csvText = await file.text()
         fileName = file.name || fileName
       }
@@ -130,9 +149,10 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if(Buffer.byteLength(csvText)>1024*1024)return NextResponse.json({error:'CSV exceeds 1MB'},{status:413})
     const parsed = parseCsv(csvText)
     if (!parsed) {
-      return NextResponse.json({ error: 'CSV is empty' }, { status: 400 })
+      return NextResponse.json({ error: 'CSV is empty or contains malformed quotation' }, { status: 400 })
     }
 
     // Strict header check — the documented contract, nothing else accepted.
@@ -184,7 +204,7 @@ export async function POST(request: NextRequest) {
     // Real category existence check — rows pointing at unknown categories fail.
     const requestedCategoryIds = Array.from(new Set(validRows.map((r) => r.data.categoryId)))
     const existingCategories = requestedCategoryIds.length
-      ? await db.categories.findMany({ where: { id: { in: requestedCategoryIds } }, select: { id: true } })
+      ? await db.categories.findMany({ where: { id: { in: requestedCategoryIds },isActive:true }, select: { id: true } })
       : []
     const categorySet = new Set(existingCategories.map((c) => c.id))
     const finalRows = validRows.filter((r) => {
@@ -199,7 +219,7 @@ export async function POST(request: NextRequest) {
     const failureCount = rowErrors.length
     const successCount = totalRows - failureCount
 
-    const slugStamp = Date.now().toString(36)
+    const slugStamp = randomUUID()
 
     // All rows invalid → nothing is created; still record the real failed run.
     if (finalRows.length === 0) {
@@ -238,7 +258,7 @@ export async function POST(request: NextRequest) {
             moq: row.data.moq,
             basePrice: row.data.basePrice,
             currency: 'BDT',
-            stockQuantity: row.data.stockQuantity,
+            stockQuantity: roundQty(row.data.stockQuantity),
             // Bulk-created products ALWAYS await moderation — they are not
             // buyer-visible until an admin approves them.
             isActive: true,

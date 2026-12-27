@@ -6,6 +6,7 @@ import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyBackInStock, notifyVariantBackInStock } from '@/lib/stock-alerts'
 import { roundQty } from '@/lib/product-contract'
 import { z } from 'zod'
+import { invalidateCacheKeys } from '@/lib/api-cache'
 
 /**
  * GET  /api/supplier/inventory — the session supplier's REAL stock levels with
@@ -241,7 +242,7 @@ export async function PATCH(request: NextRequest) {
       if (u.productId) {
         const product = await db.products.findUnique({
           where: { id: u.productId },
-          select: { id: true, stockQuantity: true, supplierId: true, unit: true, bundleSize: true, stockAlertThreshold: true },
+          select: { id: true, stockQuantity: true, supplierId: true, unit: true, bundleSize: true, stockAlertThreshold: true, _count:{select:{variants:true}} },
         })
         if (!product || (!isAdmin && product.supplierId !== profileId)) {
           return NextResponse.json(
@@ -249,6 +250,7 @@ export async function PATCH(request: NextRequest) {
             { status: 404 }
           )
         }
+        if(product._count.variants>0 && (u.newQuantity!==undefined || u.delta!==undefined)) return NextResponse.json({error:'Edit variant stock; the product total is calculated from its variants'},{status:409})
         resolved.push({ key: 'productId', id: product.id, before: product.stockQuantity, unit: product.unit, bundleSize: product.bundleSize, thresholdBefore: product.stockAlertThreshold })
       } else if (u.variantId) {
         const variant = await db.productVariants.findUnique({
@@ -273,6 +275,7 @@ export async function PATCH(request: NextRequest) {
 
     // Apply ALL updates instantly in one transaction — the real-time stock edit.
     const results = await db.$transaction(async (tx) => {
+      const changedParents=new Set<string>()
       const applied: Array<{
         productId?: string
         variantId?: string
@@ -284,11 +287,16 @@ export async function PATCH(request: NextRequest) {
       }> = []
       for (const [index, u] of updates.entries()) {
         const r = resolved[index]
-        const target = roundQty(
-          u.newQuantity !== undefined
-            ? u.newQuantity
-            : Math.max(0, r.before + (u.delta ?? 0))
-        )
+        // Read inside the transaction; a concurrent sale must not be lost
+        // when a seller submits a relative adjustment.
+        const current=r.key==='productId'
+          ? await tx.products.findUnique({where:{id:r.id},select:{stockQuantity:true,supplierId:true,_count:{select:{variants:true}}}})
+          : await tx.productVariants.findUnique({where:{id:r.id},select:{stockQuantity:true,product:{select:{supplierId:true}}}})
+        if(!current || (!isAdmin && ('supplierId' in current?current.supplierId:current.product.supplierId)!==profileId)) throw Error('STOCK_TARGET_CHANGED')
+        r.before=current.stockQuantity
+        if(r.key==='productId' && '_count' in current && current._count.variants>0 && (u.newQuantity!==undefined||u.delta!==undefined)) throw Error('VARIANT_TOTAL')
+        const target=roundQty(u.newQuantity!==undefined?u.newQuantity:r.before+(u.delta??0))
+        if(target<0) throw Error('NEGATIVE_STOCK')
         if (r.key === 'productId') {
           // Task 79: the seller-tuned alert threshold rides the same
           // transactional write when the update carries it (undefined = not
@@ -297,7 +305,7 @@ export async function PATCH(request: NextRequest) {
           const row = await tx.products.update({
             where: { id: r.id },
             data: {
-              stockQuantity: target,
+              ...(u.newQuantity!==undefined||u.delta!==undefined?{stockQuantity:target}:{}),
               ...(thresholdTouched ? { stockAlertThreshold: u.stockAlertThreshold } : {}),
             },
             select: { stockQuantity: true, updatedAt: true, stockAlertThreshold: true },
@@ -317,13 +325,22 @@ export async function PATCH(request: NextRequest) {
             data: { stockQuantity: target },
             select: { stockQuantity: true },
           })
+          const parentId=variantProductIds.get(r.id)
+          if(parentId) changedParents.add(parentId)
           // productVariants has no updatedAt column — the write timestamp is
           // the honest "when this value became true" for the broadcast payload.
           applied.push({ variantId: r.id, before: r.before, after: row.stockQuantity, updatedAt: new Date() })
         }
       }
+      for(const parentId of changedParents) {
+        const before=await tx.products.findUniqueOrThrow({where:{id:parentId},select:{stockQuantity:true}})
+        const sum=await tx.productVariants.aggregate({where:{productId:parentId},_sum:{stockQuantity:true}})
+        const parent=await tx.products.update({where:{id:parentId},data:{stockQuantity:roundQty(sum._sum.stockQuantity??0)},select:{stockQuantity:true,updatedAt:true}})
+        applied.push({productId:parentId,before:before.stockQuantity,after:parent.stockQuantity,updatedAt:parent.updatedAt})
+      }
       return applied
     })
+    invalidateCacheKeys('products:list:')
 
     await db.auditLogs.create({
       data: {
@@ -359,8 +376,9 @@ export async function PATCH(request: NextRequest) {
       const productId = r.productId ?? variantProductIds.get(r.variantId ?? '')
       if (!productId) continue
       const target = resolved.find((x) => (x.key === 'variantId' ? x.id === r.variantId : x.id === r.productId))
-      const unit = target?.unit ?? 'pcs'
-      const bundleSize = target?.bundleSize ?? null
+      const parent=target??await db.products.findUnique({where:{id:productId},select:{unit:true,bundleSize:true}})
+      const unit = parent?.unit ?? 'pcs'
+      const bundleSize = parent?.bundleSize ?? null
       void broadcastToRoom(`product:${productId}`, 'inventory:updated', {
         productId,
         ...(r.variantId ? { variantId: r.variantId } : {}),
@@ -416,6 +434,7 @@ export async function PATCH(request: NextRequest) {
         : `Stock updated for ${results.length} ${results.length === 1 ? 'item' : 'items'}`,
     })
   } catch (error) {
+    if(error instanceof Error && ['VARIANT_TOTAL','STOCK_TARGET_CHANGED','NEGATIVE_STOCK'].includes(error.message)) return NextResponse.json({error:error.message==='NEGATIVE_STOCK'?'Adjustment would make stock negative':'Inventory changed; refresh and edit the current variant stock'},{status:409})
     console.error('Supplier inventory PATCH error:', error)
     return NextResponse.json({ error: 'Failed to update inventory' }, { status: 500 })
   }
