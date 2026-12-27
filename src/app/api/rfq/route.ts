@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client'
+import { buyerRfqHistoryPage, positivePageParam } from '@/lib/buyer-rfq-history'
 import { rfqFulfillmentLinks } from '@/lib/rfq-fulfillment-link'
 import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { basketRequestSchema, createBasket, sourcingRequestSchema, createSourcingBasket, basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
@@ -13,7 +15,7 @@ import { exactRfqPurchaseQuantity } from '@/lib/rfq-purchase-quantity'
 
 /**
  * GET /api/rfq — list RFQ requests for the authenticated user
- * Query params: role (buyer|supplier), status, page, limit
+ * Query params: role (buyer|supplier), status, page, limit; buyer history also accepts q and cursor.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -26,8 +28,8 @@ export async function GET(request: NextRequest) {
     const { searchParams } = request.nextUrl
     const role = searchParams.get('role') || auth.user.userType || 'buyer'
     const status = searchParams.get('status') || ''
-    const page = Math.max(1, Number(searchParams.get('page') || 1))
-    const limit = Math.min(50, Math.max(1, Number(searchParams.get('limit') || 20)))
+    const page = positivePageParam(searchParams.get('page'), 1, 40_000_000)
+    const limit = positivePageParam(searchParams.get('limit'), 20, 50)
 
     const skip = (page - 1) * limit
     // Task 82: role=supplier filters by the caller's SUPPLIER PROFILE id —
@@ -52,22 +54,29 @@ export async function GET(request: NextRequest) {
         : { buyerId: userId }
     if (status) Object.assign(where, { status })
 
-    const [rfqs, total] = await Promise.all([
-      db.rfqRequests.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
-        include: {
-          items: true,
-          quotes: role === 'supplier'
-            ? { where: { supplierId: supplierFilterId ?? '__none__' } }
-            : { take: 5, orderBy: { createdAt: 'desc' } },
-          _count: { select: { quotes: true } },
-        },
-      }),
-      db.rfqRequests.count({ where }),
-    ])
+    const include = {
+      items: true,
+      quotes: role === 'supplier' ? { where: { supplierId: supplierFilterId ?? '__none__' } }
+        : { take: 5, orderBy: { createdAt: 'desc' } },
+      _count: { select: { quotes: true } },
+    } satisfies Prisma.rfqRequestsInclude
+    const orderBy = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.rfqRequestsOrderByWithRelationInput[]
+    const result = role === 'buyer'
+      ? await db.$transaction(async tx => {
+        const match = await buyerRfqHistoryPage(tx, { buyerId: userId, search: (searchParams.get('q') ?? '').trim(), status },
+          { page, limit, cursor: searchParams.get('cursor') })
+        if (!match) return null
+        const rfqs = await tx.rfqRequests.findMany({ where: { id: { in: match.ids }, buyerId: userId }, include, orderBy })
+        return { rfqs, total: match.total, page: match.page, hasMore: match.hasMore, nextCursor: match.nextCursor }
+      }, { maxWait: 5000, timeout: 10000 })
+      : await (async () => {
+        const [rfqs, total] = await Promise.all([
+          db.rfqRequests.findMany({ where, orderBy, skip, take: limit, include }), db.rfqRequests.count({ where }),
+        ])
+        return { rfqs, total, page, hasMore: skip + rfqs.length < total, nextCursor: null }
+      })()
+    if (!result) return NextResponse.json({ error: 'This history position no longer matches. Restart from the first page.' }, { status: 400 })
+    const { rfqs, total } = result
 
     const fulfillment = await rfqFulfillmentLinks(role === 'buyer' ? rfqs.filter(r => r.buyerId === userId) : [])
     const data = rfqs.map(r => ({
@@ -101,7 +110,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data,
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: { page: result.page, limit, total, totalPages: Math.ceil(total / limit), ...(role === 'buyer' ? { hasMore: result.hasMore, nextCursor: result.nextCursor } : {}) },
     })
   } catch (error) {
     console.error('RFQ GET error:', error)
