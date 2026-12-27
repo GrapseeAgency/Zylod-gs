@@ -1,3 +1,4 @@
+import { assertNotCreditedAsOrder, validAmount } from '@/lib/order-payments'
 import { db } from '@/lib/db'
 
 /**
@@ -17,15 +18,22 @@ export async function creditVerifiedTopup(params: {
 
   return db.$transaction(async (tx) => {
     const topup = await tx.walletTopups.findUnique({ where: { reference } })
-    if (!topup || topup.status === 'credited') return false
-
-    let wallet = await tx.wallets.findFirst({ where: { userId: topup.userId } })
-    if (!wallet) {
-      wallet = await tx.wallets.create({ data: { userId: topup.userId, balance: 0 } })
+    if (!topup) return false
+    if (topup.status === 'credited') {
+      if (!gatewayTrxId || topup.gatewayTrxId !== gatewayTrxId) throw new Error('Gateway reference conflicts with credited topup')
+      return false
     }
+    if (!gatewayTrxId?.trim()) throw new Error('Provider transfer reference is required')
+    if (topup.status === 'rejected') throw new Error('Rejected claim requires finance reconciliation')
+    if(!validAmount(topup.amount)) throw new Error('Invalid verified topup amount')
+    await assertNotCreditedAsOrder(tx,gatewayTrxId)
+    await assertNotCreditedAsOrder(tx,reference)
+    const claimed = await tx.walletTopups.updateMany({ where: { reference, status: { in: ['pending', 'failed', 'cancelled'] } }, data: { status:'credited', gatewayTrxId, creditedAt:new Date() } })
+    if(claimed.count !== 1) return false
 
-    const newBalance = wallet.balance + topup.amount
-    await tx.wallets.update({ where: { id: wallet.id }, data: { balance: newBalance } })
+    const wallet = await tx.wallets.upsert({where:{userId:topup.userId},update:{},create:{userId:topup.userId,balance:0,currency:'BDT'}})
+    const credited = await tx.wallets.update({where:{id:wallet.id},data:{balance:{increment:topup.amount}}})
+    const newBalance=credited.balance
 
     await tx.walletTransactions.create({
       data: {
@@ -36,11 +44,6 @@ export async function creditVerifiedTopup(params: {
         description: providerDescription,
         relatedEntityId: gatewayTrxId || topup.reference,
       },
-    })
-
-    await tx.walletTopups.update({
-      where: { reference },
-      data: { status: 'credited', gatewayTrxId: gatewayTrxId || null, creditedAt: new Date() },
     })
 
     // Task 147: the ledger row proves the money moved; the audit row proves

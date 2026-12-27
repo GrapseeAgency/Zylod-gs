@@ -71,19 +71,22 @@ export async function GET(
     // orders. Resolve the caller's real profile id and compare like-for-like;
     // admins keep their override path.
     let isParticipatingSupplier = false
+    let sellerScope: string | null = null
     if (auth.user.userType === 'supplier') {
       const profile = await db.supplierProfiles.findUnique({
         where: { userId: auth.user.id },
         select: { id: true },
       })
       isParticipatingSupplier = Boolean(profile && order.subOrders.some((so) => so.supplierId === profile.id))
+      if (isParticipatingSupplier && profile && order.buyerId !== auth.user.id) sellerScope = profile.id
     }
     if (order.buyerId !== auth.user.id && !isParticipatingSupplier && auth.user.userType !== 'admin') {
       return NextResponse.json({ error: 'Not authorized to view this order' }, { status: 403 })
     }
 
     // Resolve supplier names for each sub-order
-    const supplierIds = [...new Set(order.subOrders.map(so => so.supplierId))]
+    const visible = sellerScope ? order.subOrders.filter(so=>so.supplierId===sellerScope) : order.subOrders
+    const supplierIds = [...new Set(visible.map(so => so.supplierId))]
     const suppliers = supplierIds.length
       ? await db.supplierProfiles.findMany({
           where: { id: { in: supplierIds } },
@@ -98,18 +101,18 @@ export async function GET(
       id: order.id,
       orderNumber: order.orderNumber,
       buyerId: order.buyerId,
-      totalAmount: order.totalAmount,
+      totalAmount: sellerScope ? visible.filter(so=>so.status!=='cancelled').reduce((sum,so)=>sum+so.subtotal+(so.shippingCost??0),0) : order.totalAmount,
       // Task 100: the campaign stamp (name snapshot + the real ৳ it took
       // off) — order history survives promotion deletion.
-      promotionName: order.promotionName,
-      promotionDiscount: order.promotionDiscount,
+      promotionName: sellerScope ? null : order.promotionName,
+      promotionDiscount: sellerScope ? 0 : order.promotionDiscount,
       paymentStatus: order.paymentStatus,
       placedAt: order.placedAt.toISOString(),
       updatedAt: order.createdAt.toISOString(),
       // Task 87 — one address shape from two sources: the LIVE address book
       // row while it exists, else the immutable order-time snapshot (the FK
       // is SetNull — a deleted address must never erase shipping history).
-      shippingAddress: order.shippingAddress
+      shippingAddress: !order.shippingAddressSnapshot && order.shippingAddress
         ? {
             id: order.shippingAddress.id,
             label: order.shippingAddress.label,
@@ -133,7 +136,7 @@ export async function GET(
               fromSnapshot: true,
             }
           })(),
-      payments: order.payments.map(p => ({
+      payments: sellerScope ? [] : order.payments.map(p => ({
         id: p.id,
         method: p.method,
         amount: p.amount,
@@ -141,7 +144,7 @@ export async function GET(
         transactionId: p.transactionId,
         paidAt: p.paidAt?.toISOString() || null,
       })),
-      subOrders: order.subOrders.map(so => {
+      subOrders: visible.map(so => {
         const supplier = supplierMap.get(so.supplierId)
         return {
           id: so.id,

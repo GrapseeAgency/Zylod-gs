@@ -52,7 +52,7 @@ async function handle(request: NextRequest) {
     if (!topup) {
       return NextResponse.redirect(`${walletUrl}&topup=failed&reason=unknown_topup`)
     }
-    if (validation.tran_id !== tranId || Math.abs(parseFloat(validation.amount) - topup.amount) > 0.01) {
+    if (topup.provider !== 'sslcommerz' || validation.tran_id !== tranId || validation.currency !== topup.currency || !validation.bank_tran_id || !Number.isFinite(Number(validation.amount)) || Math.round(Number(validation.amount)*100)!==Math.round(topup.amount*100)) {
       await failTopup(tranId, 'failed')
       return NextResponse.redirect(`${walletUrl}&topup=failed&reason=amount_mismatch`)
     }

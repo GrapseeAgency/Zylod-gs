@@ -44,13 +44,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'unknown topup' }, { status: 404 })
     }
 
-    if (validation.tran_id === tranId && Math.abs(parseFloat(validation.amount) - topup.amount) <= 0.01) {
+    if (topup.provider === 'sslcommerz' && validation.tran_id === tranId && validation.currency===topup.currency && validation.bank_tran_id && Number.isFinite(Number(validation.amount)) && Math.round(Number(validation.amount)*100) === Math.round(topup.amount*100)) {
       await creditVerifiedTopup({
         reference: tranId,
         gatewayTrxId: validation.bank_tran_id,
         providerDescription: `Wallet top-up via SSLCommerz ${validation.card_type} IPN (TrxID ${validation.bank_tran_id})`,
       })
-    }
+    } else return NextResponse.json({error:'Provider receipt does not reconcile with the topup'},{status:422})
 
     return NextResponse.json({ success: true })
   } catch (error) {

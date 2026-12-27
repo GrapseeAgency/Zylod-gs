@@ -1,4 +1,4 @@
-import { PaymentConflict, verifyReceipt, reconcileOrderPayment, validAmount } from '@/lib/order-payments'
+import { PaymentConflict, verifyReceipt, reconcileOrderPayment, validAmount, assertNotCreditedAsTopup } from '@/lib/order-payments'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -57,6 +57,7 @@ export async function POST(
 
     const newStatus = await db.$transaction(async (tx) => {
       await verifyReceipt(tx, order.id, amount)
+      await assertNotCreditedAsTopup(tx, transactionId)
       if (await tx.payments.findFirst({ where: { transactionId }, select: { id: true } })) throw new PaymentConflict('Transfer already recorded')
       const created = await tx.payments.create({
         data: {

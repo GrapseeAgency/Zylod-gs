@@ -4,7 +4,7 @@ import { createHmac, timingSafeEqual } from 'crypto'
 import { db } from '@/lib/db'
 import { clientIp } from '@/lib/rate-limit'
 import { notifyPaymentVerified, notifyPaymentRejected } from '@/lib/notifications'
-import { PaymentConflict, verifyReceipt, reconcileOrderPayment, validAmount } from '@/lib/order-payments'
+import { PaymentConflict, verifyReceipt, reconcileOrderPayment, validAmount, assertNotCreditedAsTopup } from '@/lib/order-payments'
 
 /**
  * POST /api/payments/webhook — THE ONLY AUTOMATED PATH THAT CAN MARK AN ORDER PAID.
@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
         if (previous.status === 'success') return { duplicate: true, paymentId: previous.id, paymentStatus: order.paymentStatus }
         if (previous.status === 'failed' && status === 'failed') return { duplicate: true, paymentId: previous.id, paymentStatus: order.paymentStatus }
       }
-      if (status === 'success') await verifyReceipt(tx, order.id, amount)
+      if (status === 'success') { await verifyReceipt(tx, order.id, amount); await assertNotCreditedAsTopup(tx, transactionId) }
       const data = { status: status === 'success' ? 'success' : 'failed', paidAt: status === 'success' ? new Date() : null, gatewayResponse: 'Verified gateway event' }
       const payment = previous ? await tx.payments.update({ where: { id: previous.id }, data }) :
         await tx.payments.create({ data: { orderId: order.id, transactionId, method, amount, ...data } })

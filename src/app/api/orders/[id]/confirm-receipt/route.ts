@@ -56,8 +56,7 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
       const changed=await tx.escrowAccounts.updateMany({where:{id:{in:held.map(h=>h.id)},status:'held'},data:{status:'released',releasedAt:new Date()}})
       if(changed.count!==held.length) throw new ConfirmationError('Settlement concurrently changed; retry')
       const amount=held.reduce((sum,h)=>sum+cent(h.amount),0)/100
-      let wallet=await tx.wallets.findFirst({where:{userId:profile.userId}})
-      if (!wallet) wallet=await tx.wallets.create({data:{userId:profile.userId,balance:0,currency:'BDT'}})
+      const wallet=await tx.wallets.upsert({where:{userId:profile.userId},update:{},create:{userId:profile.userId,balance:0,currency:'BDT'}})
       const credited=await tx.wallets.update({where:{id:wallet.id},data:{balance:{increment:amount}}})
       await tx.walletTransactions.create({data:{walletId:wallet.id,type:'payout',amount,balanceAfter:credited.balance,description:'Buyer-confirmed escrow release',relatedEntityId:id}})
       await tx.auditLogs.create({data:{actorId:userId,action:'escrow_buyer_confirmed_release',entityType:'orders',entityId:id,metadata:JSON.stringify({supplierId,amount,subOrderId})}})

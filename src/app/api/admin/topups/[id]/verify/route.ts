@@ -1,3 +1,4 @@
+import { PaymentConflict, assertNotCreditedAsOrder, validAmount } from '@/lib/order-payments'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -104,6 +105,7 @@ export async function POST(
     // 5) Only a pending claim can be decided. Gateway sessions that are
     // already credited/failed/cancelled by their callbacks stay immutable —
     // no admin can double-credit a wallet.
+    if (topup.sessionId) return NextResponse.json({error:'Gateway payment sessions must be verified by the provider callback, not a manual claim review'},{status:409})
     if (topup.status !== 'pending') {
       return NextResponse.json({ error: `Top-up already ${topup.status}` }, { status: 409 })
     }
@@ -133,12 +135,15 @@ export async function POST(
     let newBalance: number | null = null
     await db.$transaction(async (tx) => {
       if (verifying) {
+        if(!validAmount(topup.amount)) throw new PaymentConflict('Invalid topup amount',422)
+        await assertNotCreditedAsOrder(tx,topup.reference)
+      }
+      const moved = await tx.walletTopups.updateMany({where:{id:topup.id,status:'pending'},data:{status:verifying?'credited':'rejected',creditedAt:verifying?new Date():null,gatewayTrxId:verifying?topup.reference:topup.gatewayTrxId,claimDetails:mergedClaimDetails}})
+      if(moved.count!==1) throw new PaymentConflict('Topup already decided; no further credit recorded')
+      if (verifying) {
         // Find-or-create the wallet INSIDE the tx so the credited balance
         // can never race a missing wallet row.
-        let wallet = await tx.wallets.findFirst({ where: { userId: topup.userId } })
-        if (!wallet) {
-          wallet = await tx.wallets.create({ data: { userId: topup.userId, balance: 0, currency: 'BDT' } })
-        }
+        const wallet = await tx.wallets.upsert({where:{userId:topup.userId},update:{},create:{userId:topup.userId,balance:0,currency:'BDT'}})
         const updated = await tx.wallets.update({
           where: { id: wallet.id },
           data: { balance: { increment: topup.amount } },
@@ -155,15 +160,6 @@ export async function POST(
           },
         })
       }
-      await tx.walletTopups.update({
-        where: { id: topup.id },
-        data: {
-          status: verifying ? 'credited' : 'rejected',
-          creditedAt: verifying ? new Date() : null,
-          gatewayTrxId: verifying ? topup.reference : topup.gatewayTrxId,
-          claimDetails: mergedClaimDetails,
-        },
-      })
       await tx.auditLogs.create({
         data: {
           actorId: auth.user!.id,
@@ -227,6 +223,7 @@ export async function POST(
       },
     })
   } catch (error) {
+    if(error instanceof PaymentConflict) return NextResponse.json({error:error.message},{status:error.status})
     console.error('Admin topup verify POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

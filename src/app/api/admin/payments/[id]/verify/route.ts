@@ -5,7 +5,7 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyPaymentVerified, notifyPaymentRejected } from '@/lib/notifications'
-import { PaymentConflict, verifyReceipt, reconcileOrderPayment } from '@/lib/order-payments'
+import { PaymentConflict, verifyReceipt, reconcileOrderPayment, assertNotCreditedAsTopup } from '@/lib/order-payments'
 
 /**
  * POST /api/admin/payments/[id]/verify — the ADMIN's override half of the
@@ -139,7 +139,7 @@ export async function POST(
     let totalVerified = 0
 
     await db.$transaction(async (tx) => {
-      if (verifying) await verifyReceipt(tx, payment.order.id, payment.amount)
+      if (verifying) { await verifyReceipt(tx, payment.order.id, payment.amount); await assertNotCreditedAsTopup(tx, payment.transactionId!) }
       const changed = await tx.payments.updateMany({
         where: { id: payment.id, status: 'pending' },
         data: {

@@ -646,7 +646,7 @@ model payments {
   amount          Float
   // status: pending | success | failed | refunded
   status          String    @default("pending")
-  transactionId   String?
+  transactionId   String?   @unique
   gatewayResponse String?
   paidAt          DateTime?
 
@@ -654,7 +654,6 @@ model payments {
 
   @@index([orderId])
   @@index([status])
-  @@index([transactionId])
 }
 
 // ============================================================
@@ -1509,7 +1508,7 @@ model referralUses {
 
 model wallets {
   id        String   @id @default(cuid())
-  userId    String
+  userId    String   @unique
   balance   Float    @default(0)
   currency  String   @default("BDT")
   createdAt DateTime @default(now())
@@ -2281,6 +2280,7 @@ model walletTopups {
   user users @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([reference])
+  @@unique([provider, gatewayTrxId])
   @@index([userId])
   @@index([status])
 }
@@ -2861,6 +2861,7 @@ model refunds {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
+  @@unique([method, reference])
   @@index([returnRequestId])
   @@index([orderId])
   @@index([buyerId])

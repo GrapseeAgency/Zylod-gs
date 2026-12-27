@@ -27,3 +27,11 @@ export async function reconcileOrderPayment(tx: Prisma.TransactionClient, orderI
   if (status === 'paid') await holdEscrowInTx(tx, orderId, s.order.buyerId)
   return { status, received: s.received / 100, remaining: s.remaining / 100 }
 }
+
+/** A real incoming provider receipt cannot fund both an order and wallet. */
+export async function assertNotCreditedAsTopup(tx: Prisma.TransactionClient, reference: string) {
+  if (await tx.walletTopups.findFirst({where:{status:'credited',OR:[{reference},{gatewayTrxId:reference}]},select:{id:true}})) throw new PaymentConflict('Transfer reference has already credited a wallet')
+}
+export async function assertNotCreditedAsOrder(tx: Prisma.TransactionClient, reference: string) {
+  if (await tx.payments.findFirst({where:{status:'success',transactionId:reference},select:{id:true}})) throw new PaymentConflict('Transfer reference has already paid an order')
+}

@@ -21,9 +21,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${walletUrl}&topup=failed&reason=missing_payment_id`)
   }
 
+  const knownTopup = await db.walletTopups.findFirst({where:{sessionId:paymentID,provider:'bkash'}})
+  if(!knownTopup) return NextResponse.redirect(walletUrl + '&topup=failed&reason=unknown_topup')
   // User cancelled on the bKash page
   if (status === 'cancel' || status === 'failure') {
-    const topup = await db.walletTopups.findFirst({ where: { sessionId: paymentID } })
+    const topup = knownTopup
     if (topup) await failTopup(topup.reference, status === 'cancel' ? 'cancelled' : 'failed')
     return NextResponse.redirect(`${walletUrl}&topup=cancelled`)
   }
@@ -43,19 +45,19 @@ export async function GET(request: NextRequest) {
     // 2. Independent server-side verification — the source of truth
     const verified = await queryPayment(paymentID)
     if (!verified || verified.transactionStatus !== 'Completed') {
-      const topup = await db.walletTopups.findFirst({ where: { sessionId: paymentID } })
+      const topup = knownTopup
       if (topup) await failTopup(topup.reference, 'failed')
       return NextResponse.redirect(`${walletUrl}&topup=failed`)
     }
-    if (!trxId) trxId = verified.trxID
-    if (!paidAmount) paidAmount = verified.amount
+    trxId = verified.trxID
+    paidAmount = verified.amount
 
     // 3. Find our topup by paymentID (sessionId) and check the amount matches
-    const topup = await db.walletTopups.findFirst({ where: { sessionId: paymentID } })
+    const topup = knownTopup
     if (!topup) {
       return NextResponse.redirect(`${walletUrl}&topup=failed&reason=unknown_topup`)
     }
-    if (Math.abs(parseFloat(paidAmount) - topup.amount) > 0.01) {
+    if (!trxId || !Number.isFinite(Number(paidAmount)) || Math.round(Number(paidAmount)*100) !== Math.round(topup.amount*100)) {
       // Paid amount differs from what we initiated — flag, don't credit
       await failTopup(topup.reference, 'failed')
       return NextResponse.redirect(`${walletUrl}&topup=failed&reason=amount_mismatch`)

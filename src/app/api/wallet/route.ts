@@ -13,28 +13,7 @@ export async function GET(request: NextRequest) {
     const userId = auth.user.id
 
     // Find or create user wallet
-    let wallet = await db.wallets.findFirst({
-      where: { userId },
-      include: {
-        transactions: {
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        },
-      },
-    })
-
-    if (!wallet) {
-      wallet = await db.wallets.create({
-        data: {
-          userId,
-          balance: 0,
-          currency: 'BDT',
-        },
-        include: {
-          transactions: true,
-        },
-      })
-    }
+    const wallet = await db.wallets.upsert({where:{userId},update:{},create:{userId,balance:0,currency:'BDT'},include:{transactions:{orderBy:{createdAt:'desc'},take:5}}})
 
     const profile = auth.user.userType === 'supplier' ? await db.supplierProfiles.findUnique({where:{userId},select:{id:true}}) : null
     // Calculate escrow held amount
@@ -96,12 +75,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const userId = auth.user.id
-    let wallet = await db.wallets.findFirst({ where: { userId } })
-    if (!wallet) {
-      wallet = await db.wallets.create({
-        data: { userId, balance: 0, currency: 'BDT' },
-      })
-    }
+    const wallet = await db.wallets.upsert({where:{userId},update:{},create:{userId,balance:0,currency:'BDT'}})
     return NextResponse.json({ success: true, data: wallet })
   } catch (error) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
