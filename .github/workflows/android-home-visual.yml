@@ -97,10 +97,12 @@ jobs:
           force-avd-creation: true
           emulator-options: -no-window -skin 1080x1920 -cores 4 -memory 4096 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          pre-emulator-launch-script: |
-            CONFIG="${ANDROID_AVD_HOME:-$HOME/.android/avd}/test.avd/config.ini"
-            [ -f "$CONFIG" ] || CONFIG="$HOME/.android/avd/test.avd/config.ini"
-            sed -i -e '/^disk.dataPartition.size=/d' -e '/^hw.lcd.density=/d' "$CONFIG"
+          # The v2 action executes each input line in its own sh -c.
+          # Fold this into one shell so CONFIG persists across commands.
+          pre-emulator-launch-script: >-
+            CONFIG="${ANDROID_AVD_HOME:-$HOME/.android/avd}/test.avd/config.ini";
+            [ -f "$CONFIG" ] || CONFIG="$HOME/.android/avd/test.avd/config.ini";
+            sed -i -e '/^disk.dataPartition.size=/d' -e '/^hw.lcd.density=/d' "$CONFIG" &&
             printf 'disk.dataPartition.size=2048MB\nhw.lcd.density=480\n' >> "$CONFIG"
           script: ZYLOD_QA_VIEWPORT=compact python3 scripts/qa/home-native-smoke.py
       - name: Run tall physical viewport and focused native buyer smoke
@@ -113,10 +115,12 @@ jobs:
           force-avd-creation: true
           emulator-options: -no-window -skin 1080x2400 -cores 4 -memory 4096 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          pre-emulator-launch-script: |
-            CONFIG="${ANDROID_AVD_HOME:-$HOME/.android/avd}/test.avd/config.ini"
-            [ -f "$CONFIG" ] || CONFIG="$HOME/.android/avd/test.avd/config.ini"
-            sed -i -e '/^disk.dataPartition.size=/d' -e '/^hw.lcd.density=/d' "$CONFIG"
+          # The v2 action executes each input line in its own sh -c.
+          # Fold this into one shell so CONFIG persists across commands.
+          pre-emulator-launch-script: >-
+            CONFIG="${ANDROID_AVD_HOME:-$HOME/.android/avd}/test.avd/config.ini";
+            [ -f "$CONFIG" ] || CONFIG="$HOME/.android/avd/test.avd/config.ini";
+            sed -i -e '/^disk.dataPartition.size=/d' -e '/^hw.lcd.density=/d' "$CONFIG" &&
             printf 'disk.dataPartition.size=2048MB\nhw.lcd.density=420\n' >> "$CONFIG"
           script: ZYLOD_QA_VIEWPORT=tall python3 scripts/qa/home-native-smoke.py
       - name: Upload actual phone screenshots and QA verdict
