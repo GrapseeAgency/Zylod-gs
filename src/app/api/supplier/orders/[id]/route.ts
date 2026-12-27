@@ -1,3 +1,4 @@
+import { readNegotiatedOrderSource } from '@/lib/rfq-order-provenance'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -163,7 +164,7 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
-      data: { ...order, subOrders }
+      data: { ...order, subOrders, procurement:await readNegotiatedOrderSource(order,subOrders) }
     })
   } catch (error) {
     console.error('Seller order GET error:', error)

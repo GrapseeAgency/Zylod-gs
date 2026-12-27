@@ -67,6 +67,8 @@ try{
  const persistedLines=qv.lines.every(l=>ship.items.some(it=>it.productId===l.productId&&it.variantId===l.variantId&&it.quantity===l.quantity&&it.unitPrice===l.pricePerUnit&&it.totalPrice===l.totalPrice))
  check('all four goods delivered by one quoted supplier, exact price, unit, address, unpaid and freight undetermined',
   persisted.totalAmount===expected&&persisted.paymentStatus==='unpaid'&&persisted.shippingAddressId===address.d.id&&persisted.subOrders.length===1&&ship.supplierId===sid&&ship.subtotal===expected&&ship.shippingCost===null&&persistedLines&&ship.items.length===4&&snapshot.shipments[0].items.some(i=>i.unit==='bundle'&&i.bundleSize===50)&&snapshot.originalTotal===expected&&snapshot.shipments[0].shipping===null)
+ const negotiated=(await buyer('/api/orders/'+persisted.id)).d.procurement
+ check('pinned basket order can recover exact accepted sheet and request-to-order lines without live repricing',negotiated?.evidence==='verified_at_conversion'&&negotiated.quote.id===qv.id&&negotiated.quote.revision===qv.revision&&negotiated.quote.totalPrice===expected&&negotiated.lines.every(l=>qv.lines.some(a=>a.requestItemId===l.requestItemId&&a.productId===l.offer.productId&&a.variantId===l.offer.variantId&&a.pricePerUnit===l.offer.pricePerUnit)))
  for(const product of before){const now=after.find(p=>p.id===product.id),offers=qv.lines.filter(l=>l.productId===product.id),qty=offers.reduce((n,l)=>n+l.quantity,0)
   assert.equal(now.stockQuantity,product.stockQuantity-qty);assert.equal(now.inventoryRevision,product.inventoryRevision+1);assert.equal(now.soldCount,product.soldCount+qty)
   for(const v of product.variants)assert.equal(now.variants.find(n=>n.id===v.id).stockQuantity,v.stockQuantity-(offers.find(l=>l.variantId===v.id)?.quantity??0))

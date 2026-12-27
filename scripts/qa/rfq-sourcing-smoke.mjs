@@ -62,6 +62,12 @@ try{
  const matLine=shipment.items.find(l=>l.productId===matB.id),bagLine=shipment.items.find(l=>l.productId===bagB.id)
  check('conversion creates only the reviewed seller’s shipment and exact two SKUs, no guessed freight or money movement',
   o.totalAmount===540.5&&o.paymentStatus==='unpaid'&&o.subOrders.length===1&&shipment.supplierId===matB.supplierId&&shipment.shippingCost===null&&shipment.items.length===2&&matLine?.variantId===bv.id&&matLine?.unitPrice===63.5&&matLine.quantity===3&&bagLine?.unitPrice===175&&bagLine.quantity===2&&JSON.parse(o.financialSnapshot).shipments[0].items.some(i=>i.bundleSize===25))
+ const buyerOrder=(await buyer('/api/orders/'+o.id)).d,fulfillingOrder=(await other('/api/supplier/orders/'+o.id)).d
+ const origin=buyerOrder.procurement,shipmentOrigin=fulfillingOrder.procurement
+ check('buyer and fulfilling seller order details link only the actual awarded revision and original request specs to exact order-item IDs',
+  origin?.evidence==='verified_at_conversion'&&origin.request.id===rfq.id&&origin.quote.id===qb.id&&origin.quote.revision===revised.d.revision&&origin.quote.deliveryDays===5&&origin.quote.totalPrice===540.5&&origin.lines.length===2&&
+  origin.lines.every(l=>shipment.items.some(i=>i.id===l.orderItemId&&i.productId===l.offer.productId&&i.unitPrice===l.offer.pricePerUnit))&&origin.lines.find(l=>l.requestItemId===lineId)?.requested.specifications===specs[0].specifications&&
+  origin.lines.find(l=>l.requestItemId===packId)?.requested.bundleSize===25&&JSON.stringify(origin)===JSON.stringify(shipmentOrigin)&&!JSON.stringify(origin).includes(qa.id))
  for(const old of before){const now=stock.find(p=>p.id===old.id),qty=old.id===matB.id?3:old.id===bagB.id?2:0
   assert.equal(now.stockQuantity,old.stockQuantity-qty);assert.equal(now.inventoryRevision,old.inventoryRevision+(qty?1:0))
   for(const v of old.variants)assert.equal(now.variants.find(x=>x.id===v.id).stockQuantity,v.stockQuantity-(v.id===bv.id?3:0))
@@ -81,5 +87,24 @@ try{
  const refused=await convert(race.id),still=await db.products.findUniqueOrThrow({where:{id:remainingLine.productId}})
  check('an awarded item becoming unavailable blocks the entire sourcing order without touching its other line or switching to the losing quote',
   refused.s===409&&(await detail(race.id)).convertedOrderId===null&&await db.orders.count()===count&&untouched.stockQuantity===still.stockQuantity&&untouched.inventoryRevision===still.inventoryRevision)
+ const ordinary=await buyer('/api/orders/create-direct',{productId:wrongPack.id,quantity:5,shippingAddressId:address.d.id,paymentMethod:'bank_transfer',acceptSeparateShipping:true})
+ assert.equal(ordinary.s,201,JSON.stringify(ordinary.j))
+ const regular=(await buyer('/api/orders/'+ordinary.d.orderId)).d
+ check('ordinary checkout does not acquire an invented negotiation',regular.procurement===null)
+ // Represent the *old* pre-revision RFQ rows on this disposable order to
+ // verify the historic display contract. Do not synthesize SKU or audit terms.
+ const legacy=await db.rfqRequests.create({data:{buyerId:regular.buyerId,title:'Synthetic historical RFQ',description:'Historical source link only',status:'awarded',
+  convertedOrderId:regular.id,convertedOrderNumber:regular.orderNumber,quotes:{create:{supplierId:wrongPack.supplierId,status:'accepted',pricePerUnit:100,totalPrice:500}}}})
+ await db.auditLogs.create({data:{actorId:regular.buyerId,entityId:legacy.id,entityType:'rfqRequests',action:'rfq_converted_to_order',metadata:JSON.stringify({after:{convertedOrderId:regular.id,convertedOrderNumber:regular.orderNumber,shippingAgreedSeparately:true}})}})
+ const historic=(await buyer('/api/orders/'+regular.id)).d.procurement
+ check('pre-revision RFQ conversion shows its real request link but never invents a reviewed revision or historical SKU',historic?.evidence==='request_link_only'&&historic.request.id===legacy.id&&historic.quote===null&&historic.lines.length===0)
+ // Actual seller catalog edits after conversion must not rewrite the accepted
+ // SKU label, price or purchasing pack visible on the historical order.
+ const changed=await other('/api/supplier/products/'+bagB.id,{name:bagB.name+' new catalog label',description:'Updated disposable listing',
+  categoryId:category.d.id,unit:'pcs',bundleSize:50,moq:5,basePrice:660,stockQuantity:stock.find(p=>p.id===bagB.id).stockQuantity,priceTiers:[],images:[],videos:[],variants:[]},'PATCH')
+ assert.equal(changed.s,200,JSON.stringify(changed.j))
+ const retained=(await other('/api/supplier/orders/'+o.id)).d.procurement
+ const agreed=retained?.lines.find(l=>l.requestItemId===packId)?.offer
+ check('later catalog rename, repack and price change cannot rewrite original seller order procurement terms',retained?.evidence==='verified_at_conversion'&&agreed?.productName===bagB.name&&agreed.bundleSize===25&&agreed.pricePerUnit===175&&retained.quote.totalPrice===540.5)
  console.log('TALLY',checks.length,'passed')
 }catch(error){console.error('RFQ SOURCING REGRESSION STOPPED:',error);process.exitCode=1}finally{await db.$disconnect()}

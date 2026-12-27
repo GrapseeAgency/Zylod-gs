@@ -40,6 +40,7 @@ try{
  const cv=await Promise.all([convert(linked.id),convert(linked.id)]),winner=cv.find(r=>r.s===201);check('concurrent variant RFQ conversion creates one order',statuses(...cv)==='201,409',statuses(...cv))
  const order=(await buyer(`/api/orders/${winner.d.orderId}`)).d,after=await getProduct(p.id)
  const line=order.subOrders?.[0]?.items?.[0]
+ check('single-SKU order exposes original quote revision and linked order-item identity',order.procurement?.evidence==='verified_at_conversion'&&order.procurement.quote.id===current.id&&order.procurement.quote.revision===current.revision&&order.procurement.lines[0].orderItemId===line.id&&order.procurement.lines[0].offer.variantId===a.id)
  check('negotiated price and exact variant once, below negotiated MOQ; other SKU unchanged',order.totalAmount===231&&order.paymentStatus==='unpaid'&&line?.variant?.id===a.id&&line.quantity===3&&line.unitPrice===77&&after.stockQuantity===19&&after.variants.find(v=>v.id===a.id).stockQuantity===9&&after.variants.find(v=>v.id===b.id).stockQuantity===10)
  check('repeat accepted RFQ conversion cannot reserve stock twice',(await convert(linked.id)).s===409)
  const free=await createRfq({quantity:2,unit:'box'})

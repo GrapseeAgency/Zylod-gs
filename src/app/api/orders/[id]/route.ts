@@ -1,3 +1,4 @@
+import { readNegotiatedOrderSource } from '@/lib/rfq-order-provenance'
 import { readOrderReconciliation } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -102,6 +103,7 @@ export async function GET(
     const holds=await db.escrowAccounts.findMany({where:{orderId:order.id,...(sellerScope?{supplierId:sellerScope}:{})},select:{supplierId:true,status:true}})
     const data = {
       ...financeReconciliation,
+      procurement:await readNegotiatedOrderSource(order,visible),
       id: order.id,
       orderNumber: order.orderNumber,
       buyerId: order.buyerId,

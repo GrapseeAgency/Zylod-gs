@@ -9,3 +9,13 @@ A buyer who has exact marketplace listings from one supplier uses [the catalog b
 5. Convert once with the owned delivery address and separate freight consent as in catalog baskets. The server revalidates all accepted seller SKUs and packs, creates only that supplier's shipment at the negotiated terms, captures the financial snapshot and atomically reserves exactly that supplier's stock. No previous offer, competing supplier stock, courier charge, payment, mixed award or inferred physical warehouse is involved.
 
 `scripts/qa/rfq-sourcing-smoke.mjs` uses real API entry points, synthetic accounts and a fresh loopback SQLite fixture. It compares two suppliers' differently named listings and variants for the same requirements, refuses a 50-piece pack for a 25-piece requirement, rejects incomplete/incorrect ownership or variant selection, edits one sheet, verifies the comparison by request line ID, refuses an obsolete revision, awards an entire offer, races duplicate conversion, checks unpaid order terms and losing-supplier inventory, races competing awards, and checks that withdrawing a single awarded listing prevents the entire conversion. The separately retained catalog and legacy RFQ regressions cover unchanged flows. Schema additions are nullable item-level pack fields; no legacy row or existing single-SKU offer is inferred or converted.
+
+### Trace the agreement from the order
+
+The buyer's order detail (`GET /api/orders/{id}`) and the fulfilling supplier's order detail (`GET /api/supplier/orders/{id}`) return the same read-only `procurement` field for their negotiated shipment. Ordinary orders return `null`. A verified RFQ conversion returns:
+
+- `evidence: "verified_at_conversion"`, request ID/title/description/mode and conversion timestamp.
+- Accepted quote ID/revision, supplier, negotiated goods total, quoted delivery days and supplier note. No rival quote or bidder appears.
+- One entry per actual order item: `orderItemId`, `requestItemId` when available, the original requested specification/quantity/unit/pack, and the exact conversion-time offered SKU, variant, pack, quantity, unit price and extended price.
+
+The projection joins the saved RFQ conversion stamp, the accepted supplier sheet, the conversion audit and persisted order items. It never looks up current catalog prices or attempts to infer old SKUs. Pre-revision records with an unambiguous RFQ link but no verifiable conversion sheet return `evidence: "request_link_only"`, `quote:null` and `lines:[]`. Ambiguous RFQ links or no accepted supplier match return no procurement context. This is the original goods agreement, not a new invoice, delivery guarantee, settlement, reservation or payment.
