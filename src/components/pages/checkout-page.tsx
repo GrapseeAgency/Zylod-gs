@@ -71,13 +71,14 @@ interface SupplierGroup {
 }
 
 export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, goBack } = useNavigationStore()
+  const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
+  const params = _pageParams || storeParams || {}
   const { formatPrice } = useCurrencyStore()
   const { items: allItems, syncing, isSynced, syncError } = useCartStore()
-  const ids = useMemo(() => (_pageParams?.cartItems || '').split(',').filter(Boolean), [_pageParams?.cartItems])
+  const ids = useMemo(() => (params.cartItems || '').split(',').filter(Boolean), [params.cartItems])
   const items = useMemo(() => allItems.filter(item => ids.includes(item.id)), [allItems, ids])
   const selectionValid = ids.length > 0 && items.length === ids.length
-  const attempt = _pageParams?.attempt || ''
+  const attempt = params.attempt || ''
   const submittingRef = useRef(false)
   const [separateShippingAccepted, setSeparateShippingAccepted] = useState(false)
   const [pendingIntent, setPendingIntent] = useState<{ key: string; body: string } | null>(null)

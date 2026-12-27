@@ -196,7 +196,7 @@ function PageRenderer({ pageId, pageParams }: { pageId: string; pageParams: Reco
     return (
       <>
         <ScrollTopOnMount />
-        <PageComponent key={pageId + (pageParams && Object.keys(pageParams).length ? '?' + new URLSearchParams(pageParams).toString() : '')} />
+        <PageComponent pageParams={pageParams} pageId={pageId} key={pageId + (pageParams && Object.keys(pageParams).length ? '?' + new URLSearchParams(pageParams).toString() : '')} />
       </>
     )
   }
