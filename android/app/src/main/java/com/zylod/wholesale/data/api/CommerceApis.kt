@@ -35,7 +35,7 @@ interface CartApi {
 
 interface WishlistApi {
     @GET("api/wishlist")
-    suspend fun list(@Query("limit") limit: Int = 50): Response<WishlistEnvelope>
+    suspend fun list(@Query("limit") limit: Int = 50, @Query("cursor") cursor: String? = null): Response<WishlistEnvelope>
 
     @POST("api/wishlist")
     suspend fun add(@Body body: WishlistAddRequest): Response<ApiEnvelope<JsonElement>>

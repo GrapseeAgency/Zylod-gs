@@ -1,0 +1,45 @@
+package com.zylod.wholesale.ui.home
+
+import com.zylod.wholesale.data.api.ProductDto
+import com.zylod.wholesale.data.api.apiQty
+
+/**
+ * Display the real price for a purchasable minimum order, not a misleading
+ * default base price alongside a lower/higher tier, and not a price for
+ * one piece when the buyer is buying a bundle. The PDP/server still owns
+ * variant selection and final quantity-dependent pricing.
+ */
+internal data class HomeOffer(
+    val price: Double?, val from: Boolean, val currency: String,
+    val orderUnit: String?, val minimumLabel: String?, val packageLabel: String?,
+)
+
+internal fun homeOffer(product: ProductDto): HomeOffer {
+    val unit = product.unit?.trim()?.takeIf(String::isNotBlank)
+    val bundle = product.bundleSize?.takeIf { it.isFinite() && it > 1.0 }
+    val orderUnit = if (bundle != null) "bundle" else unit
+    val moq = product.moq.takeIf { it.isFinite() && it > 0 }
+    fun plural(label: String, count: Double): String = if (count == 1.0) label else when (label.lowercase()) {
+        "pack", "set", "bundle", "carton", "bag", "piece" -> label + "s"
+        "box" -> label + "es"
+        else -> label
+    }
+    val minimumLabel = moq?.let { qty -> "MOQ: " + qty.apiQty() + (orderUnit?.let { u -> " " + plural(u, qty) } ?: "") }
+    val packageLabel = bundle?.let { count -> "Bundle of " + count.apiQty() + (unit?.let { u -> " " + plural(u, count) } ?: "") }
+    // Old cached/brief product payloads may not carry the pricing relations.
+    // Do not label their base price as the actual MOQ price.
+    val tiers = product.priceTiers
+    val variants = product.variants
+    val prices: List<Double> = if (moq == null || tiers == null || variants == null ||
+        (product.maxOrderQty != null && moq > product.maxOrderQty)) emptyList()
+    else {
+        val tierPrice = tiers.firstOrNull { moq >= it.minQty && (it.maxQty == null || moq <= it.maxQty) }?.pricePerUnit ?: product.basePrice
+        if (variants.isEmpty()) listOf(tierPrice)
+        else variants.filter { it.stockQuantity >= moq }.map { it.priceOverride ?: tierPrice }
+    }
+    // If a variant has a malformed price, do not manufacture an affordable
+    // "from" claim from it; only finite positive amounts are displayable.
+    val valid = prices.filter { it.isFinite() && it > 0 }
+    return HomeOffer(valid.minOrNull(), valid.distinct().size > 1,
+        product.currency?.takeIf(String::isNotBlank) ?: "BDT", orderUnit, minimumLabel, packageLabel)
+}

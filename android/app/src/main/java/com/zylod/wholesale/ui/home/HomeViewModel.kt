@@ -15,6 +15,8 @@ import com.zylod.wholesale.data.api.SearchSuggestionsApi
 import com.zylod.wholesale.data.api.ServerConfig
 import com.zylod.wholesale.data.api.StatsDto
 import com.zylod.wholesale.data.api.ZylodApi
+import com.zylod.wholesale.data.api.WishlistAddRequest
+import com.zylod.wholesale.data.session.SessionManager
 import com.zylod.wholesale.ui.notifications.NotificationsApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +77,11 @@ data class HomeUiState(
     val suggestions: List<HomeSuggestion> = emptyList(),
     val suggestionsLoading: Boolean = false,
     val unreadNotifications: Int = 0,
+    val deliveryLocation: String? = null,
+    val wishedIds: Set<String> = emptySet(),
+    val wishesReady: Boolean = false,
+    val savingIds: Set<String> = emptySet(),
+    val feedback: String? = null,
 )
 
 @Serializable
@@ -97,7 +104,10 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
     private var totalPages = 1
 
     private var refreshJob: kotlinx.coroutines.Job? = null
+    private var paginationJob: kotlinx.coroutines.Job? = null
     private var suggestionsJob: kotlinx.coroutines.Job? = null
+    private var accountJob: kotlinx.coroutines.Job? = null
+    private var accountGeneration = 0
 
     /** Entry pull / retry. Silent refresh when data is already on screen.
      *  t279 — the fetch job is tracked: rotation re-entry (LaunchedEffect
@@ -105,18 +115,98 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
      *  spawn a SECOND full fan-out; one job, relaunch cancels it. */
     fun refresh() {
         val hasData = _state.value.products.isNotEmpty() || _state.value.categories.isNotEmpty()
-        _state.update { it.copy(loading = !hasData, error = null) }
+        _state.update { it.copy(loading = !hasData, loadingMore = false, error = null, canLoadMore = false) }
+        paginationJob?.cancel()
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch { fetchFirstPage() }
+        refreshAccount()
     }
+
+    /** Account-only data is never written to the public/offline catalog cache. */
+    private fun refreshAccount() {
+        val generation = ++accountGeneration
+        accountJob?.cancel()
+        _state.update { it.copy(deliveryLocation = null, wishedIds = emptySet(), wishesReady = false, savingIds = emptySet()) }
+        if (SessionManager.token() == null) return
+        accountJob = viewModelScope.launch {
+            val base = safeCall { ServerConfig.resolve(appContext) } ?: return@launch
+            coroutineScope {
+                val address = async {
+                    safeCall { ApiClient.addressesApi(base).list() }?.body()
+                        ?.takeIf { it.success }?.data.orEmpty().firstOrNull { it.isDefault }
+                        ?.let { row ->
+                            listOfNotNull(
+                                row.city?.takeIf(String::isNotBlank) ?: row.district?.takeIf(String::isNotBlank),
+                                row.country?.takeIf(String::isNotBlank),
+                            ).distinct().joinToString(", ").takeIf(String::isNotBlank)
+                        }
+                }
+                val wishes = async { safeCall { fetchWishes(base) } }
+                val location = address.await()
+                if (generation == accountGeneration && SessionManager.token() != null) {
+                    _state.update { it.copy(deliveryLocation = location) }
+                }
+                val ids = wishes.await()
+                if (generation == accountGeneration && SessionManager.token() != null) {
+                    _state.update { it.copy(wishedIds = ids.orEmpty(), wishesReady = ids != null) }
+                }
+            }
+        }
+    }
+
+    /** The API is cursor-paginated: a first-page-only set gives false empty hearts. */
+    private suspend fun fetchWishes(base: String): Set<String>? {
+        val client = ApiClient.wishlistApi(base)
+        val ids = mutableSetOf<String>()
+        var cursor: String? = null
+        val seen = mutableSetOf<String>()
+        repeat(100) {
+            val response = client.list(limit = 50, cursor = cursor)
+            val body = response.body()?.takeIf { response.isSuccessful && it.success } ?: return null
+            ids += body.data.mapNotNull { it.productId ?: it.product?.id }
+            if (body.meta?.hasMore != true) return ids
+            cursor = body.meta?.nextCursor?.takeIf { it.isNotBlank() && seen.add(it) } ?: return null
+        }
+        return null
+    }
+
+    fun toggleWishlist(productId: String) {
+        val snapshot = _state.value
+        if (SessionManager.token() == null || productId in snapshot.savingIds) return
+        if (!snapshot.wishesReady) {
+            _state.update { it.copy(feedback = "Wishlist is not available yet. Try again shortly.") }
+            if (accountJob?.isActive != true) refreshAccount()
+            return
+        }
+        val generation = accountGeneration
+        val had = productId in snapshot.wishedIds
+        _state.update { it.copy(savingIds = it.savingIds + productId) }
+        viewModelScope.launch {
+            val response = safeCall {
+                val client = ApiClient.wishlistApi(ServerConfig.resolve(appContext))
+                if (had) client.remove(productId) else client.add(WishlistAddRequest(productId))
+            }
+            if (generation != accountGeneration || SessionManager.token() == null) return@launch
+            val ok = response?.isSuccessful == true && response.body()?.success == true
+            _state.update {
+                it.copy(
+                    savingIds = it.savingIds - productId,
+                    wishedIds = if (!ok) it.wishedIds else if (had) it.wishedIds - productId else it.wishedIds + productId,
+                    feedback = if (ok) null else "Could not update your wishlist. Please retry.",
+                )
+            }
+        }
+    }
+
+    fun dismissFeedback() { _state.update { it.copy(feedback = null) } }
 
     /** Auto-append (guarded: one fetch in flight, in-range pages only). */
     fun loadMore() {
         val s = _state.value
-        if (s.loading || s.loadingMore || s.error != null) return
+        if (s.loading || s.loadingMore || s.error != null || !s.canLoadMore) return
         if (page == 0 || page >= totalPages) return
         _state.update { it.copy(loadingMore = true) }
-        viewModelScope.launch { fetchPage(page + 1, replace = false) }
+        paginationJob = viewModelScope.launch { fetchPage(page + 1, replace = false) }
     }
 
     /**
@@ -126,7 +216,7 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
      * fabricated rows.
      */
     fun onHomeSearchQueryChange(query: String) {
-        _state.update { it.copy(searchQuery = query) }
+        _state.update { it.copy(searchQuery = query, suggestions = emptyList(), suggestionsLoading = false) }
         suggestionsJob?.cancel()
         if (query.isBlank()) {
             _state.update { it.copy(suggestions = emptyList(), suggestionsLoading = false) }
@@ -197,81 +287,41 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
             val baseUrl = ServerConfig.resolve(appContext)
             val client = api ?: ApiClient.create(baseUrl, appContext).also { api = it }
 
-            var banners: ApiEnvelope<BannersData>? = null
-            var categories: ApiEnvelope<List<CategoryDto>>? = null
-            var deals: ApiEnvelope<DealsData>? = null
-            var products: ApiEnvelope<List<ProductDto>>? = null
-            var productTotal: ApiEnvelope<kotlinx.serialization.json.JsonElement>? = null
-            var supplierTotal: ApiEnvelope<kotlinx.serialization.json.JsonElement>? = null
-            var unread: Int = 0
-
+            // Render the essential catalog independently of optional promos,
+            // notification metadata and account lookups. A failed optional
+            // section may be absent, never block browsing of actual products.
             coroutineScope {
                 val b = async { safeCall { client.banners() } }
                 val c = async { safeCall { client.categories() } }
                 val d = async { safeCall { client.flashDeals() } }
                 val p = async { safeCall { client.products(page = 1) } }
-                val pt = async { safeCall { client.productCount() } }
-                val st = async { safeCall { client.supplierCount() } }
-                // t297 — the bell's unread count rides the same fan-out;
-                // guests (no token) skip the call — the badge simply never
-                // renders for them, exactly like the web (401 → count 0).
-                val notif = if (com.zylod.wholesale.data.session.SessionManager.token() != null) {
-                    async {
-                        safeCall {
-                            ApiClient.retrofit(baseUrl)
-                                .create(NotificationsApi::class.java)
-                                .notifications(limit = 1)
-                        }
-                    }
-                } else {
-                    null
+                val notif = if (SessionManager.token() != null) async {
+                    safeCall { ApiClient.retrofit(baseUrl).create(NotificationsApi::class.java).notifications(limit = 1) }
+                } else null
+                val categories = c.await()?.takeIf { it.success }
+                val products = p.await()?.takeIf { it.success }
+                if (categories == null && products == null) {
+                    degrade("Can't reach Zylod servers. Check your connection and retry.")
+                    return@coroutineScope
                 }
-                banners = b.await()
-                categories = c.await()
-                deals = d.await()
-                products = p.await()
-                productTotal = pt.await()
-                supplierTotal = st.await()
-                unread = notif?.await()?.body()?.unreadCount ?: 0
+                products?.pagination?.let { page = it.page; totalPages = it.totalPages }
+                val previous = _state.value
+                val freshProducts = products?.data?.filter { it.id.isNotBlank() }?.distinctBy { it.id } ?: previous.products
+                val freshCategories = categories?.data?.filter { it.id.isNotBlank() }?.distinctBy { it.id }?.take(12) ?: previous.categories
+                _state.update { it.copy(
+                    loading = false, categories = freshCategories, products = freshProducts,
+                    canLoadMore = products != null && page < totalPages,
+                    offline = products == null || categories == null,
+                    error = if (products == null && freshProducts.isEmpty()) "Products could not load. Try again." else null,
+                ) }
+                val freshDeals = d.await()?.takeIf { it.success }?.data?.all.orEmpty().take(8)
+                val freshBanners = b.await()?.takeIf { it.success }?.data?.banners.orEmpty()
+                val unread = notif?.await()?.body()?.unreadCount ?: 0
+                _state.update { it.copy(banners = freshBanners, dealsRaw = freshDeals, unreadNotifications = unread) }
+                if (products != null && categories != null) {
+                    persistSnapshot(freshBanners, freshCategories, freshDeals, freshProducts, StatsDto())
+                }
             }
-
-            if (categories == null && products == null) {
-                degrade("Can't reach Zylod servers. Check your connection and retry.")
-                return
-            }
-            if (categories?.success != true || products?.success != true) {
-                degrade("Server error — the backend is unhealthy. Retry in a moment.")
-                return
-            }
-
-            products?.pagination?.let {
-                page = it.page
-                totalPages = it.totalPages
-            }
-            val freshProducts = products?.data.orEmpty()
-            val freshCategories = (categories?.data ?: emptyList()).take(12)
-            val freshDeals = (deals?.data?.all ?: deals?.data?.flashDeals ?: emptyList()).take(8)
-            val freshBanners = banners?.data?.banners.orEmpty()
-            val freshStats = StatsDto(
-                productCount = productTotal?.pagination?.total ?: 0,
-                supplierCount = supplierTotal?.pagination?.total ?: 0,
-            )
-
-            _state.value = HomeUiState(
-                loading = false,
-                banners = freshBanners,
-                categories = freshCategories,
-                dealsRaw = freshDeals,
-                products = freshProducts,
-                stats = freshStats,
-                canLoadMore = page < totalPages,
-                offline = false,
-                searchQuery = _state.value.searchQuery,
-                suggestions = _state.value.suggestions,
-                suggestionsLoading = _state.value.suggestionsLoading,
-                unreadNotifications = unread,
-            )
-            persistSnapshot(freshBanners, freshCategories, freshDeals, freshProducts, freshStats)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -321,7 +371,7 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         if (saved != null && (saved.products.isNotEmpty() || saved.categories.isNotEmpty())) {
             page = 1
             totalPages = 1
-            _state.value = HomeUiState(
+            _state.update { it.copy(
                 loading = false,
                 banners = saved.banners,
                 categories = saved.categories,
@@ -330,9 +380,9 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
                 stats = saved.stats,
                 canLoadMore = false,
                 offline = true,
-            )
+            ) }
         } else {
-            _state.value = HomeUiState(loading = false, error = message)
+            _state.update { it.copy(loading = false, error = message) }
         }
     }
 

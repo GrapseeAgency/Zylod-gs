@@ -11,6 +11,8 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,8 +30,11 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.zylod.wholesale.ui.icons.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -42,6 +47,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.zylod.wholesale.ui.icons.ZylodIcons
+import com.zylod.wholesale.ui.home.homePalette
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,22 +95,15 @@ import com.zylod.wholesale.ui.welcome.markOnboardingSeen
 import com.zylod.wholesale.util.DeepLinkParser
 import com.zylod.wholesale.util.ParsedDeepLink
 
-// Same 6 tabs as mobile-bottom-nav.tsx (order and pageIds mirror
-// NAV_ITEMS there; the search tab was added t219 for parity — it targets
-// the "search-results" pageId, a WEBVIEW surface). Tab HIGHLIGHT for a
-// given pageId comes from RouteOwnership.activeTabFor — the single alias
-// map (was duplicated here as TAB_ALIASES).
+// Approved Android navigation: search remains a first-class Home action;
+// the five tab destinations share the same RouteOwnership resolver.
 private data class TabItem(val id: String, val label: String, val icon: ImageVector, val pageId: String)
-
 private val TABS = listOf(
-    TabItem("home", "Home", Icons.Outlined.Home, "home"),
-    TabItem("categories", "Categories", Icons.Outlined.GridView, "category-browser"),
-    // t219: search tab — web bar parity (mobile-bottom-nav.tsx NAV_ITEMS),
-    // resolves through RouteOwnership to Destination.Web("search-results").
-    TabItem("search", "Search", Icons.Outlined.Search, "search-results"),
-    TabItem("deals", "Hot Deals", Icons.Outlined.FlashOn, "flash-deals"),
-    TabItem("cart", "Cart", Icons.Outlined.ShoppingCart, "cart"),
-    TabItem("profile", "Profile", Icons.Outlined.Person, "profile"),
+    TabItem("home", "Home", ZylodIcons.glyph("Home"), "home"),
+    TabItem("categories", "Categories", ZylodIcons.glyph("CategoryGrid"), "category-browser"),
+    TabItem("deals", "Deals", ZylodIcons.glyph("DealsTag"), "flash-deals"),
+    TabItem("cart", "Cart", ZylodIcons.glyph("ShoppingCart"), "cart"),
+    TabItem("profile", "Profile", ZylodIcons.glyph("Person"), "profile"),
 )
 
 /**
@@ -159,6 +166,7 @@ private val FULLSCREEN_ROUTES = setOf(
     "otp/{flow}/{target}", "suspended/{reason}/{reference}/{suspendedAt}?email={email}",
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ZylodRoot() {
     val context = LocalContext.current
@@ -400,7 +408,8 @@ fun ZylodRoot() {
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+        containerColor = if (route == HOME_ROUTE) homePalette().canvas else MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showBottomBar) {
                 ZylodBottomBar(
@@ -672,63 +681,43 @@ fun ZylodRoot() {
 
 @Composable
 private fun ZylodBottomBar(activeTab: String, cartBadge: Int, onTab: (TabItem) -> Unit) {
-    Column {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-        Row(
-            modifier = Modifier
-                .navigationBarsPadding()
-                .fillMaxWidth()
-                .height(64.dp) // frozen token: design-tokens.md §3 (was 56dp — D5 fix)
-                .background(MaterialTheme.colorScheme.background),
-        ) {
-            TABS.forEach { tab ->
-                val active = tab.id == activeTab
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clickable { onTab(tab) }
-                        .padding(vertical = 4.dp),
-                ) {
-                    Box(Modifier.width(16.dp).height(2.dp)) {
-                        if (active) {
-                            Box(Modifier.fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.primary))
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.background.luminance() < .3f
+    val canvas = if (dark) colors.background else Color(0xFFF8F4F5)
+    val card = if (dark) colors.surfaceContainer else Color(0xFFFFFDFD)
+    val ink = if (dark) colors.onSurface else Color(0xFF171113)
+    val red = if (dark) Color(0xFFFF6371) else Color(0xFFD90018)
+    val pink = if (dark) Color(0xFF432027) else Color(0xFFFFE2E5)
+    Box(Modifier.fillMaxWidth().background(canvas).navigationBarsPadding().padding(horizontal = 5.dp, vertical = 3.dp)) {
+        Surface(shape = RoundedCornerShape(18.dp), color = card, shadowElevation = 5.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.outline.copy(alpha = .5f)),
+            modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                TABS.forEach { tab ->
+                    // Search is subordinate to Home rather than a sixth tab.
+                    val active = tab.id == (if (activeTab == "search") "home" else activeTab)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tab-" + tab.id)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (active) pink else card)
+                            .clickable { onTab(tab) }
+                            .padding(horizontal = 1.dp, vertical = 3.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(if (tab.id == "home" && active) ZylodIcons.glyph("HomeActive", filled = true) else tab.icon,
+                                tab.label, tint = if (active) red else ink, modifier = Modifier.size(24.dp))
+                            if (tab.id == "cart" && cartBadge > 0) {
+                                Text(if (cartBadge > 99) "99+" else cartBadge.toString(),
+                                    fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                                    modifier = Modifier.align(Alignment.TopEnd).background(red, CircleShape).padding(horizontal = 4.dp, vertical = 1.dp))
+                            }
                         }
+                        Spacer(Modifier.height(3.dp))
+                        Text(tab.label, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) red else ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(Modifier.height(3.dp))
-                    Box {
-                        Icon(
-                            tab.icon,
-                            tab.label,
-                            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        // Cart tab badge — distinct items, 99+ cap (§3.10).
-                        if (tab.id == "cart" && cartBadge > 0) {
-                            Text(
-                                if (cartBadge > 99) "99+" else cartBadge.toString(),
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape)
-                                    .padding(horizontal = 3.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        tab.label,
-                        fontSize = 10.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        // t209: the 64dp frozen bar clips wrapped text on narrow
-                        // phones / large font scales — one line, ellipsized,
-                        // keeps the row height contract on 360dp screens.
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }

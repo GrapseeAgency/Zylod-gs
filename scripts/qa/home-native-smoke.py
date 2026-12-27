@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Real debug APK + disposable local marketplace only; no order/payment actions."""
+import json, os, pathlib, re, shlex, subprocess, time
+from urllib.request import Request, urlopen
+from urllib.parse import quote
+import xml.etree.ElementTree as ET
+
+PKG="com.zylod.wholesale.debug"
+BASE="http://127.0.0.1:3000"
+OUT=pathlib.Path("home-evidence")
+OUT.mkdir(exist_ok=True)
+notes=[]
+def record(s):
+    notes.append(s); (OUT/"verified.txt").write_text("\n".join(notes)+"\n")
+    print(s, flush=True)
+def adb(*args,timeout=35):
+    return subprocess.check_output(["adb",*args],timeout=timeout,stderr=subprocess.DEVNULL)
+def api(path,token=None,body=None):
+    headers={"Content-Type":"application/json"}
+    if token: headers["Authorization"]="Bearer "+token
+    req=Request(BASE+path,headers=headers,data=json.dumps(body).encode() if body is not None else None)
+    with urlopen(req,timeout=20) as r: return json.load(r)
+def ui():
+    try:
+        adb("shell","uiautomator","dump","/sdcard/zylod-home.xml")
+        return list(ET.fromstring(adb("shell","cat","/sdcard/zylod-home.xml")).iter("node"))
+    except (subprocess.SubprocessError,ET.ParseError): return []
+def tag(n): return n.get("resource-id","").split(":id/")[-1]
+def label(n): return n.get("text","")+" "+n.get("content-desc","")
+def wait(pred, name, seconds=120):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        for n in ui():
+            if pred(n): return n
+        time.sleep(2)
+    raise AssertionError("UI missing: "+name)
+def tap(n):
+    bounds=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
+    assert len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]
+    adb("shell","input","tap",str((bounds[0]+bounds[2])//2),str((bounds[1]+bounds[3])//2))
+def by_tag(name,seconds=120): return wait(lambda n:tag(n)==name,name,seconds)
+def has_text(s,seconds=120):return wait(lambda n:s in label(n),s,seconds)
+def screenshot(name):
+    p=OUT/(name+".png")
+    p.write_bytes(adb("exec-out","screencap","-p"))
+    assert p.read_bytes()[:8]==b"\x89PNG\r\n\x1a\n"
+def open_app():
+    adb("shell","monkey","-p",PKG,"-c","android.intent.category.LAUNCHER","1")
+def home():
+    by_tag("zylod-home"); has_text("Trending Products")
+def local_endpoint():
+    raw=adb("shell","run-as",PKG,"cat","shared_prefs/zylod_config.xml")
+    value=ET.fromstring(raw).find("./string[@name='native_base_url']")
+    assert value is not None and value.text.rstrip("/")=="http://10.0.2.2:3000", "Debug APK is not bound to disposable runner; no mutations permitted"
+def screen(w,h,d):
+    adb("shell","wm","size",f"{w}x{h}")
+    adb("shell","wm","density",str(d))
+    time.sleep(3)
+def return_home():
+    tap(by_tag("tab-home"))
+    home()
+def visible_product_tag(prefix):
+    return wait(lambda n:tag(n).startswith(prefix),prefix)
+def wait_server(pred,name,seconds=45):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        if pred(): return
+        time.sleep(2)
+    raise AssertionError(name)
+
+try:
+    assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1"
+    products=api("/api/products?sortBy=soldCount&sortOrder=desc&limit=20")["data"]
+    assert products and all(x.get("id") for x in products)
+    product_by_id={x["id"]:x for x in products}
+    adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk",timeout=180)
+    screen(1080,2160,480) # 360 x 720 dp compact reference phone
+    open_app()
+    initial=wait(lambda n:tag(n)=="zylod-home" or "Skip" in label(n) or "Continue as guest" in label(n),"Home or onboarding")
+    if tag(initial)!="zylod-home": tap(initial)
+    home(); local_endpoint()
+    has_text("MOQ:"); time.sleep(4); screenshot("01-home-compact-360dp")
+    record("PASS guest compact Home: live catalog, real MOQ, local backend")
+    screen(1080,2400,420) # approximately 411 x 914 dp tall reference phone
+    home(); local_endpoint(); time.sleep(4); screenshot("02-home-tall-411dp")
+    record("PASS guest tall Home: current APK rendered at 411dp")
+    category=wait(lambda n:tag(n).startswith("home-category-") and tag(n) not in ("home-category-all","home-category-more"),"real category")
+    tap(category)
+    # A real route must have replaced the home root.
+    wait(lambda n:tag(n)=="tab-categories","categories tab")
+    end=time.monotonic()+25
+    while time.monotonic()<end and any(tag(n)=="zylod-home" for n in ui()): time.sleep(2)
+    assert not any(tag(n)=="zylod-home" for n in ui()),"Category tap did not navigate"
+    screenshot("03-category-route"); return_home()
+    record("PASS live category navigation and return to Home")
+    # Assert a product suggestion from the actual local catalogue before tapping.
+    chosen=products[0]
+    term=next((x for x in re.findall(r"[A-Za-z0-9]{3,}",chosen["name"])),None)
+    assert term,"Fixture lacks a searchable word"
+    tap(by_tag("home-search-input")); adb("shell","input","text",term)
+    suggestion=wait(lambda n:tag(n).startswith("home-suggestion-product-"),"real live product suggestion")
+    suggestion_id=tag(suggestion).removeprefix("home-suggestion-product-")
+    screenshot("04-live-search"); tap(suggestion)
+    has_text("Buy Now"); screenshot("05-search-product-detail")
+    record("PASS real live search suggestion opens native product detail")
+    # Return through the existing tab; never place a live order or payment.
+    return_home(); local_endpoint()
+    login=api("/api/auth/login",body={"email":"buyer1@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})
+    assert login.get("success") and login.get("token"),"Disposable buyer login failed"
+    token=login["token"]
+    address=api("/api/addresses",token,{"label":"QA delivery","address_line1":"Disposable QA fixture","city":"Dhaka","postal_code":"1207","country":"Bangladesh","is_default":True})
+    assert address.get("success"),"Disposable address fixture failed"
+    # The debug-only receiver installs the real local login session. This tests
+    # authenticated UI actions; it is not a claim that login UI was exercised.
+    cmd="am broadcast -a com.zylod.wholesale.DEBUG_SET_SESSION -p "+PKG+" --es token "+shlex.quote(token)+" --es user_json "+shlex.quote(json.dumps(login["user"],separators=(",",":")))+" --es user_type buyer"
+    adb("shell",cmd)
+    adb("shell","am","force-stop",PKG); open_app(); home(); local_endpoint()
+    has_text("Dhaka, Bangladesh"); time.sleep(4); screenshot("06-authenticated-home")
+    record("PASS actual account default address in Home (disposable API login/debug session)")
+    buyer_product=visible_product_tag("home-wish-")
+    pid=tag(buyer_product).removeprefix("home-wish-")
+    assert pid in product_by_id,"Wishlist card is not from the disposable catalog"
+    local_endpoint()
+    def saved():
+        return any(x.get("productId")==pid for x in api("/api/wishlist?limit=50",token).get("data",[]))
+    if saved():
+        tap(buyer_product); wait_server(lambda:not saved(),"Existing saved product did not remove")
+        buyer_product=by_tag("home-wish-"+pid)
+    tap(buyer_product); wait_server(saved,"Wishlist mutation not persisted")
+    screenshot("07-wishlist-saved")
+    tap(by_tag("home-wish-"+pid)); wait_server(lambda:not saved(),"Wishlist removal not persisted")
+    record("PASS Home heart adds and removes real wishlist data")
+    local_endpoint()
+    tap(by_tag("home-buy-"+pid)); has_text("Buy Now"); screenshot("08-buying-options")
+    record("PASS Home cart shortcut opens actual native buying options; no blind add-one")
+    # UI cart addition is safe only for a sellable product without an arbitrary
+    # variant choice. If variants exist, verify the selection is explicitly shown.
+    detail=api("/api/products/"+quote(pid))["data"]
+    if detail.get("variants"):
+        record("INFO Product requires variant selection; PDP opened, no fabricated SKU or order")
+    elif (detail.get("stockQuantity") or 0) >= (detail.get("moq") or 1):
+        for i in range(5):
+            match=next((n for n in ui() if "Add to Cart" in label(n)),None)
+            if match: break
+            adb("shell","input","swipe","540","1700","540","760","450"); time.sleep(2)
+        else: raise AssertionError("PDP Add to Cart not visible")
+        local_endpoint(); tap(match)
+        def valid_cart():
+            data=api("/api/cart",token).get("data",{})
+            items=[item for group in data.get("suppliers",[]) for item in group.get("items",[])] if isinstance(data,dict) else []
+            return any(x.get("productId")==pid and float(x.get("quantity",0))>=float(detail.get("moq") or 1) and not x.get("pricingIssue") for x in items)
+        wait_server(valid_cart,"MOQ cart line missing or invalid")
+        tap(by_tag("tab-cart")); has_text("Cart"); screenshot("09-cart")
+        record("PASS native cart line persisted at MOQ with server pricing")
+    else:
+        record("INFO Selected fixture not in stock; buying-options navigation verified, add not attempted")
+    record("No live order or payment was created.")
+except Exception:
+    try:screenshot("failure-diagnostic")
+    except Exception:pass
+    raise
+finally:
+    try:adb("shell","wm","size","reset");adb("shell","wm","density","reset")
+    except Exception:pass

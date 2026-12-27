@@ -28,7 +28,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
+import com.zylod.wholesale.ui.icons.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -599,7 +599,7 @@ fun RegisterSupplierScreen(
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailing = {
                             androidx.compose.material3.IconButton(onClick = { showPassword = !showPassword }) {
-                                androidx.compose.material3.Icon(
+                                com.zylod.wholesale.ui.icons.Icon(
                                     if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                     if (showPassword) "Hide password" else "Show password",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,

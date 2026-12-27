@@ -1,525 +1,380 @@
 package com.zylod.wholesale.ui.home
 
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.FlashOn
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.LocalOffer
-import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.zylod.wholesale.R
 import com.zylod.wholesale.data.api.BannerDto
 import com.zylod.wholesale.data.api.CategoryDto
-import com.zylod.wholesale.data.api.DealDto
 import com.zylod.wholesale.data.api.ProductDto
 import com.zylod.wholesale.data.api.apiQty
-import com.zylod.wholesale.data.api.StatsDto
+import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.ui.icons.Icon
+import com.zylod.wholesale.ui.icons.ZylodIcons
 import com.zylod.wholesale.ui.pages.NativePageKind
-import com.zylod.wholesale.ui.pages.NativePageMeta
 import com.zylod.wholesale.ui.pages.NativePageLink
-import com.zylod.wholesale.ui.theme.LocalZylodExtra
+import com.zylod.wholesale.ui.pages.NativePageMeta
 import com.zylod.wholesale.ui.wallet.formatBdt
-import kotlin.math.roundToInt
+import java.util.Locale
 
-/**
- * t233 page metadata — the Kotlin-side registry entry for the SPA pageId
- * "home" (src/lib/page-loader.ts). The home tab root renders THIS screen:
- * the t297 front door (search bar with live typeahead + tool chips + the
- * unread-notification bell + the Quick Access rail), then banners + stats
- * + deals + categories + an infinitely appending featured grid, all native
- * Compose.
- */
 data object HomePageMeta : NativePageMeta() {
     override val pageId = "home"
     override val title = "Zylod"
     override val category = "Storefront"
     override val kind = NativePageKind.CONTENT
-    override val endpoint: String? = null // Home composes its own five endpoints in HomeViewModel
-    override val summary =
-        "The Zylod wholesale marketplace home: live typeahead search (GET api/search/suggestions) " +
-            "with the web's six search-tool chips, the real unread-notification bell, the " +
-            "Quick Access rail + All-Services sheet, live banners, marketplace stats, hot deals, " +
-            "top categories and an endlessly appending featured-product grid."
+    override val endpoint: String? = null
+    override val summary = "Native buyer-first Home with live search, default delivery address, real categories, available deals, and paginated wholesale products."
     override val tabHint = "home"
     override val bullets = listOf(
-        "Search bar runs the live typeahead (GET api/search/suggestions?q=&limit=8, 300 ms " +
-            "debounce) — the web home's own endpoint; suggestion rows navigate to real pages.",
-        "Tool chips (Photo/QR/Barcode/Advanced/RFQ/Voice) open the native registry pages the " +
-            "web's TOOL_PAGE table maps to.",
-        "The bell shows the signed-in buyer's real unread count from GET api/notifications.",
-        "Quick Access mirrors the web's PRIMARY_LINKS + the All-Services sheet (MORE_LINKS) — " +
-            "every tile a real registry pageId.",
-        "Banners come from the real banners table (GET api/banners?position=home_top).",
-        "Featured grid appends page by page from GET api/products — smooth, keyed, no jank.",
-        "Offline, the last saved home renders from the device cache.",
+        "Live search suggestions, barcode scanner, notifications and messages.",
+        "Category rail uses actual catalog entries; All and More open real catalog destinations.",
+        "Product photos, unit prices and MOQ are from the API, and the heart uses the authenticated wishlist.",
+        "Buying-options shortcuts lead to native product detail so the real SKU, MOQ, stock and tier checks apply.",
+        "Cached public catalog is available offline, but private address/wishlist state is not cached in Home.",
     )
-    override val related = listOf(
-        NativePageLink("category-browser", "Categories"),
-        NativePageLink("flash-deals", "Hot Deals"),
-        NativePageLink("cart", "Cart"),
-    )
+    override val related = listOf(NativePageLink("category-browser", "Categories"), NativePageLink("flash-deals", "Deals"), NativePageLink("cart", "Cart"))
 }
 
-/**
- * NATIVE Home (t233 directive — the SPA no longer renders any page in the
- * app; the home tab root is this Compose screen).
- *
- * Structure: header brand row → banner rail → stats strip → deals rail →
- * category chips → featured grid with infinite append. Tab-like destination
- * (bottom bar visible, home highlighted, onBack == null): system Back on the
- * home route is moveTaskToBack (root semantics) and bottom-bar taps pop back
- * to this route via ZylodRoot's popBackStack(HOME_ROUTE) contract.
- */
 @Composable
-fun HomeScreen(
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-) {
+fun HomeScreen(onBack: (() -> Unit)?, openPage: (pageId: String, query: String) -> Unit) {
     val context = LocalContext.current
     val vm: HomeViewModel = viewModel { HomeViewModel(context.applicationContext) }
     val state by vm.state.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) { vm.refresh() }
-
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        when {
-            state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            state.error != null -> HomeErrorState(message = state.error.orEmpty(), onRetry = vm::refresh)
-            else -> HomeContent(
-                state = state,
-                onSearchQueryChange = vm::onHomeSearchQueryChange,
-                onLoadMore = vm::loadMore,
-                openPage = openPage,
-            )
-        }
+    val expiredTick by SessionManager.expiredTick.collectAsStateWithLifecycle()
+    LaunchedEffect(expiredTick) { vm.refresh() }
+    LaunchedEffect(state.feedback) {
+        state.feedback?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); vm.dismissFeedback() }
     }
+    HomeContent(state, vm::onHomeSearchQueryChange, vm::loadMore, vm::refresh,
+        onToggleWish = { id -> if (SessionManager.token() == null) openPage("login", "") else vm.toggleWishlist(id) },
+        openPage = openPage)
 }
 
 @Composable
-private fun HomeContent(
-    state: HomeUiState,
-    onSearchQueryChange: (String) -> Unit,
-    onLoadMore: () -> Unit,
-    openPage: (pageId: String, query: String) -> Unit,
+internal fun HomeContent(
+    state: HomeUiState, onSearchQueryChange: (String) -> Unit, onLoadMore: () -> Unit,
+    onRetry: () -> Unit, onToggleWish: (String) -> Unit, openPage: (String, String) -> Unit,
 ) {
+    val p = homePalette()
     val listState = rememberLazyListState()
-    LaunchedEffect(listState) {
-        snapshotFlow {
+    LaunchedEffect(listState, state.canLoadMore, state.products.size) {
+        if (state.canLoadMore) snapshotFlow {
             val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= 0 && last >= info.totalItemsCount - 3
+        }.collect { if (it) onLoadMore() }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas).testTag("zylod-home")) {
+        val columns = when { maxWidth >= 760.dp -> 4; maxWidth >= 600.dp -> 3; else -> 2 }
+        val inset = if (maxWidth < 360.dp) 9.dp else 12.dp
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = inset, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "brand") { HomeHeaderRow(state.unreadNotifications, openPage) }
+            item(key = "delivery") { DeliveryWholesaleRow(state.deliveryLocation, openPage) }
+            item(key = "search") { HomeSearchSection(state.searchQuery, state.suggestions, state.suggestionsLoading, onSearchQueryChange, openPage) }
+            if (state.offline) item(key = "offline") {
+                Surface(color = p.pink, shape = RoundedCornerShape(10.dp)) {
+                    Text("Offline · showing saved catalog", color = p.ink, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(10.dp))
+                }
+            }
+            if (state.categories.isNotEmpty()) item(key = "categories") { HomeCategoryRail(state.categories, openPage) }
+            if (!state.offline && (state.banners.isNotEmpty() || state.dealsRaw.isNotEmpty())) item(key = "hero") { HomeHero(state.banners, state.dealsRaw.isNotEmpty(), openPage) }
             when {
-                last == null -> Int.MAX_VALUE
-                last.index < info.totalItemsCount - 1 -> Int.MAX_VALUE
-                else -> info.viewportEndOffset - (last.offset + last.size)
-            }
-        }.collect { pxBelowLast -> if (pxBelowLast <= LOAD_MORE_THRESHOLD_PX) onLoadMore() }
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "brand", contentType = "header") {
-            HomeHeaderRow(unread = state.unreadNotifications, openPage = openPage)
-        }
-        item(key = "search", contentType = "search") {
-            HomeSearchSection(
-                query = state.searchQuery,
-                suggestions = state.suggestions,
-                loading = state.suggestionsLoading,
-                onQueryChange = onSearchQueryChange,
-                openPage = openPage,
-            )
-        }
-        if (state.offline) {
-            item(key = "offline-banner", contentType = "banner") { HomeOfflineBanner() }
-        }
-        if (state.banners.isNotEmpty()) {
-            items(state.banners, key = { "banner-${it.id}" }, contentType = { "banner" }) { banner ->
-                BannerCard(banner, openPage)
-            }
-        }
-        item(key = "quick-access", contentType = "quick") { HomeQuickAccess(openPage) }
-        state.stats?.let { stats ->
-            item(key = "stats", contentType = "stats") { StatsStrip(stats) }
-        }
-        if (state.dealsRaw.isNotEmpty()) {
-            item(key = "deals-header", contentType = "header") { SectionTitle("Hot deals", Icons.Outlined.FlashOn, "flash-deals", openPage) }
-            item(key = "deals-rail", contentType = "deals") { DealsRail(state.dealsRaw, openPage) }
-        }
-        if (state.categories.isNotEmpty()) {
-            item(key = "cats-header", contentType = "header") { SectionTitle("Shop by category", Icons.Outlined.GridView, "category-browser", openPage) }
-            item(key = "cats-grid", contentType = "categories") { CategoryChips(state.categories, openPage) }
-        }
-        item(key = "featured-header", contentType = "header") {
-            SectionTitle("Featured products", Icons.Outlined.LocalOffer, "all-products", openPage)
-        }
-        featuredGrid(state.products, openPage)
-        if (state.loadingMore) {
-            item(key = "footer-loading", contentType = "footer") {
-                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                state.loading -> item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().height(130.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(26.dp), color = p.red)
+                    }
                 }
-            }
-        }
-        if (!state.canLoadMore && !state.loadingMore && state.products.isNotEmpty()) {
-            item(key = "footer-end", contentType = "footer") {
-                Text(
-                    "You've reached the end of the featured catalog",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-        item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(4.dp)) }
-    }
-}
-
-/** Auto-append distance (raw px below the last row) — DealsScreen contract. */
-private const val LOAD_MORE_THRESHOLD_PX = 400
-
-private fun LazyListScope.featuredGrid(
-    products: List<ProductDto>,
-    openPage: (pageId: String, query: String) -> Unit,
-) {
-    products.chunked(2).forEachIndexed { rowIndex, pair ->
-        item(key = "featured-row-$rowIndex-${pair.first().id}", contentType = "product-row") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                pair.forEach { product ->
-                    Box(Modifier.weight(1f)) { FeaturedCard(product, openPage) }
+                state.error != null -> item(key = "error") { CatalogError(state.error, onRetry) }
+                else -> {
+                    item(key = "products-header") {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Trending Products", fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Black, color = p.ink, modifier = Modifier.weight(1f))
+                            Row(Modifier.heightIn(min = 34.dp).clickable(role = Role.Button, onClickLabel = "See all products") { openPage("all-products", "") }, verticalAlignment = Alignment.CenterVertically) {
+                                Text("See All", color = p.red, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(3.dp))
+                                Icon(ZylodIcons.glyph("ArrowRight"), null, tint = p.red, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    if (state.products.isEmpty()) item(key = "empty") { CatalogError("No products are available right now.", onRetry) }
+                    val first = state.products.take(columns * 4)
+                    productGrid(first, columns, state, onToggleWish, openPage)
+                    // Specialist tools stay discoverable without preceding products.
+                    item(key = "search-tools") { HomeSearchTools(openPage) }
+                    item(key = "services") { HomeQuickAccess(openPage) }
+                    productGrid(state.products.drop(first.size), columns, state, onToggleWish, openPage)
+                    if (state.loadingMore) item(key = "append") {
+                        Box(Modifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(20.dp), color = p.red, strokeWidth = 2.dp)
+                        }
+                    }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun SectionTitle(
-    title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    targetPageId: String,
-    openPage: (pageId: String, query: String) -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { openPage(targetPageId, "") },
-    ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(
-            title,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Black,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.weight(1f))
-        Text(
-            "See all",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-        )
+private fun DeliveryWholesaleRow(location: String?, openPage: (String, String) -> Unit) {
+    val p = homePalette()
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(shape = RoundedCornerShape(13.dp), color = p.card, shadowElevation = 3.dp, border = BorderStroke(1.dp, p.border),
+            modifier = Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Choose delivery address") { openPage("address-book", "") }) {
+            Row(Modifier.heightIn(min = 43.dp).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(ZylodIcons.glyph("Place"), null, tint = p.red, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Deliver to", color = p.ink, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
+                    Text(location ?: "Choose address", color = p.ink, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(ZylodIcons.glyph("ExpandMore"), null, tint = p.red, modifier = Modifier.size(17.dp))
+            }
+        }
+        Box(Modifier.width(124.dp)) {
+            Surface(shape = RoundedCornerShape(13.dp), color = p.pink, shadowElevation = 2.dp, border = BorderStroke(1.dp, p.red.copy(alpha = .13f)),
+                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Wholesale buying options") { menu = true }) {
+                Row(Modifier.heightIn(min = 43.dp).padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(ZylodIcons.glyph("Package"), null, tint = p.red, modifier = Modifier.size(20.dp))
+                    Text("Wholesale", fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = p.red, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(ZylodIcons.glyph("ExpandMore"), null, tint = p.red, modifier = Modifier.size(16.dp))
+                }
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                listOf("Browse wholesale" to "all-products", "Bulk orders" to "bulk-order", "Request a quote" to "rfq-list").forEach { (label, route) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; openPage(route, "") })
+                }
+            }
+        }
     }
 }
 
-/** One REAL banner row (banners table) — image + title/subtitle overlay. */
+internal enum class CategoryArtKind { All, Food, Fashion, Electronics, Home, Beauty, Other, More }
+private data class CategoryTile(val name: String, val kind: CategoryArtKind, val category: CategoryDto? = null)
+private fun categoryKind(category: CategoryDto): CategoryArtKind {
+    val key = (category.slug.orEmpty() + " " + category.name).lowercase(Locale.ROOT)
+    return when {
+        listOf("grocer", "food", "agriculture", "spice").any { it in key } -> CategoryArtKind.Food
+        listOf("garment", "fashion", "apparel", "clothing", "textile").any { it in key } -> CategoryArtKind.Fashion
+        listOf("electronic", "mobile", "lighting", "computer").any { it in key } -> CategoryArtKind.Electronics
+        listOf("home", "kitchen", "furniture", "cookware").any { it in key } -> CategoryArtKind.Home
+        listOf("beauty", "care", "cosmetic").any { it in key } -> CategoryArtKind.Beauty
+        else -> CategoryArtKind.Other
+    }
+}
+private fun categoryLabel(category: CategoryDto): String = when (category.slug) {
+    "agriculture-food" -> "Food & Agro"
+    "textiles-fabrics" -> "Fabrics"
+    "garments" -> "Fashion"
+    "electronics" -> "Electronics"
+    "home-garden" -> "Home & Crafts"
+    "beauty-personal-care" -> "Beauty & Care"
+    "packaging" -> "Packaging"
+    "led-lighting" -> "Lighting"
+    "leather" -> "Leather"
+    else -> category.name
+}
+private fun primaryCategories(categories: List<CategoryDto>): List<CategoryTile> {
+    val selected = mutableListOf<CategoryDto>()
+    listOf(CategoryArtKind.Food, CategoryArtKind.Fashion, CategoryArtKind.Electronics, CategoryArtKind.Home, CategoryArtKind.Beauty).forEach { kind ->
+        val candidate = if (kind == CategoryArtKind.Fashion)
+            categories.firstOrNull { it.slug == "garments" } ?: categories.firstOrNull { categoryKind(it) == kind }
+        else categories.firstOrNull { categoryKind(it) == kind }
+        if (candidate != null && selected.none { it.id == candidate.id }) selected += candidate
+    }
+    categories.filter { c -> selected.none { it.id == c.id } }.sortedBy { c -> if (selected.any { categoryKind(it) == categoryKind(c) }) 1 else 0 }.take((5 - selected.size).coerceAtLeast(0)).forEach { selected += it }
+    return listOf(CategoryTile("All", CategoryArtKind.All)) + selected.map { CategoryTile(categoryLabel(it), categoryKind(it), it) } + listOf(CategoryTile("More", CategoryArtKind.More))
+}
+
 @Composable
-private fun BannerCard(banner: BannerDto, openPage: (pageId: String, query: String) -> Unit) {
+private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, String) -> Unit) {
+    val p = homePalette()
+    val tiles = remember(categories) { primaryCategories(categories) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 4.dp
+        val width = ((maxWidth - gap * (tiles.size - 1)) / tiles.size).coerceIn(44.dp, 90.dp)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(gap), contentPadding = PaddingValues(vertical = 2.dp)) {
+            items(tiles, key = { it.category?.id ?: it.name }) { tile ->
+                val active = tile.kind == CategoryArtKind.All
+                Surface(shape = RoundedCornerShape(13.dp), color = if (active) p.pink else p.card,
+                    shadowElevation = 2.dp, border = BorderStroke(1.dp, if (active) p.red.copy(alpha = .12f) else p.border),
+                    modifier = Modifier.width(width).heightIn(min = 69.dp).testTag("home-category-" + (tile.category?.id ?: tile.kind.name.lowercase())).clickable(role = Role.Button, onClickLabel = tile.category?.name ?: tile.name) {
+                        when (tile.kind) {
+                            CategoryArtKind.All -> openPage("all-products", "")
+                            CategoryArtKind.More -> openPage("category-browser", "")
+                            else -> tile.category?.let { openPage("category-products", "category=" + Uri.encode(it.slug ?: it.id)) }
+                        }
+                    }) {
+                    Column(Modifier.padding(horizontal = 2.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        CategoryArtwork(tile.kind, Modifier.size(32.dp))
+                        Spacer(Modifier.height(5.dp))
+                        Text(tile.name, color = if (active) p.red else p.ink, fontSize = 9.sp, lineHeight = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class HeroSlide(val key: String, val title: String, val subtitle: String?, val image: String?, val pageId: String?, val query: String, val deals: Boolean = false)
+@Composable
+private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, openPage: (String, String) -> Unit) {
+    val p = homePalette()
+    val slides = remember(banners, hasDeals) {
+        buildList {
+            if (hasDeals) add(HeroSlide("deals", "Wholesale Deals\nfor Your Business", "Browse available offers from wholesale suppliers.", null, "flash-deals", "", deals = true))
+            addAll(banners.map { HeroSlide(it.id, it.title, it.subtitle, it.imageUrl, it.linkPageId, it.linkParams.orEmpty()) })
+        }
+    }
+    if (slides.isEmpty()) return
+    val pager = rememberPagerState(pageCount = { slides.size })
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val height = (maxWidth / 2.82f).coerceIn(128.dp, 185.dp)
+        Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(15.dp)).background(p.hero)) {
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
+                val slide = slides.getOrNull(index) ?: return@HorizontalPager
+                HeroSlideCard(slide, openPage)
+            }
+            if (slides.size > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                repeat(slides.size) { index ->
+                    Box(Modifier.size(if (index == pager.currentPage) 7.dp else 6.dp).clip(CircleShape)
+                        .background(if (index == pager.currentPage) p.red else p.red.copy(alpha = .20f)))
+                }
+            }
+        }
+    }
+}
+@Composable
+private fun HeroSlideCard(slide: HeroSlide, openPage: (String, String) -> Unit) {
+    val p = homePalette()
     val context = LocalContext.current
-    val url = remember(banner.imageUrl) { resolveUrl(banner.imageUrl) }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(banner.linkPageId != null) {
-                openPage(banner.linkPageId ?: "home", banner.linkParams ?: "")
-            },
-    ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2.6f)) {
-            if (url != null) {
-                // colorScheme is a @Composable getter — read it OUTSIDE remember.
-                val placeholderColor = MaterialTheme.colorScheme.surfaceVariant
-                val placeholder = remember(placeholderColor) { ColorPainter(placeholderColor) }
-                AsyncImage(
-                    model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(200).build() },
-                    contentDescription = banner.title,
-                    placeholder = placeholder,
-                    error = placeholder,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer))
-            }
-            Column(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.Transparent, androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))))
-                    .padding(12.dp),
-            ) {
-                Text(
-                    banner.title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Black,
-                    color = androidx.compose.ui.graphics.Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                banner.subtitle?.takeIf(String::isNotBlank)?.let {
-                    Text(
-                        it,
-                        fontSize = 11.sp,
-                        color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    val url = remember(slide.image) { resolveUrl(slide.image) }
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.49f)) {
+            if (slide.deals) Image(painterResource(R.drawable.home_wholesale_warehouse), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else if (url != null) AsyncImage(model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(true).build() },
+                contentDescription = null, placeholder = ColorPainter(p.hero), error = ColorPainter(p.hero), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxHeight().fillMaxWidth(.32f).background(Brush.horizontalGradient(listOf(p.hero, Color.Transparent))))
+        }
+        Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.61f).padding(start = 18.dp, end = 7.dp, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.Center) {
+            Text(buildAnnotatedString {
+                if (slide.deals) { append("Wholesale Deals\nfor "); withStyle(SpanStyle(color = p.red)) { append("Your Business") } }
+                else append(slide.title)
+            }, color = p.ink, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            slide.subtitle?.takeIf(String::isNotBlank)?.let { Text(it, color = p.ink, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+            slide.pageId?.takeIf(String::isNotBlank)?.let { page ->
+                Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(50)).background(p.red)
+                    .clickable(role = Role.Button, onClickLabel = "Shop now") { openPage(page, slide.query) }
+                    .padding(horizontal = 13.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Shop Now", color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
+                    Icon(ZylodIcons.glyph("ArrowRight"), null, tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
         }
     }
 }
 
-@Composable
-private fun StatsStrip(stats: StatsDto) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        StatBlock("${stats.productCount}", "Products", Modifier.weight(1f))
-        StatBlock("${stats.supplierCount}", "Suppliers", Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun StatBlock(value: String, label: String, modifier: Modifier = Modifier) {
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier) {
-        Column(Modifier.padding(12.dp)) {
-            Text(value, fontSize = 18.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
-            Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun DealsRail(deals: List<DealDto>, openPage: (pageId: String, query: String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        deals.take(3).forEach { deal ->
-            val productId = deal.effectiveId
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(productId != null) {
-                        openPage("product-detail", "productId=$productId")
-                    },
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(10.dp)) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)),
-                    ) {
-                        Icon(Icons.Outlined.LocalOffer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            deal.effectiveName ?: "Deal",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            formatBdt(deal.effectivePrice),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Icon(
-                        Icons.Outlined.FlashOn,
-                        null,
-                        tint = LocalZylodExtra.current.warning,
-                        modifier = Modifier.size(16.dp),
-                    )
+private fun LazyListScope.productGrid(products: List<ProductDto>, columns: Int, state: HomeUiState, onToggleWish: (String) -> Unit, openPage: (String, String) -> Unit) {
+    products.chunked(columns).forEach { row ->
+        item(key = "product-row-" + row.first().id, contentType = "product-row") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                row.forEach { product ->
+                    FeaturedCard(product, product.id in state.wishedIds, product.id in state.savingIds, { onToggleWish(product.id) }, openPage, Modifier.weight(1f))
                 }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
 
 @Composable
-private fun CategoryChips(categories: List<CategoryDto>, openPage: (pageId: String, query: String) -> Unit) {
-    categories.chunked(2).forEachIndexed { rowIndex, pair ->
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = if (rowIndex == 0) 0.dp else 10.dp),
-        ) {
-            pair.forEach { category ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable {
-                            openPage("category-products", "category=${category.slug ?: category.id}")
-                        },
-                ) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text(
-                            category.name,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            "${category.productCount} products",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                        )
-                    }
-                }
-            }
-            if (pair.size == 1) Spacer(Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun FeaturedCard(product: ProductDto, openPage: (pageId: String, query: String) -> Unit) {
+private fun FeaturedCard(product: ProductDto, wished: Boolean, saving: Boolean, onToggleWish: () -> Unit, openPage: (String, String) -> Unit, modifier: Modifier = Modifier) {
+    val p = homePalette()
     val context = LocalContext.current
     val url = remember(product.firstImage) { resolveUrl(product.firstImage) }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { openPage("product-detail", "productId=${product.id}") },
-    ) {
-        Column {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (url != null) {
-                    // colorScheme is a @Composable getter — read it OUTSIDE remember.
-                    val placeholderColor = MaterialTheme.colorScheme.surfaceVariant
-                    val placeholder = remember(placeholderColor) { ColorPainter(placeholderColor) }
-                    AsyncImage(
-                        model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(200).build() },
-                        contentDescription = product.name,
-                        placeholder = placeholder,
-                        error = placeholder,
-                        contentScale = ContentScale.Fit, // t277-1d: product art never crops (web object-contain parity)
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Text(
-                        product.name.take(1).uppercase(),
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+    val open = { openPage("product-detail", "productId=" + Uri.encode(product.id)) }
+    val offer = remember(product) { homeOffer(product) }
+    val price = offer.price
+    val unit = offer.orderUnit
+    Surface(shape = RoundedCornerShape(12.dp), color = p.card, shadowElevation = 2.dp, border = BorderStroke(1.dp, p.border),
+        modifier = modifier.testTag("home-product-" + product.id).clickable(role = Role.Button, onClickLabel = "View " + product.name, onClick = open)) {
+        Column(Modifier.padding(5.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2.05f).clip(RoundedCornerShape(9.dp)).background(p.photo), contentAlignment = Alignment.Center) {
+                if (url != null) AsyncImage(model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(true).build() },
+                    contentDescription = product.name, placeholder = ColorPainter(p.photo), error = ColorPainter(p.photo), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                else Icon(ZylodIcons.glyph("Package"), "No product image", tint = p.muted.copy(alpha = .6f), modifier = Modifier.size(35.dp))
+                Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(44.dp).testTag("home-wish-" + product.id).clip(CircleShape).background(p.card.copy(alpha = .92f))
+                    .clickable(enabled = !saving, role = Role.Button, onClickLabel = (if (wished) "Remove from wishlist: " else "Save to wishlist: ") + product.name, onClick = onToggleWish),
+                    contentAlignment = Alignment.Center) {
+                    if (saving) CircularProgressIndicator(Modifier.size(17.dp), color = p.red, strokeWidth = 2.dp)
+                    else Icon(ZylodIcons.glyph("FavoriteBorder", filled = wished), if (wished) "Saved" else "Wishlist", tint = if (wished) p.red else p.ink, modifier = Modifier.size(19.dp))
                 }
             }
-            Column(Modifier.padding(10.dp)) {
-                Text(
-                    product.name,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 15.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                product.supplier?.companyName?.let {
-                    Text(
-                        it,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                    Text(
-                        formatBdt(product.basePrice),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "MOQ ${product.moq.apiQty()}",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            Column(Modifier.padding(start = 4.dp, end = 3.dp, top = 4.dp, bottom = 2.dp)) {
+                Text(product.name, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = p.ink, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val details = listOfNotNull(offer.packageLabel, product.category?.name?.takeIf(String::isNotBlank), product.supplier?.companyName?.takeIf(String::isNotBlank)).distinct().joinToString(" · ")
+                Text(details, fontSize = 9.sp, lineHeight = 12.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(buildAnnotatedString {
+                            if (offer.from) withStyle(SpanStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold)) { append("From ") }
+                            append(price?.let { amount -> if (offer.currency == "BDT") formatBdt(amount) else offer.currency + " " + java.text.NumberFormat.getNumberInstance(Locale.US).format(amount) } ?: "See price")
+                            if (price != null && unit != null) withStyle(SpanStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold)) { append(" / "); append(unit) }
+                        }, fontSize = 16.sp, lineHeight = 18.sp, color = p.red, fontWeight = FontWeight.Black)
+                        if (offer.minimumLabel != null) Text(offer.minimumLabel, fontSize = 9.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold, color = p.ink,
+                            modifier = Modifier.clip(RoundedCornerShape(30.dp)).background(p.pink).padding(horizontal = 6.dp, vertical = 2.dp))
+                    }
+                    // Wholesale cart must select a valid SKU and MOQ on the native PDP.
+                    Box(Modifier.size(44.dp).testTag("home-buy-" + product.id).clip(RoundedCornerShape(10.dp)).background(p.red)
+                        .clickable(role = Role.Button, onClickLabel = "Choose buying options for " + product.name, onClick = open), contentAlignment = Alignment.Center) {
+                        Icon(ZylodIcons.glyph("ShoppingCart"), "Buying options", tint = Color.White, modifier = Modifier.size(21.dp))
+                    }
                 }
             }
         }
@@ -527,68 +382,14 @@ private fun FeaturedCard(product: ProductDto, openPage: (pageId: String, query: 
 }
 
 @Composable
-private fun HomeOfflineBanner() {
-    val warning = LocalZylodExtra.current.warning
-    Surface(
-        color = warning.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, warning.copy(alpha = 0.25f)),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Icon(Icons.Outlined.CloudOff, null, tint = warning, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "You're offline — showing your last saved home",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeErrorState(message: String, onRetry: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 32.dp),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(80.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)),
-        ) {
-            Icon(Icons.Outlined.Storefront, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
-        }
-        Text(
-            "Can't load Home right now",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Black,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-        Text(
-            message,
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        Button(
-            onClick = onRetry,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            modifier = Modifier
-                .padding(top = 24.dp)
-                .height(48.dp),
-        ) {
-            Text("Retry", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+private fun CatalogError(message: String, onRetry: () -> Unit) {
+    val p = homePalette()
+    Surface(shape = RoundedCornerShape(15.dp), color = p.card, border = BorderStroke(1.dp, p.border), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Icon(ZylodIcons.glyph("CloudOff"), null, tint = p.muted, modifier = Modifier.size(30.dp))
+            Text(message, color = p.ink, fontSize = 13.sp, textAlign = TextAlign.Center)
+            Text("Retry", color = p.red, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                modifier = Modifier.clickable(role = Role.Button, onClick = onRetry).padding(12.dp))
         }
     }
 }
@@ -597,10 +398,5 @@ internal fun resolveUrl(raw: String?): String? {
     if (raw.isNullOrBlank()) return null
     if (raw.startsWith("http")) return raw
     val base = com.zylod.wholesale.data.api.ServerConfig.cached(com.zylod.wholesale.ZylodApp.instance) ?: return null
-    return base.trimEnd('/') + raw
+    return base.trimEnd('/') + "/" + raw.trimStart('/')
 }
-
-// t277-1d: private locale-unstable copy removed — the shared Locale.US-pinned
-// formatter (ui/wallet/WalletFormat.kt) is imported above; on bn/ar devices
-// the old copy rendered Bengali/Arabic-Indic digits while checkout/wallet
-// rendered Latin digits — mixed digit systems inside one purchase flow.

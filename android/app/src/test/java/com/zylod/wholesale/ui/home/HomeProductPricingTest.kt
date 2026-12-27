@@ -1,0 +1,46 @@
+package com.zylod.wholesale.ui.home
+
+import com.zylod.wholesale.data.api.PriceTierDto
+import com.zylod.wholesale.data.api.ProductDto
+import com.zylod.wholesale.data.api.ProductVariantDto
+import org.junit.Assert.*
+import org.junit.Test
+
+class HomeProductPricingTest {
+    private val basic = ProductDto(
+        id = "qa", name = "Wholesale fixture", basePrice = 100.0, moq = 10.0,
+        unit = "pcs", priceTiers = emptyList(), variants = emptyList(),
+    )
+
+    @Test fun minimumQuantityUsesMatchingPriceTier() {
+        val offer = homeOffer(basic.copy(priceTiers = listOf(PriceTierDto(minQty = 10.0, maxQty = 49.0, pricePerUnit = 80.0), PriceTierDto(minQty = 50.0, pricePerUnit = 60.0))))
+        assertEquals(80.0, offer.price!!, 0.001)
+        assertFalse(offer.from)
+        assertEquals("MOQ: 10 pcs", offer.minimumLabel)
+    }
+
+    @Test fun minimumQuantityVariantPricesExcludeUnbuyableStock() {
+        val offer = homeOffer(basic.copy(variants = listOf(
+            ProductVariantDto(id = "unavailable", stockQuantity = 2.0, priceOverride = 1.0),
+            ProductVariantDto(id = "a", stockQuantity = 20.0, priceOverride = 90.0),
+            ProductVariantDto(id = "b", stockQuantity = 20.0, priceOverride = 110.0),
+        )))
+        assertEquals(90.0, offer.price!!, 0.001)
+        assertTrue(offer.from)
+    }
+
+    @Test fun bundlesUseThePurchaseUnitNotPiecePricing() {
+        val offer = homeOffer(basic.copy(bundleSize = 50.0, unit = "pcs", moq = 2.0))
+        assertEquals("bundle", offer.orderUnit)
+        assertEquals("Bundle of 50 pcs", offer.packageLabel)
+        assertEquals("MOQ: 2 bundles", offer.minimumLabel)
+        assertEquals(100.0, offer.price!!, 0.001)
+    }
+
+    @Test fun cachedBriefOrInvalidPriceDoesNotInventAQuote() {
+        assertNull(homeOffer(basic.copy(priceTiers = null)).price)
+        assertNull(homeOffer(basic.copy(variants = null)).price)
+        assertNull(homeOffer(basic.copy(maxOrderQty = 5.0)).price)
+        assertNull(homeOffer(basic.copy(basePrice = 0.0)).price)
+    }
+}

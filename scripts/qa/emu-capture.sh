@@ -125,7 +125,7 @@
 #      {email,password} -> {success,token,...} (route.ts:167-186; token is a
 #      top-level field, 96 hex chars, src/lib/auth.ts:39; sessions live 7
 #      days, auth.ts:7). Seeded creds from scripts/qa/seed-marketplace.mjs:
-#      buyer1@zylod.bd / admin market@zylod.bd, shared password Passw0rd!23.
+#      buyer1@zylod.bd / admin market@zylod.bd, shared password the disposable fixture password.
 #   2. Write it through the app's OWN session writer. SessionManager.kt:35-38
 #      reads auth_token from ZylodApp.securePrefs — an
 #      EncryptedSharedPreferences store (ZylodApp.kt:47-58, file
@@ -509,7 +509,7 @@ login_verify_ok () {
   if ui_has_text "Sign out"; then
     return 0
   fi
-  if ui_has_text "Hot deals" && ! ui_has_text "New to Zylod" && ! ui_has_text "Login"; then
+  if ui_has_text "Deliver to" && ! ui_has_text "New to Zylod" && ! ui_has_text "Login"; then
     return 0
   fi
   return 1
@@ -1350,7 +1350,7 @@ deeplink () { # name sleep_seconds uri
 ensure_home () {
   if budget_stop; then return 1; fi
   local i
-  if any_text_on_screen "Hot deals" "Featured products"; then
+  if any_text_on_screen "Deliver to" "Wholesale Marketplace"; then
     return 0
   fi
   # t265: if the onboarding gate is up (fresh install; the launch monkey
@@ -1377,7 +1377,7 @@ ensure_home () {
   tap_tab "Home" || true
   for i in 1 2 3 4; do
     sleep 2
-    any_text_on_screen "Hot deals" "Featured products" && return 0
+    any_text_on_screen "Deliver to" "Wholesale Marketplace" && return 0
   done
   # Fullscreen native routes (login, register-buyer, otp...) hide the bottom
   # bar entirely — BACK pops one route and the bar comes back.
@@ -1386,14 +1386,14 @@ ensure_home () {
   tap_tab "Home" || true
   for i in 1 2 3 4; do
     sleep 2
-    any_text_on_screen "Hot deals" "Featured products" && return 0
+    any_text_on_screen "Deliver to" "Wholesale Marketplace" && return 0
   done
   adbt 20 input keyevent 4
   sleep 2
   tap_tab "Home" || true
   for i in 1 2 3 4; do
     sleep 2
-    any_text_on_screen "Hot deals" "Featured products" && return 0
+    any_text_on_screen "Deliver to" "Wholesale Marketplace" && return 0
   done
   # Last resort: BACK may have exited the task to the launcher — re-launch.
   log "ensure_home: relaunching the app to recover HOME_ROUTE"
@@ -1401,7 +1401,7 @@ ensure_home () {
   sleep 8
   for i in 1 2 3 4; do
     sleep 2
-    any_text_on_screen "Hot deals" "Featured products" && return 0
+    any_text_on_screen "Deliver to" "Wholesale Marketplace" && return 0
   done
   echo "::warning::ensure_home: HOME not detected — deep link would queue (desync risk)"
   return 1
@@ -1533,7 +1533,7 @@ login_type_fields () { # [email]
   if [ -n "$c" ]; then
     adbt 20 input tap $c
     sleep 1
-    adbt 20 input text "Passw0rd!23"
+    adbt 20 input text "$ZYLOD_DEMO_PASSWORD"
     hide_ime
   else
     echo "::warning::login_type_fields: no EditText#2 (password) in the dump"
@@ -1541,7 +1541,7 @@ login_type_fields () { # [email]
 }
 
 # t238: sign in the seeded buyer (scripts/qa/seed-marketplace.mjs:
-# buyer1@zylod.bd / Passw0rd!23) on the NATIVE login screen, then VERIFY the
+# buyer1@zylod.bd / the disposable fixture password) on the NATIVE login screen, then VERIFY the
 # session. Returns 0 when auth is verified, 1 otherwise (caller continues as
 # guest — never fatal).
 #
@@ -1805,7 +1805,7 @@ WELCOME_MOUNTED=0
 i=0
 while [ $i -lt 48 ]; do
   i=$((i + 1))
-  if any_text_on_screen "Source Global" "Access millions" "Hot deals" "Featured products"; then WELCOME_MOUNTED=1; break; fi
+  if any_text_on_screen "Source Global" "Access millions" "Deliver to" "Wholesale Marketplace"; then WELCOME_MOUNTED=1; break; fi
   sleep 5
 done
 if [ "$WELCOME_MOUNTED" -eq 1 ]; then
@@ -1840,27 +1840,35 @@ tap_text "Get Started" || true
 i=0
 while [ $i -lt 24 ]; do
   i=$((i + 1))
-  if any_text_on_screen "Hot deals" "Featured products"; then
+  if any_text_on_screen "Deliver to" "Wholesale Marketplace"; then
     echo "home detected after ~$((i * 5))s"
     break
   fi
   sleep 5
 done
 cap screenshots/02-home.png
+# Fail closed: do not type seeded credentials or inject sessions unless this
+# debug APK selected the runner-local marketplace, never a deployed endpoint.
+if [ "${ZYLOD_QA_DISPOSABLE_DB:-}" != "1" ] || [ -z "${ZYLOD_DEMO_PASSWORD:-}" ]; then
+  echo "::error::Disposable marketplace configuration required"; exit 1
+fi
+if ! adb shell run-as com.zylod.wholesale.debug cat shared_prefs/zylod_config.xml 2>/dev/null | python3 -c 'import sys,xml.etree.ElementTree as E; r=E.fromstring(sys.stdin.read()); x=r.find("./string[@name=\x27native_base_url\x27]"); sys.exit(0 if x is not None and (x.text or "").rstrip("/")=="http://10.0.2.2:3000" else 1)'; then
+  echo "::error::Debug APK is not bound to runner-local backend; aborting auth captures"; exit 1
+fi
 
 log "t229g: owner-named native return flows — bottom-bar Home from web tabs + system Back"
 # These capture the EXACT flows the owner reported broken ("from search or
 # hot deals I cannot come back to the home page", "system back button doesn't
 # work"). Each screenshot is real evidence either way: if the return were
 # broken, 21/23/24 would show the previous page still painted.
-tap_tab "Search"
+tap_text "Search"
 sleep 10
 cap screenshots/20-search-tab.png
 tap_tab "Home"
 sleep 10
 cap screenshots/21-home-return-from-search.png
 
-tap_tab "Hot Deals"
+tap_tab "Deals"
 # t238/t239: state.loading renders ONLY a full-screen spinner — t237's fixed
 # 10s sleep caught it mid-load (11.5KB, no content). t239 DEFECT 3b: settle-
 # poll 25s (5×5s), retry round, then evidence dumps on final timeout.
@@ -1882,7 +1890,7 @@ for i in 1 2 3 4 5; do
 done
 if [ "$DEALS_SETTLED" -eq 0 ]; then
   echo "::warning::hot-deals content not detected after 25s — retry tap + wait (25s more)"
-  tap_tab "Hot Deals" || true
+  tap_tab "Deals" || true
   for i in 1 2 3 4 5; do
     sleep 5
     if any_text_on_screen "${DEALS_NEEDLES[@]}"; then
@@ -1906,7 +1914,7 @@ sleep 10
 cap screenshots/23-home-return-from-hot-deals.png
 
 # System BACK from a web tab → NavHost pops → home must be visible again.
-tap_tab "Search"
+tap_text "Search"
 sleep 10
 adbt 20 input keyevent 4
 sleep 8
@@ -2022,7 +2030,7 @@ fi
 BUYER_INJECTED=0
 if ! budget_stop; then
   log "t249-i: UNCONDITIONAL buyer session injection (real /api/auth/login -> DEBUG_SET_SESSION broadcast -> SessionManager.setSession -> cold start; UI-login verdict: $([ "$BUYER_UI_LOGIN_OK" -eq 1 ] && echo verified || echo not-verified) — evidence only, cannot gate this injection)"
-  if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+  if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
     BUYER_INJECTED=1
     AUTHED=1
   fi
@@ -2123,7 +2131,7 @@ money_path_captures () {
       # t274d: WARM re-injection — the cold-start dance here killed the mature
       # process and every fresh process since t273b failed to render the PDP
       # content (see the WARM mode comment inside broadcast_inject_session).
-      if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt" warm; then
+      if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt" warm; then
         BUYER_T273_CHECKOUT=yes
       fi
     fi
@@ -2624,7 +2632,7 @@ guarded_deeplink "17-profile" 10 "zylod://profile"
 BUYER_PRE18_REINJECTED=no
 if ! budget_stop; then
   log "t249-k: re-injecting the buyer session immediately before capture 18 (mid-flow 401s from the seller/admin deeplinks trigger the SessionAuthenticator logout that clears it)"
-  if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+  if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
     BUYER_PRE18_REINJECTED=yes
   fi
 fi
@@ -2798,7 +2806,7 @@ else
       echo "broadcast-delivered=no"
       echo "admin-failure-reason=$ADMIN_REASON"
     } >> screenshots/admin-login-check.txt 2>/dev/null || true
-  elif broadcast_inject_session "market@zylod.bd" "Passw0rd!23" "admin" "screenshots/admin-login-check.txt"; then
+  elif broadcast_inject_session "market@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "admin" "screenshots/admin-login-check.txt"; then
     ADMIN_INJECTED=1
     ADMIN_REASON="$BROADCAST_REASON"
   else
@@ -2923,7 +2931,7 @@ else
   BUYER_REQ_RFLIST=no
   if ! budget_stop; then
     log "t250: re-injecting the buyer session immediately before capture 29 (mid-flow 401s from the seller/admin deeplinks trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_RFLIST=yes
     fi
   fi
@@ -2939,7 +2947,7 @@ else
   BUYER_REQ_LIVECHAT=no
   if ! budget_stop; then
     log "t251: re-injecting the buyer session immediately before capture 30 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_LIVECHAT=yes
     fi
   fi
@@ -2955,7 +2963,7 @@ else
   BUYER_REQ_LOGISTICS=no
   if ! budget_stop; then
     log "t252: re-injecting the buyer session immediately before capture 31 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_LOGISTICS=yes
     fi
   fi
@@ -2980,7 +2988,7 @@ else
   BUYER_REQ_RETURNS=no
   if ! budget_stop; then
     log "t253: re-injecting the buyer session immediately before capture 33 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_RETURNS=yes
     fi
   fi
@@ -2999,7 +3007,7 @@ else
   BUYER_REQ_REVIEWS=no
   if ! budget_stop; then
     log "t254: re-injecting the buyer session immediately before capture 34 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_REVIEWS=yes
     fi
   fi
@@ -3020,7 +3028,7 @@ else
   BUYER_REQ_SUPPORT=no
   if ! budget_stop; then
     log "t255: re-injecting the buyer session immediately before capture 35 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_SUPPORT=yes
     fi
   fi
@@ -3040,7 +3048,7 @@ else
   BUYER_REQ_FINANCE=no
   if ! budget_stop; then
     log "t256: re-injecting the buyer session immediately before capture 36 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_FINANCE=yes
     fi
   fi
@@ -3060,7 +3068,7 @@ else
   BUYER_REQ_CREDIT=no
   if ! budget_stop; then
     log "t257: re-injecting the buyer session immediately before capture 37 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_CREDIT=yes
     fi
   fi
@@ -3084,7 +3092,7 @@ else
   BUYER_REQ_MONEY=no
   if ! budget_stop; then
     log "t258: re-injecting the buyer session immediately before capture 38 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_MONEY=yes
     fi
   fi
@@ -3107,7 +3115,7 @@ else
   BUYER_REQ_REWARDS=no
   if ! budget_stop; then
     log "t259: re-injecting the buyer session immediately before capture 39 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_REWARDS=yes
     fi
   fi
@@ -3132,7 +3140,7 @@ else
   BUYER_REQ_VIP=no
   if ! budget_stop; then
     log "t260: re-injecting the buyer session immediately before capture 40 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_VIP=yes
     fi
   fi
@@ -3155,7 +3163,7 @@ else
   BUYER_REQ_COMPLAINTS=no
   if ! budget_stop; then
     log "t261: re-injecting the buyer session immediately before capture 41 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_COMPLAINTS=yes
     fi
   fi
@@ -3179,7 +3187,7 @@ else
   BUYER_REQ_FAVORITES=no
   if ! budget_stop; then
     log "t262: re-injecting the buyer session immediately before capture 42 (mid-flow 401s from earlier deeplinks can trigger the SessionAuthenticator logout that clears it)"
-    if broadcast_inject_session "buyer1@zylod.bd" "Passw0rd!23" "buyer" "screenshots/buyer-session-check.txt"; then
+    if broadcast_inject_session "buyer1@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "buyer" "screenshots/buyer-session-check.txt"; then
       BUYER_REQ_FAVORITES=yes
     fi
   fi
@@ -3227,7 +3235,7 @@ else
   SELLER_REQ_PAYOUTS=no
   if ! budget_stop; then
     log "t266: injecting the seeded supplier session (dhaka.textile) immediately before the seller captures (mid-flow 401s from earlier deeplinks trigger the SessionAuthenticator logout that clears roles)"
-    if broadcast_inject_session "dhaka.textile@zylod.bd" "Passw0rd!23" "seller" "screenshots/seller-session-check.txt"; then
+    if broadcast_inject_session "dhaka.textile@zylod.bd" "$ZYLOD_DEMO_PASSWORD" "seller" "screenshots/seller-session-check.txt"; then
       SELLER_REQ_PAYOUTS=yes
     fi
   fi

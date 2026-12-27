@@ -98,6 +98,13 @@ data class ProductDto(
     val reviewCount: Int = 0,
     val supplier: SupplierBrief? = null,
     val category: CategoryBrief? = null,
+    // Full catalog responses include these existing server relations. Nullable
+    // distinguishes a brief/old cached payload from a real empty relation.
+    val priceTiers: List<PriceTierDto>? = null,
+    val variants: List<ProductVariantDto>? = null,
+    val bundleSize: Double? = null,
+    val maxOrderQty: Double? = null,
+    val currency: String? = null,
 ) {
     // Real API: images are objects with relative imageUrl paths sorted by sortOrder.
     val firstImage: String?

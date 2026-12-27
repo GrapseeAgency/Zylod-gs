@@ -18,9 +18,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.style.LineHeightStyle
+import com.zylod.wholesale.ui.icons.ZylodIcons
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -47,7 +51,6 @@ import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.RequestQuote
@@ -60,7 +63,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import com.zylod.wholesale.ui.icons.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -79,7 +82,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -164,7 +169,7 @@ private val PRIMARY_LINKS = listOf(
 )
 
 private val MORE_LINKS = listOf(
-    QuickTile("Categories", Icons.Outlined.GridView, RED, DARK_BG, "category-browser"),
+    QuickTile("Categories", Icons.Outlined.GridView, RED, RED_BG, "category-browser"),
     QuickTile("Coupons", Icons.Outlined.LocalOffer, Color(0xFFC62828), RED_BG, "coupons"),
     QuickTile("Suppliers", Icons.Outlined.Storefront, Color(0xFFE53935), RED_BG, "suppliers"),
     QuickTile("Trade Assurance", Icons.Outlined.VerifiedUser, RED, DARK_BG, "suppliers"),
@@ -181,43 +186,18 @@ private val MORE_LINKS = listOf(
 /** Brand row + the real unread-notification bell (web top-nav parity). */
 @Composable
 fun HomeHeaderRow(unread: Int, openPage: (pageId: String, query: String) -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            "Zylod",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Black,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = { openPage("notifications", "") }, modifier = Modifier.size(40.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Outlined.Notifications,
-                    contentDescription = "Notifications",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp),
-                )
-                if (unread > 0) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 2.dp),
-                    ) {
-                        Text(
-                            if (unread > 99) "99+" else "$unread",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
-                        )
-                    }
-                }
-            }
+    val p = homePalette()
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        ZylodMark(Modifier.size(30.dp))
+        Spacer(Modifier.width(7.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Zylod", fontSize = 21.sp, lineHeight = 23.sp, fontWeight = FontWeight.Black, color = p.ink, maxLines = 1)
+            Text("Wholesale Marketplace", fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            ReferenceAction(ZylodIcons.glyph("Search"), "Search", { openPage("search-home", "") }, modifier = Modifier.testTag("home-search-action"))
+            ReferenceAction(ZylodIcons.glyph("Notifications"), if (unread > 0) "Notifications, $unread unread" else "Notifications", { openPage("notifications", "") }, badge = unread > 0)
+            ReferenceAction(ZylodIcons.glyph("Message"), "Messages", { openPage("chat-list", "") })
         }
     }
 }
@@ -232,6 +212,7 @@ fun HomeSearchSection(
     openPage: (pageId: String, query: String) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     // Grace period on focus loss (180 ms) so a suggestion tap always lands
@@ -249,34 +230,34 @@ fun HomeSearchSection(
         val q = query.trim()
         if (q.isNotEmpty()) {
             keyboard?.hide()
+            focusManager.clearFocus()
             openPage("search-results", "query=${android.net.Uri.encode(q)}")
         }
         Unit
     }
     val showPanel = dropdownOpen && query.isNotBlank() && (loading || suggestions.isNotEmpty())
 
+    val p = homePalette()
     Column(modifier = Modifier.animateContentSize()) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(40.dp),
+            color = p.card,
+            shadowElevation = 3.dp,
+            border = BorderStroke(1.dp, if (focused) p.red else p.border),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                Icon(
-                    Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 45.dp).padding(start = 13.dp, end = 3.dp)) {
+                Icon(ZylodIcons.glyph("Search"), contentDescription = null, tint = p.ink, modifier = Modifier.size(23.dp))
+                Spacer(Modifier.width(9.dp))
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
-                            "Search products, suppliers...",
+                            "Search products, brands, or suppliers…",
                             fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 18.sp,
+                            color = p.muted,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     BasicTextField(
@@ -286,33 +267,23 @@ fun HomeSearchSection(
                         textStyle = TextStyle(
                             fontSize = 13.sp,
                             lineHeight = 23.sp,
-                            lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+                            color = p.ink,
                         ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(p.red),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { submit() }),
                         interactionSource = interaction,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("home-search-input"),
                     )
                 }
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(24.dp)) {
-                        Icon(
-                            Icons.Outlined.Close,
-                            contentDescription = "Clear search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(40.dp)) {
+                        Icon(ZylodIcons.glyph("Close"), contentDescription = "Clear search", tint = p.muted, modifier = Modifier.size(18.dp))
                     }
                 }
-                Spacer(Modifier.width(4.dp))
-                IconButton(onClick = { openPage("image-search", "") }, modifier = Modifier.size(30.dp)) {
-                    Icon(
-                        Icons.Outlined.AddAPhoto,
-                        contentDescription = "Photo search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+                IconButton(onClick = { keyboard?.hide(); focusManager.clearFocus(); openPage("barcode-scanner", "") }, modifier = Modifier.size(44.dp)) {
+                    Icon(ZylodIcons.glyph("Scan"), contentDescription = "Scan barcode or QR code", tint = p.red, modifier = Modifier.size(24.dp))
                 }
             }
         }
@@ -345,34 +316,37 @@ fun HomeSearchSection(
                         }
                     } else {
                         suggestions.forEach { suggestion ->
-                            SuggestionRow(suggestion, openPage)
+                            SuggestionRow(suggestion) { page, params ->
+                                keyboard?.hide()
+                                focusManager.clearFocus()
+                                openPage(page, params)
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Tool chips — visible while the field is NOT focused (web behavior:
-        // the tools row hides the moment the suggestions take over).
-        AnimatedVisibility(visible = !focused, enter = fadeIn(), exit = fadeOut()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(top = 8.dp),
-            ) {
-                items(SEARCH_TOOLS, key = { it.label }) { tool ->
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.clickable { openPage(tool.pageId, "") },
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(tool.icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(tool.label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+    }
+}
+
+@Composable
+internal fun HomeSearchTools(openPage: (pageId: String, query: String) -> Unit) {
+    val p = homePalette()
+    Column {
+        Text("Search tools", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.ink)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+            items(SEARCH_TOOLS, key = { it.label }) { tool ->
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = p.card,
+                    border = BorderStroke(1.dp, p.border),
+                    modifier = Modifier.clickable { openPage(tool.pageId, "") },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Icon(tool.icon, null, tint = p.red, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(tool.label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink)
                     }
                 }
             }
@@ -387,6 +361,12 @@ private fun SuggestionRow(suggestion: HomeSuggestion, openPage: (pageId: String,
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .testTag(when (suggestion) {
+                is HomeSuggestion.Product -> "home-suggestion-product-" + suggestion.id
+                is HomeSuggestion.Category -> "home-suggestion-category-" + suggestion.id
+                is HomeSuggestion.Supplier -> "home-suggestion-supplier-" + suggestion.id
+                is HomeSuggestion.Term -> "home-suggestion-term"
+            })
             .clickable {
                 when (suggestion) {
                     is HomeSuggestion.Product -> openPage("product-detail", "productId=${suggestion.id}")
