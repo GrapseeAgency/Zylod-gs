@@ -1,7 +1,7 @@
 'use client'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 
-export type SupportDraftFields={category:string;priority:string;subject:string;description:string;relatedOrderId:string}
+export type SupportDraftFields={category:string;priority:string;subject:string;description:string;relatedOrderId:string;relatedShipmentId?:string;relatedShipmentLabel?:string}
 type Draft={form:SupportDraftFields;key:string;intent:string}
 const validKey=(key:unknown):key is string=>typeof key==='string'&&/^[A-Za-z0-9_-]{16,100}$/.test(key)
 const fresh=(form:SupportDraftFields):Draft=>({form:{...form},key:'',intent:''})
@@ -58,10 +58,14 @@ export function useSupportFilingDraft(owner:string|null|undefined,rail:'buyer'|'
     persist({...entry.current.draft,key,intent})
     return key
   }
+  function discardPrepared(){
+    if(!scope||active.current!==scope||entry.current.scope!==scope)return
+    persist({...entry.current.draft,key:'',intent:''})
+  }
   function clear(){
     if(!scope||active.current!==scope)return
     entry.current={scope,draft:fresh(defaultFields.current)};setView(entry.current)
     try{sessionStorage.removeItem(scope);setStorageError(false)}catch{setStorageError(true)}
   }
-  return {scope,ready:!!scope&&view.scope===scope,form:view.scope===scope?view.draft.form:initial,setForm,prepare,clear,storageError,retryStorage:()=>persist(entry.current.draft),isCurrent:()=>active.current===scope}
+  return {scope,ready:!!scope&&view.scope===scope,form:view.scope===scope?view.draft.form:initial,setForm,prepare,clear,discardPrepared,preparedIntent:view.scope===scope&&validKey(view.draft.key)?view.draft.intent:'',storageError,retryStorage:()=>persist(entry.current.draft),isCurrent:()=>active.current===scope}
 }

@@ -11,6 +11,8 @@ import {offerUnitLabel} from '@/lib/rfq-offer'
 import { toast } from 'sonner'
 import { PageLoader } from '@/components/ui/page-loader'
 import { formatSettlementBdt } from '@/lib/settlement-display'
+import {Button} from '@/components/ui/button'
+import {useWebLocale} from '@/lib/web-locale'
 
 type Item = { id:string; purchaseBasis?:RecordedPurchaseBasis|null; quantity:number; unitPrice:number; totalPrice:number; product?:{id:string;name:string;thumbnailUrl:string|null;unit:string|null}; variant?:{variantName:string;variantValue:string}|null }
 type Shipment = { id:string; status:string; subtotal:number; shippingCost:number|null; shippingMethodName?:string|null; trackingNumber?:string|null; items:Item[] }
@@ -30,7 +32,8 @@ const next:Record<string,{status:string;label:string}>={
   shipped:{status:'delivered',label:'Record actual delivery'},
 }
 export function SellerOrderDetailPage() {
-  const { pageParams,goBack }=useNavigationStore()
+  const {t}=useWebLocale()
+  const {pageParams,goBack,navigate}=useNavigationStore()
   const token=useAuthStore(s=>s.token)
   const orderId=pageParams?.orderId,selectedShipment=pageParams?.subOrderId
   const [order,setOrder]=useState<SellerOrder|null>(null)
@@ -122,6 +125,10 @@ export function SellerOrderDetailPage() {
           </dl>
           {shipment.shippingCost===null&&<ManualDeliveryAgreement orderId={order.id} shipmentId={shipment.id}/>}
           {shipment.trackingNumber&&<p className="text-xs break-all text-muted-foreground">Recorded tracking reference: {shipment.trackingNumber}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" className="min-h-11 whitespace-normal h-auto" onClick={()=>navigate('seller-create-ticket',{shipmentId:shipment.id})}>{t('Open shipment support ticket')}</Button>
+            <Button type="button" variant="outline" className="min-h-11 whitespace-normal h-auto" onClick={()=>navigate('seller-support',{relatedShipmentId:shipment.id})}>{t('Shipment support history')}</Button>
+          </div>
           {next[shipment.status]&&<div className="space-y-2 pt-2 border-t">
             {shipment.status==='packed'&&<label className="block text-xs font-medium">Actual tracking or handoff reference<input value={tracking[shipment.id]??''} onChange={e=>setTracking(t=>({...t,[shipment.id]:e.target.value}))} maxLength={120} className="w-full min-h-11 border rounded-lg mt-1 px-3 bg-transparent text-sm" placeholder="Enter the real dispatch reference"/></label>}
             <button type="button" disabled={busy!==null||(shipment.status==='packed'&&!(tracking[shipment.id]??'').trim())} onClick={()=>void advance(shipment)} className="min-h-11 w-full sm:w-auto bg-primary text-white px-4 rounded-lg text-sm font-medium disabled:opacity-50">{busy===shipment.id?'Recording…':next[shipment.status].label}</button>

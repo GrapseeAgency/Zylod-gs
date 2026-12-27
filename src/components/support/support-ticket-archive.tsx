@@ -74,7 +74,7 @@ export function SupportTicketArchive({rail}:{rail:Rail}){
       <div className="min-w-0"><h1 className="text-xl sm:text-2xl font-black">{t(rail==='seller'?(isAdmin?'Seller support registry':'Seller support tickets'):'My support tickets')}</h1><p className="text-sm text-muted-foreground">{t(isAdmin?'Recorded seller tickets in the existing admin registry.':'Your actual recorded support requests and their current status.')}</p></div>
     </div>
     <div className="grid gap-2 sm:grid-cols-2">
-      {!isAdmin&&<Button className={action} onClick={()=>navigate(rail==='seller'?'seller-create-ticket':'submit-ticket',rail==='buyer'&&filters.relatedOrderId?{orderId:filters.relatedOrderId}:undefined)}>{t('Open support ticket')}</Button>}
+      {!isAdmin&&<Button className={action} onClick={()=>navigate(rail==='seller'?'seller-create-ticket':'submit-ticket',rail==='buyer'&&filters.relatedOrderId?{orderId:filters.relatedOrderId}:rail==='seller'&&filters.relatedShipmentId?{shipmentId:filters.relatedShipmentId}:undefined)}>{t('Open support ticket')}</Button>}
       <Button variant="outline" className={action} onClick={()=>navigate('help-center')}>{t('Help Center')}</Button>
       {rail==='seller'&&!isAdmin&&<Button variant="outline" className={action+' sm:col-span-2'} onClick={()=>navigate('live-chat')}>{t('Open support chat')}</Button>}
     </div>

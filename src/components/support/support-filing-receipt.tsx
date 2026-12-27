@@ -4,8 +4,8 @@ import {Button} from '@/components/ui/button'
 import {useWebLocale} from '@/lib/web-locale'
 import {CheckCircle2} from 'lucide-react'
 
-export type SupportTicketRow={id:string;subject?:string;status:string;category:string;priority:string;createdAt:string;relatedOrderId?:string|null}
-export type SupportFilingReceipt={id:string;category:string;priority:string;status:string;createdAt:string;relatedOrderId?:string|null}
+export type SupportTicketRow={id:string;subject?:string;status:string;category:string;priority:string;createdAt:string;relatedOrderId?:string|null;relatedShipmentId?:string|null;relatedOrderNumber?:string|null}
+export type SupportFilingReceipt={id:string;category:string;priority:string;status:string;createdAt:string;relatedOrderId?:string|null;relatedShipmentId?:string|null;relatedOrderNumber?:string|null}
 export type SupportFilingOutcome={data:SupportTicketRow;filingReceipt?:SupportFilingReceipt|null;replayed:boolean}
 
 export function SupportFilingReceiptPanel({outcome,onView,onNew}:{outcome:SupportFilingOutcome;onView:()=>void;onNew:()=>void}){
@@ -25,7 +25,9 @@ export function SupportFilingReceiptPanel({outcome,onView,onNew}:{outcome:Suppor
       <p className="font-semibold">{t('Original filing acknowledgment')}</p>
       <p>{t('Status at filing')}: <span className="capitalize">{t(historical.status)}</span></p>
       <p>{t('Recorded at')}: {date(historical.createdAt)}</p>
+      {historical.relatedOrderNumber&&<p>{t('Recorded order number')}: {historical.relatedOrderNumber}</p>}
       {historical.relatedOrderId&&<p className="break-all">{t('Related order reference')}: {historical.relatedOrderId}</p>}
+      {historical.relatedShipmentId&&<p className="break-all">{t('Related shipment reference')}: {historical.relatedShipmentId}</p>}
     </div>}
     <div className="grid sm:grid-cols-2 gap-2">
       <Button onClick={onView} className="min-h-11 rounded-xl whitespace-normal font-semibold">{t('View ticket')}</Button>
