@@ -1850,6 +1850,11 @@ model sellerSupportTickets {
   priority    String    @default("medium")
   // status: open | in_progress | resolved | closed
   status      String    @default("open")
+  // Optional exact shipment chosen by the seller at order-support filing.
+  // Parent references are derived then stored as historical plain references.
+  relatedShipmentId String?
+  relatedOrderId String?
+  relatedOrderNumber String?
   resolvedAt  DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -1861,6 +1866,8 @@ model sellerSupportTickets {
   @@index([status])
   @@index([category])
   @@index([createdAt])
+  @@index([relatedShipmentId])
+  @@index([relatedOrderId])
 }
 
 model sellerSupportMessages {

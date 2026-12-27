@@ -24,7 +24,8 @@ const createTicketSchema = z.object({
   subject: z.string().trim().min(3, 'Subject must be at least 3 characters').max(150),
   description: z.string().trim().min(10, 'Description must be at least 10 characters').max(4000),
   priority: z.enum(TICKET_PRIORITIES).default('medium'),
-})
+  relatedShipmentId: z.string().trim().min(1).nullable().optional(),
+}).refine(v=>v.relatedShipmentId==null||v.category==='orders',{message:'Choose a shipment only for an order-category support ticket.',path:['relatedShipmentId']})
 
 export async function GET(request: NextRequest) {
   try {
@@ -71,6 +72,7 @@ export async function GET(request: NextRequest) {
         data:tickets.map(t=>({
           id:t.id,category:t.category,subject:t.subject,description:t.description,priority:t.priority,
           status:t.status,resolvedAt:t.resolvedAt,createdAt:t.createdAt,messageCount:t._count.messages,
+          relatedShipmentId:t.relatedShipmentId,relatedOrderId:t.relatedOrderId,relatedOrderNumber:t.relatedOrderNumber,
           lastMessage:t.messages[0] || null,
           ...(isAdmin ? {supplier:{id:t.supplier?.id,companyName:t.supplier?.companyName,email:t.supplier?.user?.email}} : {}),
         })),
@@ -108,7 +110,12 @@ export async function POST(request: NextRequest) {
 
     const key = request.headers.get('Idempotency-Key') || null
     if (key && !validSupportRequestKey(key)) return NextResponse.json({ error: 'Use a valid support ticket retry key.' }, { status: 400 })
-    const actorId = auth.user.id, hash = key ? supportRequestHash({ supplierId:profile.id,...body }) : null
+    const relatedShipmentId=body.relatedShipmentId??null
+    const normalized={category:body.category,subject:body.subject,description:body.description,priority:body.priority}
+    // Keep the original normalized hash for old/unlinked keyed filings.
+    // An explicit actual shipment selection is now part of the intent.
+    const actorId=auth.user.id
+    const hash=key?supportRequestHash({supplierId:profile.id,...normalized,...(relatedShipmentId?{relatedShipmentId}:{})}):null
     const result = await checkoutTransaction(Boolean(key), async tx => {
       if (key && hash) {
         const receipt = await existingSupportFiling(tx,'seller',actorId,key,hash)
@@ -118,15 +125,23 @@ export async function POST(request: NextRequest) {
           return { ticket,receipt,replayed:true }
         }
       }
+      // A seller picks one actual shipment from their existing order list.
+      // The parent reference is derived, never accepted from form prose or
+      // guessed from items/another shipment. Replay above recovers history.
+      const shipment=relatedShipmentId?await tx.subOrders.findFirst({where:{id:relatedShipmentId,supplierId:profile.id},
+        select:{id:true,orderId:true,order:{select:{orderNumber:true}}}}):null
+      if(relatedShipmentId&&!shipment)return null
+      const reference=shipment?{relatedShipmentId:shipment.id,relatedOrderId:shipment.orderId,relatedOrderNumber:shipment.order.orderNumber}:{}
       const ticket = await tx.sellerSupportTickets.create({
-        data: { supplierId:profile.id,category:body.category,subject:body.subject,description:body.description,priority:body.priority,status:'open' },
+        data: { supplierId:profile.id,...normalized,status:'open',...reference },
       })
       // Existing seller creation audit now commits atomically with its
       // actual ticket; keyed requests also contain the immutable receipt.
       const receipt = await recordSupportFiling(tx,'seller',actorId,ticket,key,hash,
-        { supplierId:profile.id,category:ticket.category,priority:ticket.priority })
+        { supplierId:profile.id,category:ticket.category,priority:ticket.priority,...reference })
       return { ticket,receipt:key?receipt:null,replayed:false }
     })
+    if(!result)return NextResponse.json({error:'Choose an actual shipment from your seller orders, or leave this ticket unlinked.'},{status:400})
     return NextResponse.json({ success:true,data:result.ticket,
       ...(result.receipt ? { filingReceipt:result.receipt,replayed:result.replayed } : {}) },
       { status:result.replayed?200:201 })

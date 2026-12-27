@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 
 type Rail = 'buyer' | 'seller'
-type Ticket = { id: string; category: string; priority: string; status: string; createdAt: Date; relatedOrderId?: string | null }
-export type SupportFilingReceipt = { id: string; category: string; priority: string; status: string; createdAt: string; relatedOrderId?: string | null }
+type Ticket = { id: string; category: string; priority: string; status: string; createdAt: Date; relatedOrderId?: string | null; relatedShipmentId?: string | null; relatedOrderNumber?: string | null }
+export type SupportFilingReceipt = { id: string; category: string; priority: string; status: string; createdAt: string; relatedOrderId?: string | null; relatedShipmentId?: string | null; relatedOrderNumber?: string | null }
 const scopeFor = (rail: Rail) => rail === 'buyer'
   ? { action: 'buyer_support_ticket_created', entityType: 'supportTickets' }
   : { action: 'seller_support_ticket_created', entityType: 'sellerSupportTickets' }
@@ -36,6 +36,10 @@ export async function existingSupportFiling(tx: Prisma.TransactionClient, rail: 
       typeof receipt.category !== 'string' || typeof receipt.priority !== 'string' ||
       receipt.status !== 'open' || typeof receipt.createdAt !== 'string')
     throw new SupportFilingConflict('Earlier ticket receipt evidence is unavailable. Review your actual ticket history.')
+  if (rail==='seller'&&receipt.relatedShipmentId!==undefined&&
+      (typeof receipt.relatedShipmentId!=='string'||!receipt.relatedShipmentId||
+       typeof receipt.relatedOrderId!=='string'||!receipt.relatedOrderId||typeof receipt.relatedOrderNumber!=='string'))
+    throw new SupportFilingConflict('Earlier ticket shipment evidence is unavailable. Review your actual ticket history.')
   if (saved.supportRequestHash !== hash)
     throw new SupportFilingConflict('This ticket key already records a different request. Use a new key for a deliberately new ticket.', receipt.id)
   return receipt
@@ -48,7 +52,8 @@ export async function recordSupportFiling(tx: Prisma.TransactionClient, rail: Ra
   key: string | null, hash: string | null, previousMetadata: Record<string, unknown> = {}) {
   const receipt: SupportFilingReceipt = { id: ticket.id, category: ticket.category, priority: ticket.priority,
     status: ticket.status, createdAt: ticket.createdAt.toISOString(),
-    ...(rail === 'buyer' ? { relatedOrderId: ticket.relatedOrderId ?? null } : {}) }
+    ...(rail === 'buyer' ? { relatedOrderId: ticket.relatedOrderId ?? null }
+      : ticket.relatedShipmentId ? {relatedShipmentId:ticket.relatedShipmentId,relatedOrderId:ticket.relatedOrderId,relatedOrderNumber:ticket.relatedOrderNumber} : {}) }
   const scope = scopeFor(rail)
   await tx.auditLogs.create({ data: { actorId, ...scope, entityId: ticket.id, metadata: JSON.stringify({
     ...previousMetadata,
