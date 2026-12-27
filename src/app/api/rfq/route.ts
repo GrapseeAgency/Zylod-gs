@@ -1,3 +1,4 @@
+import { explicitRfqDeadlineCalendarValid } from '@/lib/explicit-calendar-date'
 import type { Prisma } from '@prisma/client'
 import { buyerRfqHistoryPage, positivePageParam } from '@/lib/buyer-rfq-history'
 import { rfqFulfillmentLinks } from '@/lib/rfq-fulfillment-link'
@@ -203,6 +204,7 @@ export async function POST(request: NextRequest) {
     // explicitly supplied line; mixed requests remain inquiry-only.
     const normalizeQty=exactRfqPurchaseQuantity
     if(quantity!=null && normalizeQty(quantity)===null)return NextResponse.json({error:'Enter a positive request quantity exactly representable to two decimal places.'},{status:400})
+    if(!explicitRfqDeadlineCalendarValid(deadline))return NextResponse.json({error:'Enter a valid quoting deadline.'},{status:400})
     const due=deadline?new Date(deadline):null
     if(due&&!Number.isFinite(due.getTime()))return NextResponse.json({error:'Enter a valid quoting deadline.'},{status:400})
     if(items!=null&&!Array.isArray(items))return NextResponse.json({error:'RFQ items must be an array'},{status:400})

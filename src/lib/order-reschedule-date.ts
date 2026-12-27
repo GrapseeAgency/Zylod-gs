@@ -1,13 +1,8 @@
-/** Recognize real Gregorian calendar dates without Date's rollover of an
- * impossible user-entered day. Keep the existing server-local future-day
- * policy and persisted Date representation; no new timezone/cutoff policy. */
-export function realRescheduleCalendarDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const [year, month, day] = value.split('-').map(Number)
-  if (month < 1 || month > 12 || day < 1) return false
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
-}
+import { realCalendarDate } from './explicit-calendar-date'
+
+/** The existing reschedule endpoint keeps its server-local future-day
+ * policy and persisted Date representation. Calendar validation is shared. */
+export const realRescheduleCalendarDate = realCalendarDate
 
 export type RescheduleCalendarEvidence = {
   requestedCalendarDate: string | null
