@@ -258,7 +258,7 @@ export async function loadChunkPage(pageId: string): Promise<PageLoadResult> {
     'supplier-onboarding': () => import('@/components/pages/register-supplier-page'),
     'supplier-verification-page': () => import('@/components/pages/seller-verification-page'),
     'support-center': () => import('@/components/pages/help-center-page'),
-    'support-tickets': () => import('@/components/pages/help-center-page'),
+    'support-tickets': () => import('@/components/pages/buyer-support-tickets-page'),
     'system-status': () => import('@/components/pages/service-status-page'),
     'trade-assurance': () => import('@/components/pages/buyer-protection-policy-page'),
     'track-consignment': () => import('@/components/pages/track-order-page'),

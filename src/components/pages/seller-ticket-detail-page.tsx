@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigationStore } from '@/store/navigation-store';
+import {useWebLocale} from '@/lib/web-locale'
 import { useAuthStore } from '@/store/auth-store';
 import { Button } from '@/components/ui/button';
 import { AlertTriangle, Send, RefreshCw } from 'lucide-react';
@@ -33,7 +34,8 @@ interface ApiThread {
 }
 
 export function SellerTicketDetailPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { goBack, pageParams: storeParams } = useNavigationStore();
+  const { goBack, navigate, pageParams: storeParams } = useNavigationStore();
+  const {t}=useWebLocale()
   const { token } = useAuthStore();
   const pageParams = _pageParams || storeParams || {};
   const threadId = pageParams.id || '';
@@ -159,7 +161,9 @@ export function SellerTicketDetailPage({ pageParams: _pageParams }: { pageParams
                 </span>
                 <span className="text-[9px] font-bold uppercase text-slate-400 dark:text-neutral-500 dark:text-neutral-400">· {thread.category.replace(/_/g, ' ')}</span>
               </div>
-              <p className="text-xs text-slate-700 dark:text-neutral-300 whitespace-pre-wrap">{thread.description}</p>
+              <p className="text-xs text-muted-foreground break-all mb-2">{t('Ticket reference')}: <span className="font-mono">{thread.id}</span></p>
+              <p className="text-xs text-slate-700 dark:text-neutral-300 whitespace-pre-wrap break-words">{thread.description}</p>
+              <Button variant="outline" className="min-h-11 mt-3 w-full rounded-xl whitespace-normal" onClick={()=>navigate('seller-support')}>{t('Seller support tickets')}</Button>
             </div>
             {thread.messages.map((m) => {
               const isAdmin = m.senderRole === 'admin';

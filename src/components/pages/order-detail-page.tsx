@@ -1007,6 +1007,11 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
               </Button>
             )}
 
+            <Button variant="outline" className="w-full min-h-11 rounded-2xl text-sm font-semibold whitespace-normal"
+              onClick={()=>navigate('support-tickets',{relatedOrderId:orderId})}>
+              {t('Support tickets for this order')}
+            </Button>
+
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 onClick={() => navigate('submit-ticket', { orderId })}

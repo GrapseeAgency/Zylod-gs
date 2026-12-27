@@ -1181,6 +1181,9 @@ function SupplierProfilePage({ navigate }: { navigate: (page: string, params?: R
 }
 
 function SupportPage() {
+  const {navigate}=useNavigationStore()
+  const {t}=useWebLocale()
+  const role=useAuthStore(s=>s.user?.userType)
   // Owner-published support contact (Admin → System Settings, GET
   // /api/settings/public) — honest absence when nothing is set, never a
   // fabricated address.
@@ -1199,15 +1202,14 @@ function SupportPage() {
         )}
       </div>
 
-      {/* Honest notice: ticketing is not implemented yet */}
       <Card className="border border-border">
-        <CardHeader className="p-4 pb-2"><CardTitle className="text-sm flex items-center gap-2"><AlertTriangle className="h-4 w-4" />Support Tickets</CardTitle></CardHeader>
-        <CardContent className="p-4 pt-2">
-          <p className="text-xs text-muted-foreground">
-            {supportEmail
-              ? `Support tickets are not available yet. Email ${supportEmail} from your registered address with your order number and a description of the issue, and our team will follow up with you directly.`
-              : 'Support tickets are not available yet. Reach us through the Help Center with your order number and a description of the issue, and our team will follow up with you directly.'}
-          </p>
+        <CardHeader className="p-4 pb-2"><CardTitle className="text-sm flex items-center gap-2"><FileText className="h-4 w-4" />{t('Support tickets')}</CardTitle></CardHeader>
+        <CardContent className="p-4 pt-2 space-y-3">
+          <p className="text-sm text-muted-foreground">{t('Open a support ticket or review your actual recorded ticket history. Nothing is submitted until you choose to file a ticket.')}</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button className="min-h-11 whitespace-normal" onClick={()=>navigate(role==='supplier'?'seller-create-ticket':'submit-ticket')}>{t('Open support ticket')}</Button>
+            <Button variant="outline" className="min-h-11 whitespace-normal" onClick={()=>navigate(role==='supplier'?'seller-support':role==='admin'?'admin-support-tickets':'support-tickets')}>{t(role==='admin'?'Open admin support console':'My support tickets')}</Button>
+          </div>
         </CardContent>
       </Card>
     </div>

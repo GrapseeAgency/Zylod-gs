@@ -3,6 +3,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {Button} from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   ArrowLeft, Send, MessageSquare, Clock, CheckCircle2,
@@ -34,6 +36,7 @@ interface TicketData {
 
 export function TicketDetailPage() {
   const { navigate, goBack, pageParams } = useNavigationStore()
+  const {t}=useWebLocale()
   const ticketId = pageParams.id || pageParams.ticketId || ''
   const [ticket, setTicket] = useState<TicketData | null>(null)
   const [replyText, setReplyText] = useState('')
@@ -189,8 +192,9 @@ export function TicketDetailPage() {
               </div>
 
               <div>
-                <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">{ticket.subject}</h2>
-                <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 mt-1.5 leading-relaxed bg-slate-50 dark:bg-background p-3 rounded-xl border border-gray-100 dark:border-gray-800">
+                <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100 break-words">{ticket.subject}</h2>
+                <p className="text-xs text-muted-foreground break-all">{t('Ticket reference')}: <span className="font-mono">{ticket.id}</span></p>
+                <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 mt-1.5 leading-relaxed whitespace-pre-wrap break-words bg-slate-50 dark:bg-background p-3 rounded-xl border border-gray-100 dark:border-gray-800">
                   {ticket.description}
                 </p>
               </div>
@@ -199,12 +203,14 @@ export function TicketDetailPage() {
                 <span className="bg-gray-100 dark:bg-gray-900 px-2 py-0.5 rounded-md font-medium">Category: {ticket.category.replace('_', ' ')}</span>
                 <span className="bg-gray-100 dark:bg-gray-900 px-2 py-0.5 rounded-md font-medium capitalize">Priority: {ticket.priority}</span>
                 {ticket.relatedOrderId && (
-                  <span className="bg-red-50 text-red-600 px-2 py-0.5 rounded-md font-semibold">
-                    Order #{ticket.relatedOrderId.slice(-8)}
+                  <span className="bg-red-50 text-red-600 px-2 py-0.5 rounded-md font-semibold break-all max-w-full">
+                    {t('Related order reference')}: {ticket.relatedOrderId}
                   </span>
                 )}
               </div>
             </div>
+
+            <Button className="min-h-11 w-full rounded-xl whitespace-normal" variant="outline" onClick={()=>navigate('support-tickets')}>{t('My support tickets')}</Button>
 
             {/* Conversation Thread */}
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm space-y-4">

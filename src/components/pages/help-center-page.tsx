@@ -4,6 +4,7 @@ import { useWebLocale } from '@/lib/web-locale'
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Search, ArrowLeft, HelpCircle, MessageSquare, Phone, Mail,
@@ -30,6 +31,7 @@ interface SystemStatus {
 export function HelpCenterPage() {
   const {t,language}=useWebLocale()
   const { navigate, goBack } = useNavigationStore()
+  const userRole=useAuthStore(s=>s.user?.userType)
   const [searchQuery, setSearchQuery] = useState('')
   const [popularFaqs, setPopularFaqs] = useState<FAQItem[]>([])
   const [status, setStatus] = useState<SystemStatus | null>(null)
@@ -285,11 +287,18 @@ export function HelpCenterPage() {
         {/* Direct Actions (Tickets & Reports) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <button
-            onClick={() => navigate('submit-ticket')}
+            onClick={() => navigate(userRole==='supplier'?'seller-create-ticket':'submit-ticket')}
             className="p-3 bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 text-center hover:border-red-200 transition"
           >
             <Mail className="w-4 h-4 text-red-600 mx-auto mb-1" />
             <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">{t("Submit Ticket")}</p>
+          </button>
+          <button
+            onClick={() => navigate(userRole==='supplier'?'seller-support':userRole==='admin'?'admin-support-tickets':'support-tickets')}
+            className="min-h-11 p-3 bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 text-center hover:border-red-200 transition"
+          >
+            <FileText className="w-4 h-4 text-red-600 mx-auto mb-1" />
+            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">{t(userRole==='admin'?'Open admin support console':'My support tickets')}</p>
           </button>
           <button
             onClick={() => navigate('contact-us')}
