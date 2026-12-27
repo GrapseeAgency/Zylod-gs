@@ -9,6 +9,7 @@ import { formatSettlementBdt as formatPrice } from '@/lib/settlement-display'
 import { shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
 import { isReviewedOrdinaryUnitPrice } from '@/lib/ordinary-price-precondition'
+import { isRecordedReviewedVariantIdentity } from '@/lib/variant-identity-precondition'
 import { isUsableReviewedPurchaseBasis, reviewedPurchaseUnitLabel } from '@/lib/purchase-basis-precondition'
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -85,11 +86,14 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   const items = useMemo(() => allItems.filter(item => ids.includes(item.id)), [allItems, ids])
   const selectionValid = ids.length > 0 && items.length === ids.length
   const unavailableReviewedBasis = items.some(i=>!isUsableReviewedPurchaseBasis({unit:i.unit,bundleSize:i.bundleSize}))
+  const unavailableReviewedVariant = items.some(i=>i.variantId&&!isRecordedReviewedVariantIdentity({variantName:i.variantName,variantValue:i.variantValue,sku:i.variantSku}))
   const attempt = params.attempt || ''
   const submittingRef = useRef(false)
   const [separateShippingAccepted, setSeparateShippingAccepted] = useState(false)
   const [basisReviewRequired,setBasisReviewRequired]=useState(false)
   const [basisReviewAccepted,setBasisReviewAccepted]=useState(false)
+  const [variantReviewRequired,setVariantReviewRequired]=useState(false)
+  const [variantReviewAccepted,setVariantReviewAccepted]=useState(false)
   const [pendingIntent, setPendingIntent] = useState<{ key: string; body: string } | null>(null)
 
   const [submitting, setSubmitting] = useState(false)
@@ -242,7 +246,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     }
     const groups = Array.from(map.values())
     for (const g of groups) {
-      g.weightKg = g.items.every(i=>isUsableReviewedPurchaseBasis({unit:i.unit,bundleSize:i.bundleSize})) ? shipmentWeightKg(g.items) : null
+      g.weightKg = g.items.every(i=>isUsableReviewedPurchaseBasis({unit:i.unit,bundleSize:i.bundleSize})&&(!i.variantId||isRecordedReviewedVariantIdentity({variantName:i.variantName,variantValue:i.variantValue,sku:i.variantSku}))) ? shipmentWeightKg(g.items) : null
     }
     return groups
   }, [items])
@@ -426,6 +430,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     if(!pendingIntent&&basisReviewRequired&&!basisReviewAccepted){
       setError('Review and acknowledge the changed purchase basis and requested quantity.');return
     }
+    if(!pendingIntent&&unavailableReviewedVariant){
+      setError('The exact selected option identity is unavailable. Refresh the selected cart lines.');return
+    }
+    if(!pendingIntent&&variantReviewRequired&&!variantReviewAccepted){
+      setError('Review and acknowledge the updated selected product option.');return
+    }
     const reviewedChoices = Object.entries(shippingChoices)
       .filter(([sid])=>supplierGroups.some(g=>g.supplierId===sid))
       .map(([supplierId,methodId])=>({
@@ -444,7 +454,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         shippingChoices: reviewedChoices,
         acceptSeparateShipping: separateShippingAccepted,
         cartItemIds: items.map(i => i.id),
-        items: items.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity,expectedUnitPrice:i.unitPrice,expectedPurchaseBasis:{unit:i.unit,bundleSize:i.bundleSize} })),
+        items: items.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity,expectedUnitPrice:i.unitPrice,expectedPurchaseBasis:{unit:i.unit,bundleSize:i.bundleSize},...(i.variantId?{expectedVariantIdentity:{variantName:i.variantName,variantValue:i.variantValue,sku:i.variantSku}}:{}) })),
       })
     }
     // Retain the exact request across a network error/reload. A retry never
@@ -476,8 +486,9 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         setError(data?.error || 'Insufficient wallet balance.')
         return
       }
-      if(res.status===409&&(data?.code==='PRODUCT_PRICE_CHANGED'||data?.code==='PURCHASE_BASIS_CHANGED')){
+      if(res.status===409&&(data?.code==='PRODUCT_PRICE_CHANGED'||data?.code==='PURCHASE_BASIS_CHANGED'||data?.code==='VARIANT_IDENTITY_CHANGED')){
         if(data.code==='PURCHASE_BASIS_CHANGED'){setBasisReviewRequired(true);setBasisReviewAccepted(false)}
+        if(data.code==='VARIANT_IDENTITY_CHANGED'){setVariantReviewRequired(true);setVariantReviewAccepted(false)}
         setShippingChoices({});setSeparateShippingAccepted(false)
         if(user?.id)await useCartStore.getState().syncWithApi(user.id)
         setQuoteTick(t=>t+1)
@@ -804,7 +815,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100 line-clamp-1">{item.productName}</h3>
                   <p className="text-[10px] text-slate-600 dark:text-neutral-300 mt-0.5">
                     {t("Qty:")}{" "}{item.quantity} {reviewedPurchaseUnitLabel({unit:item.unit,bundleSize:item.bundleSize})} · {item.supplierName}
-                    {item.variantName ? ` · ${item.variantName}: ${item.variantValue}` : ''}
+                    {item.variantName ? ` · ${item.variantName}: ${item.variantValue}` : ''}{item.variantSku?.trim()?' · SKU: '+item.variantSku.trim():''}
                   </p>
                   <p className="text-[11px] text-slate-600 dark:text-neutral-300 break-words">
                     {t("Ordinary unit price:")} {formatPrice(item.unitPrice)}
@@ -824,6 +835,19 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         {unavailableReviewedBasis&&(
           <p role="alert" className="rounded-xl border border-destructive/40 p-3 text-sm text-destructive">{t("The recorded purchasing unit or pack is unavailable. Ask the supplier to correct the listing before ordering.")}</p>
         )}
+        {unavailableReviewedVariant&&(
+          <p role="alert" className="rounded-xl border border-destructive/40 p-3 text-sm text-destructive">{t("The exact selected option identity is unavailable. Refresh the selected cart lines.")}</p>
+        )}
+        {variantReviewRequired&&(
+          <section className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-4 space-y-2">
+            <p className="text-sm font-medium">{t("The selected product option changed. Review the current option name, value and SKU.")}</p>
+            <label className="flex items-start gap-3 text-sm">
+              <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={variantReviewAccepted} onChange={e=>setVariantReviewAccepted(e.target.checked)}/>
+              {t("I reviewed the updated selected product option.")}
+            </label>
+          </section>
+        )}
+
         {basisReviewRequired&&(
           <section className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-4 space-y-2">
             <p className="text-sm font-medium">{t("The purchasable unit or pack changed. Review the current purchased unit and requested quantity.")}</p>
@@ -1219,7 +1243,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         <div className="lg:col-span-2">
         <Button
           onClick={handlePlaceOrder}
-          disabled={submitting || addressesLoading || !selectedAddress || waitingForQuotes || (hasOpenShipping && !separateShippingAccepted) || items.some(i => i.pricingIssue) || (basisReviewRequired&&!basisReviewAccepted) || unavailableReviewedBasis}
+          disabled={submitting || addressesLoading || !selectedAddress || waitingForQuotes || (hasOpenShipping && !separateShippingAccepted) || items.some(i => i.pricingIssue) || (basisReviewRequired&&!basisReviewAccepted) || unavailableReviewedBasis || unavailableReviewedVariant || (variantReviewRequired&&!variantReviewAccepted)}
           className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md mt-2 lg:mt-0"
         >
           {submitting ? (

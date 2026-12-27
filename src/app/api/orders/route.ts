@@ -19,6 +19,8 @@ import { notifyPaymentVerified, notifySellerNewOrder, notifyAdminNewOrder } from
 import { holdEscrowInTx } from '@/lib/escrow'
 import { roundQty } from '@/lib/product-contract'
 import { buildAddressSnapshot } from '@/lib/addresses'
+import { reviewedVariantIdentitySchema } from '@/lib/variant-identity-schema'
+import { normalizeReviewedVariantIdentity, assertReviewedVariantIdentity, VariantIdentityChangedError } from '@/lib/variant-identity-precondition'
 import { reviewedPurchaseBasisSchema } from '@/lib/purchase-basis-schema'
 import { normalizeReviewedPurchaseBasis, validReviewedPurchaseBasisDigits, assertReviewedPurchaseBasis, PurchaseBasisChangedError } from '@/lib/purchase-basis-precondition'
 import { assertReviewedOrdinaryUnitPrice, OrdinaryPriceChangedError, isReviewedOrdinaryUnitPrice, matchesReviewedOrdinaryPriceDigits } from '@/lib/ordinary-price-precondition'
@@ -102,6 +104,7 @@ const orderItemSchema = z.object({
     .max(10000, 'Quantity exceeds the per-line limit of 10000')),
   expectedUnitPrice: z.number().refine(isReviewedOrdinaryUnitPrice,'Reviewed ordinary unit price must be a positive exact recorded amount.').optional(),
   expectedPurchaseBasis: reviewedPurchaseBasisSchema.optional(),
+  expectedVariantIdentity: reviewedVariantIdentitySchema.optional(),
 })
 
 const createOrderSchema = z.object({
@@ -208,6 +211,10 @@ export async function POST(request: NextRequest) {
     }
     const { shippingAddressId, couponCode, items, payWithWallet, paymentMethod, shippingChoices, cartItemIds, acceptSeparateShipping } = parsed.data
     for(const [index,item] of items.entries()){
+      if(item.expectedVariantIdentity){
+        if(!item.variantId)return NextResponse.json({error:'A reviewed option identity requires the exact selected variant.'},{status:400})
+        item.expectedVariantIdentity=normalizeReviewedVariantIdentity(item.expectedVariantIdentity)
+      }
       if(item.expectedPurchaseBasis){
         if(!validReviewedPurchaseBasisDigits(submitted?.itemExpectedPurchaseBasisBundleSizes[index],item.expectedPurchaseBasis)){
           return NextResponse.json({error:'Reviewed purchase pack count must preserve the recorded decimal amount.'},{status:400})
@@ -372,6 +379,7 @@ export async function POST(request: NextRequest) {
             if (!variant || variant.productId !== item.productId) {
               throw new PricingError('VARIANT_MISMATCH', 'Invalid variant for this product')
             }
+            assertReviewedVariantIdentity(item.productId,item.variantId,item.quantity,item.expectedVariantIdentity,variant)
             variantRef = { id: variant.id, productId: variant.productId, priceOverride: variant.priceOverride }
           }
 
@@ -1085,6 +1093,9 @@ export async function POST(request: NextRequest) {
       if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
+      if(txError instanceof VariantIdentityChangedError){
+        return NextResponse.json(txError.response(),{status:409})
       }
       if(txError instanceof PurchaseBasisChangedError){
         return NextResponse.json(txError.response(),{status:409})

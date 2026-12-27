@@ -12,6 +12,7 @@ export interface CartItemData {
   variantId: string | null
   variantName: string | null
   variantValue: string | null
+  variantSku?: string | null
   quantity: number
   unitPrice: number
   totalPrice: number
@@ -157,6 +158,7 @@ async function readCart(buyerId: string): Promise<boolean> {
       variantId: item.variantId,
       variantName: item.variant?.variantName || null,
       variantValue: item.variant?.variantValue || null,
+      variantSku: typeof item.variant?.sku==='string' ? item.variant.sku : item.variant?.sku===null ? null : undefined,
       quantity: item.quantity,
       // Server truth: the cart API resolves each line's price via
       // the canonical pricing rule — never trust a client-side
@@ -170,13 +172,13 @@ async function readCart(buyerId: string): Promise<boolean> {
       basePrice: typeof item.product?.basePrice === 'number' ? item.product.basePrice : null,
       variantPriceOverride: typeof item.variant?.priceOverride === 'number' ? item.variant.priceOverride : null,
       // Task 55-c: bundle display depth (null = plain single units).
-      bundleSize: typeof item.product?.bundleSize === 'number' ? item.product.bundleSize : null,
+      bundleSize: typeof item.product?.bundleSize === 'number' ? item.product.bundleSize : item.product?.bundleSize===null ? null : undefined,
       // Task 95: per-unit weight for the checkout quote rail.
       weightKg: typeof item.product?.weightKg === 'number' ? item.product.weightKg : null,
       supplierId: item.supplierId || s.supplierId,
       supplierName: s.supplierName || '',
       supplierSlug: '',
-      unit: item.product?.unit || 'piece',
+      unit: typeof item.product?.unit==='string' ? item.product.unit : '',
       priceTiers: item.product?.priceTiers?.map((t: any) => ({
         minQty: t.minQty,
         maxQty: t.maxQty,

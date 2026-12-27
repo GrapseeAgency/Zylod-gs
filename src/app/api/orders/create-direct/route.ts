@@ -16,6 +16,8 @@ import { notifyOrderMilestone } from '@/lib/notifications'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { buildAddressSnapshot } from '@/lib/addresses'
+import { reviewedVariantIdentitySchema } from '@/lib/variant-identity-schema'
+import { normalizeReviewedVariantIdentity, assertReviewedVariantIdentity, VariantIdentityChangedError } from '@/lib/variant-identity-precondition'
 import { reviewedPurchaseBasisSchema } from '@/lib/purchase-basis-schema'
 import { normalizeReviewedPurchaseBasis, validReviewedPurchaseBasisDigits, assertReviewedPurchaseBasis, PurchaseBasisChangedError } from '@/lib/purchase-basis-precondition'
 import { assertReviewedOrdinaryUnitPrice, OrdinaryPriceChangedError, isReviewedOrdinaryUnitPrice, matchesReviewedOrdinaryPriceDigits } from '@/lib/ordinary-price-precondition'
@@ -53,6 +55,7 @@ const createDirectSchema = z.object({
     .max(10000, 'Quantity exceeds the per-line limit of 10000')),
   expectedUnitPrice: z.number().refine(isReviewedOrdinaryUnitPrice,'Reviewed ordinary unit price must be a positive exact recorded amount.').optional(),
   expectedPurchaseBasis: reviewedPurchaseBasisSchema.optional(),
+  expectedVariantIdentity: reviewedVariantIdentitySchema.optional(),
   variantId: z.string().min(1).optional().nullable(),
   // t190 SECURITY HARDENING: a wholesale order ships physical goods — an
   // order without a real shipping address can never be fulfilled, so the
@@ -113,13 +116,17 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
+    if(parsed.data.expectedVariantIdentity){
+      if(!parsed.data.variantId)return NextResponse.json({error:'A reviewed option identity requires the exact selected variant.'},{status:400})
+      parsed.data.expectedVariantIdentity=normalizeReviewedVariantIdentity(parsed.data.expectedVariantIdentity)
+    }
     if(parsed.data.expectedPurchaseBasis){
       if(!validReviewedPurchaseBasisDigits(submitted?.expectedPurchaseBasisBundleSize,parsed.data.expectedPurchaseBasis)){
         return NextResponse.json({error:'Reviewed purchase pack count must preserve the recorded decimal amount.'},{status:400})
       }
       parsed.data.expectedPurchaseBasis=normalizeReviewedPurchaseBasis(parsed.data.expectedPurchaseBasis)
     }
-    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping, expectedShippingPrice, expectedUnitPrice, expectedPurchaseBasis } = parsed.data
+    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping, expectedShippingPrice, expectedUnitPrice, expectedPurchaseBasis, expectedVariantIdentity } = parsed.data
     if(expectedUnitPrice!==undefined&&!matchesReviewedOrdinaryPriceDigits(submitted?.expectedUnitPrice,expectedUnitPrice)){
       return NextResponse.json({error:'Reviewed ordinary unit price must preserve the recorded decimal amount.'},{status:400})
     }
@@ -223,6 +230,7 @@ export async function POST(request: NextRequest) {
           if (!variant || variant.productId !== productId) {
             throw new PricingError('VARIANT_MISMATCH', 'Invalid variant for this product')
           }
+          assertReviewedVariantIdentity(productId,variantId,qty,expectedVariantIdentity,variant)
           variantRef = { id: variant.id, productId: variant.productId, priceOverride: variant.priceOverride }
         }
 
@@ -566,6 +574,9 @@ export async function POST(request: NextRequest) {
       if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
+      if(txError instanceof VariantIdentityChangedError){
+        return NextResponse.json(txError.response(),{status:409})
       }
       if(txError instanceof PurchaseBasisChangedError){
         return NextResponse.json(txError.response(),{status:409})
