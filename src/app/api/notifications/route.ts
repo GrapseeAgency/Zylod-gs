@@ -1,4 +1,5 @@
 import { outcomeView } from '@/lib/rfq-outcomes'
+import { resolveRfqRevisionNoticeTargets } from '@/lib/rfq-revision-notice'
 import { resolveServiceNoticeTargets } from '@/lib/service-notice-target'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
@@ -75,7 +76,7 @@ export async function GET(request: NextRequest) {
       db.notifications.count({ where: { userId: auth.user.id, isRead: false } }),
     ])
 
-    const serviceTargets=await resolveServiceNoticeTargets(notifications,auth.user)
+    const [serviceTargets,rfqRevisionTargets]=await Promise.all([resolveServiceNoticeTargets(notifications,auth.user),resolveRfqRevisionNoticeTargets(notifications,auth.user.id)])
     const data = notifications.map(n => ({
       id: n.id,
       type: n.type,
@@ -87,6 +88,7 @@ export async function GET(request: NextRequest) {
       relatedShipmentId: n.relatedShipmentId,
       relatedPaymentId: n.relatedPaymentId,
       rfqOutcome: outcomeView(n),
+      rfqRevisionTarget: rfqRevisionTargets.get(n.id)??null,
       serviceTarget: serviceTargets.get(n.id)??null,
       actionUrl: null,
       actionLabel: null,

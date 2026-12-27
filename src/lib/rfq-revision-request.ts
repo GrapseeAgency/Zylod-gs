@@ -45,7 +45,7 @@ export async function buyerRevision(tx:Prisma.TransactionClient,id:string,quoteI
     throw new RfqContractError('A revision request already exists for this quote revision. Refresh to review its status.')
   }
   const record=await tx.rfqQuoteRevisionRequests.create({data:{quoteId,quoteRevision:q.revision,buyerNote,targetsSnapshot}})
-  await tx.notifications.create({data:{userId:q.supplier.userId,type:'system',relatedEntityId:id,title:'Buyer requested a quote revision',body:'Open the request in your RFQ inbox to review your pending quote.'}})
+  await tx.notifications.create({data:{userId:q.supplier.userId,type:'system',relatedEntityId:id,relatedQuoteId:q.id,relatedQuoteRevision:q.revision,relatedRfqRevisionRequestId:record.id,relatedRfqRevisionEvent:'requested',title:'Buyer requested a quote revision',body:'Open the request in your RFQ inbox to review your pending quote.'}})
   await tx.auditLogs.create({data:{actorId:buyerId,action:'rfq_revision_requested',entityType:'rfqQuotes',entityId:quoteId,metadata:JSON.stringify({rfqId:id,quoteId,quoteRevision:q.revision,revisionRequestId:record.id})}})
   return {record,status:201}
 }
@@ -60,7 +60,7 @@ export async function sellerDeclineRevision(tx:Prisma.TransactionClient,id:strin
   if(prior.status==='declined'&&prior.responseNote===(input.note??null))return prior
   if(prior.status!=='pending')throw new RfqContractError('This revision request has already been resolved.')
   const record=await tx.rfqQuoteRevisionRequests.update({where,data:{status:'declined',resolvedAt:new Date(),responseNote:input.note??null}})
-  await tx.notifications.create({data:{userId:q.rfqRequest.buyerId,type:'system',relatedEntityId:id,title:'Supplier declined your revision request',body:'Your original quote remains unchanged. Review it in your RFQs.'}})
+  await tx.notifications.create({data:{userId:q.rfqRequest.buyerId,type:'system',relatedEntityId:id,relatedQuoteId:q.id,relatedQuoteRevision:q.revision,relatedRfqRevisionRequestId:record.id,relatedRfqRevisionEvent:'declined',title:'Supplier declined your revision request',body:'Your original quote remains unchanged. Review it in your RFQs.'}})
   await tx.auditLogs.create({data:{actorId,action:'rfq_revision_declined',entityType:'rfqQuotes',entityId:quoteId,metadata:JSON.stringify({rfqId:id,quoteId,quoteRevision:q.revision,revisionRequestId:record.id})}})
   return record
 }

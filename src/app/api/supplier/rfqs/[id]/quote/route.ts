@@ -100,7 +100,12 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       }else saved=await tx.rfqQuotes.create({data:{...data,rfqId:id,supplierId:profile.id,revision:data.offerMode===null?0:1}})
       if(own){
         const replied=await tx.rfqQuoteRevisionRequests.updateMany({where:{quoteId:saved.id,quoteRevision:own.revision,status:'pending'},data:{status:'revised',responseRevision:saved.revision,resolvedAt:new Date()}})
-        if(replied.count)await tx.notifications.create({data:{userId:rfq.buyerId,type:'system',relatedEntityId:id,title:'Supplier revised your quote',body:'Review the new complete quote. Your requested prices were not accepted automatically.'}})
+        if(replied.count){
+          const decision=await tx.rfqQuoteRevisionRequests.findUniqueOrThrow({where:{quoteId_quoteRevision:{quoteId:saved.id,quoteRevision:own.revision}},select:{id:true}})
+          await tx.notifications.create({data:{userId:rfq.buyerId,type:'system',relatedEntityId:id,relatedQuoteId:saved.id,
+            relatedQuoteRevision:saved.revision,relatedRfqRevisionRequestId:decision.id,relatedRfqRevisionEvent:'revised',
+            title:'Supplier revised your quote',body:'Review the new complete quote. Your requested prices were not accepted automatically.'}})
+        }
       }
       if(rfq.status==='open')await tx.rfqRequests.update({where:{id},data:{status:'quoted'}})
       await tx.auditLogs.create({data:{actorId,action:'rfq_quoted',entityType:'rfqRequests',entityId:id,metadata:JSON.stringify({actorType:'supplier',supplierId:profile.id,rfqId:id,quoteId:saved.id,before:own?quoteView(own):null,after:quoteView(saved)})}})

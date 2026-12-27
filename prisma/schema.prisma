@@ -947,10 +947,13 @@ model notifications {
   // exact sample/inspection id; inspection also records its actual order.
   relatedServiceKind String? // sample | inspection
   relatedServiceOrderId String?
-  // Participant-only RFQ outcome; previous notification kinds remain null.
+  // Participant-only RFQ quote context. Decision is set only for outcomes;
+  // private revision-request notices instead record their actual event.
   relatedQuoteId       String?
   relatedQuoteRevision Int?
   relatedQuoteDecision String? // accepted | declined | not_selected
+  relatedRfqRevisionRequestId String?
+  relatedRfqRevisionEvent String? // requested | declined | revised
   createdAt         DateTime @default(now())
 
   user users @relation(fields: [userId], references: [id], onDelete: Cascade)
