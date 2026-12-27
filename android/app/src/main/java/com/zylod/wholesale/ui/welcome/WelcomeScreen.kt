@@ -2,9 +2,9 @@ package com.zylod.wholesale.ui.welcome
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +45,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zylod.wholesale.ui.components.ZylodEntrance
@@ -101,180 +101,186 @@ fun WelcomeScreen(
     }
 
     ZylodEntrance(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                // t184: scrollable so short screens / landscape never clip the
-                // carousel or the CTAs (weight spacers replaced with fixed ones —
-                // vertical weight is meaningless under scroll).
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(48.dp))
-            // Brand header (web: text-2xl font-bold text-[#C8102E])
-            Text(
-                "Zylod",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.height(32.dp))
-
-            // Illustration circle
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
-                modifier = Modifier.size(260.dp),
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Keep every action reachable without forcing a 260dp illustration
+            // onto shorter phone viewports. Long text and landscape can still
+            // scroll; no onboarding stage or account option is removed.
+            val compact = maxHeight < 760.dp
+            val illustration = minOf(260.dp, (maxHeight * .28f).coerceAtLeast(104.dp),
+                (maxWidth - 48.dp).coerceAtLeast(104.dp))
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    // t184: scrollable so short screens / landscape never clip the
+                    // carousel or the CTAs (weight spacers replaced with fixed ones —
+                    // vertical weight is meaningless under scroll).
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(230.dp)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primaryContainer,
-                                        MaterialTheme.colorScheme.background,
-                                    )
+                Spacer(Modifier.height(if (compact) 18.dp else 48.dp))
+                // Brand header (web: text-2xl font-bold text-[#C8102E])
+                Text(
+                    "Zylod",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(if (compact) 16.dp else 32.dp))
+
+                // Illustration circle
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                    modifier = Modifier.size(illustration),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(illustration * (230f / 260f))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primaryContainer,
+                                            MaterialTheme.colorScheme.background,
+                                        )
+                                    ),
+                                    CircleShape,
                                 ),
-                                CircleShape,
-                            ),
-                    ) {
-                        Icon(
-                            SLIDES[slide].icon,
-                            contentDescription = SLIDES[slide].title,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(96.dp),
+                        ) {
+                            Icon(
+                                SLIDES[slide].icon,
+                                contentDescription = SLIDES[slide].title,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(illustration * (96f / 260f)),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(if (compact) 16.dp else 32.dp))
+                // Slide copy (keyed re-animation per slide — web SlideContent).
+                // t216: the re-animation was CLAIMED but never wired — the inner
+                // ZylodEntrance stayed composed across slide changes so its
+                // Animatable ran only once, and the dead LaunchedEffect(slide) was
+                // a no-op. key(slide) actually re-runs the entrance per slide.
+                key(slide) {
+                    ZylodEntrance(Modifier.fillMaxWidth()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                SLIDES[slide].title,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                SLIDES[slide].description,
+                                fontSize = 15.sp,
+                                lineHeight = 22.sp,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(if (compact) 14.dp else 28.dp))
+                // Pagination dots (active dot widens — web PaginationDots)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SLIDES.indices.forEach { i ->
+                        Box(
+                            Modifier
+                                .width(if (i == slide) 26.dp else 8.dp)
+                                .height(8.dp)
+                                .background(
+                                    if (i == slide) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    RoundedCornerShape(50),
+                                ),
                         )
                     }
                 }
-            }
 
-            Spacer(Modifier.height(32.dp))
-            // Slide copy (keyed re-animation per slide — web SlideContent).
-            // t216: the re-animation was CLAIMED but never wired — the inner
-            // ZylodEntrance stayed composed across slide changes so its
-            // Animatable ran only once, and the dead LaunchedEffect(slide) was
-            // a no-op. key(slide) actually re-runs the entrance per slide.
-            key(slide) {
-                ZylodEntrance(Modifier.fillMaxWidth()) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            SLIDES[slide].title,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            SLIDES[slide].description,
-                            fontSize = 15.sp,
-                            lineHeight = 22.sp,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        )
-                    }
-                }
-            }
+                Spacer(Modifier.height(if (compact) 16.dp else 32.dp))
 
-            Spacer(Modifier.height(28.dp))
-            // Pagination dots (active dot widens — web PaginationDots)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SLIDES.indices.forEach { i ->
-                    Box(
-                        Modifier
-                            .width(if (i == slide) 26.dp else 8.dp)
-                            .height(8.dp)
-                            .background(
-                                if (i == slide) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                RoundedCornerShape(50),
-                            ),
+                // Primary action: Next → … → Get Started (web handleNext)
+                Button(
+                    onClick = {
+                        if (isLast) complete(onContinueAsGuest) else slide++
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                ) {
+                    Text(
+                        if (isLast) "Get Started" else "Next",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-            }
 
-            Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
 
-            // Primary action: Next → … → Get Started (web handleNext)
-            Button(
-                onClick = {
-                    if (isLast) complete(onContinueAsGuest) else slide++
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-            ) {
-                Text(
-                    if (isLast) "Get Started" else "Next",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Phase 1 CTA pair (brief §D.11) — account creation shortcuts.
-            if (isLast) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { complete(onCreateBuyerAccount) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                    ) {
-                        Text(
-                            "Create buyer account",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            // t219 audit: maxLines=1 with default Clip cut the
-                            // label mid-letter on 360dp phones (button content
-                            // ~102dp < ~130dp label) — ellipsize instead.
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                // Phase 1 CTA pair (brief §D.11) — account creation shortcuts.
+                if (isLast) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { complete(onCreateBuyerAccount) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                "Create buyer account",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        Button(
+                            onClick = { complete(onSignIn) },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            Text("Sign in", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    Button(
-                        onClick = { complete(onSignIn) },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                    ) {
-                        Text("Sign in", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
-            }
 
-            TextButton(onClick = { complete(onContinueAsGuest) }) {
-                Text(
-                    if (isLast) "Continue as guest" else "Skip",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                TextButton(onClick = { complete(onContinueAsGuest) }) {
+                    Text(
+                        if (isLast) "Continue as guest" else "Skip",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 14.dp else 28.dp))
             }
-            Spacer(Modifier.height(28.dp))
         }
     }
 }

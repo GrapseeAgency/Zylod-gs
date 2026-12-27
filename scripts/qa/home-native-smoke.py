@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Real debug APK + disposable local marketplace only; no order/payment actions."""
-import json, os, pathlib, re, shlex, subprocess, time
+import json, os, pathlib, re, shlex, struct, subprocess, sys, time
 from urllib.request import Request, urlopen
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
 PKG="com.zylod.wholesale.debug"
+ACTIVITY=PKG+"/com.zylod.wholesale.NativeMainActivity"
+VIEW_W,VIEW_H=1080,1920
+LAST_UI=b""
+VIEWPORT=os.environ.get("ZYLOD_QA_VIEWPORT","compact")
+assert VIEWPORT in {"compact","tall"}
 BASE="http://127.0.0.1:3000"
 OUT=pathlib.Path("home-evidence")
 OUT.mkdir(exist_ok=True)
-notes=[]
+notes=(OUT/"verified.txt").read_text().splitlines() if (OUT/"verified.txt").exists() else []
 def record(s):
     notes.append(s); (OUT/"verified.txt").write_text("\n".join(notes)+"\n")
     print(s, flush=True)
@@ -20,13 +25,19 @@ def api(path,token=None,body=None):
     if token: headers["Authorization"]="Bearer "+token
     req=Request(BASE+path,headers=headers,data=json.dumps(body).encode() if body is not None else None)
     with urlopen(req,timeout=20) as r: return json.load(r)
+def visible(n):
+    bounds=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
+    return len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]
 def ui():
+    global LAST_UI
     try:
         adb("shell","uiautomator","dump","/sdcard/zylod-home.xml")
-        return list(ET.fromstring(adb("shell","cat","/sdcard/zylod-home.xml")).iter("node"))
+        LAST_UI=adb("shell","cat","/sdcard/zylod-home.xml")
+        return [n for n in ET.fromstring(LAST_UI).iter("node") if visible(n)]
     except (subprocess.SubprocessError,ET.ParseError): return []
 def tag(n): return n.get("resource-id","").split(":id/")[-1]
 def label(n): return n.get("text","")+" "+n.get("content-desc","")
+def home_marker(n): return tag(n) in {"zylod-home","home-search-input"} or n.get("text")=="Deliver to"
 def wait(pred, name, seconds=120):
     end=time.monotonic()+seconds
     while time.monotonic()<end:
@@ -42,20 +53,67 @@ def by_tag(name,seconds=120): return wait(lambda n:tag(n)==name,name,seconds)
 def has_text(s,seconds=120):return wait(lambda n:s in label(n),s,seconds)
 def screenshot(name):
     p=OUT/(name+".png")
-    p.write_bytes(adb("exec-out","screencap","-p"))
-    assert p.read_bytes()[:8]==b"\x89PNG\r\n\x1a\n"
+    data=adb("exec-out","screencap","-p")
+    assert data[:8]==b"\x89PNG\r\n\x1a\n"
+    p.write_bytes(data)
+    w,h=struct.unpack(">II",data[16:24])
+    record(f"Screenshot {name}: actual {w}x{h} PNG")
+    return w,h
 def open_app():
-    adb("shell","monkey","-p",PKG,"-c","android.intent.category.LAUNCHER","1")
+    launch=adb("shell","am","start","-W","-n",ACTIVITY).decode(errors="replace")
+    assert "Error:" not in launch and "Exception" not in launch, "Native launch failed: "+launch
 def home():
-    by_tag("zylod-home"); has_text("Trending Products")
+    wait(home_marker,"native Home search or delivery header",240)
+    has_text("Trending Products")
+def swipe(direction):
+    x=str(VIEW_W//2)
+    high,low=str(int(VIEW_H*.76)),str(int(VIEW_H*.31))
+    start,end=(high,low) if direction=="down" else (low,high)
+    adb("shell","input","swipe",x,start,x,end,"420"); time.sleep(1.2)
+def onboarding_button(text):
+    for _ in range(3):
+        nodes=ui()
+        exact=next((n for n in nodes if n.get("clickable")=="true" and
+                    (n.get("text")==text or n.get("content-desc")==text)),None)
+        if exact is not None: return exact
+        # The child text can be unmerged on older Compose/accessibility builds.
+        exact=next((n for n in nodes if n.get("text")==text),None)
+        if exact is not None: return exact
+        swipe("down")
+    return has_text(text,30)
+def first_run_home():
+    initial=wait(lambda n:home_marker(n) or "Source Global" in label(n) or
+                 n.get("text") in ("Next","Skip","Continue as guest"),"native Home or actual onboarding",240)
+    if home_marker(initial): return
+    has_text("Source Global")
+    screenshot("00a-onboarding-"+VIEWPORT+"-source")
+    tap(onboarding_button("Next"))
+    has_text("Trade Securely")
+    tap(onboarding_button("Next"))
+    has_text("Scale Faster")
+    for action in ("Get Started","Create buyer account","Sign in","Continue as guest"):
+        onboarding_button(action)
+    screenshot("00b-onboarding-"+VIEWPORT+"-account-actions")
+    tap(onboarding_button("Continue as guest"))
+    record("PASS three real onboarding stages and account/guest actions reachable on "+VIEWPORT+" viewport")
 def local_endpoint():
     raw=adb("shell","run-as",PKG,"cat","shared_prefs/zylod_config.xml")
     value=ET.fromstring(raw).find("./string[@name='native_base_url']")
     assert value is not None and value.text.rstrip("/")=="http://10.0.2.2:3000", "Debug APK is not bound to disposable runner; no mutations permitted"
 def screen(w,h,d):
+    global VIEW_W,VIEW_H
     adb("shell","wm","size",f"{w}x{h}")
     adb("shell","wm","density",str(d))
     time.sleep(3)
+    sizes=adb("shell","wm","size").decode(errors="replace").strip()
+    densities=adb("shell","wm","density").decode(errors="replace").strip()
+    actual=re.findall(r"(\d+)x(\d+)",sizes)
+    scales=re.findall(r"(?:Physical|Override) density: (\d+)",densities)
+    assert actual and scales, "Emulator viewport unavailable"
+    VIEW_W,VIEW_H=map(int,actual[-1])
+    density=int(scales[-1])
+    assert (VIEW_W,VIEW_H,density)==(w,h,d), "Emulator did not accept requested logical viewport: "+sizes+" "+densities
+    record(f"Android logical viewport {VIEW_W}x{VIEW_H}, {density} dpi ({VIEW_W*160/density:.0f}x{VIEW_H*160/density:.0f} dp); "+sizes.replace("\n","; "))
 def return_home():
     tap(by_tag("tab-home"))
     home()
@@ -73,8 +131,7 @@ def scroll_to_tag(name, attempts=7):
         for _ in range(attempts):
             n=next((n for n in ui() if tag(n)==name),None)
             if n is not None: return n
-            start,end=("1700","680") if direction=="down" else ("680","1700")
-            adb("shell","input","swipe","540",start,"540",end,"420"); time.sleep(1.2)
+            swipe(direction)
     raise AssertionError("UI scrollable tag not found: "+name)
 def hide_keyboard():
     info=adb("shell","dumpsys","input_method").decode(errors="ignore")
@@ -109,29 +166,42 @@ try:
     assert products and all(x.get("id") for x in products)
     product_by_id={x["id"]:x for x in products}
     adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk",timeout=180)
-    screen(1080,2160,480) # 360 x 720 dp compact reference phone
+    if VIEWPORT=="compact":
+        screen(1080,1920,480) # 360 x 640 dp short physical framebuffer
+    else:
+        screen(1080,2400,420) # 411 x 914 dp tall physical framebuffer
     open_app()
-    initial=wait(lambda n:tag(n)=="zylod-home" or "Skip" in label(n) or "Continue as guest" in label(n),"Home or onboarding")
-    if tag(initial)!="zylod-home": tap(initial)
+    first_run_home()
     home(); local_endpoint()
-    has_text("MOQ:"); time.sleep(4); screenshot("01-home-compact-360dp")
-    record("PASS guest compact Home: live catalog, real MOQ, local backend")
-    screen(1080,2400,420) # approximately 411 x 914 dp tall reference phone
-    home(); local_endpoint(); time.sleep(4); screenshot("02-home-tall-411dp")
-    record("PASS guest tall Home: current APK rendered at 411dp")
+    visible_product_tag("home-product-")
+    time.sleep(4)
+    name="01-home-compact-360dp" if VIEWPORT=="compact" else "02-home-tall-411dp"
+    assert screenshot(name)==(VIEW_W,VIEW_H), "Physical screenshot does not match requested phone viewport"
+    if VIEWPORT=="compact":
+        # The short screen shows product discovery at the fold; scroll just
+        # enough to verify an actual MOQ if the buying row falls below it.
+        for _ in range(4):
+            if any("MOQ:" in label(n) for n in ui()): break
+            swipe("down")
+        else: raise AssertionError("Live product MOQ not rendered in compact Home")
+        screenshot("01b-compact-real-product-terms")
+        record("PASS guest compact Home: live catalog, real MOQ, local backend")
+        sys.exit(0)
+    has_text("MOQ:")
+    record("PASS guest tall Home: current APK rendered at 411dp with real product MOQ")
     category=wait(lambda n:tag(n).startswith("home-category-") and tag(n) not in ("home-category-all","home-category-more"),"real category")
     tap(category)
     # A real route must have replaced the home root.
     wait(lambda n:tag(n)=="tab-categories","categories tab")
     end=time.monotonic()+25
-    while time.monotonic()<end and any(tag(n)=="zylod-home" for n in ui()): time.sleep(2)
-    assert not any(tag(n)=="zylod-home" for n in ui()),"Category tap did not navigate"
+    while time.monotonic()<end and any(home_marker(n) for n in ui()): time.sleep(2)
+    assert not any(home_marker(n) for n in ui()),"Category tap did not navigate"
     screenshot("03-category-route"); return_home()
     record("PASS live category navigation and return to Home")
     tap(by_tag("home-search-action"))
     end=time.monotonic()+35
-    while time.monotonic()<end and any(tag(n)=="zylod-home" for n in ui()): time.sleep(2)
-    assert not any(tag(n)=="zylod-home" for n in ui()),"Header search action did not navigate"
+    while time.monotonic()<end and any(home_marker(n) for n in ui()): time.sleep(2)
+    assert not any(home_marker(n) for n in ui()),"Header search action did not navigate"
     adb("shell","input","keyevent","4"); home()
     record("PASS five-tab Home search action and system Back")
     # Assert a product suggestion from the actual local catalogue before tapping.
@@ -183,7 +253,7 @@ try:
         for i in range(5):
             match=next((n for n in ui() if "Add to Cart" in label(n)),None)
             if match: break
-            adb("shell","input","swipe","540","1700","540","760","450"); time.sleep(2)
+            swipe("down")
         else: raise AssertionError("PDP Add to Cart not visible")
         local_endpoint(); tap(match)
         def valid_cart():
@@ -213,7 +283,7 @@ try:
     invalid=scroll_to_tag("pdp-add-to-cart")
     assert invalid.get("enabled")=="false","Invalid fractional quantity can be added"
     # The product quantity field is above the action row.
-    adb("shell","input","swipe","540","650","540","1500","420"); time.sleep(1)
+    swipe("up")
     qty=scroll_to_tag("pdp-quantity-input")
     enter_exact(qty,"0.25")
     # Verify the exact Buy Now handoff includes selected SKU plus unrounded
@@ -252,7 +322,7 @@ try:
     assert bundle["bundleSize"]==50 and bundle["moq"]==2
     search_product(bundle,"Native QA Bundle")
     if not any("Bundle of 50" in label(n) for n in ui()):
-        adb("shell","input","swipe","540","680","540","1300","420")
+        swipe("up")
         has_text("Bundle of 50",30)
     qty=scroll_to_tag("pdp-quantity-input")
     assert "2" in label(qty),"Bundle MOQ not shown in purchasing units"
@@ -265,9 +335,23 @@ try:
     has_text("Bundle of 50"); screenshot("13-bundle-cart")
     record("PASS bundle of 50 pieces is priced per purchase bundle; exactly 2 bundles persisted at tier price")
     record("No live order or payment was created.")
-except Exception:
-    try:screenshot("failure-diagnostic")
-    except Exception:pass
+except Exception as exc:
+    def safe(text):
+        for key in ("ZYLOD_DEMO_PASSWORD","ADMIN_BOOTSTRAP_SECRET"):
+            secret=os.environ.get(key)
+            if secret: text=text.replace(secret,"[redacted]")
+        return re.sub(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+","[redacted]",text)
+    try:
+        screenshot("failure-diagnostic-"+VIEWPORT)
+        ui()
+        (OUT/("failure-ui-"+VIEWPORT+".xml")).write_text(safe(LAST_UI.decode(errors="replace")))
+        foreground=adb("shell","dumpsys","activity","activities").decode(errors="replace")
+        (OUT/("failure-foreground-"+VIEWPORT+".txt")).write_text(safe("\n".join(line for line in foreground.splitlines()
+            if "mResumedActivity" in line or "topResumedActivity" in line)))
+        errors=adb("logcat","-d","-s","AndroidRuntime:E","*:S").decode(errors="replace")
+        (OUT/("failure-app-runtime-"+VIEWPORT+".txt")).write_text(safe(errors[-10000:]))
+        record("FAIL "+safe(str(exc)))
+    except Exception: pass
     raise
 finally:
     try:adb("shell","wm","size","reset");adb("shell","wm","density","reset")

@@ -69,6 +69,7 @@ jobs:
           echo "ZYLOD_DEMO_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
           echo "ADMIN_BOOTSTRAP_SECRET=$BOOTSTRAP" >> "$GITHUB_ENV"
       - name: Start disposable marketplace and seed actual catalog
+        id: fixture
         run: |
           nohup bunx next start -p 3000 > /tmp/zylod-home-server.log 2>&1 &
           for i in $(seq 1 80); do
@@ -84,17 +85,32 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run focused native Home buyer smoke
+      # A logical wm size alone cannot change an emulator's physical
+      # framebuffer: the previous 2160px request captured only 1920px.
+      # Boot each actual physical phone viewport; verify exact PNG sizes.
+      - name: Run compact physical viewport and three-stage onboarding
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          force-avd-creation: true
+          emulator-options: -no-window -skin 1080x1920 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           pre-emulator-launch-script: printf 'disk.dataPartition.size=2048MB\n' >> $ANDROID_AVD_HOME/test.avd/config.ini 2>/dev/null || printf 'disk.dataPartition.size=2048MB\n' >> /home/runner/.android/avd/test.avd/config.ini
-          script: python3 scripts/qa/home-native-smoke.py
+          script: ZYLOD_QA_VIEWPORT=compact python3 scripts/qa/home-native-smoke.py
+      - name: Run tall physical viewport and focused native buyer smoke
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: true
+          emulator-options: -no-window -skin 1080x2400 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          pre-emulator-launch-script: printf 'disk.dataPartition.size=2048MB\n' >> $ANDROID_AVD_HOME/test.avd/config.ini 2>/dev/null || printf 'disk.dataPartition.size=2048MB\n' >> /home/runner/.android/avd/test.avd/config.ini
+          script: ZYLOD_QA_VIEWPORT=tall python3 scripts/qa/home-native-smoke.py
       - name: Upload actual phone screenshots and QA verdict
         if: always()
         uses: actions/upload-artifact@v4
