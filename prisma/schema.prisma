@@ -941,6 +941,10 @@ model notifications {
   // Task 68-c: for payment notifications — the exact payments row this
   // notification is about (order-detail deep-links to + highlights it).
   relatedPaymentId  String?
+  // Participant-only RFQ outcome; previous notification kinds remain null.
+  relatedQuoteId       String?
+  relatedQuoteRevision Int?
+  relatedQuoteDecision String? // accepted | declined | not_selected
   createdAt         DateTime @default(now())
 
   user users @relation(fields: [userId], references: [id], onDelete: Cascade)

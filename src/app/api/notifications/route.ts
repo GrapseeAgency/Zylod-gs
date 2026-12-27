@@ -1,3 +1,4 @@
+import { outcomeView } from '@/lib/rfq-outcomes'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -83,6 +84,7 @@ export async function GET(request: NextRequest) {
       relatedId: n.relatedEntityId,
       relatedShipmentId: n.relatedShipmentId,
       relatedPaymentId: n.relatedPaymentId,
+      rfqOutcome: outcomeView(n),
       actionUrl: null,
       actionLabel: null,
       priority: 'medium',

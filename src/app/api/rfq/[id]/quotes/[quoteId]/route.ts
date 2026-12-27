@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastRfqActivity } from '@/lib/rfq-activity-notice'
-import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { recordQuoteOutcomes,broadcastQuoteOutcomes } from '@/lib/rfq-outcomes'
 import { parseRfqOffer } from '@/lib/rfq-offer'
 import { resolveLiveRfqOffer } from '@/lib/rfq-live-offer'
 import { rfqErrorResponse, rfqTransaction, RfqContractError } from '@/lib/rfq-write'
@@ -29,7 +29,7 @@ export async function PATCH(request:NextRequest,{params}:{params:Promise<{id:str
       const rfq=await tx.rfqRequests.findFirst({where:{id,buyerId:actorId},include:{items:true}})
       if(!rfq)throw new RfqContractError('RFQ request not found',404)
       if(claimed.count!==1)throw new RfqContractError(`Cannot ${action} quotes on an RFQ with status "${rfq.status}"`)
-      const quote=await tx.rfqQuotes.findFirst({where:{id:quoteId,rfqId:id}})
+      const quote=await tx.rfqQuotes.findFirst({where:{id:quoteId,rfqId:id},include:{supplier:{select:{userId:true}}}})
       if(!quote)throw new RfqContractError('Quote not found',404)
       if(quote.status!=='pending')throw new RfqContractError(`Quote already ${quote.status}`)
       if((expectedRevision!==undefined&&expectedRevision!==quote.revision)||(expectedRevision===undefined&&(quote.revision>0||quote.offerMode||quote.offerSnapshot)))throw new RfqContractError('The quote revision must match the one you reviewed. Refresh the request and confirm its current terms.')
@@ -39,8 +39,13 @@ export async function PATCH(request:NextRequest,{params}:{params:Promise<{id:str
       const changed=await tx.rfqQuotes.updateMany({where:{id:quote.id,rfqId:id,status:'pending',revision:quote.revision},data:{status}})
       if(changed.count!==1)throw new RfqContractError('The quote changed. Refresh and review its current terms.')
       let rfqStatus=rfq.status
+      const decisions:Parameters<typeof recordQuoteOutcomes>[2]=[{id:quote.id,revision:quote.revision,supplierId:quote.supplierId,supplier:quote.supplier,decision:action==='accept'?'accepted':'declined'}]
       if(action==='accept'){
-        await tx.rfqQuotes.updateMany({where:{rfqId:id,id:{not:quote.id},status:'pending'},data:{status:'rejected'}})
+        const pending={rfqId:id,id:{not:quote.id},status:'pending'}
+        const others=await tx.rfqQuotes.findMany({where:pending,select:{id:true,revision:true,supplierId:true,supplier:{select:{userId:true}}}})
+        const rejected=await tx.rfqQuotes.updateMany({where:pending,data:{status:'rejected'}})
+        if(rejected.count!==others.length)throw new RfqContractError('An offer changed. Refresh the current sheets.')
+        for(const other of others)decisions.push({...other,decision:'not_selected'})
         await tx.rfqRequests.update({where:{id},data:{status:'awarded'}})
         rfqStatus='awarded'
       }
@@ -49,10 +54,11 @@ export async function PATCH(request:NextRequest,{params}:{params:Promise<{id:str
       await tx.rfqQuoteRevisionRequests.updateMany({where:{status:'pending',...(action==='accept'?{quote:{rfqId:id}}:{quoteId:quote.id})},data:{status:'closed',resolvedAt:new Date()}})
       const updated=await tx.rfqQuotes.findUniqueOrThrow({where:{id:quote.id}})
       await tx.auditLogs.create({data:{actorId,action:action==='accept'?'rfq_quote_accepted':'rfq_quote_rejected',entityType:'rfqQuotes',entityId:quote.id,metadata:JSON.stringify({rfqId:id,quoteId:quote.id,revision:quote.revision,offer:parseRfqOffer(quote.offerSnapshot),lines:parseBasketOffer(quote.offerSnapshot,quote.offerMode)})}})
-      return {quote:updated,rfqStatus}
+      await recordQuoteOutcomes(tx,id,decisions)
+      return {quote:updated,rfqStatus,decisions}
     })
-    const q=result.quote,event=action==='accept'?'rfq:quote-accepted':'rfq:quote-rejected',payload={rfqId:id,quoteId,revision:q.revision,rfqStatus:result.rfqStatus}
-    void Promise.allSettled([broadcastRfqActivity(id,event),broadcastToRoom(`seller:${q.supplierId}`,event,payload)])
+    const q=result.quote,event=action==='accept'?'rfq:quote-accepted':'rfq:quote-rejected'
+    void Promise.allSettled([broadcastRfqActivity(id,event),broadcastQuoteOutcomes(id,result.rfqStatus,result.decisions)])
     return NextResponse.json({success:true,data:{quote:{id:q.id,rfqId:q.rfqId,supplierId:q.supplierId,pricePerUnit:q.pricePerUnit,totalPrice:q.totalPrice,deliveryDays:q.deliveryDays,message:q.message,status:q.status,createdAt:q.createdAt,revision:q.revision,offerMode:q.offerMode,offer:parseRfqOffer(q.offerSnapshot),lines:parseBasketOffer(q.offerSnapshot,q.offerMode)},rfqStatus:result.rfqStatus}})
   }catch(error){const known=rfqErrorResponse(error);if(known)return known;console.error('RFQ quote PATCH error:',error);return NextResponse.json({error:'Internal server error'},{status:500})}
 }
