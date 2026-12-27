@@ -56,6 +56,7 @@ interface ApiSubOrder {
   status: string
   trackingNumber: string | null
   receiptConfirmed?: boolean
+  settlementReleased?:boolean
   estimatedDelivery: string | null
   createdAt: string
   updatedAt: string
@@ -774,7 +775,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                         </button>
                       )}
                     </div>
-                    {isBuyerOwner && soStatus === 'delivered' && order.paymentStatus === 'paid' && (so.receiptConfirmed ? <p className="text-xs text-emerald-600">Receipt confirmed</p> : <Button variant="outline" size="sm" disabled={confirmingReceipt !== null} onClick={() => confirmReceipt(so.id)}>Confirm goods received</Button>)}
+                    {isBuyerOwner && ['delivered','returned'].includes(soStatus) && order.paymentStatus === 'paid' && (so.receiptConfirmed&&so.settlementReleased ? <p className="text-xs text-emerald-600">Receipt confirmed</p> : <Button variant="outline" size="sm" disabled={confirmingReceipt !== null} onClick={() => confirmReceipt(so.id)}>{so.receiptConfirmed?'Retry confirmed settlement':soStatus==='returned'?'Confirm resolved return':'Confirm goods received'}</Button>)}
                     <div className="divide-y divide-slate-100 dark:divide-neutral-800">
                       {(so.items || []).map((item) => (
                         <div key={item.id} className="flex gap-3 items-center py-2">

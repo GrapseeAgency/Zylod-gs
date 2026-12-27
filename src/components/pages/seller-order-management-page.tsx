@@ -150,6 +150,7 @@ export function SellerOrderManagementPage() {
   // Task 60-a: receipt confirmation of the returned goods (restores stock).
   const [receiptConfirmFor, setReceiptConfirmFor] = useState<string | null>(null);
   const [receiptNotes, setReceiptNotes] = useState<Record<string, string>>({});
+  const [restockDraft,setRestockDraft]=useState<Record<string,string>>({});
   const [confirmingReceiptId, setConfirmingReceiptId] = useState<string | null>(null);
 
   const fetchOrders = useCallback(async (tab: string) => {
@@ -323,7 +324,11 @@ export function SellerOrderManagementPage() {
    * source of truth; the toast reports its real numbers.
    */
   const confirmReceipt = useCallback(
-    async (returnId: string) => {
+    async (ret: SellerReturnRow) => {
+      const returnId=ret.id
+      if(ret.items.some(i=>restockDraft[i.id]===undefined||restockDraft[i.id].trim()===''||!Number.isFinite(Number(restockDraft[i.id]))||Number(restockDraft[i.id])<0||Number(restockDraft[i.id])>i.quantity)){
+        toast.error('Enter the inspected resellable quantity for every returned line (0 if damaged or not sellable).');return
+      }
       setConfirmingReceiptId(returnId);
       try {
         const note = (receiptNotes[returnId] || '').trim();
@@ -331,7 +336,7 @@ export function SellerOrderManagementPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify(note ? { note } : {}),
+          body: JSON.stringify({note,restockItems:ret.items.map(i=>({returnItemId:i.id,quantity:Number(restockDraft[i.id])}))}),
         });
         const body = await res.json().catch(() => null);
         if (!res.ok) {
@@ -358,7 +363,7 @@ export function SellerOrderManagementPage() {
         setConfirmingReceiptId(null);
       }
     },
-    [receiptNotes, fetchReturns, fetchOrders]
+    [receiptNotes, fetchReturns, fetchOrders,restockDraft]
   );
 
   const onLiveEvent = useCallback(
@@ -690,19 +695,23 @@ export function SellerOrderManagementPage() {
                           {receiptConfirmFor === r.id && (
                             <div className="border border-emerald-200 bg-emerald-50/60 rounded-md p-2.5 space-y-2">
                               <p className="text-[11px] text-emerald-900">
-                                Confirm ONLY when the returned items are physically back with you. This restores their stock and sold counts ({r.items.length} line(s) · ৳{r.sellerShare?.toLocaleString()} value) and cannot be undone.
+                                Confirm ONLY when every returned item is physically back with you. Enter only the inspected resellable quantity; unsellable or damaged goods receive no stock increment. Location declarations must be reconciled separately.
                               </p>
+                              {r.items.map(item=><label key={item.id} className="block text-xs space-y-1">
+                                <span>{item.productName??'Returned item'} · {item.quantity} {item.unit??''} received; resellable quantity</span>
+                                <input type="number" min="0" max={item.quantity} step="0.001" value={restockDraft[item.id]??''} onChange={e=>setRestockDraft(prev=>({...prev,[item.id]:e.target.value}))} className="w-full border rounded p-2 bg-background"/>
+                              </label>)}
                               <input
                                 type="text"
                                 value={receiptNotes[r.id] || ''}
                                 onChange={(e) => setReceiptNotes((prev) => ({ ...prev, [r.id]: e.target.value }))}
-                                placeholder="Optional note (e.g. condition of the goods)"
+                                placeholder="Inspection note (required for unsellable goods)"
                                 maxLength={500}
                                 className="w-full min-h-10 bg-white dark:bg-gray-900 border border-gray-300 rounded-md px-3 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               />
                               <div className="flex gap-2">
                                 <button
-                                  onClick={() => void confirmReceipt(r.id)}
+                                  onClick={() => void confirmReceipt(r)}
                                   disabled={confirmingReceiptId === r.id}
                                   className="min-h-10 flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors"
                                 >

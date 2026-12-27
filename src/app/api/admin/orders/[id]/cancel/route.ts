@@ -1,3 +1,4 @@
+import { transferEvidenceSchema, validateExternalTransfer, recordExternalTransfer, assertUnusedTransferReference, TransferEvidenceConflict } from '@/lib/outbound-transfers'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -6,58 +7,25 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyBackInStock, notifyVariantBackInStock } from '@/lib/stock-alerts'
 
-/**
- * POST /api/admin/orders/[id]/cancel — the admin force-cancel override
- * (Task 59-b, queued by Task 58). The buyer's self-service cancel
- * (POST /api/orders/[id]/cancel) is deliberately narrow: unpaid money only,
- * pre-pack shipments only. This endpoint is the counterweight: an admin can
- * cancel ANY active order in ANY fulfillment state — pending, confirmed,
- * packed, shipped, even delivered — because platform-level intervention
- * (fraud, disputes, impossible orders) must not be blocked by the same
- * guards that protect buyers from themselves.
- *
- * Honest money doctrine (the whole point — no fake refunds here):
- * - payments pending          → failed (unverified references die with the
- *                               order; same as buyer cancel).
- * - order unpaid              → paymentStatus stays 'unpaid'; totalAmount
- *                               decremented to 0 (nothing was ever owed once
- *                               nothing ships — mirrors Task 57 full cancel).
- * - order paid | partial      → payments success rows → refunded, and
- *                               orders.paymentStatus → 'refunded'. The
- *                               totalAmount stays INTACT — it is the charged
- *                               historical value; the refund ledger records
- *                               that the money came back. Real money moves
- *                               OUTSIDE this system (bank/mobile banking),
- *                               exactly like the returns refund flow.
- *
- * Mechanics (mirroring the proven Task 57/58 cancel):
- * - RACE GUARD: subOrders.updateMany (id in active, status != cancelled) —
- *   count mismatch ⇒ a concurrent request won ⇒ whole tx rolls back, stock
- *   can never be restored twice.
- * - stock restore is the exact inverse of the orders POST decrement:
- *   variant stockQuantity increment + product stockQuantity increment +
- *   soldCount decrement, per item of every cancelled shipment.
- * - auditLogs 'order_force_cancelled' with REAL before/after (per-shipment
- *   statuses, paymentStatus, totalAmount, refunded amounts, reason).
- * - AFTER commit (fire-and-forget): 'order:cancelled' (force: true) to the
- *   order room + every affected seller room + every admin's own room;
- *   'product:stock' per touched product.
- *
- * Contract: 401-first (requireUserType admin) → rate limit 20/min
- * 'admin-order-cancel' → 404 unknown id (no-leak) → 409 already cancelled →
- * optional strict body { reason?: string ≤ 500 } (audit-logged).
- */
-
+/** Admin reconciliation of a wholly pre-fulfillment cancellation. No
+ * physical recovery is invented and no transfer is initiated here. Unpaid
+ * orders without an outstanding claimed receipt can be cancelled. A verified
+ * order can be cancelled only against one exact externally completed refund,
+ * with evidence and no existing released proceeds or recorded returns. */
 const RATE_LIMIT = { limit: 20, windowMs: 60_000 }
 
 const bodySchema = z
   .object({
     reason: z.string().trim().min(1).max(500).optional(),
+    refund:z.object({method:z.enum(['bank_transfer','mobile_banking','cash']),reference:z.string().trim().min(4).max(120), transferEvidence:transferEvidenceSchema}).strict().optional(),
   })
   .strict()
 
 /** Internal control-flow signal: lost the concurrent-cancel race. */
 class ConcurrentCancelError extends Error {}
+class CancelReconcileError extends Error { constructor(message:string, public status=409){super(message)} }
+const cents=(n:number)=>Math.round(n*100)
+const CANCELLABLE=['pending','confirmed']
 
 export async function POST(
   request: NextRequest,
@@ -78,6 +46,7 @@ export async function POST(
 
     // Optional reason — strict body, absent/empty JSON means no reason.
     let reason: string | undefined
+    let refund: z.infer<typeof bodySchema>['refund']
     const raw = await request.text().catch(() => '')
     if (raw.trim().length > 0) {
       let parsedJson: unknown
@@ -95,6 +64,7 @@ export async function POST(
         )
       }
       reason = parsed.data.reason
+      refund = parsed.data.refund
     }
 
     // 3) Load the order with everything the cancel touches.
@@ -111,7 +81,7 @@ export async function POST(
             items: { select: { id: true, productId: true, variantId: true, quantity: true } },
           },
         },
-        payments: { select: { id: true, status: true, amount: true } },
+        payments: { select: { id: true, status: true, amount: true,paidAt:true,transactionId:true } },
       },
     })
     if (!order) {
@@ -123,34 +93,50 @@ export async function POST(
       return NextResponse.json({ error: 'This order is already cancelled' }, { status: 409 })
     }
 
-    const wasVerifiedMoney = order.paymentStatus === 'paid' || order.paymentStatus === 'partial' || order.payments.some(p => p.status === 'success')
-    if (wasVerifiedMoney) return NextResponse.json({ error: 'Verified receipts must be reconciled through a real refund or dispute workflow before cancellation.' }, { status: 409 })
-
-    // 4) ONE transaction: cancel everything still active, resolve money,
-    //    restore stock, audit.
+    if (active.some(so=>!CANCELLABLE.includes(so.status))) return NextResponse.json({error:'Packed, shipped, delivered, or returned goods must be physically reconciled via the return/dispute workflow; cannot restore stock by force cancellation.'},{status:409})
+    const adminId=authResult.user.id
     const result = await db.$transaction(async (tx) => {
-      if (await tx.payments.findFirst({ where: { orderId: order.id, status:'success' }, select:{id:true} })) throw new ConcurrentCancelError()
-      // RACE GUARD: only rows not already cancelled flip; fewer rows than
-      // active.length means a concurrent request won — roll back so stock
-      // is never restored twice.
-      const cancelled = await tx.subOrders.updateMany({
-        where: { id: { in: active.map((so) => so.id) }, status: { not: 'cancelled' } },
-        data: { status: 'cancelled' },
-      })
-      if (cancelled.count !== active.length) {
-        throw new ConcurrentCancelError()
+      const current = await tx.orders.findUniqueOrThrow({where:{id:order.id},include:{payments:true,subOrders:{select:{id:true,status:true}}}})
+      const currentActive=current.subOrders.filter(so=>so.status!=='cancelled')
+      if(currentActive.length!==active.length || currentActive.some(so=>!CANCELLABLE.includes(so.status)||!active.some(a=>a.id===so.id))) throw new ConcurrentCancelError()
+      if(current.payments.some(p=>p.status==='pending'&&p.transactionId)) throw new CancelReconcileError('An external payment claim is awaiting verification; reconcile it before cancellation.')
+      if(await tx.returnRequests.findFirst({where:{orderId:current.id,status:{not:'rejected'}},select:{id:true}}) ||
+         await tx.refunds.findFirst({where:{orderId:current.id,status:'processed'},select:{id:true}})) throw new CancelReconcileError('Existing return/refund remedies must be reconciled before cancellation.')
+      const receipts=current.payments.filter(p=>p.status==='success')
+      const paid=receipts.reduce((n,p)=>n+cents(p.amount),0)
+      const verifiedMoney=paid>0||['paid','partial'].includes(current.paymentStatus)
+      const holds=await tx.escrowAccounts.findMany({where:{orderId:current.id}})
+      if(holds.some(h=>h.status!=='held')||holds.reduce((n,h)=>n+cents(h.amount),0)>paid) throw new CancelReconcileError('Legacy/released or inconsistent supplier funds require separate finance reconciliation.')
+      let refundRecordId:string|null=null
+      if(verifiedMoney){
+        if(!refund||!reason?.trim()) throw new CancelReconcileError('Verified receipts require a reason and evidence of the exact already-completed external cancellation refund.')
+        if(paid<=0||paid>cents(current.totalAmount)||receipts.some(p=>!p.paidAt)) throw new CancelReconcileError('Verified historical receipts are inconsistent or missing timestamps; reconcile before cancellation.')
+        const lastPaidAt=new Date(Math.max(...receipts.map(p=>p.paidAt!.getTime())))
+        const settledAt=validateExternalTransfer(refund.transferEvidence,paid/100,lastPaidAt)
+        const referenceKey=await assertUnusedTransferReference(tx,refund.reference)
+        const evidence=await recordExternalTransfer(tx,{rail:'cancellation_refund',ledgerEntryId:current.id,beneficiaryUserId:current.buyerId,amount:paid/100,method:refund.method,reference:refund.reference,referenceKey,evidence:refund.transferEvidence,settledAt,actorId:adminId,scopeJson:JSON.stringify({cancelledSubOrderIds:currentActive.map(so=>so.id)})})
+        refundRecordId=evidence.id
+      }else if(refund||current.paymentStatus!=='unpaid'){
+        throw new CancelReconcileError('An unpaid order cannot claim a refunded transfer or proceed from an unknown payment state.')
       }
-
-      // Money: pending references always die.
-      const paymentsFailed = await tx.payments.updateMany({
-        where: { orderId: order.id, status: 'pending' },
-        data: { status: 'failed' },
+      // The CAS includes pre-pack states, not merely "not cancelled".
+      const cancelled = await tx.subOrders.updateMany({
+        where: { id: { in: active.map(so=>so.id) },status:{in:CANCELLABLE} },
+        data: { status:'cancelled' }
       })
-
-      // There are no confirmed receipts; pending instructions were voided.
-      const paymentsRefunded = 0
-      const refundedAmount = 0
-      await tx.orders.update({ where: { id: order.id }, data: { totalAmount: 0 } })
+      if(cancelled.count!==active.length) throw new ConcurrentCancelError()
+      const paymentsFailed=await tx.payments.updateMany({where:{orderId:current.id,status:'pending',transactionId:null},data:{status:'failed'}})
+      // Successfully received historical receipts remain success records.
+      // The separate attested outgoing ledger proves the reversal.
+      const refundedAmount=verifiedMoney?paid/100:0
+      const totalAmount=verifiedMoney?current.totalAmount:0
+      const paymentStatus=verifiedMoney?'refunded':'unpaid'
+      const paymentsRefunded=0
+      if(verifiedMoney){
+        await tx.escrowAccounts.updateMany({where:{orderId:current.id,status:'held'},data:{status:'refunded'}})
+      }
+      await tx.orders.update({where:{id:current.id},data:{totalAmount,paymentStatus}})
+      await tx.notifications.create({data:{userId:current.buyerId,type:'order',title:'Order cancellation recorded',body:verifiedMoney?`Order ${current.orderNumber} cancelled; an operator recorded an external refund of ৳${refundedAmount.toLocaleString()} against reference ${refund!.reference}.`:`Order ${current.orderNumber} cancelled before fulfillment. No verified receipt was recorded.`,relatedEntityId:current.id}})
 
       // Restore stock exactly inversely to the orders POST decrement.
       const items = active.flatMap((so) => so.items)
@@ -169,11 +155,15 @@ export async function POST(
           })
           variantFeed.set(item.variantId, item.productId)
         }
+        // A legacy inconsistent sold-count cannot be repaired by this cancellation.
+        const stockOwner=await tx.products.findUnique({where:{id:item.productId},select:{soldCount:true}})
+        if(!stockOwner || stockOwner.soldCount+1e-8<item.quantity) throw new CancelReconcileError('Stock counters are inconsistent; reconcile inventory before cancellation.')
         const restoredProduct = await tx.products.update({
           where: { id: item.productId },
           data: {
             stockQuantity: { increment: item.quantity },
             soldCount: { decrement: item.quantity },
+            inventoryRevision:{increment:1},
           },
           select: { stockQuantity: true, soldCount: true, unit: true, bundleSize: true },
         })
@@ -207,8 +197,10 @@ export async function POST(
               paymentsRefunded,
               refundedAmount: Math.round(refundedAmount * 100) / 100,
               itemsRestored: items.length,
-              paymentStatus: order.paymentStatus,
-              totalAmount: 0,
+              paymentStatus,
+              totalAmount,
+              refundRecordId,
+              verifiedReceiptsReconciled:verifiedMoney?receipts.length:0,
             },
           }),
         },
@@ -220,8 +212,10 @@ export async function POST(
         paymentsRefunded,
         refundedAmount,
         itemsRestored: items.length,
-        paymentStatus: order.paymentStatus,
-        totalAmount: 0,
+        paymentStatus,
+        totalAmount,
+        refundRecordId,
+        verifiedReceiptsReconciled:verifiedMoney?receipts.length:0,
         stockFeed,
         variantFeed,
       }
@@ -280,6 +274,8 @@ export async function POST(
         subOrdersCancelled: result.subOrdersCancelled,
         paymentsFailed: result.paymentsFailed,
         paymentsRefunded: result.paymentsRefunded,
+        refundRecordId:result.refundRecordId,
+        verifiedReceiptsReconciled:result.verifiedReceiptsReconciled,
         refundedAmount: Math.round(result.refundedAmount * 100) / 100,
         itemsRestored: result.itemsRestored,
         paymentStatus: result.paymentStatus,
@@ -287,6 +283,7 @@ export async function POST(
       },
     })
   } catch (error) {
+    if(error instanceof CancelReconcileError||error instanceof TransferEvidenceConflict) return NextResponse.json({error:error.message},{status:error.status})
     if (error instanceof ConcurrentCancelError) {
       return NextResponse.json(
         { error: 'This order was just updated by another request — reload and try again' },

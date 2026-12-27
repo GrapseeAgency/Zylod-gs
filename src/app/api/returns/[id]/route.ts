@@ -37,34 +37,21 @@ export async function GET(
     })
     if (!ret) return NextResponse.json({ error: 'Return request not found' }, { status: 404 })
 
-    if (ret.buyerId !== auth.user.id && auth.user.userType !== 'admin') {
-      return NextResponse.json({ error: 'Not authorized to view this return request' }, { status: 403 })
+    let sellerScope:string|null=null
+    if(ret.buyerId!==auth.user.id&&auth.user.userType!=='admin'){
+      const profile=auth.user.userType==='supplier'?await db.supplierProfiles.findUnique({where:{userId:auth.user.id},select:{id:true}}):null
+      if(!profile) return NextResponse.json({error:'Not authorized to view this return'},{status:403})
+      sellerScope=profile.id
     }
-
-    const retItems = await db.returnRequestItems.findMany({ where: { returnRequestId: ret.id } })
-
-    const retRefunds = await db.refunds.findMany({
-      where: { returnRequestId: ret.id },
-      orderBy: { createdAt: 'desc' },
-    })
-
-    // Buyer-provided evidence photos (metadata only — never the bytes).
-    const evidencePhotos = await listEvidence('return', ret.id)
-
-    // Seller receipts of the returned goods (Task 60-a) + the supplier
-    // denominator from returnRequestItems → orderItems → subOrders.
-    const receipts = await db.returnReceipts.findMany({
-      where: { returnRequestId: ret.id },
-      orderBy: { createdAt: 'asc' },
-    })
-    const itemSupplierRows = retItems.length
-      ? await db.orderItems.findMany({
-          where: { id: { in: retItems.map((i) => i.orderItemId) } },
-          select: { id: true, subOrder: { select: { supplierId: true } } },
-        })
-      : []
-    const supplierCount = new Set(itemSupplierRows.map((i) => i.subOrder.supplierId)).size
-
+    const lines=await db.returnRequestItems.findMany({where:{returnRequestId:ret.id}})
+    const itemSupplierRows=await db.orderItems.findMany({where:{id:{in:lines.map(i=>i.orderItemId)},subOrder:{orderId:ret.orderId}},select:{id:true,subOrder:{select:{supplierId:true}}}})
+    const scopedIds=new Set(itemSupplierRows.filter(i=>!sellerScope||i.subOrder.supplierId===sellerScope).map(i=>i.id))
+    const retItems=lines.filter(i=>scopedIds.has(i.orderItemId))
+    if(sellerScope&&!retItems.length) return NextResponse.json({error:'Return request not found'},{status:404})
+    const retRefunds=sellerScope?[]:await db.refunds.findMany({where:{returnRequestId:ret.id},orderBy:{createdAt:'desc'}})
+    const evidencePhotos=sellerScope?[]:await listEvidence('return',ret.id)
+    const receipts=await db.returnReceipts.findMany({where:{returnRequestId:ret.id,...(sellerScope?{supplierId:sellerScope}:{})},orderBy:{createdAt:'asc'}})
+    const supplierCount=sellerScope?1:new Set(itemSupplierRows.map(i=>i.subOrder.supplierId)).size
     const order = await db.orders.findUnique({
       where: { id: ret.orderId },
       select: { id: true, orderNumber: true, paymentStatus: true },
@@ -80,9 +67,10 @@ export async function GET(
         orderPaymentStatus: order?.paymentStatus ?? null,
         status: ret.status,
         shippingMethod: ret.shippingMethod,
-        estimatedRefund: ret.estimatedRefund,
-        resolutionNote: ret.resolutionNote,
-        resolvedById: ret.resolvedById,
+        estimatedRefund: sellerScope?null:ret.estimatedRefund,
+        sellerScoped:Boolean(sellerScope),
+        resolutionNote:sellerScope?null:ret.resolutionNote,
+        resolvedById:sellerScope?null:ret.resolvedById,
         resolvedAt: ret.resolvedAt?.toISOString() ?? null,
         createdAt: ret.createdAt.toISOString(),
         updatedAt: ret.updatedAt.toISOString(),

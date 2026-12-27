@@ -6,59 +6,13 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyBackInStock, notifyVariantBackInStock } from '@/lib/stock-alerts'
 
-/**
- * POST /api/orders/[id]/cancel — the buyer's self-service cancellation (Task
- * 57-a, extended per-shipment in Task 58). House payment/fulfillment
- * doctrine: an order is the buyer's to retract ONLY before real work
- * happened — no money verified and no shipment movement. Everything else
- * must go through the seller/admin (returns → refunds is the paid-order
- * path, /api/returns + /api/admin/returns/[id]/refund).
- *
- * Body (both fields optional):
- *   { subOrderIds?: string[] } — cancel ONLY these shipments (Task 58).
- *     Omitted / empty = the whole order (every cancellable shipment).
- *     Multi-supplier orders are the NORM here (Zylod splits subOrders per
- *     supplier), so a buyer must be able to drop ONE supplier's shipment
- *     while keeping the rest.
- *
- * Mandate order (house contract):
- *   1) authenticateRequest → 401 FIRST.
- *   2) rate limit 10/min 'order-cancel'.
- *   3) Ownership: order not found OR buyerId !== session user → the SAME
- *      404 { error: 'Order not found' } (no-leak).
- *   4) Guards (409, verbatim real state):
- *      - paymentStatus must be 'unpaid' | 'partial' — verified/paid money is
- *        NOT self-cancellable (refund handling is the returns flow).
- *      - ALL subOrders already cancelled → 'This order is already cancelled'.
- *      - every SELECTED subOrder must be 'pending' | 'confirmed' — packed or
- *        shipped goods physically exist; cancellation cannot un-ship.
- *      - unknown subOrderIds → 400 (the caller owns the order; a foreign id
- *        is a client bug, not an existence leak).
- *   5) ONE transaction:
- *      - subOrders.updateMany(id in selected, pending|confirmed → cancelled)
- *        — the update IS the RACE GUARD: count < selected.length ⇒ a
- *        concurrent request changed something ⇒ whole tx rolls back (stock
- *        can never be restored twice).
- *      - FULL cancel only (no active subOrders remain): payments pending →
- *        failed. A PARTIAL cancel keeps pending references — the reference
- *        was submitted for a real remaining order and is verified against
- *        the ADJUSTED total by the same honest math.
- *      - order.totalAmount decremented by the cancelled shipments' subtotal
- *        + shippingCost (the ledger must match what is actually owed);
- *        never below 0.
- *      - per cancelled item: product stockQuantity INCREMENT + soldCount
- *        DECREMENT (exact mirror of the orders POST), variant stock
- *        increment — after-values collected for product:stock broadcasts.
- *      - auditLogs 'order_cancelled' with real before/after (incl. total
- *        adjustment + partial flag).
- *   6) AFTER commit (fire-and-forget): 'order:cancelled' to order:<id> +
- *        seller:<supplierId> for every AFFECTED supplier + each admin's own
- *        room; 'product:stock' per touched product.
- *
- * The order's paymentStatus is left exactly as it was (unpaid/partial) —
- * no verified money moved, so no payment transition happens here.
+/** Buyer self-service cancellation, only for unpaid pre-pack shipments
+ * without outstanding claimed external transfers. Partial cancellation derives
+ * the remaining charge from live shipment rows inside the transaction, and
+ * fails closed if an order-level discount or charge has no allocation rule.
+ * Reference-free pending instructions follow the actual outstanding amount.
+ * Inventory restoration, cancellation, and audit commit atomically.
  */
-
 const RATE_LIMIT = { limit: 10, windowMs: 60_000 }
 
 const CANCELLABLE_SUBORDER_STATUSES = ['pending', 'confirmed'] as const
@@ -199,7 +153,14 @@ export async function POST(
     // 5) ONE transaction: cancel + (full-cancel only) void pending payments
     //    + honest total adjustment + restore stock + audit.
     const result = await db.$transaction(async (tx) => {
-      if (await tx.payments.findFirst({ where: { orderId: order.id, status:'success' }, select:{id:true} })) throw new ConcurrentCancelError()
+      const current=await tx.orders.findUniqueOrThrow({where:{id:order.id},include:{subOrders:{select:{id:true,status:true,subtotal:true,shippingCost:true}},payments:{select:{status:true,transactionId:true}}}})
+      if(current.paymentStatus!=='unpaid'||current.payments.some(p=>p.status==='success')) throw new ConcurrentCancelError()
+      if(current.payments.some(p=>p.status==='pending'&&p.transactionId)) throw new CancelGuardError('An external payment claim is awaiting verification; reconcile it before cancellation.')
+      const currentActive=current.subOrders.filter(so=>so.status!=='cancelled')
+      const remainingActive=currentActive.filter(so=>!selected.some(s=>s.id===so.id)).length
+      const isFullCancel=remainingActive===0
+      const currentCharge=currentActive.reduce((n,so)=>n+cents(so.subtotal)+cents(so.shippingCost??0),0)
+      if(!isFullCancel&&cents(current.totalAmount)!==currentCharge) throw new CancelGuardError('This order has unallocated order-level charges or discounts; contact finance to reconcile a partial cancellation.')
       // RACE GUARD: only rows still pending|confirmed flip; fewer rows than
       // selected means a concurrent request won — roll back so stock is
       // never restored twice.
@@ -211,36 +172,16 @@ export async function POST(
         throw new ConcurrentCancelError()
       }
 
-      // FULL vs PARTIAL: does any active shipment remain on the order?
-      const remainingActive = order.subOrders.filter(
-        (so) => !selected.some((s) => s.id === so.id) && so.status !== 'cancelled'
-      ).length
-      const isFullCancel = remainingActive === 0
-
-      // Void unverified payment submissions ONLY when nothing remains — a
-      // partial cancel keeps the reference valid against the ADJUSTED total.
-      let paymentsVoided = 0
-      if (isFullCancel) {
-        const voided = await tx.payments.updateMany({
-          where: { orderId: order.id, status: 'pending' },
-          data: { status: 'failed' },
-        })
-        paymentsVoided = voided.count
+      const totalBefore=current.totalAmount
+      const totalAfter=isFullCancel?0:currentActive.filter(so=>!selected.some(s=>s.id===so.id)).reduce((n,so)=>n+cents(so.subtotal)+cents(so.shippingCost??0),0)/100
+      let paymentsVoided=0
+      if(isFullCancel){
+        paymentsVoided=(await tx.payments.updateMany({where:{orderId:order.id,status:'pending',transactionId:null},data:{status:'failed'}})).count
+      }else{
+        // Pending instructions without a submitted reference may be adjusted.
+        await tx.payments.updateMany({where:{orderId:order.id,status:'pending',transactionId:null},data:{amount:totalAfter}})
       }
-
-      // Honest ledger: the order now owes exactly what remains active.
-      const cancelledValue = selected.reduce(
-        (sum, so) => sum + so.subtotal + (so.shippingCost ?? 0),
-        0
-      )
-      const totalBefore = order.totalAmount
-      const totalAfter = Math.max(0, totalBefore - cancelledValue)
-      if (totalAfter !== totalBefore) {
-        await tx.orders.update({
-          where: { id: order.id },
-          data: { totalAmount: totalAfter },
-        })
-      }
+      await tx.orders.update({where:{id:order.id},data:{totalAmount:totalAfter}})
 
       // Restore stock exactly inversely to the orders POST decrement.
       const stockFeed = new Map<
@@ -258,11 +199,14 @@ export async function POST(
           })
           variantFeed.set(item.variantId, item.productId)
         }
+        const owner=await tx.products.findUnique({where:{id:item.productId},select:{soldCount:true}})
+        if(!owner||owner.soldCount+1e-8<item.quantity) throw new CancelGuardError('Stock counters are inconsistent; reconcile inventory before cancellation.')
         const restoredProduct = await tx.products.update({
           where: { id: item.productId },
           data: {
             stockQuantity: { increment: item.quantity },
             soldCount: { decrement: item.quantity },
+            inventoryRevision:{increment:1},
           },
           select: {
             stockQuantity: true,
@@ -376,6 +320,7 @@ export async function POST(
       },
     })
   } catch (error) {
+    if(error instanceof CancelGuardError) return NextResponse.json({error:error.message},{status:409})
     if (error instanceof ConcurrentCancelError) {
       return NextResponse.json(
         { error: 'This order was just updated by another request — reload and try again' },
@@ -389,3 +334,5 @@ export async function POST(
 
 /** Internal control-flow signal: lost the concurrent-cancel race. */
 class ConcurrentCancelError extends Error {}
+class CancelGuardError extends Error {}
+const cents=(n:number)=>Math.round(n*100)

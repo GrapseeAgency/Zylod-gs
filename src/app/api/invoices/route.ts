@@ -17,10 +17,10 @@ export async function GET(request: NextRequest) {
     const status = request.nextUrl.searchParams.get('status')
     if (status && status !== 'all') where.paymentStatus = status
     const rows = await db.orders.findMany({ where, orderBy: { createdAt: 'desc' }, take: 40, include: financialInclude })
-    const statements: Array<ReturnType<typeof buildFinancialStatement>> = []
+    const statements: Array<Awaited<ReturnType<typeof buildFinancialStatement>>> = []
     for (const row of rows) {
       const scope = await documentScope(user, row)
-      if (scope !== false) statements.push(buildFinancialStatement(row, scope))
+      if (scope !== false) statements.push(await buildFinancialStatement(row, scope))
     }
     return NextResponse.json({ success: true, data: statements })
   } catch (error) {

@@ -1,3 +1,4 @@
+import { readOrderReconciliation } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
@@ -97,7 +98,10 @@ export async function GET(
 
     const confirmed = await db.auditLogs.findMany({ where: { action: 'buyer_receipt_confirmed', entityType: 'subOrders', entityId: { in: order.subOrders.map(so => so.id) }, actorId: order.buyerId }, select: { entityId: true } })
     const confirmedIds = new Set(confirmed.map(c => c.entityId))
+    const financeReconciliation=await readOrderReconciliation(order.id,sellerScope)
+    const holds=await db.escrowAccounts.findMany({where:{orderId:order.id,...(sellerScope?{supplierId:sellerScope}:{})},select:{supplierId:true,status:true}})
     const data = {
+      ...financeReconciliation,
       id: order.id,
       orderNumber: order.orderNumber,
       buyerId: order.buyerId,
@@ -162,6 +166,7 @@ export async function GET(
           shippingCost: so.shippingCost,
           status: so.status,
           receiptConfirmed: confirmedIds.has(so.id),
+          settlementReleased:holds.some(h=>h.supplierId===so.supplierId)&&holds.filter(h=>h.supplierId===so.supplierId).every(h=>h.status==='released'||h.status==='refunded'),
           shippingMethodName: so.shippingMethodName,
           trackingNumber: so.trackingNumber,
           estimatedDelivery: so.estimatedDelivery?.toISOString() || null,

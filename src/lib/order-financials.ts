@@ -12,12 +12,12 @@ export const financialInclude = {
         include: {
           product: {
             select: {
-              name: true, sku: true, unit: true,
+              name: true, sku: true, unit: true,bundleSize:true,
               images: { take: 1, orderBy: { sortOrder: 'asc' as const } },
               supplier: { select: { id: true, companyName: true } },
             },
           },
-          variant: { select: { variantName: true, variantValue: true } },
+          variant: { select: { variantName: true, variantValue: true,sku:true } },
         },
       },
     },
@@ -45,7 +45,7 @@ function identity() {
 function capture(order: FinancialOrder) {
   const a = parseAddressSnapshot(order.shippingAddressSnapshot) || order.shippingAddress
   return {
-    version: 1 as const,
+    version: 2 as const,
     originalTotal: money(order.totalAmount),
     company: identity(),
     buyer: {
@@ -61,7 +61,11 @@ function capture(order: FinancialOrder) {
       items: so.items.map(it => ({
         id: it.id, name: it.product.name, productName: it.product.name,
         productImage: it.product.images[0]?.imageUrl ?? null,
-        sku: it.product.sku || '', unit: it.product.unit, supplier: it.product.supplier.companyName,
+        sku: it.variant?.sku?.trim() || it.product.sku || '',
+        productSku:it.product.sku||null, variantSku:it.variant?.sku||null,
+        unit:it.product.bundleSize&&it.product.bundleSize>1?'bundle':it.product.unit,
+        baseUnit:it.product.unit,bundleSize:it.product.bundleSize&&it.product.bundleSize>1?it.product.bundleSize:null,
+        supplier: it.product.supplier.companyName,
         variant: it.variant ? `${it.variant.variantName}: ${it.variant.variantValue}` : null,
         quantity: it.quantity, unitPrice: it.unitPrice, total: money(it.totalPrice), totalPrice: money(it.totalPrice),
       })),
@@ -69,12 +73,12 @@ function capture(order: FinancialOrder) {
     })),
   }
 }
-type Snapshot = ReturnType<typeof capture>
+type Snapshot = Omit<ReturnType<typeof capture>,'version'> & {version:1|2}
 function saved(order: FinancialOrder): Snapshot | null {
   if (!order.financialSnapshot) return null
   try {
     const s = JSON.parse(order.financialSnapshot) as Snapshot
-    return s.version === 1 && Array.isArray(s.shipments) && s.company && s.buyer ? s : null
+    return (s.version === 1 || s.version === 2) && Array.isArray(s.shipments) && s.company && s.buyer ? s : null
   } catch { return null }
 }
 
@@ -101,12 +105,16 @@ export async function documentScope(user: AuthUser, order: FinancialOrder): Prom
  * shipments; a buyer's platform discounts and sibling payments are not
  * allocated as seller cash unless an explicit settlement ledger establishes it.
  */
-export function buildFinancialStatement(order: FinancialOrder, supplierId: string | null) {
+export async function buildFinancialStatement(order: FinancialOrder, supplierId: string | null) {
   const stored = saved(order)
   const snapshot = stored ?? capture(order)
-  const activeRows = order.subOrders.filter(so => so.status !== 'cancelled' && (!supplierId || so.supplierId === supplierId))
+  const reconciliation=await readOrderReconciliation(order.id,supplierId)
+  const cancelledWithEvidence=!supplierId && order.paymentStatus==='refunded' && reconciliation.cancellationRefund!==null
+  // A reconciled paid cancellation retains the original charged lines for
+  // audit; the net obligation and paid/refunded amounts are explicit below.
+  const activeRows = order.subOrders.filter(so => ((cancelledWithEvidence&&reconciliation.cancellationScopeIds.includes(so.id))||so.status !== 'cancelled') && (!supplierId || so.supplierId === supplierId))
   const selected = snapshot.shipments.filter(s => activeRows.some(so => so.id === s.id))
-  const items = selected.flatMap(s => s.items)
+  const items = selected.flatMap(s => s.items).map(item=>({...item,baseUnit:item.baseUnit??null,bundleSize:item.bundleSize??null,productSku:item.productSku??null,variantSku:item.variantSku??null}))
   const subtotal = money(items.reduce((acc, x) => acc + x.total, 0))
   const shipping = money(activeRows.reduce((acc, x) => acc + (x.shippingCost ?? 0), 0))
   const sellerGoods = money(activeRows.reduce((acc, x) => acc + x.subtotal, 0))
@@ -115,6 +123,10 @@ export function buildFinancialStatement(order: FinancialOrder, supplierId: strin
   const otherCharge = Math.max(0, money(total - subtotal - shipping))
   const methods = [...new Set(order.payments.filter(p => p.status !== 'failed').map(p => p.method))]
   const verifiedReceived = supplierId ? null : money(order.payments.filter(p => p.status === 'success').reduce((s, p) => s + p.amount, 0))
+  const verifiedRefunded=supplierId?null:reconciliation.verifiedRefunded
+  const netReceived=verifiedReceived===null||verifiedRefunded===null?null:money(verifiedReceived-verifiedRefunded)
+  const netCharge=supplierId||verifiedRefunded===null?null:cancelledWithEvidence?0:money(total-verifiedRefunded)
+  const balanceDue=netReceived===null||netCharge===null?null:Math.max(0,money(netCharge-netReceived))
   const sellerNames = [...new Set(items.map(it => it.supplier).filter(Boolean))]
   const d = order.placedAt.toISOString()
   return {
@@ -124,6 +136,8 @@ export function buildFinancialStatement(order: FinancialOrder, supplierId: strin
     taxStatus: 'not_separately_recorded' as const, taxDocumentIssued: false,
     mushakNumber: null, vatRate: null, vatAmount: 0, tax: 0, // no separately charged amount in the order record
     snapshotStatus: stored ? 'order_time' : 'legacy_current_record',
+    snapshotVersion: stored?.version??null,
+    purchasePackMetadata:stored?.version===2?'order_time':stored?'legacy_not_captured':'current_record_not_order_time',
     originalTotal: supplierId ? null : snapshot.originalTotal,
     company: snapshot.company, buyer: { ...snapshot.buyer, tin: null },
     seller: { name: sellerNames.join(', '), address: '', tin: null, bin: null },
@@ -135,10 +149,49 @@ export function buildFinancialStatement(order: FinancialOrder, supplierId: strin
     status: order.paymentStatus, paymentStatus: order.paymentStatus,
     paymentStatusScope: 'order',
     paymentMethod: supplierId ? null : methods.join(', ') || null,
-    verifiedReceived,
+    verifiedReceived,verifiedRefunded,netReceived,netCharge,balanceDue,
+    cancellationRefund:reconciliation.cancellationRefund,
+    refundedSupplierProceeds:reconciliation.sellerRefunded,
+    heldSupplierProceeds:reconciliation.sellerHeld,
+    releasedSupplierProceeds:reconciliation.sellerReleased,
+    refundEvidenceStatus:reconciliation.refundEvidenceStatus,
   }
 }
 
 export async function findFinancialOrder(id: string) {
   return db.orders.findFirst({ where: { OR: [{ id }, { orderNumber: id }] }, include: financialInclude })
+}
+
+// Buyer receives only their own verified outgoing records, never the private
+// source evidence identifier. A seller reads only its own explicit allocations
+// and escrow balances, not sibling settlements or buyer remittance references.
+export async function readOrderReconciliation(orderId:string,supplierId:string|null){
+  if(supplierId){
+    const [allocations,holds] = await Promise.all([
+      db.refundFundingAllocations.aggregate({where:{orderId,supplierId},_sum:{amount:true}}),
+      db.escrowAccounts.groupBy({by:['status'],where:{orderId,supplierId},_sum:{amount:true}}),
+    ])
+    return {verifiedRefunded:null,cancellationRefund:null as {amount:number;reference:string;method:string;settledAt:string;verification:'operator_attested'}|null,
+      sellerRefunded:money(allocations._sum.amount??0),sellerHeld:money(holds.find(h=>h.status==='held')?._sum.amount??0),sellerReleased:money(holds.find(h=>h.status==='released')?._sum.amount??0),
+      refundEvidenceStatus:'supplier_scope_only',cancellationScopeIds:[] as string[]}
+  }
+  const [refunds,cancellation]=await Promise.all([
+    db.refunds.findMany({where:{orderId,status:'processed'},select:{id:true,amount:true}}),
+    db.outboundTransferRecords.findUnique({where:{rail_ledgerEntryId:{rail:'cancellation_refund',ledgerEntryId:orderId}}}),
+  ])
+  let cancellationScopeIds:string[]=[]
+  if(cancellation?.scopeJson) try {
+    const scope=JSON.parse(cancellation.scopeJson)
+    if(Array.isArray(scope.cancelledSubOrderIds)&&scope.cancelledSubOrderIds.every((id:unknown)=>typeof id==='string')) cancellationScopeIds=scope.cancelledSubOrderIds
+  }catch{/* Historical or malformed scope is not reconstructed. */}
+  const ids=refunds.map(r=>r.id)
+  const [evidence,allocations]=await Promise.all([
+    db.outboundTransferRecords.findMany({where:{rail:'return_refund',ledgerEntryId:{in:ids}},select:{ledgerEntryId:true,amount:true}}),
+    db.refundFundingAllocations.findMany({where:{refundId:{in:ids}},select:{refundId:true,amount:true}}),
+  ])
+  const missing=refunds.some(r=>cent(evidence.find(e=>e.ledgerEntryId===r.id)?.amount??0)!==cent(r.amount)||
+    allocations.filter(a=>a.refundId===r.id).reduce((n,a)=>n+cent(a.amount),0)!==cent(r.amount))
+  return {verifiedRefunded:money(refunds.reduce((n,r)=>n+r.amount,0)+(cancellation?.amount??0)),
+    cancellationRefund:cancellation?{amount:cancellation.amount,reference:cancellation.reference,method:cancellation.method,settledAt:cancellation.settledAt.toISOString(),verification:'operator_attested' as const}:null,
+    sellerRefunded:null,sellerHeld:null,sellerReleased:null,refundEvidenceStatus:missing||(cancellation&&!cancellationScopeIds.length)?'historical_or_unallocated':refunds.length||cancellation?'operator_attested':'none_recorded',cancellationScopeIds}
 }

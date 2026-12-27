@@ -119,6 +119,7 @@ interface ReturnRequest {
   evidencePhotos: EvidencePhoto[];
   receipts: SellerReceipt[];
   supplierCount: number;
+  sellerScoped?:boolean;
 }
 
 type LoadState = 'loading' | 'auth' | 'notfound' | 'error' | 'ready';
@@ -146,6 +147,7 @@ export function ReturnClaimDetailPage() {
   const [ret, setRet] = useState<ReturnRequest | null>(null);
 
   const [note, setNote] = useState('');
+  const [restock,setRestock]=useState<Record<string,string>>({});
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
@@ -183,6 +185,7 @@ export function ReturnClaimDetailPage() {
         return;
       }
       setRet(json.data as ReturnRequest);
+      setRestock({});
       setState('ready');
     } catch {
       setState('error');
@@ -204,6 +207,9 @@ export function ReturnClaimDetailPage() {
       toast.error('Sign in required', { description: 'Confirming receipt requires a seller session.' });
       return;
     }
+    if(ret.items.some(i=>restock[i.id]===undefined||restock[i.id].trim()===''||Number(restock[i.id])<0||Number(restock[i.id])>i.quantity||!Number.isFinite(Number(restock[i.id])))){
+      toast.error('Enter the inspected resellable quantity for every returned line (0 if not sellable).');return
+    }
     setSubmitting(true);
     try {
       const trimmed = note.trim().slice(0, 500);
@@ -213,7 +219,7 @@ export function ReturnClaimDetailPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           credentials: 'include',
-          body: JSON.stringify(trimmed ? { note: trimmed } : {}),
+          body: JSON.stringify({note:trimmed,restockItems:ret.items.map(i=>({returnItemId:i.id,quantity:Number(restock[i.id])}))}),
         }
       );
       const body = await res.json().catch(() => null);
@@ -251,7 +257,7 @@ export function ReturnClaimDetailPage() {
     } finally {
       setSubmitting(false);
     }
-  }, [ret, token, note, load]);
+  }, [ret, token, note, load,restock]);
 
   /* ─── Loading skeleton ─── */
   if (state === 'loading') {
@@ -328,7 +334,7 @@ export function ReturnClaimDetailPage() {
   const StatusIcon = statusMeta.icon;
 
   // Confirm-receipt is only legal when the return is approved or refunded.
-  const canConfirmReceipt = ret.status === 'approved' || ret.status === 'refunded';
+  const canConfirmReceipt = Boolean(ret.sellerScoped) && (ret.status === 'approved'||ret.status==='refunded');
   // Has the seller already confirmed? Show the receipt(s) as read-only state.
   const alreadyReceived = ret.receipts.length > 0;
 
@@ -528,6 +534,10 @@ export function ReturnClaimDetailPage() {
             placeholder="Optional inspection note (max 500 chars) — included on the receipt audit row."
             className="w-full min-h-20 px-3 py-2 bg-gray-50 dark:bg-gray-950 border border-gray-300 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
           />
+          {canConfirmReceipt&&!alreadyReceived&&ret.items.map(item=><label key={item.id} className="block text-xs space-y-1">
+            <span>Inspected resellable quantity for returned line ({item.quantity} received)</span>
+            <input type="number" min="0" max={item.quantity} step="0.001" className="w-full border rounded p-2 bg-background" value={restock[item.id]??''} onChange={e=>setRestock(prev=>({...prev,[item.id]:e.target.value}))}/>
+          </label>)}
           <button
             onClick={confirmReceipt}
             disabled={!canConfirmReceipt || alreadyReceived || submitting}

@@ -48,13 +48,13 @@ export async function assertUnusedTransferReference(tx: Prisma.TransactionClient
 export async function recordExternalTransfer(tx: Prisma.TransactionClient, input: {
   rail: 'seller_payout' | 'buyer_payout' | 'return_refund' | 'cancellation_refund',
   ledgerEntryId: string, beneficiaryUserId: string, amount: number, method: string,
-  reference: string, referenceKey: string, evidence: TransferEvidence, settledAt: Date, actorId: string
+  reference: string, referenceKey: string, evidence: TransferEvidence, settledAt: Date, actorId: string, scopeJson?:string
 }) {
   try {
     const row = await tx.outboundTransferRecords.create({data:{
       referenceKey: input.referenceKey, rail: input.rail, ledgerEntryId: input.ledgerEntryId,
       beneficiaryUserId: input.beneficiaryUserId, amount: input.amount, method: input.method,
-      reference: input.reference, statementLocator: input.evidence.statementLocator,
+      reference: input.reference, statementLocator: input.evidence.statementLocator,scopeJson:input.scopeJson,
       settledAt: input.settledAt, attestedById: input.actorId,
     }})
     return row

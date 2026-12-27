@@ -26,17 +26,24 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
       const order=await tx.orders.findFirst({where:{id,buyerId:userId},include:{subOrders:true}})
       const shipment=order?.subOrders.find(s=>s.id===subOrderId)
       if (!order || !shipment) throw new ConfirmationError('Shipment not found',404)
-      if (shipment.status!=='delivered' || order.paymentStatus!=='paid') throw new ConfirmationError('Only a delivered, fully paid shipment can be confirmed')
+      if (!['delivered','returned'].includes(shipment.status) || order.paymentStatus!=='paid') throw new ConfirmationError('Only a delivered or physically returned, fully paid shipment can be confirmed')
       if (await tx.complaints.findFirst({where:{orderId:id,status:{in:['open','in_review']},OR:[{subOrderId:null},{subOrderId:{in:order.subOrders.filter(s=>s.supplierId===shipment.supplierId).map(s=>s.id)}}]},select:{id:true}})) throw new ConfirmationError('A reported dispute must be resolved before settlement')
       if (await tx.returnRequests.findFirst({where:{orderId:id,status:{in:['pending','approved'] }},select:{id:true}})) throw new ConfirmationError('An open return must be resolved before settlement')
       const prior=await tx.auditLogs.findFirst({where:{action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:subOrderId,actorId:userId}})
       const supplierId=shipment.supplierId
+      if(shipment.status==='returned'){
+        const returns=await tx.returnRequests.findMany({where:{orderId:id,status:'refunded'},select:{id:true}})
+        const receipts=await tx.returnReceipts.findMany({where:{supplierId,returnRequestId:{in:returns.map(r=>r.id)}},select:{returnRequestId:true}})
+        const lines=await tx.returnRequestItems.findMany({where:{returnRequestId:{in:receipts.map(r=>r.returnRequestId)}}})
+        const items=await tx.orderItems.findMany({where:{subOrderId},select:{id:true,quantity:true}})
+        if(!items.length||items.some(i=>lines.filter(l=>l.orderItemId===i.id).reduce((n,l)=>n+Math.round(l.quantity*1000),0)<Math.round(i.quantity*1000))) throw new ConfirmationError('Physical return and refund evidence is incomplete')
+      }
       const matching=order.subOrders.filter(s=>s.supplierId===supplierId&&s.status!=='cancelled')
       const confirmations=await tx.auditLogs.findMany({where:{action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:{in:matching.map(s=>s.id)},actorId:userId},select:{entityId:true}})
       const confirmedIds=new Set([...confirmations.map(c=>c.entityId),subOrderId])
       // Delivery is not buyer acceptance. For a supplier with several shipments,
       // release their aggregate hold only after all have been accepted.
-      const allConfirmed=matching.every(s=>s.status==='delivered'&&confirmedIds.has(s.id))
+      const allConfirmed=matching.every(s=>['delivered','returned'].includes(s.status)&&confirmedIds.has(s.id))
       if (!prior) await tx.auditLogs.create({data:{actorId:userId,action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:subOrderId,metadata:JSON.stringify({orderId:id,supplierId})}})
       if (!allConfirmed) return {confirmed:true,releasedAmount:0,reason:'Other shipments from this supplier await receipt confirmation',notifyUserId:null}
       await holdEscrowInTx(tx,id,userId)

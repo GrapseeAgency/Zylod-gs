@@ -2874,6 +2874,7 @@ model returnReceipts {
   // Real counts/values computed from THIS supplier's items of the return.
   itemsRestored   Int
   restoredValue   Float
+  restockDetails  String? // explicit per-line received and resellable quantities; legacy null
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -2989,6 +2990,7 @@ model outboundTransferRecords {
   method             String
   reference          String
   statementLocator   String
+  scopeJson          String? // optional internal ledger scope for a reconciled cancellation
   settledAt          DateTime
   attestedById       String
   createdAt          DateTime @default(now())

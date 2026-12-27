@@ -11,7 +11,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     const scope = await documentScope(auth.user, order)
     if (scope === false) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
-    const statement = buildFinancialStatement(order, scope)
+    const statement = await buildFinancialStatement(order, scope)
     return NextResponse.json({ success: true, data: statement })
   } catch (error) {
     console.error('Order statement error:', error)

@@ -14,13 +14,13 @@
  * where.subOrders = { some: { status } } — nothing is filtered client-side
  * so counts and pagination stay real.
  *
- * Read-only oversight EXCEPT one real admin lever (Task 59-b): Force cancel —
- * POST /api/admin/orders/[id]/cancel cancels every active shipment in any
- * state, voids pending payment references, marks verified money refunded and
- * restores stock. It exists because fraud/dispute intervention cannot be
- * blocked by the buyer-facing guards. Everything else stays seller-side
- * (PATCH /api/supplier/orders/[id]).
+ * The cancellation action is limited to pending/confirmed shipments.
+ * Claimed but unverified transfers must be reviewed. Verified receipts
+ * require an exact operator-attested completed external refund, which is
+ * recorded separately rather than overwriting historical receipt status.
+ * Goods past fulfillment require actual return/dispute handling.
  */
+import { ExternalTransferEvidence, emptyEvidence, transferEvidencePayload } from '@/components/admin/external-transfer-evidence'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -47,6 +47,7 @@ interface ApiOrder {
   orderNumber: string
   totalAmount: number
   paymentStatus: string
+  payments?:{status:string;amount:number;transactionId:string|null}[]
   status: string
   placedAt: string
   buyer: { id: string; email: string | null; name: string | null; userType: string } | null
@@ -119,6 +120,13 @@ export function AdminOrdersPage() {
 
   // ── Force cancel (Task 59-b) — the one admin lever on this page ────────
   const [forceTarget, setForceTarget] = useState<ApiOrder | null>(null)
+  const [forceEvidence,setForceEvidence]=useState(emptyEvidence)
+  const [forceReference,setForceReference]=useState('')
+  const [forceMethod,setForceMethod]=useState<'bank_transfer'|'mobile_banking'|'cash'|''>('')
+  const forcePaid=Math.round((forceTarget?.payments??[]).filter(p=>p.status==='success').reduce((n,p)=>n+p.amount,0)*100)/100
+  const forceHasMoney=forcePaid>0||forceTarget?.paymentStatus==='paid'||forceTarget?.paymentStatus==='partial'
+  const forceBlockedShipment=forceTarget?.subOrders.some(s=>!['pending','confirmed','cancelled'].includes(s.status))
+  const forcePendingClaim=forceTarget?.payments?.some(p=>p.status==='pending'&&p.transactionId)
   const [forceReason, setForceReason] = useState('')
   const [forceBusy, setForceBusy] = useState(false)
 
@@ -175,11 +183,16 @@ export function AdminOrdersPage() {
     setForceBusy(true)
     try {
       const reason = forceReason.trim()
+      const evidence=forceHasMoney?transferEvidencePayload(forceEvidence,forcePaid):null
+      if(forceBlockedShipment||forcePendingClaim){toast.error('Reconcile physical shipments or outstanding external receipt claims first.');return}
+      if(forceHasMoney&&(!reason||!forceMethod||forceReference.trim().length<4||!evidence)){
+        toast.error('Verified funds require a reason and exact completed external refund evidence.');return
+      }
       const res = await fetch(`/api/admin/orders/${encodeURIComponent(forceTarget.id)}/cancel`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify(reason ? { reason } : {}),
+        body: JSON.stringify({...(reason?{reason}:{}),...(forceHasMoney?{refund:{method:forceMethod,reference:forceReference.trim(),transferEvidence:evidence}}:{})}),
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
@@ -188,7 +201,7 @@ export function AdminOrdersPage() {
       }
       const d = body?.data
       toast.success(`Order #${d?.orderNumber ?? forceTarget.orderNumber} force-cancelled`, {
-        description: `${d?.subOrdersCancelled ?? 0} shipment(s) cancelled · ${d?.paymentsFailed ?? 0} pending reference(s) voided · ${d?.paymentsRefunded ?? 0} verified payment(s) marked refunded (৳${d?.refundedAmount ?? 0}) · stock restored`,
+        description: `${d?.subOrdersCancelled ?? 0} shipment(s) cancelled · ${d?.paymentsFailed ?? 0} pending reference(s) voided · ${d?.verifiedReceiptsReconciled ?? 0} verified receipt(s) reconciled by recorded refund (৳${d?.refundedAmount ?? 0}) · stock restored`,
       })
       setForceTarget(null)
       setForceReason('')
@@ -198,7 +211,7 @@ export function AdminOrdersPage() {
     } finally {
       setForceBusy(false)
     }
-  }, [forceTarget, forceReason, loadOrders])
+  }, [forceTarget, forceReason, loadOrders,forceHasMoney,forcePaid,forceMethod,forceReference,forceEvidence,forceBlockedShipment,forcePendingClaim])
 
   // Task 128-b: record a VERIFIED payment on an unpaid order — the paper-
   // receipt B2B leg of the payment doctrine. Fires only with a valid
@@ -403,7 +416,7 @@ export function AdminOrdersPage() {
                       <div className="pt-2">
                         <Button
                           variant="outline"
-                          onClick={() => { setForceReason(''); setForceTarget(o) }}
+                          onClick={() => {setForceReason('');setForceEvidence(emptyEvidence());setForceReference('');setForceMethod('');setForceTarget(o)}}
                           className="h-9 px-4 rounded-xl text-xs font-bold gap-1.5 border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950"
                         >
                           <Ban className="h-3.5 w-3.5" /> Force cancel order
@@ -448,18 +461,23 @@ export function AdminOrdersPage() {
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-xs">
                 <p>
-                  Every active shipment is cancelled in its CURRENT state — pending, packed, shipped or delivered.
-                  Goods already on the road must be physically recovered outside the system.
+                  Only pending or confirmed shipments can be cancelled here. Packed, shipped or delivered goods need an actual physical return/dispute workflow.
                 </p>
                 <p>
-                  Pending payment references are voided. Verified money is marked refunded
-                  (the real transfer happens outside this system) and the order shows refunded.
-                  Stock is restored for every cancelled item.
+                  Unclaimed pending payment instructions are voided; a submitted external payment claim must be reviewed first. Only an exact externally completed refund can reconcile verified funds. This form does not send money.
                 </p>
+                {forceBlockedShipment&&<p className="text-destructive">A shipment is past the pre-fulfillment stage; use return/dispute handling.</p>}
+                {forcePendingClaim&&<p className="text-destructive">A claimed transfer is awaiting verification.</p>}
+                {forceHasMoney&&<>
+                  <p>Verified receipts to reconcile: {formatPrice(forcePaid)}. Do not claim an unexecuted refund.</p>
+                  <label className="block">Actual external refund method<select className="w-full border rounded p-2 bg-background" value={forceMethod} onChange={e=>setForceMethod(e.target.value as typeof forceMethod)}><option value="">Select method</option><option value="bank_transfer">Bank transfer</option><option value="mobile_banking">Mobile banking</option><option value="cash">Cash</option></select></label>
+                  <label className="block">Actual refund reference<Input value={forceReference} maxLength={120} onChange={e=>setForceReference(e.target.value)}/></label>
+                  <ExternalTransferEvidence value={forceEvidence} onChange={setForceEvidence} expected={forcePaid}/>
+                </>}
                 <Input
                   value={forceReason}
                   onChange={(e) => setForceReason(e.target.value)}
-                  placeholder="Reason (optional, audit-logged)"
+                  placeholder={forceHasMoney?"Reason (required for verified-paid cancellation)":"Reason (optional, audit-logged)"}
                   maxLength={500}
                   className="h-10 rounded-xl text-xs"
                 />
@@ -468,7 +486,7 @@ export function AdminOrdersPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <Button variant="outline" disabled={forceBusy} onClick={() => setForceTarget(null)} className="h-10 px-4 rounded-xl text-xs font-bold">Keep order</Button>
-            <Button disabled={forceBusy} onClick={() => void confirmForceCancel()} className="h-10 px-4 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white">
+            <Button disabled={forceBusy||forceBlockedShipment||forcePendingClaim} onClick={() => void confirmForceCancel()} className="h-10 px-4 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white">
               {forceBusy ? 'Cancelling…' : 'Force cancel'}
             </Button>
           </AlertDialogFooter>

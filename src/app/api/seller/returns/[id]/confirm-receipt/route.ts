@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -7,45 +8,23 @@ import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplie
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyBackInStock, notifyVariantBackInStock } from '@/lib/stock-alerts'
 
-/**
- * POST /api/seller/returns/[id]/confirm-receipt — the seller confirms the
- * RETURNED GOODS physically arrived back at their warehouse (Task 60-a).
- *
- * Why this exists (cohesion): an admin approval only AUTHORIZES the goods to
- * travel back. Nothing in the platform knows when they actually arrive —
- * except the seller. This endpoint is the physical half of the returns flow:
- * confirming receipt is what restores stock/soldCount for the seller's own
- * items, exactly mirroring the cancellation restock math (Task 57/58).
- *
- * Real behavior (no fake truth):
- * - 401-first, then the supplier-profile 403, then rate limit (20/min).
- * - A return that touches NONE of this supplier's order lines returns the
- *   same 404 as a nonexistent return (no existence leak).
- * - Guards: status must be 'approved' or 'refunded' (goods only travel back
- *   after approval; the refund ledger state is about MONEY, not goods) →
- *   409 verbatim otherwise. A second receipt for the same (return, supplier)
- *   → 409 (unique (returnRequestId, supplierId) + explicit pre-check).
- * - ONE transaction: receipt row + per-item stock/soldCount restore
- *   (product.stockQuantity += qty, soldCount −= qty; variant stock += qty
- *   when the line had a variant) + auditLogs 'return_received' with REAL
- *   before/after per item.
- * - subOrders status: a subOrder of THIS supplier is marked 'returned' ONLY
- *   when EVERY item in it is fully covered by this return's quantities.
- *   Partial receipts leave the shipment status honest ('delivered') — the
- *   order still stands for the remainder.
- * - Money is NEVER touched here: refunds are the admin refunds ledger's job
- *   (POST /api/admin/returns/[id]/refund). Receipt restores GOODS, not cash.
- * - Broadcasts AFTER the tx commits: return:received to the seller's own
- *   room + every admin room + the order room; product:stock per touched
- *   product (public availability payload).
+/** Physical receipt of the supplier's approved return lines. Every line
+ * requires an explicit inspected resellable quantity. Unsellable received
+ * goods never increment sellable stock; sold counts reflect physical returns.
+ * The one receipt, live product/variant counters, inventory revision and
+ * audit commit together. Cumulative physically confirmed receipts determine
+ * whether the shipment is fully returned. No warehouse location is guessed.
+ * No cash or refund decision is made by this endpoint.
  */
-
 const BodySchema = z
   .object({
     note: z.string().max(500).optional(),
+    restockItems:z.array(z.object({returnItemId:z.string().min(1),quantity:z.number().finite().min(0)}).strict()).min(1).max(100).optional(),
   })
   .strict()
 
+class ReceiptReconcileError extends Error { constructor(message:string,public status=409){super(message)} }
+const qty=(n:number)=>Math.round(n*1000)/1000
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -135,7 +114,20 @@ export async function POST(
       )
     }
 
-    // 8) Real rows to restore: product/variant + before values.
+    // Physical receipt is not a promise that damaged goods are sellable.
+    // Every own line requires an explicit inspected restock quantity.
+    const declaration=parsed.data.restockItems
+    const byReturnItem=new Map(declaration?.map(i=>[i.returnItemId,i.quantity])??[])
+    if(!declaration||declaration.length!==myReturnItems.length||byReturnItem.size!==myReturnItems.length||
+       myReturnItems.some(i=>!byReturnItem.has(i.id)||qty(byReturnItem.get(i.id)!)!==byReturnItem.get(i.id)||byReturnItem.get(i.id)!>i.quantity)){
+      return NextResponse.json({error:'Specify the inspected resellable quantity (0 to received quantity, up to 3 decimals) for every own returned line.'},{status:422})
+    }
+    if(myReturnItems.some(i=>byReturnItem.get(i.id)!<i.quantity)&&(!note||note.length<3)){
+      return NextResponse.json({error:'Record an inspection note for received goods not returned to sellable stock.'},{status:422})
+    }
+    const restockedLines=myReturnItems.filter(i=>byReturnItem.get(i.id)!>0).length
+    const inspectionDetails=myReturnItems.map(i=>({returnItemId:i.id,orderItemId:i.orderItemId,receivedQuantity:i.quantity,restockQuantity:byReturnItem.get(i.id)!}))
+    // 8) Real rows to restore: product/variant + metadata.
     const orderItemRows = await db.orderItems.findMany({
       where: { id: { in: myReturnItems.map((i) => i.orderItemId) } },
       select: {
@@ -183,40 +175,26 @@ export async function POST(
     for (const ri of myReturnItems) {
       const oi = orderItemById.get(ri.orderItemId)
       if (!oi) continue
-      restoredValue += (oi.totalPrice * ri.quantity) / oi.quantity
+      restoredValue += (oi.totalPrice * byReturnItem.get(ri.id)!) / oi.quantity
     }
     restoredValue = Math.round(restoredValue * 100) / 100
 
-    // 9) Which of MY subOrders are FULLY covered by this return (every item
-    //    in the subOrder appears in the return with qty ≥ ordered qty)?
-    //    Only those become 'returned'; partial receipts stay 'delivered'.
-    const mySubOrderRows = await db.subOrders.findMany({
-      where: { orderId: existing.orderId, supplierId: profile.id },
-      select: { id: true, status: true, items: { select: { id: true, quantity: true } } },
-    })
-    const returnedQtyByOrderItem = new Map<string, number>()
-    for (const ri of myReturnItems) {
-      returnedQtyByOrderItem.set(ri.orderItemId, (returnedQtyByOrderItem.get(ri.orderItemId) ?? 0) + ri.quantity)
-    }
-    const fullyReturnedSubOrderIds = mySubOrderRows
-      .filter(
-        (so) =>
-          so.status !== 'cancelled' &&
-          so.items.length > 0 &&
-          so.items.every((it) => (returnedQtyByOrderItem.get(it.id) ?? 0) >= it.quantity)
-      )
-      .map((so) => so.id)
-
+    // Cumulative physically received quantities are evaluated inside the
+    // receipt transaction; non-resellable goods still count as received.
+    const fullyReturnedSubOrderIds:string[]=[]
     // 10) ONE transaction: receipt + stock restore + subOrder flips + audit.
     const now = new Date()
     const receipt = await db.$transaction(async (tx) => {
+      const liveReturn=await tx.returnRequests.findUnique({where:{id},select:{status:true}})
+      if(!liveReturn||!['approved','refunded'].includes(liveReturn.status)) throw new ReceiptReconcileError('Return approval changed; reload.')
       const created = await tx.returnReceipts.create({
         data: {
           returnRequestId: id,
           supplierId: profile.id,
           receivedById: auth.user!.id,
           note,
-          itemsRestored: myReturnItems.length,
+          itemsRestored:restockedLines,
+          restockDetails:JSON.stringify(inspectionDetails),
           restoredValue,
         },
       })
@@ -224,32 +202,32 @@ export async function POST(
       for (const ri of myReturnItems) {
         const oi = orderItemById.get(ri.orderItemId)
         if (!oi) continue
-        const before = productBefore.get(oi.productId)
-        const afterStock = Math.round(((before?.stockQuantity ?? 0) + ri.quantity) * 1000) / 1000
-        const afterSold = Math.max(0, (before?.soldCount ?? 0) - ri.quantity)
-        await tx.products.update({
-          where: { id: oi.productId },
-          data: { stockQuantity: afterStock, soldCount: afterSold },
-        })
-        productBefore.set(oi.productId, {
-          stockQuantity: afterStock,
-          soldCount: afterSold,
-        })
-        if (oi.variantId) {
-          const vb = variantBefore.get(oi.variantId)
-          const afterVariantStock = Math.round(((vb?.stockQuantity ?? 0) + ri.quantity) * 1000) / 1000
-          await tx.productVariants.update({
-            where: { id: oi.variantId },
-            data: { stockQuantity: afterVariantStock },
-          })
-          variantBefore.set(oi.variantId, { id: oi.variantId, stockQuantity: afterVariantStock })
-          variantFeed.set(oi.variantId, oi.productId)
+        const restock=byReturnItem.get(ri.id)!
+        const before=await tx.products.findUnique({where:{id:oi.productId},select:{stockQuantity:true,soldCount:true}})
+        if(!before||before.soldCount+1e-8<ri.quantity) throw new ReceiptReconcileError('Inconsistent inventory/sold counters; reconcile before confirming receipt.')
+        const afterStock=qty(before.stockQuantity+restock)
+        const afterSold=qty(before.soldCount-ri.quantity)
+        await tx.products.update({where:{id:oi.productId},data:{stockQuantity:afterStock,soldCount:afterSold,inventoryRevision:{increment:1}}})
+        productBefore.set(oi.productId,{stockQuantity:afterStock,soldCount:afterSold})
+        if(oi.variantId && restock>0){
+          const variant=await tx.productVariants.findUnique({where:{id:oi.variantId},select:{stockQuantity:true}})
+          if(!variant) throw new ReceiptReconcileError('Variant inventory is missing; reconcile before receipt.')
+          const value=qty(variant.stockQuantity+restock)
+          await tx.productVariants.update({where:{id:oi.variantId},data:{stockQuantity:value}})
+          variantBefore.set(oi.variantId,{id:oi.variantId,stockQuantity:value})
+          variantFeed.set(oi.variantId,oi.productId)
         }
       }
-
+      const orderReturns=await tx.returnRequests.findMany({where:{orderId:existing.orderId,status:{in:['approved','refunded']}},select:{id:true}})
+      const physicallyReceived=await tx.returnReceipts.findMany({where:{supplierId:profile.id,returnRequestId:{in:orderReturns.map(r=>r.id)}},select:{returnRequestId:true}})
+      const receivedLines=await tx.returnRequestItems.findMany({where:{returnRequestId:{in:physicallyReceived.map(r=>r.returnRequestId)}}})
+      const receivedByItem=new Map<string,number>()
+      for(const line of receivedLines) receivedByItem.set(line.orderItemId,qty((receivedByItem.get(line.orderItemId)??0)+line.quantity))
+      const currentShipments=await tx.subOrders.findMany({where:{orderId:existing.orderId,supplierId:profile.id,status:'delivered'},select:{id:true,items:{select:{id:true,quantity:true}}}})
+      fullyReturnedSubOrderIds.push(...currentShipments.filter(s=>s.items.length>0&&s.items.every(i=>(receivedByItem.get(i.id)??0)>=qty(i.quantity))).map(s=>s.id))
       if (fullyReturnedSubOrderIds.length > 0) {
         await tx.subOrders.updateMany({
-          where: { id: { in: fullyReturnedSubOrderIds } },
+          where: { id: { in: fullyReturnedSubOrderIds },status:'delivered' },
           data: { status: 'returned', updatedAt: now },
         })
       }
@@ -264,9 +242,10 @@ export async function POST(
             returnNumber: existing.returnNumber,
             orderId: existing.orderId,
             supplierId: profile.id,
-            itemsRestored: myReturnItems.length,
+            itemsRestored:restockedLines,
             restoredValue,
             note,
+            inspectionDetails,
             subOrdersMarkedReturned: fullyReturnedSubOrderIds,
             perItem: myReturnItems.map((ri) => {
               const oi = orderItemById.get(ri.orderItemId)
@@ -307,7 +286,7 @@ export async function POST(
       returnNumber: existing.returnNumber,
       orderId: existing.orderId,
       supplierId: profile.id,
-      itemsRestored: myReturnItems.length,
+      itemsRestored:restockedLines,
       restoredValue,
       fullyReceived,
       createdAt: receipt.createdAt.toISOString(),
@@ -335,7 +314,7 @@ export async function POST(
     // Task 61: received goods are back on the shelf — event-driven
     // back-in-stock evaluation (no cron), after commit, fire-and-forget.
     for (const pid of productIds) {
-      notifyBackInStock(pid)
+      if(inspectionDetails.some(d=>d.restockQuantity>0&&orderItemById.get(d.orderItemId)?.productId===pid)) notifyBackInStock(pid)
     }
     // Task 65: returned VARIANT goods complete the watches pinned to that
     // exact variant only.
@@ -348,15 +327,17 @@ export async function POST(
       data: {
         receiptId: receipt.id,
         returnNumber: existing.returnNumber,
-        itemsRestored: myReturnItems.length,
+        itemsRestored:restockedLines,
         restoredValue,
         subOrdersMarkedReturned: fullyReturnedSubOrderIds,
         fullyReceived,
         createdAt: receipt.createdAt.toISOString(),
       },
-      message: `Receipt confirmed for ${existing.returnNumber} — ${myReturnItems.length} item line(s) restored to your stock.`,
+      message: `Receipt confirmed for ${existing.returnNumber} — ${restockedLines} inspected item line(s) returned to sellable stock.`,
     })
   } catch (error) {
+    if(error instanceof ReceiptReconcileError) return NextResponse.json({error:error.message},{status:error.status})
+    if(error instanceof Prisma.PrismaClientKnownRequestError&&error.code==='P2002') return NextResponse.json({error:'Receipt was already confirmed'},{status:409})
     console.error('Seller return receipt error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
