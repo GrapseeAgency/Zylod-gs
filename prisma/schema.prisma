@@ -553,6 +553,8 @@ model orders {
   // the exact order intent; the immutable receipt supports safe retries.
   checkoutKey             String?
   checkoutRequestHash     String?
+  // Null = historical checkout predating lossless input validation.
+  checkoutExactQuantity   Boolean?
   checkoutReceipt         String?
   placedAt                DateTime @default(now())
   createdAt               DateTime @default(now())

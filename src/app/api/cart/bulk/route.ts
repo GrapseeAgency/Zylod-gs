@@ -4,6 +4,8 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { roundQty } from '@/lib/product-contract'
 
 /**
@@ -101,13 +103,9 @@ export async function POST(request: NextRequest) {
   const buyerId = auth.user.id
 
   // Parse + validate the body (Zod — every write validated).
-  let rawBody: unknown
-  try {
-    rawBody = await request.json()
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
-  }
-  const parsed = bulkBodySchema.safeParse(rawBody)
+  const submitted = await readPurchaseInputJson(request).catch(() => null)
+  if (!submitted) return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+  const parsed = bulkBodySchema.safeParse(submitted.body)
   if (!parsed.success) {
     const flat = parsed.error.flatten()
     const firstField = Object.values(flat.fieldErrors)[0]?.[0]
@@ -118,8 +116,10 @@ export async function POST(request: NextRequest) {
   }
   const items: BulkItem[] = parsed.data.items
   // Unit-bearing decimals (kg: 2.5 kg line is valid) — 2 dp normalization.
-  for (const item of items) {
-    item.quantity = roundQty(item.quantity)
+  for (const [index, item] of items.entries()) {
+    const exact = exactPurchaseQuantity(submitted.itemQuantities[index])
+    if (exact === null) return NextResponse.json({ error: `Line ${index + 1}: ${purchaseQuantityMessage}` }, { status: 400 })
+    item.quantity = exact
   }
 
   try {

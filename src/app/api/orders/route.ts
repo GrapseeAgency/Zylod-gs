@@ -2,6 +2,8 @@ import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/c
 import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { pendingBuyerHold } from '@/lib/payouts'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactPurchaseQuantity, normalizeExactPurchaseInput, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { CheckoutStockError, checkPurchaseBalance, reserveCheckoutStock } from '@/lib/checkout-stock'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
@@ -84,10 +86,10 @@ export async function GET(request: NextRequest) {
 const orderItemSchema = z.object({
   productId: z.string().min(1, 'productId is required'),
   variantId: z.string().min(1).optional().nullable(),
-  quantity: z.coerce
+  quantity: z.preprocess(normalizeExactPurchaseInput, z.coerce
     .number()
     .positive('Quantity must be greater than 0')
-    .max(10000, 'Quantity exceeds the per-line limit of 10000'),
+    .max(10000, 'Quantity exceeds the per-line limit of 10000')),
 })
 
 const createOrderSchema = z.object({
@@ -182,7 +184,9 @@ export async function POST(request: NextRequest) {
 
     const buyerId = authResult.user.id // Use authenticated user's ID, not from body
 
-    const parsed = createOrderSchema.safeParse(await request.json().catch(() => null))
+    const submitted = await readPurchaseInputJson(request).catch(() => null)
+    const body = submitted?.body
+    const parsed = createOrderSchema.safeParse(body)
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'Invalid request body' },
@@ -218,9 +222,13 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       )
     }
-    // Unit-bearing decimals: normalize to 2 dp so float drift never reaches DB rows.
-    for (const item of items) {
-      item.quantity = roundQty(item.quantity)
+    const exactQuantities = (submitted?.itemQuantities ?? []).map(exactPurchaseQuantity)
+    const invalidIndex = exactQuantities.findIndex(quantity => quantity === null)
+    const invalidQuantity = () => NextResponse.json({ error: `Line ${invalidIndex + 1}: ${purchaseQuantityMessage}` }, { status: 400 })
+    // Retain historical normal-checkout fingerprint construction, which used
+    // rounded quantities. Only committed legacy receipts can use its fallback.
+    for (const [index, item] of items.entries()) {
+      item.quantity = exactQuantities[index] ?? roundQty(item.quantity)
     }
 
     const lineKey = (item: { productId: string; variantId?: string | null }) => JSON.stringify([item.productId, item.variantId ?? null])
@@ -246,15 +254,17 @@ export async function POST(request: NextRequest) {
     const replay = async () => {
       if (!checkoutKey) return null
       const existing = await db.orders.findUnique({ where: { buyerId_checkoutKey: { buyerId, checkoutKey } },
-        select: { checkoutRequestHash: true, checkoutReceipt: true } })
+        select: { checkoutRequestHash: true, checkoutReceipt: true, checkoutExactQuantity: true } })
       if (!existing) return null
       if (existing.checkoutRequestHash !== checkoutRequestHash || !existing.checkoutReceipt) {
         return NextResponse.json({ error: 'This checkout retry key belongs to a different order intent.' }, { status: 409 })
       }
+      if (invalidIndex !== -1 && existing.checkoutExactQuantity === true) return invalidQuantity()
       return NextResponse.json(JSON.parse(existing.checkoutReceipt), { status: 200 })
     }
     const previous = await replay()
     if (previous) return previous
+    if (invalidIndex !== -1) return invalidQuantity()
 
     // Validate shipping address belongs to this buyer — and CAPTURE it for
     // the order's immutable snapshot (Task 87): addresses are user-deletable,
@@ -900,7 +910,7 @@ export async function POST(request: NextRequest) {
         },
       }
         if (checkoutKey) {
-          await tx.orders.update({ where: { id: newOrder.id }, data: { checkoutReceipt: JSON.stringify(receipt) } })
+          await tx.orders.update({ where: { id: newOrder.id }, data: { checkoutReceipt: JSON.stringify(receipt), checkoutExactQuantity: true } })
         }
         return { order: newOrder, sellerFeed, stockFeed, walletPaymentId, manualPaymentId, paymentMethod: effectiveMethod, appliedCoupon, appliedPromotion, shippingLegs, shippingFee, poolSavingsTotal, shippingDiscount, receipt }
       })

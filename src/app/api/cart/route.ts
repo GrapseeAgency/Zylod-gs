@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest, requireUserType } from '@/lib/auth'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { roundQty } from '@/lib/product-contract'
 
 export async function GET(request: NextRequest) {
@@ -162,17 +164,17 @@ export async function POST(request: NextRequest) {
 
 
     const buyerId = authResult.user.id
-    const body = await request.json()
-    const { productId, variantId, quantity } = body
+    const submitted = await readPurchaseInputJson(request).catch(() => null)
+    const { productId, variantId, quantity } = submitted?.body ?? {}
 
     if (!productId || !quantity) {
       return NextResponse.json({ error: 'productId, quantity are required' }, { status: 400 })
     }
 
     // Validate quantity: unit-bearing decimal (kg: 2.5 is valid), 2 dp max.
-    const safeQuantity = roundQty(Number(quantity))
-    if (!Number.isFinite(safeQuantity) || safeQuantity <= 0) {
-      return NextResponse.json({ error: 'Invalid quantity' }, { status: 400 })
+    const safeQuantity = exactPurchaseQuantity(submitted?.quantity)
+    if (safeQuantity === null) {
+      return NextResponse.json({ error: purchaseQuantityMessage }, { status: 400 })
     }
     if (safeQuantity > 10000) {
       return NextResponse.json({ error: 'Quantity exceeds the 10,000 per-line limit' }, { status: 400 })

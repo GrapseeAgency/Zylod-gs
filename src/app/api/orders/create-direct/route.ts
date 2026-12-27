@@ -2,6 +2,8 @@ import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/c
 import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { pendingBuyerHold } from '@/lib/payouts'
 import { holdEscrowInTx } from '@/lib/escrow'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactPurchaseQuantity, normalizeExactPurchaseInput, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { CheckoutStockError, checkPurchaseBalance, reserveCheckoutStock } from '@/lib/checkout-stock'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
@@ -13,7 +15,6 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { notifyOrderMilestone } from '@/lib/notifications'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
-import { roundQty } from '@/lib/product-contract'
 import { buildAddressSnapshot } from '@/lib/addresses'
 import { computeQuote, shipmentWeightKg } from '@/lib/shipping'
 import { activePromotionFilter, resolveBestPromotionApplication, claimPromotionUsage } from '@/lib/promotions'
@@ -42,10 +43,10 @@ import { PromotionUsageError } from '@/lib/promotions-errors'
 /* ─── Body schema: the client never sends prices — only what it wants to buy ─── */
 const createDirectSchema = z.object({
   productId: z.string().min(1, 'productId is required'),
-  quantity: z.coerce
+  quantity: z.preprocess(normalizeExactPurchaseInput, z.coerce
     .number()
     .positive('Quantity must be greater than 0')
-    .max(10000, 'Quantity exceeds the per-line limit of 10000'),
+    .max(10000, 'Quantity exceeds the per-line limit of 10000')),
   variantId: z.string().min(1).optional().nullable(),
   // t190 SECURITY HARDENING: a wholesale order ships physical goods — an
   // order without a real shipping address can never be fulfilled, so the
@@ -96,14 +97,16 @@ export async function POST(request: NextRequest) {
 
     // NOTE: unitPrice / supplierId / totalAmount are deliberately NOT read
     // from the body — the server derives all of them from the database.
-    const parsed = createDirectSchema.safeParse(await request.json().catch(() => null))
+    const submitted = await readPurchaseInputJson(request).catch(() => null)
+    const body = submitted?.body
+    const parsed = createDirectSchema.safeParse(body)
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'Missing required fields: productId, quantity' },
         { status: 400 }
       )
     }
-    const { productId, quantity: rawQty, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping } = parsed.data
+    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping } = parsed.data
 
     // t196 ZERO-PAYMENT GATE: cash on delivery ships goods before any money
     // arrives, so an UNVERIFIED account must never be able to place one.
@@ -132,8 +135,9 @@ export async function POST(request: NextRequest) {
         this.balance = balance
       }
     }
-    // Unit-bearing decimal (kg: 2.5 valid) — normalize to 2 dp.
-    const qty = roundQty(rawQty)
+    // Keep original digits: coercing '1.23000000000000001' to Number hides the excess.
+    const qty = exactPurchaseQuantity(submitted?.quantity)
+    const invalidQuantity = () => NextResponse.json({ error: purchaseQuantityMessage }, { status: 400 })
 
     const checkoutKey = request.headers.get('Idempotency-Key')
     if (checkoutKey && !/^[A-Za-z0-9_-]{16,100}$/.test(checkoutKey)) {
@@ -142,13 +146,15 @@ export async function POST(request: NextRequest) {
     const checkoutRequestHash = checkoutKey ? createHash('sha256').update(JSON.stringify({endpoint:'create-direct',...parsed.data})).digest('hex') : null
     const replay = async () => {
       if (!checkoutKey) return null
-      const existing = await db.orders.findUnique({where:{buyerId_checkoutKey:{buyerId,checkoutKey}},select:{checkoutRequestHash:true,checkoutReceipt:true}})
+      const existing = await db.orders.findUnique({where:{buyerId_checkoutKey:{buyerId,checkoutKey}},select:{checkoutRequestHash:true,checkoutReceipt:true,checkoutExactQuantity:true}})
       if (!existing) return null
       if (existing.checkoutRequestHash!==checkoutRequestHash || !existing.checkoutReceipt) return NextResponse.json({error:'This checkout retry key belongs to a different order intent.'},{status:409})
+      if (qty === null && existing.checkoutExactQuantity === true) return invalidQuantity()
       return NextResponse.json(JSON.parse(existing.checkoutReceipt),{status:200})
     }
     const previous = await replay()
     if (previous) return previous
+    if (qty === null) return invalidQuantity()
     if (checkoutKey && !shippingMethodId && acceptSeparateShipping!==true) {
       return NextResponse.json({error:'Confirm that shipping will be arranged and paid separately with the supplier.'},{status:400})
     }
@@ -495,7 +501,7 @@ export async function POST(request: NextRequest) {
           groupPoolDiscount: pool.savings > 0 ? { amount:pool.savings } : null,
         },
       }
-        if (checkoutKey) await tx.orders.update({where:{id:newOrder.id},data:{checkoutReceipt:JSON.stringify(receipt)}})
+        if (checkoutKey) await tx.orders.update({where:{id:newOrder.id},data:{checkoutReceipt:JSON.stringify(receipt),checkoutExactQuantity:true}})
         return { order: newOrder, subOrder, supplierId, appliedPromotion, walletPaymentId, manualPaymentId, receipt }
       })
       releaseCheckout()

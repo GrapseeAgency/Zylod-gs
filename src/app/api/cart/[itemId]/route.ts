@@ -2,7 +2,8 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
-import { roundQty } from '@/lib/product-contract'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 
 export async function PUT(
   request: NextRequest,
@@ -22,11 +23,11 @@ export async function PUT(
   let itemId = ''
   try {
     itemId = (await params).itemId
-    const body = await request.json()
-    const quantity = roundQty(Number(body.quantity))
+    const submitted = await readPurchaseInputJson(request).catch(() => null)
+    const quantity = exactPurchaseQuantity(submitted?.quantity)
 
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      return NextResponse.json({ error: 'quantity must be positive' }, { status: 400 })
+    if (quantity === null) {
+      return NextResponse.json({ error: purchaseQuantityMessage }, { status: 400 })
     }
     if (quantity > 10000) {
       return NextResponse.json({ error: 'Quantity exceeds the 10,000 per-line limit' }, { status: 400 })
