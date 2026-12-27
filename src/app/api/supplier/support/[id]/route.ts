@@ -5,6 +5,9 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
 import { sendNotification } from '@/lib/notifications'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { supportRequestHash, validSupportRequestKey } from '@/lib/support-ticket-filing-receipt'
+import { existingSupportReply, recordSupportReply, recordSupportNotice, publishSupportNotice, SupportReplyConflict } from '@/lib/support-reply-receipt'
 
 /** Task 76: admin status transitions on seller threads. */
 const patchSchema = z.object({
@@ -145,41 +148,42 @@ export async function POST(
     }
 
     const { id } = await params
-    const ticket = await db.sellerSupportTickets.findFirst({
-      where: isAdmin ? { id } : { id, supplierId: supplierId! },
-      include: { supplier: { select: { userId: true } } },
+    const key=request.headers.get('Idempotency-Key')||null
+    if(key&&!validSupportRequestKey(key))return NextResponse.json({error:'Use a valid reply retry key.'},{status:400})
+    const actorId=auth.user.id,intent={message:parsed.data.message}
+    const hash=key?supportRequestHash(intent):null
+    const result=await checkoutTransaction(Boolean(key),async tx=>{
+      const ticket=await tx.sellerSupportTickets.findFirst({where:isAdmin?{id}:{id,supplierId:supplierId!},
+        include:{supplier:{select:{userId:true}}}})
+      if(!ticket)return null
+      if(key&&hash){
+        const receipt=await existingSupportReply(tx,'seller',actorId,id,key,hash)
+        if(receipt){
+          const message=await tx.sellerSupportMessages.findFirst({where:{id:receipt.id,ticketId:id,senderId:actorId}})
+          if(!message)throw new SupportReplyConflict('Earlier reply is unavailable. Review the actual conversation.',receipt.id)
+          return {message,ticket,receipt,replayed:true,notice:null}
+        }
+      }
+      const message=await tx.sellerSupportMessages.create({data:{ticketId:id,senderId:actorId,senderRole:isAdmin?'admin':'supplier',...intent}})
+      // Seller own replies retain their existing status. Their actual
+      // conversation activity now advances the thread timestamp, as on the
+      // buyer rail. A responder's existing reopen policy remains unchanged.
+      const updated=await tx.sellerSupportTickets.update({where:{id},data:{
+        status:isAdmin?(ticket.status==='resolved'||ticket.status==='closed'?'open':'in_progress'):ticket.status,
+        updatedAt:new Date(Math.max(ticket.updatedAt.getTime(),message.createdAt.getTime()))}})
+      const receipt=await recordSupportReply(tx,'seller',actorId,message,updated.status,key,hash)
+      const notice=isAdmin?await recordSupportNotice(tx,{userId:ticket.supplier.userId,title:`Support replied: ${ticket.subject}`,
+        body:intent.message.slice(0,300),relatedEntityId:id}):null
+      return {message,ticket:updated,receipt,replayed:false,notice}
     })
-    if (!ticket) {
-      return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
-    }
-
-    const newMsg = await db.sellerSupportMessages.create({
-      data: {
-        ticketId: id,
-        senderId: auth.user.id,
-        senderRole: isAdmin ? 'admin' : 'supplier',
-        message: parsed.data.message,
-      },
-    })
-
-    if (isAdmin) {
-      // Task 76: the reply notifies the SELLER (real row — bell + list) and
-      // the thread moves to in_progress.
-      await db.sellerSupportTickets.update({
-        where: { id },
-        data: { status: ticket.status === 'resolved' || ticket.status === 'closed' ? 'open' : 'in_progress' },
-      })
-      void sendNotification({
-        userId: ticket.supplier.userId,
-        type: 'system',
-        title: `Support replied: ${ticket.subject}`,
-        body: parsed.data.message.slice(0, 300),
-        relatedEntityId: id,
-      })
-    }
-
-    return NextResponse.json({ success: true, data: newMsg, message: 'Message sent' }, { status: 201 })
+    if(!result)return NextResponse.json({error:'Ticket not found'},{status:404})
+    if(result.notice)publishSupportNotice(result.notice)
+    return NextResponse.json({success:true,data:result.message,message:'Message sent',
+      ticketState:{status:result.ticket.status,updatedAt:result.ticket.updatedAt,resolvedAt:result.ticket.resolvedAt},
+      ...(result.receipt?{replyReceipt:result.receipt,replayed:result.replayed}:{})},{status:result.replayed?200:201})
   } catch (error) {
+    if(error instanceof SupportReplyConflict)return NextResponse.json({error:error.message,existingMessageId:error.existingMessageId},{status:409})
+    if(isCheckoutBusy(error))return NextResponse.json({error:'Reply is temporarily busy. Reload the actual conversation and retry.'},{status:503,headers:{'Retry-After':'2'}})
     console.error('Support message POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
