@@ -29,13 +29,8 @@ interface AssignmentRow {
   assignedAt: string;
   completedAt?: string | null;
   subOrderStatus?: string;
+  trackingActive: boolean;
   driver: { id: string; name: string };
-}
-
-interface AdminOrderRow {
-  id: string;
-  orderNumber: string;
-  subOrders: { id: string; status: string }[];
 }
 
 const bdtTime = (iso: string) =>
@@ -43,7 +38,7 @@ const bdtTime = (iso: string) =>
 
 function assignmentChip(status: string) {
   if (status === 'active') return <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">Active</Badge>;
-  if (status === 'cancelled') return <Badge className="bg-slate-200 text-slate-700 dark:text-neutral-300 hover:bg-slate-200">Superseded</Badge>;
+  if (status === 'cancelled') return <Badge className="bg-slate-200 text-slate-700 hover:bg-slate-200">Closed</Badge>;
   if (status === 'completed') return <Badge className="bg-sky-100 text-sky-800 hover:bg-sky-100">Completed</Badge>;
   return <Badge variant="outline">{status}</Badge>;
 }
@@ -59,6 +54,7 @@ export function AdminDeliveriesPage() {
 
   const [drivers, setDrivers] = useState<DriverRow[]>([]);
   const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
+  const [assignmentCounts,setAssignmentCounts]=useState({active:0,total:0});
   const [assignableSubOrders, setAssignableSubOrders] = useState<{ id: string; orderNumber: string; status: string }[]>([]);
 
   /* create-driver form */
@@ -80,7 +76,7 @@ export function AdminDeliveriesPage() {
       const [dr, as, or] = await Promise.all([
         fetch('/api/admin/deliveries/drivers'),
         fetch('/api/admin/deliveries/assignments'),
-        fetch('/api/admin/orders?limit=50'),
+        fetch('/api/admin/orders?paymentStatus=all&limit=50'),
       ]);
       if (dr.status === 401 || dr.status === 403 || as.status === 401 || as.status === 403 || or.status === 401 || or.status === 403) {
         setAuthRequired(true);
@@ -89,8 +85,13 @@ export function AdminDeliveriesPage() {
       const drj = await dr.json().catch(() => null);
       const asj = await as.json().catch(() => null);
       const orj = await or.json().catch(() => null);
-      setDrivers(drj?.drivers ?? []);
-      setAssignments(asj?.assignments ?? []);
+      if(!dr.ok||!as.ok||!or.ok||!Array.isArray(drj?.drivers)||!Array.isArray(asj?.assignments)||!Number.isSafeInteger(asj?.activeCount)||!Number.isSafeInteger(asj?.totalCount)) {
+        setError('Could not load current delivery records. Refresh to retry.');
+        return;
+      }
+      setDrivers(drj.drivers);
+      setAssignments(asj.assignments);
+      setAssignmentCounts({active:asj.activeCount,total:asj.totalCount});
       const pool: { id: string; orderNumber: string; status: string }[] = [];
       for (const o of orj?.orders ?? orj?.data?.orders ?? []) {
         for (const so of o.subOrders ?? []) {
@@ -120,7 +121,7 @@ export function AdminDeliveriesPage() {
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) { setAuthRequired(true); return; }
-      if (res.status === 201 || json?.driver) {
+      if (res.ok && json?.driver) {
         setCreateMsg({ ok: true, text: `Driver account created for ${json?.driver?.email ?? dEmail}` });
         setDEmail(''); setDPassword(''); setDPhone('');
         await loadAll();
@@ -145,8 +146,8 @@ export function AdminDeliveriesPage() {
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) { setAuthRequired(true); return; }
-      if (res.status === 201 || json?.ok) {
-        setAssignMsg({ ok: true, text: `Driver assigned — live tracking is now armed for this sub-order.` });
+      if (res.ok && json?.ok) {
+        setAssignMsg({ ok: true, text: json.replayed ? 'Existing assignment retained; recorded position history preserved.' : 'Driver assignment recorded. A position is available only after the driver records one.' });
         setASubOrder(''); setADriver('');
         await loadAll();
       } else {
@@ -159,7 +160,6 @@ export function AdminDeliveriesPage() {
     }
   };
 
-  const activeCount = assignments.filter((a) => a.status === 'active').length;
 
   return (
     <motion.div
@@ -183,7 +183,7 @@ export function AdminDeliveriesPage() {
           <div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-neutral-100 dark:text-white">Delivery ops</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">
-              Drivers + assignments — the gate that makes live GPS tracking possible.
+              Recorded driver accounts and shipment assignments, not a confirmation of current GPS.
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={loadAll} className="h-9">
@@ -209,22 +209,22 @@ export function AdminDeliveriesPage() {
         ) : (
           <>
             {/* Stats strip */}
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Card className="border-none shadow-sm dark:bg-gray-800">
                 <CardContent className="p-4">
-                  <p className="text-xs font-medium text-gray-500 dark:text-gray-400 dark:text-gray-500">Drivers</p>
+                  <p className="text-xs font-medium text-gray-500 dark:text-gray-400 dark:text-gray-500">Driver accounts (latest {drivers.length})</p>
                   <p className="mt-1 text-2xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="drivers-count">{drivers.length}</p>
                 </CardContent>
               </Card>
               <Card className="border-none shadow-sm dark:bg-gray-800">
                 <CardContent className="p-4">
                   <p className="text-xs font-medium text-gray-500 dark:text-gray-400 dark:text-gray-500">Active assignments</p>
-                  <p className="mt-1 text-2xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="assignments-active">{activeCount}</p>
+                  <p className="mt-1 text-2xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="assignments-active">{assignmentCounts.active}</p>
                 </CardContent>
               </Card>
               <Card className="border-none shadow-sm dark:bg-gray-800">
                 <CardContent className="p-4">
-                  <p className="text-xs font-medium text-gray-500 dark:text-gray-400 dark:text-gray-500">Assignable sub-orders</p>
+                  <p className="text-xs font-medium text-gray-500 dark:text-gray-400 dark:text-gray-500">Assignable sub-orders (recent orders)</p>
                   <p className="mt-1 text-2xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="assignable-count">{assignableSubOrders.length}</p>
                 </CardContent>
               </Card>
@@ -282,20 +282,20 @@ export function AdminDeliveriesPage() {
                     {assignableSubOrders.length > 0 ? (
                       <select
                         id="asg-sub"
-                        value={aSubOrder}
+                        value={assignableSubOrders.some(so=>so.id===aSubOrder)?aSubOrder:''}
                         onChange={(e) => setASubOrder(e.target.value)}
                         className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                       >
-                        <option value="">Pick an in-transit sub-order…</option>
+                        <option value="">Pick a shipment from recent orders…</option>
                         {assignableSubOrders.map((so) => (
                           <option key={so.id} value={so.id}>
                             {so.orderNumber} · {so.status} · {so.id.slice(-8)}
                           </option>
                         ))}
                       </select>
-                    ) : (
-                      <Input placeholder="Sub-order ID" value={aSubOrder} onChange={(e) => setASubOrder(e.target.value)} className="h-10" />
-                    )}
+                    ) : <p className="text-xs text-slate-600 dark:text-neutral-300">No assignable shipments in the recent-orders preview.</p>}
+                    <Label htmlFor="asg-exact" className="text-xs">Or exact shipment ID from a recorded order</Label>
+                    <Input id="asg-exact" value={aSubOrder} onChange={(e) => setASubOrder(e.target.value)} className="h-10" />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="asg-drv" className="text-xs">Driver</Label>
@@ -321,8 +321,7 @@ export function AdminDeliveriesPage() {
                     </p>
                   )}
                   <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                    One active driver per sub-order — assigning supersedes the previous assignment. Delivered,
-                    cancelled or returned sub-orders refuse assignment.
+                    One active driver per sub-order. Repeating the same assignment preserves its recorded positions; choosing a different driver closes the prior assignment. Delivered, cancelled or returned shipments refuse assignment.
                   </p>
                 </CardContent>
               </Card>
@@ -342,7 +341,7 @@ export function AdminDeliveriesPage() {
                     No drivers yet — create the first account above.
                   </p>
                 ) : (
-                  <div className="max-h-64 overflow-y-auto">
+                  <div className="max-h-64 overflow-auto">
                     <table className="w-full text-sm">
                       <thead className="sticky top-0 bg-white dark:bg-gray-900 dark:bg-gray-800">
                         <tr className="text-left text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 border-b">
@@ -379,18 +378,19 @@ export function AdminDeliveriesPage() {
                   <PackageSearch className="w-4 h-4 text-primary" />
                   Assignment feed
                 </CardTitle>
+                <p className="text-xs text-slate-600 dark:text-neutral-300">Showing {assignments.length} of {assignmentCounts.total} recorded assignments (newest first).</p>
               </CardHeader>
               <CardContent>
                 {assignments.length === 0 ? (
                   <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 py-6 text-center">
-                    No assignments yet — assign a driver to arm live tracking.
+                    No recorded assignments yet.
                   </p>
                 ) : (
                   <div className="max-h-80 overflow-y-auto space-y-2">
                     {assignments.map((a) => (
                       <div key={a.id} className="flex flex-col md:flex-row md:items-center gap-2 md:gap-3 p-3 rounded-xl bg-gray-50 dark:bg-gray-950 dark:bg-gray-900/60 border border-gray-100 dark:border-gray-800 dark:border-gray-700">
                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                          {a.status === 'active'
+                          {a.trackingActive
                             ? <CircleCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                             : <Ban className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400 shrink-0" />}
                           <div className="min-w-0">
@@ -402,9 +402,10 @@ export function AdminDeliveriesPage() {
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 md:gap-3 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 md:gap-3">
                           {a.subOrderStatus && <Badge variant="outline" className="text-[10px] capitalize">{a.subOrderStatus}</Badge>}
                           {assignmentChip(a.status)}
+                          {a.status === 'active' && !a.trackingActive && <Badge variant="outline">Closed shipment</Badge>}
                           <span className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 whitespace-nowrap">{bdtTime(a.assignedAt)}</span>
                         </div>
                       </div>

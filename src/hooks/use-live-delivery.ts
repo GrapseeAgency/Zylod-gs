@@ -18,7 +18,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { io, type Socket } from 'socket.io-client'
+import { io } from 'socket.io-client'
+import type {DeliveryPositionState} from '@/lib/delivery-position'
 
 export interface LivePing {
   lat: number
@@ -31,6 +32,9 @@ export interface LivePing {
 
 export interface LiveLeg {
   subOrderId: string
+  assignmentId:string
+  assignedAt:string
+  positionState:DeliveryPositionState
   status: string
   driver: { id: string; name: string }
   latestPing: LivePing | null
@@ -55,6 +59,9 @@ export interface LiveDestination {
 
 export interface LiveDeliveryData {
   live: true
+  trackingStatus:DeliveryPositionState
+  observedAt:string
+  positionSubOrderId:string|null
   orderNumber: string
   legs: LiveLeg[]
   destination: LiveDestination | null
@@ -64,6 +71,8 @@ export interface LiveDeliveryData {
 
 export interface LiveDeliveryUnavailable {
   live: false
+  trackingStatus?:'inactive'
+  observedAt?:string
   reason: string
   message: string
   orderNumber?: string
@@ -86,144 +95,84 @@ const ROOM_TOKEN_REFRESH_MS = 8 * 60 * 1000
  */
 export type LiveFeedStatus = 'connecting' | 'live' | 'denied'
 
-export function useLiveDelivery(orderId: string, enabled = true) {
-  const [data, setData] = useState<LiveDeliveryResponse | null>(null)
-  const [loading, setLoading] = useState(enabled && !!orderId)
-  const [error, setError] = useState<string | null>(null)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
-  const [socketConnected, setSocketConnected] = useState(false)
-  const [liveFeed, setLiveFeed] = useState<LiveFeedStatus>('connecting')
+type SnapshotState={scope:string;data:LiveDeliveryResponse|null;loading:boolean;error:string|null;lastUpdated:Date|null}
+type ActiveScope={orderId:string;disposed:boolean;pending:boolean;again:boolean;controller:AbortController|null}
+const emptySnapshot=(scope:string,loading:boolean):SnapshotState=>({scope,data:null,loading,error:null,lastUpdated:null})
+type Connection={scope:string;connected:boolean;feed:LiveFeedStatus}
 
-  const socketRef = useRef<Socket | null>(null)
-  const mountedRef = useRef(true)
+export function useLiveDelivery(orderId:string,enabled=true){
+ const [snapshot,setSnapshot]=useState(()=>emptySnapshot(orderId,enabled&&!!orderId))
+ const [connection,setConnection]=useState<Connection>({scope:orderId,connected:false,feed:'connecting'})
+ const current=useRef<ActiveScope|null>(null)
 
-  const refresh = useCallback(async () => {
-    if (!orderId) return
-    try {
-      const res = await fetch(
-        `/api/delivery/orders/${encodeURIComponent(orderId)}/live`,
-        { credentials: 'include' }
-      )
-      if (!mountedRef.current) return
-      if (res.status === 401) {
-        setError('Sign in to view live delivery tracking.')
-      } else if (res.status === 403) {
-        setError('You do not have access to this delivery.')
-      } else if (res.status === 429) {
-        setError('Too many refresh requests — waiting a moment.')
-      } else if (!res.ok) {
-        setError(`Live delivery service error (${res.status}).`)
-      } else {
-        const json = (await res.json()) as LiveDeliveryResponse
-        setData(json)
-        setError(null)
-        setLastUpdated(new Date())
-      }
-    } catch {
-      if (mountedRef.current) setError('Could not reach the delivery service.')
-    } finally {
-      if (mountedRef.current) setLoading(false)
-    }
-  }, [orderId])
+ const refresh=useCallback(async function refreshRecorded(){
+  const scope=current.current
+  if(!enabled||!orderId||!scope||scope.disposed||scope.orderId!==orderId)return
+  // Pings, polling and manual refresh all request the same persisted snapshot.
+  // Coalesce while one fetch is in flight, then refresh once more if needed.
+  if(scope.pending){scope.again=true;return}
+  scope.pending=true
+  const controller=new AbortController();scope.controller=controller
+  const active=()=>current.current===scope&&!scope.disposed&&!controller.signal.aborted
+  setSnapshot(previous=>({...((previous.scope===orderId)?previous:emptySnapshot(orderId,true)),loading:true}))
+  try{
+   const res=await fetch(`/api/delivery/orders/${encodeURIComponent(orderId)}/live`,{credentials:'include',cache:'no-store',signal:controller.signal})
+   if(!active())return
+   if(!res.ok){
+    const message=res.status===401?'Sign in to view delivery tracking.':res.status===403?'Unable to view this delivery.':res.status===404?'This order is no longer available.':res.status===429?'Too many refresh requests — waiting a moment.':`Delivery service error (${res.status}).`
+    setSnapshot(previous=>({...previous,scope:orderId,loading:false,error:message,...([401,403,404].includes(res.status)?{data:null,lastUpdated:null}:{})}))
+   }else{
+    const json=await res.json() as LiveDeliveryResponse
+    if(active())setSnapshot({scope:orderId,data:json,loading:false,error:null,lastUpdated:new Date()})
+   }
+  }catch{
+   if(active())setSnapshot(previous=>({...previous,scope:orderId,loading:false,error:'Could not reach the delivery service.'}))
+  }finally{
+   scope.pending=false;scope.controller=null
+   if(active()){
+    setSnapshot(previous=>previous.scope===orderId?{...previous,loading:false}:previous)
+    if(scope.again){scope.again=false;void refreshRecorded()}
+   }
+  }
+ },[orderId,enabled])
 
-  // Initial fetch + polling fallback while socket is down
-  useEffect(() => {
-    mountedRef.current = true
-    if (!orderId || !enabled) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    refresh()
+ useEffect(()=>{
+  if(!orderId||!enabled)return
+  const scope:ActiveScope={orderId,disposed:false,pending:false,again:false,controller:null}
+  current.current=scope
+  queueMicrotask(()=>{if(!scope.disposed){setSnapshot(emptySnapshot(orderId,true));void refresh()}})
+  const interval=setInterval(()=>{if(!document.hidden)void refresh()},POLL_MS)
+  const visible=()=>{if(!document.hidden)void refresh()}
+  document.addEventListener('visibilitychange',visible)
+  return()=>{scope.disposed=true;scope.controller?.abort();if(current.current===scope)current.current=null;clearInterval(interval);document.removeEventListener('visibilitychange',visible)}
+ },[orderId,enabled,refresh])
 
-    const interval = setInterval(() => {
-      if (!document.hidden) refresh()
-    }, POLL_MS)
+ useEffect(()=>{
+  if(!orderId||!enabled)return
+  let disposed=false
+  queueMicrotask(()=>{if(!disposed)setConnection({scope:orderId,connected:false,feed:'connecting'})})
+  const socket=io('/?XTransformPort=3005',{path:'/',transports:['polling','websocket'],reconnectionDelay:2000})
+  const subscribeWithToken=async()=>{
+   try{
+    const res=await fetch(`/api/delivery/orders/${encodeURIComponent(orderId)}/room-token`,{credentials:'include',cache:'no-store'})
+    if(disposed||!socket.connected)return
+    const body=res.ok?await res.json():null
+    if(disposed||!socket.connected)return
+    if(typeof body?.token!=='string'||!body.token){setConnection({scope:orderId,connected:true,feed:'denied'});return}
+    socket.emit('subscribe',{orderId,token:body.token})
+   }catch{if(!disposed&&socket.connected)setConnection({scope:orderId,connected:true,feed:'denied'})}
+  }
+  socket.on('connect',()=>{if(disposed)return;setConnection({scope:orderId,connected:true,feed:'connecting'});void refresh();void subscribeWithToken()})
+  socket.on('disconnect',()=>{if(!disposed)setConnection({scope:orderId,connected:false,feed:'connecting'})})
+  socket.on('connect_error',()=>{if(!disposed)setConnection({scope:orderId,connected:false,feed:'connecting'})})
+  socket.on('subscribe:ok',()=>{if(!disposed){setConnection({scope:orderId,connected:true,feed:'live'});void refresh()}})
+  socket.on('subscribe:denied',()=>{if(!disposed)setConnection({scope:orderId,connected:socket.connected,feed:'denied'})})
+  socket.on('delivery:ping',()=>{if(!disposed)void refresh()})
+  const tokenTimer=setInterval(()=>{if(!disposed&&socket.connected)void subscribeWithToken()},ROOM_TOKEN_REFRESH_MS)
+  return()=>{disposed=true;clearInterval(tokenTimer);socket.removeAllListeners();socket.disconnect()}
+ },[orderId,enabled,refresh])
 
-    return () => {
-      mountedRef.current = false
-      clearInterval(interval)
-    }
-  }, [orderId, enabled, refresh])
-
-  // Signed room token: same auth pattern as the /live snapshot fetch
-  // (credentials: 'include'); 401/403 → null → honest polling-only state.
-  const fetchRoomToken = useCallback(async (): Promise<string | null> => {
-    try {
-      const res = await fetch(
-        `/api/delivery/orders/${encodeURIComponent(orderId)}/room-token`,
-        { credentials: 'include' }
-      )
-      if (!mountedRef.current || !res.ok) return null
-      const json = (await res.json()) as { success?: boolean; token?: unknown }
-      return typeof json.token === 'string' && json.token.length > 0 ? json.token : null
-    } catch {
-      return null
-    }
-  }, [orderId])
-
-  // socket.io push channel (signed room tokens required by the server)
-  useEffect(() => {
-    if (!orderId || !enabled) return
-    let disposed = false
-    let tokenTimer: ReturnType<typeof setInterval> | null = null
-
-    const subscribeWithToken = async () => {
-      const token = await fetchRoomToken()
-      if (disposed) return
-      if (!token) {
-        // No token → the server would (and must) refuse the join. Polling
-        // via the authed REST API keeps the data honest; no fake push.
-        setLiveFeed('denied')
-        return
-      }
-      socket.emit('subscribe', { orderId, token })
-    }
-
-    const socket = io('/?XTransformPort=3005', {
-      path: '/',
-      transports: ['polling', 'websocket'],
-      reconnectionDelay: 2_000,
-    })
-    socketRef.current = socket
-
-    socket.on('connect', () => {
-      if (disposed) return
-      setSocketConnected(true)
-      void subscribeWithToken()
-    })
-    socket.on('disconnect', () => {
-      if (!disposed) setSocketConnected(false)
-    })
-    socket.on('subscribe:ok', () => {
-      if (disposed) return
-      setSocketConnected(true)
-      setLiveFeed('live')
-    })
-    socket.on('subscribe:denied', () => {
-      if (disposed) return
-      setLiveFeed('denied')
-    })
-    // A fresh driver ping arrived → pull a full snapshot (route/ETA included)
-    socket.on('delivery:ping', () => {
-      if (!disposed) refresh()
-    })
-
-    // Re-subscribe with a fresh token before the 10-min token expiry.
-    tokenTimer = setInterval(() => {
-      if (disposed || !socket.connected) return
-      void subscribeWithToken()
-    }, ROOM_TOKEN_REFRESH_MS)
-
-    return () => {
-      disposed = true
-      if (tokenTimer) clearInterval(tokenTimer)
-      socket.removeAllListeners()
-      socket.disconnect()
-      socketRef.current = null
-      setSocketConnected(false)
-    }
-  }, [orderId, enabled, refresh, fetchRoomToken])
-
-  return { data, loading, error, lastUpdated, socketConnected, liveFeed, refresh }
+ const isCurrent=enabled&&snapshot.scope===orderId
+ const isConnected=enabled&&connection.scope===orderId
+ return {data:isCurrent?snapshot.data:null,loading:enabled&&!!orderId?(isCurrent?snapshot.loading:true):false,error:isCurrent?snapshot.error:null,lastUpdated:isCurrent?snapshot.lastUpdated:null,socketConnected:isConnected&&connection.connected,liveFeed:isConnected?connection.feed:'connecting',refresh}
 }

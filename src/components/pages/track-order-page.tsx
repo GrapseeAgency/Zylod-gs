@@ -1,14 +1,16 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import LiveDeliverySection from '@/components/maps/live-delivery-section'
 import {
   ArrowLeft, Truck, Package, Check, Copy,
-  CheckCircle2, PackageSearch, AlertCircle, LogIn, XCircle
+  CheckCircle2, PackageSearch, AlertCircle, LogIn, XCircle, RefreshCw
 } from 'lucide-react'
 import { PageLoader } from '@/components/ui/page-loader'
+import { useRecordedOrder } from '@/hooks/use-recorded-order'
+import { overallOrderStatus } from '@/lib/order-overall-status'
 
 /**
  * REAL order tracking — no fake carriers, no invented tracking events,
@@ -49,35 +51,8 @@ interface ApiOrder {
   subOrders: ApiSubOrder[]
 }
 
-/** Real subOrder statuses → 4-step progress stage (Confirmed=1 … Delivered=4). */
 const STAGE_BY_STATUS: Record<string, number> = {
-  pending: 1,
-  confirmed: 1,
-  processing: 1,
-  packed: 2,
-  shipped: 3,
-  delivered: 4,
-  returned: 3,
-  cancelled: 1,
-}
-
-/** Overall badge, derived only from real subOrder statuses. */
-function deriveBadge(subOrders: ApiSubOrder[]): string {
-  const statuses = subOrders.map((s) => (s.status || 'pending').toLowerCase())
-  if (statuses.length === 0) return 'PROCESSING'
-  if (statuses.every((s) => s === 'delivered')) return 'DELIVERED'
-  if (statuses.some((s) => s === 'shipped')) return 'IN TRANSIT'
-  if (statuses.some((s) => s === 'cancelled')) return 'CANCELLED'
-  return 'PROCESSING'
-}
-
-/** Furthest stage actually reached by any non-cancelled subOrder. */
-function deriveStage(subOrders: ApiSubOrder[]): number {
-  const statuses = subOrders
-    .filter((s) => (s.status || '').toLowerCase() !== 'cancelled')
-    .map((s) => (s.status || 'pending').toLowerCase())
-  if (statuses.length === 0) return 1
-  return statuses.reduce((max, s) => Math.max(max, STAGE_BY_STATUS[s] ?? 1), 1)
+  pending: 0, confirmed: 1, processing: 1, packed: 2, shipped: 3, delivered: 4,
 }
 
 function formatDate(iso: string): string {
@@ -106,54 +81,8 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
 
-  const [order, setOrder] = useState<ApiOrder | null>(null)
-  const [loading, setLoading] = useState(!!orderId)
-  const [error, setError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [notFound, setNotFound] = useState(false)
+  const {order,loading,error,needsAuth,notFound,lastUpdated,refresh:loadOrder}=useRecordedOrder<ApiOrder>(orderId)
   const [copiedId, setCopiedId] = useState<string | null>(null)
-
-  const loadOrder = useCallback(async () => {
-    if (!orderId) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    setError('')
-    setNeedsAuth(false)
-    setNotFound(false)
-    try {
-      const res = await fetch(`/api/orders/${orderId}`, { credentials: 'include' })
-      const json = await res.json().catch(() => null)
-
-      if (res.status === 401) {
-        setNeedsAuth(true)
-        setError(json?.error || 'Authentication required')
-        setOrder(null)
-        return
-      }
-      if (res.status === 404) {
-        setNotFound(true)
-        setOrder(null)
-        return
-      }
-      if (!res.ok || !json?.success) {
-        setError(json?.error || `Could not load the order (HTTP ${res.status})`)
-        setOrder(null)
-        return
-      }
-      setOrder(json.data as ApiOrder)
-    } catch {
-      setError('Network error while loading the order. Check your connection and retry.')
-      setOrder(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [orderId])
-
-  useEffect(() => {
-    loadOrder()
-  }, [loadOrder])
 
   const handleCopy = (id: string, value: string) => {
     navigator.clipboard?.writeText(value)
@@ -187,8 +116,10 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
   const subOrders = order ? (Array.isArray(order.subOrders) ? order.subOrders : []) : []
   const statuses = subOrders.map((s) => (s.status || 'pending').toLowerCase())
   const allDelivered = statuses.length > 0 && statuses.every((s) => s === 'delivered')
-  const overallBadge = deriveBadge(subOrders)
-  const stage = deriveStage(subOrders)
+  const overall = overallOrderStatus(statuses)
+  const overallBadge = overall === 'shipped' ? 'IN TRANSIT' : overall.toUpperCase()
+  const uniform = statuses.length > 0 && statuses.every(status => status === statuses[0])
+  const stage = uniform ? STAGE_BY_STATUS[statuses[0]] : undefined
 
   const BadgeIcon =
     overallBadge === 'DELIVERED' ? CheckCircle2 : overallBadge === 'IN TRANSIT' ? Truck : overallBadge === 'CANCELLED' ? XCircle : Package
@@ -197,17 +128,9 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
       ? 'bg-emerald-600'
       : overallBadge === 'CANCELLED'
         ? 'bg-red-500'
-        : overallBadge === 'PROCESSING'
+        : overallBadge === 'PENDING'
           ? 'bg-neutral-800 dark:bg-neutral-600'
           : 'bg-primary'
-
-  const etaCandidates = subOrders
-    .map((s) => s.estimatedDelivery)
-    .filter((v): v is string => typeof v === 'string' && v.length > 0)
-    .map((iso) => ({ iso, t: new Date(iso).getTime() }))
-    .filter((c) => !Number.isNaN(c.t))
-    .sort((a, b) => a.t - b.t)
-  const estimatedDelivery = etaCandidates.length > 0 ? formatDate(etaCandidates[0].iso) : null
 
   const trackingEvents = subOrders
     .flatMap((so) =>
@@ -244,7 +167,7 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
         </div>
       </div>
 
-      <main className="px-4 -mt-8 relative z-20 space-y-4 max-w-lg mx-auto">
+      <main className="px-4 py-4 relative z-20 space-y-4 max-w-lg mx-auto">
         {/* Sign-in required (401) */}
         {needsAuth && (
           <div className="bg-white dark:bg-card rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center">
@@ -296,6 +219,7 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
             <AlertCircle className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
             <div className="flex-1 min-w-0">
               <p className="text-xs font-bold text-red-700 dark:text-red-300">{error}</p>
+              {order && <p className="text-xs text-red-700 dark:text-red-300">Showing the last recorded order status, not a current confirmation.</p>}
               <Button
                 onClick={loadOrder}
                 className="mt-2.5 h-9 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl"
@@ -307,12 +231,12 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
         )}
 
         {/* Loading — standard page loader while order data fetches */}
-        {loading && !error && (
+        {loading && !order && !error && (
           <PageLoader className="min-h-0 py-10" />
         )}
 
         {/* Real data */}
-        {!loading && !error && !needsAuth && !notFound && order && (
+        {!needsAuth && !notFound && order && (
           <>
             {/* Status Card */}
             <div className="bg-white dark:bg-card rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-lg space-y-5">
@@ -332,22 +256,13 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
                 </span>
               </div>
 
-              {/* Estimated Delivery — only a real supplier-set date */}
-              <div className="text-center py-1">
-                <span className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 block">Estimated Delivery</span>
-                {estimatedDelivery ? (
-                  <div className="text-xl font-black text-primary mt-0.5 tracking-tight">
-                    {estimatedDelivery}
-                  </div>
-                ) : (
-                  <div className="text-sm font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-1">
-                    To be scheduled by the supplier
-                  </div>
-                )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-600 dark:text-neutral-300">{lastUpdated && <>Last successful status refresh: <time dateTime={lastUpdated.toISOString()}>{lastUpdated.toLocaleTimeString()}</time></>}</p>
+                <Button variant="outline" onClick={loadOrder} disabled={loading} className="min-h-11 gap-1.5 text-xs"><RefreshCw className="w-4 h-4"/> Refresh status</Button>
               </div>
-
-              {/* 4-Step Progress — derived only from real subOrder statuses */}
-              <div className="flex items-center justify-between px-2 pt-2 border-t border-slate-100 dark:border-neutral-800">
+              {(!uniform && subOrders.length>1) && <p className="text-xs text-slate-700 dark:text-neutral-300">Shipment statuses differ. See each shipment’s recorded status below.</p>}
+              {stage !== undefined && (
+              <div className="flex items-center justify-between px-1 pt-2 border-t border-slate-100 dark:border-neutral-800">
                 {PROGRESS_STEPS.map((step, idx) => {
                   const position = idx + 1
                   const completed = allDelivered || position < stage
@@ -390,6 +305,7 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
                   )
                 })}
               </div>
+              )}
 
               {/* Live delivery map — only while a shipment is in transit;
                   honest "not active" note when no driver is assigned yet */}
@@ -427,6 +343,9 @@ export function TrackOrderPage({ pageParams: _pageParams }: { pageParams?: Recor
                       </span>
                     </div>
 
+                    {!['delivered','cancelled','returned'].includes(so.status) && so.estimatedDelivery && Number.isFinite(new Date(so.estimatedDelivery).getTime()) && (
+                      <p className="text-xs text-slate-700 dark:text-neutral-300">Supplier-recorded estimated delivery: {formatDate(so.estimatedDelivery)}</p>
+                    )}
                     {so.trackingNumber ? (
                       <div className="flex items-center justify-between bg-white dark:bg-gray-900 rounded-xl px-3 py-2 border border-slate-100 dark:border-neutral-800">
                         <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-mono truncate">

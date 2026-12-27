@@ -1,9 +1,11 @@
 'use client'
 
-import React, { useCallback, useEffect, useState } from 'react'
+import React from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { formatSettlementBdt } from '@/lib/settlement-display'
+import { useRecordedOrder } from '@/hooks/use-recorded-order'
+import { overallOrderStatus } from '@/lib/order-overall-status'
 import {
   AlertTriangle, ArrowLeft, Clock, Headphones, HelpCircle, Home,
   Package, RefreshCw, ShieldCheck, ShoppingCart, Truck, XCircle
@@ -64,16 +66,6 @@ function toTs(iso: string | null): number | null {
   if (!iso) return null
   const t = new Date(iso).getTime()
   return Number.isFinite(t) ? t : null
-}
-
-/** Overall status badge derived ONLY from real sub-order statuses. */
-function deriveBadge(subOrders: ApiSubOrder[]): 'DELIVERED' | 'IN TRANSIT' | 'CANCELLED' | 'PROCESSING' {
-  const statuses = subOrders.map((s) => (s.status || 'pending').toLowerCase())
-  if (statuses.length === 0) return 'PROCESSING'
-  if (statuses.every((s) => s === 'delivered')) return 'DELIVERED'
-  if (statuses.some((s) => s === 'shipped')) return 'IN TRANSIT'
-  if (statuses.some((s) => s === 'cancelled')) return 'CANCELLED'
-  return 'PROCESSING'
 }
 
 /** Icon for a real tracking event, chosen from its real status text. */
@@ -187,43 +179,10 @@ function buildTimelineEvents(order: ApiOrderDetail, formatPrice: (value: number)
 
 export function OrderTimelinePage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
 
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [notFound, setNotFound] = useState(false)
-  const [order, setOrder] = useState<ApiOrderDetail | null>(null)
-
-  const loadOrder = useCallback(async () => {
-    if (!orderId) { setLoading(false); return }
-    setLoading(true)
-    setError('')
-    setNeedsAuth(false)
-    setNotFound(false)
-    try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, { credentials: 'include' })
-      if (res.status === 401) { setNeedsAuth(true); setOrder(null); return }
-      if (res.status === 404) { setNotFound(true); setOrder(null); return }
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        // 403 and other real backend errors: surface the real error text
-        setError(json?.error || `Failed to load order (HTTP ${res.status})`)
-        setOrder(null)
-        return
-      }
-      setOrder(json.data as ApiOrderDetail)
-    } catch {
-      setError('Network error while loading this order. Check your connection and retry.')
-      setOrder(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [orderId])
-
-  useEffect(() => { loadOrder() }, [loadOrder])
+  const {order,loading,error,needsAuth,notFound,lastUpdated,refresh:loadOrder}=useRecordedOrder<ApiOrderDetail>(orderId)
 
   // ── Honest empty / guard states ───────────────────────────────────────
   if (!loading && !orderId) {
@@ -265,7 +224,7 @@ export function OrderTimelinePage({ pageParams: _pageParams }: { pageParams?: Re
     )
   }
 
-  if (!loading && error) {
+  if (!loading && error && !order) {
     return (
       <div className="min-h-screen bg-background pb-20 md:pb-8 text-slate-900 dark:text-neutral-100 flex items-center justify-center px-4">
         <div className="text-center max-w-xs space-y-3">
@@ -281,7 +240,7 @@ export function OrderTimelinePage({ pageParams: _pageParams }: { pageParams?: Re
   }
 
   // ── Loading — the standard page loader (never fake rows) ──────────────
-  if (loading) {
+  if (loading && !order) {
     return <PageLoader />
   }
 
@@ -289,21 +248,15 @@ export function OrderTimelinePage({ pageParams: _pageParams }: { pageParams?: Re
   if (!order) return null
 
   // ── Real derived values ───────────────────────────────────────────────
-  const badge = deriveBadge(order.subOrders)
-  const estDelivery = order.subOrders
-    .map((so) => so.estimatedDelivery)
-    .filter((d): d is string => typeof d === 'string' && d.length > 0)
-    .sort()[0] || null
+  const status=overallOrderStatus(order.subOrders.map(so=>so.status))
+  const badge=status==='shipped'?'IN TRANSIT':status.toUpperCase()
   const shipmentCount = order.subOrders.length
   const supplierCount = new Set(order.subOrders.map((so) => so.supplier?.companyName || '--')).size
-  const timelineEvents = buildTimelineEvents(order, formatPrice)
+  const timelineEvents = buildTimelineEvents(order, formatSettlementBdt)
 
-  const badgeClasses: Record<typeof badge, string> = {
-    'DELIVERED': 'bg-emerald-50 text-emerald-700 border-emerald-100 dark:bg-emerald-950 dark:text-emerald-400 dark:border-emerald-900',
-    'IN TRANSIT': 'bg-rose-50 text-primary border-rose-100 dark:bg-rose-950 dark:text-rose-400 dark:border-rose-900',
-    'CANCELLED': 'bg-red-50 text-red-700 border-red-100 dark:bg-red-950 dark:text-red-400 dark:border-red-900',
-    'PROCESSING': 'bg-amber-50 text-amber-700 border-amber-100 dark:bg-amber-950 dark:text-amber-400 dark:border-amber-900',
-  }
+  const badgeClass=status==='delivered'?'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+    : status==='cancelled'||status==='returned'?'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300'
+    :'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
 
   return (
     <div className="min-h-screen bg-background pb-20 md:pb-8 text-slate-900 dark:text-neutral-100">
@@ -326,15 +279,23 @@ export function OrderTimelinePage({ pageParams: _pageParams }: { pageParams?: Re
         {/* Expected Delivery Card (real data only — no carrier invention) */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-900 dark:text-neutral-100">Expected Delivery</span>
-            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${badgeClasses[badge]}`}>
+            <span className="text-xs font-bold text-slate-900 dark:text-neutral-100">Recorded shipment status</span>
+            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${badgeClass}`}>
               {badge}
             </span>
           </div>
 
-          <div className="text-lg font-black text-primary">
-            {estDelivery ? formatDeliveryDate(estDelivery) : 'To be scheduled by the supplier'}
+          {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error} Showing the last recorded order status.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-600 dark:text-neutral-300">{lastUpdated && <>Last successful refresh: <time dateTime={lastUpdated.toISOString()}>{lastUpdated.toLocaleTimeString()}</time></>}</p>
+            <Button variant="outline" onClick={loadOrder} disabled={loading} className="min-h-11 text-xs gap-1"><RefreshCw className="h-4 w-4"/> Refresh timeline</Button>
           </div>
+          <ul className="space-y-2">
+            {order.subOrders.map(so=><li key={so.id} className="border rounded-lg p-2 text-xs break-words">
+              <p className="font-bold">{so.supplier?.companyName || 'Shipment'}: {so.status}</p>
+              {!['delivered','cancelled','returned'].includes(so.status) && so.estimatedDelivery && toTs(so.estimatedDelivery)!==null && <p>Supplier-recorded estimated delivery: {formatDeliveryDate(so.estimatedDelivery)}</p>}
+            </li>)}
+          </ul>
 
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 pt-1 border-t border-slate-100 dark:border-neutral-800">
             <Truck className="h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
@@ -365,7 +326,7 @@ export function OrderTimelinePage({ pageParams: _pageParams }: { pageParams?: Re
                 </div>
 
                 {/* Event Details Card */}
-                <div className="flex-1 bg-white dark:bg-gray-900 rounded-2xl p-4 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-1">
+                <div className="flex-1 min-w-0 bg-white dark:bg-gray-900 rounded-2xl p-4 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-black text-slate-900 dark:text-neutral-100">{event.title}</h3>
                     <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono shrink-0">

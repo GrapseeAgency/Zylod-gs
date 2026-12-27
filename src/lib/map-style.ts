@@ -48,9 +48,21 @@ export function readThemeTokens(): ThemeTokens {
     }
   }
   const s = getComputedStyle(document.documentElement)
+  // Theme colors include modern OKLCH tokens, which CSS handles but
+  // MapLibre's style specification cannot parse. Resolve actual CSS colors
+  // to browser-rendered sRGB pixels rather than replacing the chosen theme.
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=1
+  const context=canvas.getContext('2d',{willReadFrequently:true})
   const v = (name: string, fallback: string) => {
     const val = s.getPropertyValue(name).trim()
-    return val.length > 0 ? val : fallback
+    if(!val || !context || !CSS.supports('color',val))return fallback
+    context.clearRect(0,0,1,1)
+    context.fillStyle=fallback
+    context.fillStyle=val
+    context.fillRect(0,0,1,1)
+    const [r,g,b,a]=context.getImageData(0,0,1,1).data
+    return a===255?`rgb(${r}, ${g}, ${b})`:`rgba(${r}, ${g}, ${b}, ${a/255})`
   }
   return {
     background: v('--background', '#ffffff'),
