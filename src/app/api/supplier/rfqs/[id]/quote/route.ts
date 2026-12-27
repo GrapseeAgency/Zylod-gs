@@ -9,6 +9,8 @@ import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplie
 import { broadcastRfqActivity } from '@/lib/rfq-activity-notice'
 import { advisoryQuoteQuantity, createRfqOffer, matchesRequestedSku, orderableRequestQuantity, parseRequestedSku, parseRfqOffer, rfqSku, type RfqOffer } from '@/lib/rfq-offer'
 import { rfqErrorResponse, rfqTransaction, RfqContractError } from '@/lib/rfq-write'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactNegotiatedPriceToken } from '@/lib/rfq-negotiated-price'
 import { roundQty } from '@/lib/product-contract'
 
 const QUOTE_LIMIT = { limit:20, windowMs:60_000 }
@@ -30,7 +32,8 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
   if(!rl.ok)return rateLimitResponse(rl)
   const profile=await resolveSupplierProfile(auth.user)
   if(!profile)return NextResponse.json(SUPPLIER_PROFILE_REQUIRED,{status:403})
-  const parsed=quoteBodySchema.safeParse(await request.json().catch(()=>null))
+  const submitted=await readPurchaseInputJson(request).catch(()=>null)
+  const parsed=quoteBodySchema.safeParse(submitted?.body)
   if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid quote'},{status:400})
   const input=parsed.data, actorId=auth.user.id
   if(input.offeredVariantId && !input.offeredProductId)return NextResponse.json({error:'Choose the offered product before its variant'},{status:400})
@@ -59,6 +62,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       let data:{pricePerUnit:number|null;totalPrice:number;deliveryDays:number|null;message:string|null;offeredProductId:string|null;offeredVariantId:string|null;offerSnapshot:string|null;offerMode:string|null}
       if(isBasketMode(rfq.requestMode)){
         if(!input.lines || input.pricePerUnit!==undefined || input.offeredProductId!==undefined || input.offeredVariantId!==undefined)throw new RfqContractError('Quote each basket item separately, without an overall unit price or substitute SKU.',400)
+        if(input.lines.some((line,index)=>!exactNegotiatedPriceToken(submitted?.rfqLinePrices[index]??line.pricePerUnit,line.pricePerUnit)))throw new RfqContractError('Enter exact positive negotiated unit prices with at most two decimal places for every basket line.',400)
         const result=await priceBasket(tx,rfq.items,profile.id,input.lines,rfq.requestMode)
         data={pricePerUnit:null,totalPrice:result.totalPrice,deliveryDays:input.deliveryDays??null,message:input.message??null,
           offeredProductId:null,offeredVariantId:null,offerMode:'basket',offerSnapshot:JSON.stringify(result.resolved.map(r=>r.offer))}
@@ -79,7 +83,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
           if(requested && !matchesRequestedSku(requested,sku))throw new RfqContractError('The requested product/variant or packaging changed. Ask the buyer to make a new request.')
           const available=Math.min(stockBalance(product.stockQuantity),stockBalance(variant?.stockQuantity??product.stockQuantity))
           if(quantity>available)throw new RfqContractError('Not enough sellable stock for this explicit SKU offer.',409,available)
-          if(roundQty(input.pricePerUnit)!==input.pricePerUnit || roundQty(input.pricePerUnit)<=0)throw new RfqContractError('Enter a positive negotiated unit price with at most two decimal places.',400)
+          if(!exactNegotiatedPriceToken(submitted?.rfqPricePerUnit??input.pricePerUnit,input.pricePerUnit) || roundQty(input.pricePerUnit)!==input.pricePerUnit || roundQty(input.pricePerUnit)<=0)throw new RfqContractError('Enter a positive negotiated unit price with at most two decimal places.',400)
           offer=createRfqOffer(sku,quantity,input.pricePerUnit)
           if(!Number.isFinite(offer.totalPrice)||offer.totalPrice<=0)throw new RfqContractError('The quoted total must be finite and greater than zero.',400)
         }

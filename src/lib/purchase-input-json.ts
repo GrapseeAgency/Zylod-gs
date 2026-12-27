@@ -4,14 +4,14 @@
  * and historical idempotency fingerprints. */
 export function parsePurchaseInputJson(text: string) {
   const digits = new WeakMap<object, string>()
-  const reviewedDigits = new WeakMap<object, Partial<Record<"expectedPrice"|"expectedShippingPrice"|"expectedUnitPrice"|"bundleSize"|"samplePrice",string>>>()
+  const reviewedDigits = new WeakMap<object, Partial<Record<"expectedPrice"|"expectedShippingPrice"|"expectedUnitPrice"|"bundleSize"|"samplePrice"|"pricePerUnit",string>>>()
   let needsFallback = false
   const body = JSON.parse(text, function (this: object, key: string, value: unknown, context?: { source?: string }) {
     if (key === 'quantity' && typeof value === 'number') {
       if (typeof context?.source === 'string') digits.set(this, context.source)
       else needsFallback = true
     }
-    if ((key === 'expectedPrice' || key === 'expectedShippingPrice' || key === 'expectedUnitPrice' || key === 'bundleSize' || key === 'samplePrice') && typeof value === 'number') {
+    if ((key === 'expectedPrice' || key === 'expectedShippingPrice' || key === 'expectedUnitPrice' || key === 'bundleSize' || key === 'samplePrice' || key === 'pricePerUnit') && typeof value === 'number') {
       if (typeof context?.source === 'string') {
         const existing = reviewedDigits.get(this) ?? {}
         existing[key]=context.source
@@ -30,7 +30,7 @@ export function parsePurchaseInputJson(text: string) {
   )) : body
   const original = (row: unknown): unknown => row && typeof row === 'object'
     ? digits.get(row) ?? (row as { quantity?: unknown }).quantity : undefined
-  const originalReviewedPrice=(row:unknown,key:'expectedPrice'|'expectedShippingPrice'|'expectedUnitPrice'|'bundleSize'|'samplePrice'):unknown=>row&&typeof row==='object'
+  const originalReviewedPrice=(row:unknown,key:'expectedPrice'|'expectedShippingPrice'|'expectedUnitPrice'|'bundleSize'|'samplePrice'|'pricePerUnit'):unknown=>row&&typeof row==='object'
     ? reviewedDigits.get(row)?.[key] ?? (row as Record<string,unknown>)[key] : undefined
   const originalBasisBundle=(row:unknown)=>row&&typeof row==='object'
     ? originalReviewedPrice((row as {expectedPurchaseBasis?:unknown}).expectedPurchaseBasis,'bundleSize'):undefined
@@ -40,6 +40,8 @@ export function parsePurchaseInputJson(text: string) {
     expectedShippingPrice: originalReviewedPrice(sourceBody,'expectedShippingPrice'),
     expectedUnitPrice: originalReviewedPrice(sourceBody,'expectedUnitPrice'),
     samplePrice: originalReviewedPrice(sourceBody,'samplePrice'),
+    rfqPricePerUnit: originalReviewedPrice(sourceBody,'pricePerUnit'),
+    rfqLinePrices: Array.isArray(sourceBody?.lines)?sourceBody.lines.map((row:unknown)=>originalReviewedPrice(row,'pricePerUnit')) as unknown[]:[] as unknown[],
     expectedPurchaseBasisBundleSize: originalBasisBundle(sourceBody),
     itemExpectedPurchaseBasisBundleSizes:Array.isArray(sourceBody?.items)?sourceBody.items.map(originalBasisBundle) as unknown[]:[] as unknown[],
     itemExpectedUnitPrices: Array.isArray(sourceBody?.items)?sourceBody.items.map((row:unknown)=>originalReviewedPrice(row,'expectedUnitPrice')) as unknown[]:[] as unknown[],
