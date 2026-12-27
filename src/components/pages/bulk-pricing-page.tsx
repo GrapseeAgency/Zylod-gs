@@ -1,522 +1,93 @@
 'use client'
 
-/**
- * Bulk Pricing Calculator — REAL product data only (t187-d).
- *
- * Requires a product context (pageParams.productId | id). With none, it
- * renders an honest "select a product" empty state — it NEVER picks a random
- * product, invents a tier ladder, or fabricates a name/SKU/supplier/stock.
- * Everything shown (base price, tiers, supplier, stock, unit) comes from
- * GET /api/products/[id]; discount percentages are computed from the REAL
- * tier prices vs basePrice. No "Ships Tomorrow" claim (the API has no such
- * field). Add-to-cart carries the real tier price + real priceTiers so
- * checkout math agrees with this calculator.
- */
-import React, { useState, useMemo, useEffect, useCallback } from 'react'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Slider } from '@/components/ui/slider'
-import { PageLoader } from '@/components/ui/page-loader'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
-import { useCartStore } from '@/store/cart-store'
-import { useAuthStore } from '@/store/auth-store'
-import { toast } from 'sonner'
-import {
-  QrCode, Bell, ShoppingCart, FileText,
-  ShieldCheck, Lock, Package, ArrowDownRight,
-  PackageSearch, AlertTriangle, RefreshCw
-} from 'lucide-react'
-
-interface ApiPriceTier {
-  id: string
-  minQty: number
-  maxQty: number | null
-  pricePerUnit: number
-}
-
-interface ApiProduct {
-  id: string
-  name: string
-  slug: string
-  sku: string | null
-  basePrice: number
-  unit: string
-  bundleSize: number | null
-  moq: number
-  maxOrderQty: number | null
-  stockQuantity: number
-  thumbnailUrl: string | null
-  weightKg: number | null
-  supplier: { id: string; companyName: string; verificationStatus: string | null }
-  images: { imageUrl: string; sortOrder: number }[]
-  priceTiers: ApiPriceTier[]
-}
-
-type LoadState = 'loading' | 'ready' | 'no-product' | 'not-found' | 'error'
-
-// A display row: real tier data + the discount derived from basePrice.
-interface TierRow {
-  key: string
-  label: string
-  minQty: number
-  maxQty: number | null
-  price: number
-  discountPercent: number
-  isBase: boolean
-}
-
-export function BulkPricingPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
-  const { addItem } = useCartStore()
-  const pageParams = _pageParams || storeParams || {}
-  const productId = pageParams.productId || pageParams.id || ''
-
-  const [quantity, setQuantity] = useState(1)
-  const [product, setProduct] = useState<ApiProduct | null>(null)
-  const [loadState, setLoadState] = useState<LoadState>('loading')
-  const [errorMsg, setErrorMsg] = useState('')
-
-  useEffect(() => {
-    let mounted = true
-    if (!productId) {
-      setProduct(null)
-      setLoadState('no-product')
-      return
-    }
-    const fetchProduct = async () => {
-      setLoadState('loading')
-      setErrorMsg('')
-      try {
-        const res = await fetch(`/api/products/${encodeURIComponent(productId)}`)
-        const json = await res.json().catch(() => null)
-        if (!mounted) return
-        if (res.ok && json?.success && json.data) {
-          setProduct(json.data as ApiProduct)
-          setLoadState('ready')
-          // Start the calculator at the product's REAL minimum order quantity.
-          setQuantity(Math.max(1, Math.floor(json.data.moq) || 1))
-        } else if (res.status === 404) {
-          setProduct(null)
-          setLoadState('not-found')
-        } else {
-          setProduct(null)
-          setErrorMsg(json?.error || `Request failed (${res.status})`)
-          setLoadState('error')
-        }
-      } catch {
-        if (!mounted) return
-        setProduct(null)
-        setErrorMsg('Network error — could not reach the product service.')
-        setLoadState('error')
-      }
-    }
-
-    fetchProduct()
-    return () => { mounted = false }
-  }, [productId])
-
-  const isBundle = (product?.bundleSize ?? null) != null && (product?.bundleSize ?? 0) > 1
-  const unitLabel = isBundle ? 'bundle' : (product?.unit || 'pcs')
-  const basePrice = product?.basePrice ?? 0
-
-  // Display rows built ONLY from the real tier ladder (ordered by minQty).
-  // discountPercent is derived: how far the REAL tier price sits below base.
-  const tierRows: TierRow[] = useMemo(() => {
-    if (!product) return []
-    const sorted = [...(product.priceTiers || [])].sort((a, b) => a.minQty - b.minQty)
-    const rows: TierRow[] = []
-    const firstMin = sorted[0]?.minQty
-    if (firstMin == null || firstMin > 1) {
-      rows.push({
-        key: 'base',
-        label: firstMin != null ? `1 - ${Math.max(1, Math.floor(firstMin) - 1)}` : 'Any quantity',
-        minQty: 1,
-        maxQty: firstMin != null ? firstMin - 1 : null,
-        price: product.basePrice,
-        discountPercent: 0,
-        isBase: true,
-      })
-    }
-    for (const t of sorted) {
-      const pct = product.basePrice > 0
-        ? Math.max(0, Math.round(((product.basePrice - t.pricePerUnit) / product.basePrice) * 100))
-        : 0
-      rows.push({
-        key: t.id,
-        label: t.maxQty != null ? `${t.minQty} - ${t.maxQty}` : `${t.minQty}+`,
-        minQty: t.minQty,
-        maxQty: t.maxQty,
-        price: t.pricePerUnit,
-        discountPercent: pct,
-        isBase: false,
-      })
-    }
-    return rows
-  }, [product])
-
-  // Same resolution rule as the PDP pricing engine: base price unless a real
-  // tier covers the current quantity. No invented ladder — if the product has
-  // no tiers, the price is simply the base price at every quantity.
-  const activeTier = useMemo(() => {
-    if (!product) return null
-    return tierRows.find(
-      (t) => quantity >= t.minQty && (t.maxQty === null || quantity <= t.maxQty)
-    ) || tierRows[0] || null
-  }, [product, tierRows, quantity])
-
-  const unitPrice = activeTier?.price ?? basePrice
-  const baseSubtotal = basePrice * quantity
-  const volumePrice = unitPrice * quantity
-  const savings = baseSubtotal - volumePrice
-
-  const handleAddToCart = useCallback(async () => {
-    if (!product || !activeTier) return
-    // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
-    if (!useAuthStore.getState().isAuthenticated) {
-      toast.error('Sign in to add products to your cart')
-      navigate('login')
-      return
-    }
-    if (!(await addItem({
-      id: `cart-${product.id}-${Date.now()}`,
-      productId: product.id,
-      productName: product.name,
-      productSlug: product.slug,
-      productImage: product.thumbnailUrl || product.images?.[0]?.imageUrl || null,
-      variantId: null,
-      variantName: null,
-      variantValue: null,
-      quantity,
-      unitPrice: activeTier.price,
-      totalPrice: activeTier.price * quantity,
-      moq: product.moq,
-      maxOrderQty: product.maxOrderQty,
-      supplierId: product.supplier?.id || '',
-      supplierName: product.supplier?.companyName || '',
-      // supplierProfiles has no slug column — honest empty, never invented.
-      supplierSlug: '',
-      unit: product.unit,
-      bundleSize: product.bundleSize ?? null,
-      weightKg: product.weightKg ?? null,
-      priceTiers: (product.priceTiers || []).map((t) => ({
-        minQty: t.minQty,
-        maxQty: t.maxQty,
-        pricePerUnit: t.pricePerUnit,
-      })),
-      basePrice: product.basePrice,
-    }))) return
-    toast.success(`Added ${quantity.toLocaleString()} ${unitLabel} of ${product.name} to cart`)
-    navigate('cart')
-  }, [product, activeTier, quantity, unitLabel, addItem, navigate])
-
-  const browseProducts = () => navigate('product-catalog')
-
-  // ─── Page-level states: loading / no product / not found / error ──────────
-  if (loadState === 'loading') {
-    return (
-      <div className="min-h-screen bg-background">
-        <PageLoader />
-      </div>
-    )
-  }
-
-  if (loadState === 'no-product') {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center px-4">
-        <div className="text-center space-y-3 max-w-sm">
-          <div className="w-14 h-14 rounded-3xl bg-slate-100 dark:bg-card flex items-center justify-center mx-auto">
-            <PackageSearch className="h-7 w-7 text-slate-400 dark:text-neutral-500" />
-          </div>
-          <h1 className="text-base font-black text-slate-900 dark:text-neutral-100">No product selected</h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400">
-            Select a product to see its bulk pricing — every calculator is tied to one real listing and its live tier ladder.
-          </p>
-          <Button onClick={browseProducts} className="bg-primary hover:bg-primary/90 text-white font-bold h-11 rounded-2xl text-xs px-6">
-            Browse Products
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  if (loadState === 'not-found') {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center px-4">
-        <div className="text-center space-y-3 max-w-sm">
-          <div className="w-14 h-14 rounded-3xl bg-slate-100 dark:bg-card flex items-center justify-center mx-auto">
-            <PackageSearch className="h-7 w-7 text-slate-400 dark:text-neutral-500" />
-          </div>
-          <h1 className="text-base font-black text-slate-900 dark:text-neutral-100">Product not found</h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400">
-            This listing may have been removed or is no longer available, so there is no bulk pricing to calculate.
-          </p>
-          <Button onClick={browseProducts} className="bg-primary hover:bg-primary/90 text-white font-bold h-11 rounded-2xl text-xs px-6">
-            Browse Products
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  if (loadState === 'error' || !product) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center px-4">
-        <div className="text-center space-y-3 max-w-sm">
-          <div className="w-14 h-14 rounded-3xl bg-rose-50 dark:bg-rose-950/50 flex items-center justify-center mx-auto">
-            <AlertTriangle className="h-7 w-7 text-primary" />
-          </div>
-          <h1 className="text-base font-black text-slate-900 dark:text-neutral-100">Couldn&apos;t load bulk pricing</h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400">{errorMsg || 'Something went wrong on our side. Please try again.'}</p>
-          <div className="flex items-center justify-center gap-2 pt-1">
-            <Button
-              variant="outline"
-              onClick={() => window.location.reload()}
-              className="h-11 rounded-2xl text-xs font-bold border-slate-200 dark:border-neutral-800 bg-white dark:bg-gray-900 text-slate-700 dark:text-neutral-300 gap-2"
-            >
-              <RefreshCw className="h-4 w-4" /> Retry
-            </Button>
-            <Button onClick={browseProducts} className="bg-primary hover:bg-primary/90 text-white font-bold h-11 rounded-2xl text-xs px-6">
-              Browse Products
-            </Button>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  const supplierVerified = product.supplier?.verificationStatus === 'approved'
-  const productImage = product.thumbnailUrl || product.images?.[0]?.imageUrl || null
-
-  // Slider bounds derive from the REAL moq — never below it (min>max would
-  // break the control for high-MOQ listings).
-  const sliderMin = Math.max(1, Math.floor(product.moq) || 1)
-  const sliderMax = Math.max(sliderMin + 10, 1200)
-
-  return (
-    <div className="min-h-screen bg-background pb-24 md:pb-8 text-slate-900 dark:text-neutral-100">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs md:hidden">
-        <div className="flex items-center justify-between mb-2">
-          <button onClick={() => navigate('home')} className="p-1 text-slate-700 dark:text-neutral-300" title="QR">
-            <QrCode className="h-6 w-6 text-primary" />
-          </button>
-          <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
-          <button onClick={() => navigate("notifications")} className="p-1 text-slate-700 dark:text-neutral-300" title="Notifications" aria-label="Notifications">
-            <Bell className="h-6 w-6" />
-          </button>
-        </div>
-      </header>
-
-      <main className="px-4 py-4 max-w-lg mx-auto space-y-4 md:max-w-3xl lg:max-w-4xl md:py-6 md:space-y-6">
-        {/* Title & SKU */}
-        <div>
-          <h1 className="text-lg md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">
-            Bulk Pricing Calculator
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400 mt-0.5 leading-relaxed">
-            Adjust quantity to see real-time volume discounts for {product.name}
-            {product.sku ? ` (SKU: ${product.sku})` : ''}.
-          </p>
-
-          <div className="flex items-center gap-2 mt-2">
-            <span className="text-[11px] font-bold text-slate-700 dark:text-neutral-300 bg-slate-100 dark:bg-card px-2.5 py-1 rounded-md">
-              In Stock: {Math.floor(product.stockQuantity).toLocaleString()}
-            </span>
-            {product.moq > 1 && (
-              <span className="text-[11px] font-bold text-slate-700 dark:text-neutral-300 bg-slate-100 dark:bg-card px-2.5 py-1 rounded-md">
-                MOQ: {Math.floor(product.moq).toLocaleString()} {unitLabel}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Product Snippet */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-3 border border-slate-200 dark:border-neutral-800 flex items-center gap-3 shadow-2xs">
-          <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-card overflow-hidden shrink-0 flex items-center justify-center">
-            {productImage ? (
-              <img src={productImage} alt={product.name} className="w-full h-full object-cover" />
-            ) : (
-              <Package className="h-8 w-8 text-slate-300 dark:text-neutral-600" />
-            )}
-          </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100 line-clamp-1">{product.name}</h3>
-            <p className="text-[10px] text-slate-400 dark:text-neutral-500 mt-0.5 truncate">
-              Supplier: {product.supplier?.companyName || 'Unknown supplier'}
-              {supplierVerified ? ' • Verified Supplier' : ''}
-            </p>
-            <p className="text-xs font-bold text-primary mt-1">
-              Base Price: {formatPrice(product.basePrice)} / {unitLabel}
-            </p>
-          </div>
-        </div>
-
-        {/* Quantity Selector Slider */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">Select Quantity</span>
-            <div className="bg-primary text-white text-xs font-black px-3 py-1.5 rounded-xl shadow-xs flex items-center gap-1">
-              <Package className="h-3.5 w-3.5" />
-              <span>{quantity.toLocaleString()} {isBundle ? 'Bundles' : 'Units'}</span>
-            </div>
-          </div>
-
-          <Slider
-            value={[Math.min(quantity, sliderMax)]}
-            min={sliderMin}
-            max={sliderMax}
-            step={1}
-            onValueChange={([val]) => setQuantity(val)}
-            className="py-2"
-          />
-
-          <div className="flex justify-between text-[10px] text-slate-400 dark:text-neutral-500 font-bold px-1">
-            {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-              <span key={f}>
-                {Math.round(sliderMin + (sliderMax - sliderMin) * f).toLocaleString()}
-              </span>
-            ))}
-          </div>
-
-          {/* Current Tier Result Box */}
-          {activeTier && (
-            <div className="bg-slate-50 dark:bg-background rounded-2xl p-4 border border-slate-100 dark:border-neutral-800 text-center space-y-1">
-              <span className="text-[10px] font-black uppercase tracking-wider text-primary">
-                {activeTier.isBase ? 'BASE PRICE (NO TIER AT THIS QUANTITY)' : `CURRENT TIER: ${activeTier.label} ${unitLabel}`}
-              </span>
-              <div className="text-xl md:text-3xl font-black text-slate-900 dark:text-neutral-100">
-                {formatPrice(activeTier.price)} <span className="text-xs font-normal text-slate-500 dark:text-neutral-400">/ {unitLabel}</span>
-              </div>
-              {activeTier.discountPercent > 0 && (
-                <div className="text-xs font-bold text-primary flex items-center justify-center gap-1">
-                  <ArrowDownRight className="h-3.5 w-3.5" />
-                  <span>DISCOUNT APPLIED: {activeTier.discountPercent}% OFF BASE</span>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Volume Discount Tiers Table — real tiers only */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 overflow-hidden shadow-2xs">
-          <div className="px-4 py-3 border-b border-slate-100 dark:border-neutral-800">
-            <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Volume Discount Tiers</h3>
-            {tierRows.length <= 1 && (
-              <p className="text-[10px] text-slate-400 dark:text-neutral-500 mt-0.5">
-                This product has no volume tiers configured — the base price applies at every quantity.
-              </p>
-            )}
-          </div>
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-neutral-800 bg-slate-50 dark:bg-background/70 text-[10px] font-black uppercase text-slate-400 dark:text-neutral-500">
-                <th className="p-3">Quantity</th>
-                <th className="p-3">Unit Price</th>
-                <th className="p-3">Discount</th>
-                <th className="p-3 text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-neutral-800 font-medium">
-              {tierRows.map((t) => {
-                const isActive = activeTier?.key === t.key
-                return (
-                  <tr
-                    key={t.key}
-                    className={`transition-colors ${
-                      isActive ? 'bg-rose-50/60 dark:bg-rose-950/40 font-bold' : 'text-slate-700 dark:text-neutral-300'
-                    }`}
-                  >
-                    <td className="p-3">{t.label}</td>
-                    <td className="p-3">{formatPrice(t.price)}</td>
-                    <td className="p-3 text-primary">
-                      {t.discountPercent > 0 ? `${t.discountPercent}% OFF` : '-'}
-                    </td>
-                    <td className="p-3 text-right">
-                      {isActive ? (
-                        <Badge className="bg-primary text-white border-none text-[9px] font-bold px-2 py-0.5 rounded-full">
-                          Active
-                        </Badge>
-                      ) : null}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Order Summary Card */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border-2 border-rose-100 dark:border-rose-900/60 shadow-sm space-y-3">
-          <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Order Summary</h3>
-
-          <div className="space-y-2 text-xs divide-y divide-slate-50 dark:divide-neutral-800">
-            <div className="flex justify-between py-1 text-slate-500 dark:text-neutral-400">
-              <span>Base Price (1 {unitLabel})</span>
-              <span className="font-semibold text-slate-800 dark:text-neutral-200">{formatPrice(basePrice)}</span>
-            </div>
-            <div className="flex justify-between py-1 text-slate-500 dark:text-neutral-400">
-              <span>Quantity</span>
-              <span className="font-semibold text-slate-800 dark:text-neutral-200">{quantity.toLocaleString()} {unitLabel}</span>
-            </div>
-            <div className="flex justify-between py-1 text-slate-500 dark:text-neutral-400">
-              <span>Subtotal (Base)</span>
-              <span className="line-through text-slate-400 dark:text-neutral-500">{formatPrice(baseSubtotal)}</span>
-            </div>
-            <div className="flex justify-between py-1 text-sm font-black text-primary">
-              <span>Volume Price</span>
-              <span>{formatPrice(volumePrice)}</span>
-            </div>
-          </div>
-
-          {/* Total Savings Highlight — computed from the REAL base vs tier price */}
-          {savings > 0 && (
-            <div className="bg-rose-50/70 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900/60 rounded-2xl p-3 text-center">
-              <span className="text-[10px] font-black uppercase text-primary tracking-wider block">
-                Total Savings
-              </span>
-              <div className="text-lg font-black text-primary mt-0.5">
-                {formatPrice(savings)}
-              </div>
-              <p className="text-[10px] text-slate-500 dark:text-neutral-400 mt-0.5">vs. buying {quantity.toLocaleString()} {unitLabel} at the base price.</p>
-            </div>
-          )}
-
-          {/* Action CTAs */}
-          <div className="space-y-2 pt-2">
-            <Button
-              onClick={handleAddToCart}
-              className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-md"
-            >
-              <ShoppingCart className="h-4 w-4" />
-              Add to Cart
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => navigate('product-detail', { productId: product.id })}
-              className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold h-11 rounded-2xl text-xs flex items-center justify-center gap-2"
-            >
-              <FileText className="h-4 w-4" />
-              Request Formal Quote
-            </Button>
-          </div>
-        </div>
-
-        {/* Trust Badges */}
-        <div className="space-y-2 pt-1 text-xs text-slate-500 dark:text-neutral-400 font-medium">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Trade Assurance protects your orders.</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-primary" />
-            <span>Secure payment processing.</span>
-          </div>
-        </div>
-      </main>
+import React,{useEffect,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {Input} from '@/components/ui/input'
+import {Label} from '@/components/ui/label'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {useCartStore} from '@/store/cart-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {explicitWholesaleHundredths} from '@/lib/explicit-wholesale-decimal'
+import {bdt} from '@/components/rfq/whole-basket'
+import {ArrowLeft,Package,ShoppingCart} from 'lucide-react'
+type Product={id:string;name:string;slug:string;sku:string|null;basePrice:number;unit:string;bundleSize:number|null;currency:string;moq:number;maxOrderQty:number|null;thumbnailUrl:string|null;description:string|null;supplier:{id:string;companyName:string;verificationStatus:string|null}}
+type PriceTier={id:string;minQty:number;maxQty:number|null;pricePerUnit:number;discountPercent:number;label:string}
+type Variant={id:string;sku:string|null;variantName:string;variantValue:string;availableStock:number;priceOverride:number|null}
+type Quote={productId:string;variantId:string|null;productSku:string|null;variantSku:string|null;supplierId:string;quantity:number;unit:string;baseUnit:string;bundleSize:number|null;currency:string;unitPrice:number|null;priceSource:string|null;appliedTierId:string|null;lineTotal:number|null;issue:string|null;pricingBasis:string}
+type Data={product:Product;priceTiers:PriceTier[];currentTier:PriceTier|null;variantOptions:Variant[];stockInfo:{quantity:number;inStock:boolean;shipsBy:null;basis:string};quote:Quote}
+const qty=(s:string)=>{const n=explicitWholesaleHundredths(s,10000);return n!=null&&n>0?n/100:null}
+const issueCopy:Record<string,string>={variant_required:'Choose an exact variant to see its current price.',below_current_moq:'Quantity is below today’s minimum order.',above_current_maximum:'Quantity exceeds today’s maximum order.',insufficient_stock:'Quantity exceeds available stock.',invalid_quantity:'Enter a positive quantity up to 10,000 with at most two decimal places.',unsupported_currency:'This listing currency is unsupported.',pricing_unavailable:'The current price is unavailable.'}
+export function BulkPricingPage({pageParams:_params}:{pageParams?:Record<string,string>}){
+ const {t}=useWebLocale(),{navigate,goBack,pageParams:storeParams}=useNavigationStore(),{user,isAuthenticated}=useAuthStore()
+ const params=_params??storeParams??{},productId=params.productId??params.id??''
+ const [draft,setDraft]=useState(params.quantity??''),[variantId,setVariantId]=useState(params.variantId??'')
+ const [data,setData]=useState<Data|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0),[imageFailed,setImageFailed]=useState(false)
+ const [adding,setAdding]=useState(false),[addError,setAddError]=useState(''),[ambiguous,setAmbiguous]=useState(false),[receipt,setReceipt]=useState<{quantity:number;unitPrice:number|null;totalPrice:number|null}|null>(null)
+ useEffect(()=>{setDraft(params.quantity??'');setVariantId(params.variantId??'');setData(null);setImageFailed(false);setReceipt(null);setAmbiguous(false);setAddError('')},[productId,params.quantity,params.variantId])
+ useEffect(()=>{
+  if(!productId)return
+  const n=draft.trim()?qty(draft):null
+  if(draft.trim()&&n===null){setError(t(issueCopy.invalid_quantity));setLoading(false);return}
+  const c=new AbortController();setLoading(true);setError('')
+  const timer=setTimeout(async()=>{try{
+   const q=new URLSearchParams({...(n!==null?{quantity:String(n)}:{}),...(variantId?{variantId}:{})})
+   const r=await fetch('/api/products/'+encodeURIComponent(productId)+'/bulk-pricing?'+q.toString(),{cache:'no-store',signal:c.signal}),j=await r.json().catch(()=>null)
+   if(!r.ok||!j?.success||!j.data?.quote)throw Error(j?.error||'Bulk pricing unavailable')
+   if(c.signal.aborted)return
+   setData(j.data);if(!draft.trim())setDraft(String(j.data.quote.quantity))
+  }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'Bulk pricing unavailable')}
+  finally{if(!c.signal.aborted)setLoading(false)}},250)
+  return()=>{clearTimeout(timer);c.abort()}
+ },[productId,draft,variantId,retry,t])
+ const product=data?.product,quote=data?.quote,unit=quote?quote.bundleSize?`bundle (${quote.bundleSize} ${quote.baseUnit})`:quote.unit:''
+ const exact=!!quote&&!loading&&!error&&qty(draft)===quote.quantity&&(quote.variantId??'')===variantId&&!quote.issue&&quote.unitPrice!==null&&quote.lineTotal!==null
+ const add=async()=>{
+  if(!exact||!quote||adding||ambiguous||receipt)return
+  if(!isAuthenticated||user?.userType!=='buyer'){setAddError(t('Sign in as a buyer to add products to your cart.'));return}
+  setAdding(true);setAddError('')
+  try{
+   const r=await fetch('/api/cart/bulk',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:[{productId:quote.productId,variantId:quote.variantId,quantity:quote.quantity}]})}),j=await r.json().catch(()=>null)
+   if(!r.ok||!j?.success||!Array.isArray(j.results)){if(r.status>=500||!j){setAmbiguous(true);setAddError(t('The cart addition could not be confirmed. Review your current cart before adding again.'))}else setAddError(j?.error||'Cart addition rejected');return}
+   const result=j.results.find((x:any)=>x.productId===quote.productId&&(x.variantId??null)===quote.variantId)
+   if(result?.status==='rejected'){setAddError(result.reason||'Cart rejected this line.');return}
+   if(!result||!['added','merged'].includes(result.status)||!Number.isFinite(result.quantity)){setAmbiguous(true);setAddError(t('The cart addition could not be confirmed. Review your current cart before adding again.'));return}
+   const item=(j.data?.suppliers??[]).flatMap((s:any)=>Array.isArray(s.items)?s.items:[]).find((x:any)=>x.productId===quote.productId&&(x.variantId??null)===quote.variantId)
+   setReceipt({quantity:result.quantity,unitPrice:typeof item?.unitPrice==='number'?item.unitPrice:null,totalPrice:typeof item?.totalPrice==='number'?item.totalPrice:null})
+   if(user?.id)void useCartStore.getState().syncWithApi(user.id)
+  }catch{setAmbiguous(true);setAddError(t('The cart addition could not be confirmed. Review your current cart before adding again.'))}
+  finally{setAdding(false)}
+ }
+ return <div className="min-h-screen bg-background px-4 py-5 pb-24 md:pb-8 max-w-3xl mx-auto space-y-4">
+  <Button variant="ghost" onClick={goBack} className="min-h-11 px-2 gap-2"><ArrowLeft className="h-4 w-4" aria-hidden/>{t('Back')}</Button>
+  <div><h1 className="text-xl font-bold">{t('Bulk pricing calculator')}</h1><p className="text-sm text-muted-foreground">{t('Check the current price for an exact purchasing unit, variant and wholesale quantity.')}</p></div>
+  {!productId?<section className="rounded-xl border bg-card p-4 space-y-3"><p>{t('Choose a real catalog product to calculate bulk pricing.')}</p><Button className="min-h-11 w-full" onClick={()=>navigate('all-products')}>{t('Browse Products')}</Button></section>:<>
+   {product&&<article className="rounded-xl border bg-card p-4 flex items-start gap-3 min-w-0">
+    <div className="h-20 w-20 rounded-lg bg-muted shrink-0 overflow-hidden grid place-items-center">{product.thumbnailUrl&&!imageFailed?<img src={product.thumbnailUrl} className="h-full w-full object-contain" alt={product.name} onError={()=>setImageFailed(true)}/>:<Package className="h-8 w-8 text-muted-foreground" aria-hidden/>}</div>
+    <div className="min-w-0"><p className="font-bold break-words">{product.name}</p><p className="text-xs text-muted-foreground break-words">{product.supplier.companyName}{product.sku?' · '+product.sku:''}</p>
+     <p className="text-sm mt-2">{t('Purchase unit')}: {unit} · {t('MOQ')}: {product.moq}</p>
     </div>
-  )
+   </article>}
+   <section className="rounded-xl border bg-card p-4 space-y-3">
+    {!!data?.variantOptions.length&&<><Label htmlFor="pricing-variant">{t('Choose the exact variant')}</Label><select id="pricing-variant" value={variantId} onChange={e=>{setVariantId(e.target.value);setReceipt(null);setAddError('')}} disabled={adding||ambiguous} className="w-full min-h-11 rounded-lg border bg-background p-2 text-sm"><option value="">{t('Select a variant')}</option>{data.variantOptions.map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?' · '+v.sku:''} ({v.availableStock})</option>)}</select></>}
+    <Label htmlFor="pricing-quantity">{t('Quantity')}{unit?' ('+unit+')':''}</Label><Input id="pricing-quantity" inputMode="decimal" value={draft} onChange={e=>{setDraft(e.target.value);setReceipt(null);setAddError('')}} className="min-h-11" disabled={adding||ambiguous}/>
+    {loading&&<p role="status" className="text-xs text-muted-foreground">{t('Checking current price…')}</p>}
+    {error&&<div role="alert" className="space-y-2 text-sm text-destructive"><p>{error}</p><Button variant="outline" className="min-h-11" onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>{variantId&&<Button variant="outline" className="min-h-11" onClick={()=>setVariantId('')}>{t('Choose another variant')}</Button>}</div>}
+    {data&&!loading&&!error&&<div className="text-xs text-muted-foreground">{t(data.stockInfo.basis==='product_aggregate'?'Aggregate stock, not a selected variant':'Available stock')}: {data.stockInfo.quantity} {unit}</div>}
+    {quote&&!loading&&!error&&quote.issue&&<p role="status" className="text-sm text-destructive">{t(issueCopy[quote.issue]??'Current pricing unavailable.')}</p>}
+    {exact&&<div className="rounded-lg bg-muted/40 p-3 space-y-2" data-testid="bulk-price-current"><p className="text-xs font-semibold text-muted-foreground">{t(quote!.priceSource==='tier'?'Volume tier':quote!.priceSource==='variant_override'?'Variant price':'Base price')}</p>
+     <p className="text-lg font-bold text-primary">{bdt(quote!.unitPrice)} <span className="text-sm text-muted-foreground">/ {unit}</span></p>
+     <div className="flex items-baseline justify-between gap-2 border-t pt-2"><span className="text-sm">{t('Current goods subtotal')}</span><strong className="text-primary">{bdt(quote!.lineTotal)}</strong></div>
+     <p className="text-xs text-muted-foreground">{t('Prices exclude cart merges, checkout discounts or delivery. No dispatch date is recorded.')}</p></div>}
+   </section>
+   {data&&<section className="rounded-xl border bg-card p-4 space-y-3"><h2 className="font-semibold">{t('Supplier’s listed price tiers')}</h2><p className="text-xs text-muted-foreground">{t('These are the parent listing’s filed tiers. Only the actual server quote shows the applicable rate.')}</p>
+    {!data.priceTiers.length?<p className="text-sm">{t('No listed volume tiers')}</p>:data.priceTiers.map(tier=><div key={tier.id} className={'rounded-lg border p-3 flex items-center justify-between gap-2 '+(exact&&data.currentTier?.id===tier.id?'border-primary bg-primary/5':'')}><div className="min-w-0"><p className="text-sm font-medium">{tier.minQty}{tier.maxQty===null?'+':' – '+tier.maxQty} {unit}</p>{exact&&data.currentTier?.id===tier.id&&<span className="text-xs text-primary">{t('Applicable current tier')}</span>}</div><span className="font-semibold">{bdt(tier.pricePerUnit)} / {unit}</span></div>)}
+   </section>}
+   {receipt&&<section className="rounded-xl border p-4 space-y-2" data-testid="bulk-price-receipt"><h2 className="font-bold">{t('Confirmed cart additions')}</h2><p>{t('Cart quantity')}: {receipt.quantity} {unit} · {t('Actual cart unit price')}: {bdt(receipt.unitPrice)}</p><p>{t('Cart line goods amount')}: {bdt(receipt.totalPrice)}</p><Button className="min-h-11 w-full" onClick={()=>navigate('cart')}>{t('View Cart')}</Button></section>}
+   {addError&&<p role="alert" className="text-sm text-destructive">{addError}</p>}
+   {ambiguous?<Button variant="outline" className="min-h-11 w-full" onClick={()=>navigate('cart')}>{t('Review your current cart')}</Button>:!receipt&&<Button className="min-h-11 w-full gap-2" onClick={()=>void add()} disabled={!exact||adding}><ShoppingCart className="h-4 w-4" aria-hidden/>{t(adding?'Submitting…':'Add reviewed lines to cart')}</Button>}
+   {product&&<Button variant="outline" className="min-h-11 w-full" onClick={()=>navigate('product-detail',{productId:product.id,variantId})}>{t('View Product')}</Button>}
+  </>}
+ </div>
 }
-
 export default BulkPricingPage
