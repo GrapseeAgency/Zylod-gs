@@ -6,7 +6,7 @@ const db=new PrismaClient()
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2RYAAAAASUVORK5CYII=','base64')
 const timestamp=Date.now()
 async function register(role,tag){
- const res=await fetch(base+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json','X-Forwarded-For':'192.0.2.'+(tag+1)},body:JSON.stringify({userType:role,email:role+tag+timestamp+'@example.invalid',authProvider:'email',fullName:'Synthetic local fixture',businessName:'Fixture only',password:'LocalStrong-1234!'})})
+ const res=await fetch(base+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json','X-Forwarded-For':'192.0.2.'+(tag+1)},body:JSON.stringify({userType:role,...(role==='admin'&&process.env.ADMIN_BOOTSTRAP_SECRET?{adminBootstrapSecret:process.env.ADMIN_BOOTSTRAP_SECRET}:{}),email:role+tag+timestamp+'@example.invalid',authProvider:'email',fullName:'Synthetic local fixture',businessName:'Fixture only',password:'LocalStrong-1234!'})})
  assert.equal(res.status,201)
  return res.json()
 }

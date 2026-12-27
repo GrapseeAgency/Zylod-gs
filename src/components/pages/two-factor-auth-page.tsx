@@ -158,7 +158,7 @@ export function TwoFactorAuthPage() {
     try {
       const res = await fetch('/api/auth/2fa/verify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json',...(!isLoginChallenge&&bearerToken?{Authorization:'Bearer '+bearerToken}:{}) },
         body: JSON.stringify({
           userId,
           code: otp,
@@ -226,7 +226,7 @@ export function TwoFactorAuthPage() {
     } finally {
       setIsSubmitting(false)
     }
-  }, [otp, userId, selectedMethod, isLoginChallenge, smsIsRunning, authLogin, navigate])
+  }, [otp, userId, selectedMethod, isLoginChallenge, smsIsRunning, authLogin, navigate,bearerToken])
 
   // ─── Resend SMS Code (challenge mode reuses the setup route; it issues a new code) ───
   const handleResendSms = useCallback(async () => {

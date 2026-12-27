@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import { credentialHash } from '@/lib/auth-challenge'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
@@ -58,8 +59,8 @@ export async function POST(request: NextRequest) {
       const secretProvided =
         typeof body.adminBootstrapSecret === 'string' ? body.adminBootstrapSecret : undefined
       const secretValid =
-        !!bootstrapSecret && !!secretProvided && secretProvided === bootstrapSecret
-      if (adminCount > 0 && !secretValid) {
+        Boolean(bootstrapSecret && secretProvided && Buffer.byteLength(secretProvided)===Buffer.byteLength(bootstrapSecret) && timingSafeEqual(Buffer.from(secretProvided),Buffer.from(bootstrapSecret)))
+      if ((process.env.NODE_ENV === 'production' || adminCount > 0 || bootstrapSecret) && !secretValid) {
         console.log(
           `[AUTH_AUDIT] ADMIN_REGISTER_DENIED | ip=${ip} | reason=${adminCount > 0 ? 'admins_exist' : 'no_secret_configured'}`
         )
@@ -76,8 +77,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!['phone_otp', 'google', 'email'].includes(authProvider)) {
-      return NextResponse.json({ error: 'Invalid authProvider. Must be phone_otp, google, or email' }, { status: 400 })
+    if (!['phone_otp', 'email'].includes(authProvider)) {
+      return NextResponse.json({ error: 'Invalid authProvider. Must be phone_otp or email' }, { status: 400 })
     }
 
     // Password strength validation

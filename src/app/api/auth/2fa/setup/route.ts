@@ -29,6 +29,8 @@ export async function POST(request: NextRequest) {
     const user = await db.users.findUnique({ where: { id: userId } })
     if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 })
 
+    if (user.isTwoFactorEnabled) return NextResponse.json({error:'Authenticator already enabled. Use the approved recovery process to change it.',code:'TWO_FACTOR_ALREADY_ENABLED'}, {status:409})
+
     if (method === 'authenticator') {
       const secret = generateTOTPSecret()
       const accountName = user.email || user.phone || user.id

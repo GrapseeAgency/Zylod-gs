@@ -76,6 +76,12 @@ jobs:
           DATABASE_URL: file:../db/custom.db
         run: bun run build
 
+      - name: Provision isolated fixture admin bootstrap
+        run: |
+          echo "ADMIN_BOOTSTRAP_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "ZYLOD_DEMO_PASSWORD=Fixture-$(openssl rand -hex 16)!" >> "$GITHUB_ENV"
+          echo "ZYLOD_QA_DISPOSABLE_DB=1" >> "$GITHUB_ENV"
+
       - name: Start Zylod server
         run: |
           nohup bunx next start -p 3000 > server.log 2>&1 &

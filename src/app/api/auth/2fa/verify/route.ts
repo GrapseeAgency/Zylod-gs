@@ -1,78 +1,40 @@
-import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
-import { NextRequest, NextResponse } from 'next/server'
-import { verifyTOTPCode } from '@/lib/totp'
+import { NextRequest,NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { createSession, getClientIP } from '@/lib/auth'
+import { authenticateRequest,createSession,getClientIP,setAuthCookie } from '@/lib/auth'
+import { credentialHash } from '@/lib/auth-challenge'
+import { verifyTOTPCode } from '@/lib/totp'
+import { checkRateLimit,rateLimitResponse } from '@/lib/rate-limit'
 
-export async function POST(request: NextRequest) {
-  const rl = checkRateLimit(request, 'auth-2fa-verify', 10, 900000)
-  if (!rl.ok) return rateLimitResponse(rl)
-
-  try {
-    const body = await request.json()
-    const { userId, code, method } = body
-
-    if (!userId || !code) {
-      return NextResponse.json({ error: 'User ID and verification code are required' }, { status: 400 })
+export async function POST(request:NextRequest){
+  const rl=checkRateLimit(request,'auth-2fa-verify',10,900000)
+  if(!rl.ok)return rateLimitResponse(rl)
+  try{
+    const {userId,code,method='authenticator',challengeToken}=await request.json()
+    if(typeof userId!=='string'||typeof code!=='string'||!/^\d{6}$/.test(code)) return NextResponse.json({error:'A user and six-digit code are required'},{status:400})
+    if(method!=='authenticator')return NextResponse.json({error:'SMS two-factor authentication is unavailable.',code:'SMS_2FA_UNAVAILABLE'},{status:503})
+    const user=await db.users.findUnique({where:{id:userId}})
+    if(!user||user.accountStatus!=='active'||!user.twoFactorSecret) return NextResponse.json({error:'Verification unavailable'},{status:403})
+    const auth=await authenticateRequest(request)
+    if(!user.isTwoFactorEnabled){
+      if(!auth.authenticated||auth.user?.id!==userId)return NextResponse.json({error:'Sign in to finish authenticator setup'},{status:401})
+      if(!verifyTOTPCode(user.twoFactorSecret,code))return NextResponse.json({error:'Invalid verification code'},{status:400})
+      await db.users.update({where:{id:userId},data:{isTwoFactorEnabled:true}})
+      return NextResponse.json({success:true,message:'Authenticator enabled'})
     }
-
-    const user = await db.users.findUnique({ where: { id: userId } })
-    if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 })
-
-    if (user.accountStatus !== 'active') {
-      return NextResponse.json({
-        error: 'Account is suspended',
-        code: 'ACCOUNT_SUSPENDED',
-        accountStatus: user.accountStatus,
-        suspension: {
-          reason: user.suspensionReason || 'Your account activity requires a manual review by our security compliance team.',
-          reference: user.suspensionRef || `BD-${user.id.slice(-6).toUpperCase()}`,
-          suspendedAt: user.suspendedAt,
-        },
-      }, { status: 403 })
-    }
-
-    const verificationMethod = method || 'authenticator'
-
-    if (verificationMethod === 'authenticator') {
-      if (!user.twoFactorSecret) {
-        return NextResponse.json({ error: '2FA not set up. Please run setup first.' }, { status: 400 })
-      }
-      if (!verifyTOTPCode(user.twoFactorSecret, code)) {
-        return NextResponse.json({ error: 'Invalid verification code' }, { status: 400 })
-      }
-
-      if (!user.isTwoFactorEnabled) {
-        await db.users.update({
-          where: { id: userId },
-          data: { isTwoFactorEnabled: true },
-        })
-      }
-    } else {
-      return NextResponse.json({error:'SMS two-factor authentication is unavailable. Use an authenticator app.',code:'SMS_2FA_UNAVAILABLE'}, {status:503})
-    }
-
-    // Issue a real session so a 2FA login challenge can complete end-to-end
-    const ip = getClientIP(request)
-    const token = await createSession(user.id, ip, request.headers.get('user-agent') || undefined)
-
-    return NextResponse.json({
-      success: true,
-      message: '2FA verification successful',
-      token,
-      user: {
-        id: user.id,
-        userType: user.userType,
-        email: user.email,
-        phone: user.phone,
-        authProvider: user.authProvider,
-        accountStatus: user.accountStatus,
-        isEmailVerified: user.isEmailVerified,
-        isPhoneVerified: user.isPhoneVerified,
-      },
-    })
-  } catch (error) {
-    console.error('2FA verify error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    const challenge=challengeToken??request.cookies.get('zylod-2fa-challenge')?.value
+    if(typeof challenge!=='string'||!(/^[a-f0-9]{64}$/.test(challenge))) return NextResponse.json({error:'Start a new password sign-in',code:'LOGIN_CHALLENGE_REQUIRED'},{status:401})
+    const where={userId,purpose:'2fa_login',codeHash:credentialHash(challenge),isUsed:false,expiresAt:{gt:new Date()}}
+    const record=await db.otpCodes.findFirst({where})
+    if(!record)return NextResponse.json({error:'Sign-in challenge expired or already used',code:'LOGIN_CHALLENGE_REQUIRED'},{status:401})
+    if(!verifyTOTPCode(user.twoFactorSecret,code))return NextResponse.json({error:'Invalid verification code'},{status:400})
+    const consumed=await db.otpCodes.updateMany({where:{id:record.id,...where},data:{isUsed:true}})
+    if(consumed.count!==1)return NextResponse.json({error:'Sign-in challenge already used',code:'LOGIN_CHALLENGE_REQUIRED'},{status:401})
+    const token=await createSession(userId,getClientIP(request),request.headers.get('user-agent')||undefined)
+    const response=NextResponse.json({success:true,token,user:{id:user.id,userType:user.userType,email:user.email,phone:user.phone,authProvider:user.authProvider,accountStatus:user.accountStatus,isEmailVerified:user.isEmailVerified,isPhoneVerified:user.isPhoneVerified}})
+    response.cookies.set({name:'zylod-2fa-challenge',value:'',httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',path:'/api/auth/2fa/verify',maxAge:0})
+    setAuthCookie(response,token)
+    return response
+  }catch{
+    return NextResponse.json({error:'Authenticator verification failed'},{status:500})
   }
 }

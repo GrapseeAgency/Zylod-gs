@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import bcrypt from 'bcryptjs'
+import { randomBytes } from 'node:crypto'
+import { credentialHash } from '@/lib/auth-challenge'
 import { createSession, getClientIP, setAuthCookie } from '@/lib/auth'
 
 /* ─── Rate limiting (in-memory) ─── */
@@ -147,14 +149,15 @@ export async function POST(request: NextRequest) {
     // Two-factor challenge — do not create a session until the code is verified
     if (user.isTwoFactorEnabled && user.twoFactorSecret) {
       auditLog('LOGIN_2FA_CHALLENGE', user.id, ip, {})
-      return NextResponse.json({
-        success: true,
-        requires2FA: true,
-        userId: user.id,
-        methods: ['authenticator'],
-        hasPhone: Boolean(user.phone),
-        maskedPhone: user.phone ? user.phone.replace(/.(?=.{4})/g, '•') : null,
+      const challengeToken=randomBytes(32).toString('hex')
+      const expiresAt=new Date(Date.now()+5*60*1000)
+      await db.otpCodes.create({data:{userId:user.id,phoneOrEmail:user.email||user.phone||user.id,codeHash:credentialHash(challengeToken),purpose:'2fa_login',expiresAt}})
+      const response=NextResponse.json({
+        success: true, requires2FA: true,userId:user.id,challengeToken,methods:['authenticator'],
+        hasPhone:Boolean(user.phone),maskedPhone:user.phone?user.phone.replace(/.(?=.{4})/g,'•'):null,
       })
+      response.cookies.set({name:'zylod-2fa-challenge',value:challengeToken,httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',path:'/api/auth/2fa/verify',maxAge:300})
+      return response
     }
 
     // Create real session with token stored in DB

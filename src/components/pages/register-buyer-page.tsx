@@ -10,14 +10,12 @@ import { Separator } from '@/components/ui/separator'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { useNavigationStore } from '@/store/navigation-store'
 import { setPendingRegistration } from '@/lib/pending-registration'
-import { openProviderConsent, exchangeSocialConsent } from '@/lib/social-auth'
 import { Phone, ArrowRight, Building2, AlertCircle, Mail, Lock, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 export default function RegisterBuyerPage() {
   const { navigate } = useNavigationStore()
   const [isLoading, setIsLoading] = useState(false)
-  const [googleLoading, setGoogleLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
@@ -90,51 +88,6 @@ export default function RegisterBuyerPage() {
       setError('An unexpected error occurred. Please try again.')
     } finally {
       setIsLoading(false)
-    }
-  }
-
-  const handleGoogleRegister = async () => {
-    setError(null)
-    setGoogleLoading(true)
-
-    try {
-      // Step 1: our own email dialog (no provider is contacted) → real
-      // backend exchange creates/links the buyer account on Zylod's server.
-      const consent = await openProviderConsent('google')
-      if (!consent) {
-        setGoogleLoading(false)
-        return
-      }
-
-      const result = await exchangeSocialConsent('google', consent)
-
-      if (!result.success) {
-        if (result.suspended) {
-          navigate('account-suspended', {
-            email: consent.email,
-            reason: result.suspended.reason,
-            reference: result.suspended.reference,
-            status: 'suspended',
-          })
-          return
-        }
-        setError(result.error || 'Sign-up failed. Please try again.')
-        return
-      }
-
-      if (result.requires2FA && result.userId) {
-        navigate('two-factor-auth', { flow: 'login', userId: result.userId, methods: 'authenticator' })
-        return
-      }
-
-      toast.success('Account ready!', {
-        description: `Signed up as ${consent.email}`,
-      })
-      navigate('home')
-    } catch {
-      setError('Sign-up failed. Please try again.')
-    } finally {
-      setGoogleLoading(false)
     }
   }
 
@@ -291,9 +244,8 @@ export default function RegisterBuyerPage() {
           <Separator className="mt-4" />
 
           <div className="mt-4 space-y-3">
-            <Button variant="outline" className="w-full" onClick={handleGoogleRegister} disabled={googleLoading}>
-              {googleLoading && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-              Continue with Email
+            <Button variant="outline" className="w-full" disabled>
+              Social sign-in unavailable
             </Button>
           </div>
 

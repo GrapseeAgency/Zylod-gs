@@ -6,7 +6,6 @@ import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useMathCaptcha, isRateLimited, recordFailedAttempt, resetRateLimit, useCountdown } from '@/lib/auth-security'
-import { openProviderConsent, exchangeSocialConsent, type SocialProvider } from '@/lib/social-auth'
 import type { LoginApiResponse } from '@/lib/auth-api-types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -90,7 +89,6 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [failedAttempts, setFailedAttempts] = useState(0)
   const [showCaptcha, setShowCaptcha] = useState(false)
-  const [socialLoading, setSocialLoading] = useState<SocialProvider | null>(null)
   const [rateLimitState, setRateLimitState] = useState<{ limited: boolean; remainingMs: number; attemptsRemaining: number }>({ limited: false, remainingMs: 0, attemptsRemaining: 5 })
 
   // Captcha hook — single instance used for both display and validation
@@ -260,98 +258,6 @@ export function LoginPage() {
       setError('Network error. Please check your connection and try again.')
     } finally {
       setIsLoading(false)
-    }
-  }
-
-  /* ─── Email quick sign-in handler ─── */
-  // Honest flow: our own dialog collects the email, then the exchange hits
-  // Zylod's own /api/auth/google account create/link endpoint (the
-  // "g-" providerId is the account-linking key the backend expects).
-  // No Google/Facebook service is contacted — the provider label is a
-  // server-route selector, not an identity claim.
-  const handleSocialLogin = async (provider: SocialProvider) => {
-    setError(null)
-    setSocialLoading(provider)
-
-    try {
-      // Step 1: our email dialog — yields the { email, name } identity
-      const consent = await openProviderConsent(provider)
-
-      if (!consent) {
-        setSocialLoading(null)
-        return
-      }
-
-      // Step 2: exchange with the backend for a real session
-      const result = await exchangeSocialConsent(provider, consent)
-
-      if (!result.success) {
-        if (result.suspended) {
-          navigate('account-suspended', {
-            email: consent.email,
-            reason: result.suspended.reason,
-            reference: result.suspended.reference,
-            status: 'suspended',
-          })
-          setSocialLoading(null)
-          return
-        }
-        setError(result.error || 'Sign-in failed. Please try again.')
-        setSocialLoading(null)
-        return
-      }
-
-      resetRateLimit()
-
-      // Two-factor challenge after social sign-in
-      if (result.requires2FA && result.userId) {
-        navigate('two-factor-auth', {
-          flow: 'login',
-          userId: result.userId,
-          methods: 'authenticator,sms',
-          hasPhone: 'true',
-          maskedPhone: '',
-        })
-        setSocialLoading(null)
-        return
-      }
-
-      if (result.user && result.token) {
-        const user = result.user
-        login(
-          {
-            id: user.id,
-            userType: user.userType as 'buyer' | 'supplier' | 'admin' | null,
-            email: user.email || null,
-            phone: user.phone || null,
-            fullName: null,
-            businessName: null,
-            avatarUrl: null,
-            isProfileComplete: false,
-            profileCompletionPct: 0,
-            // t196: session-truth verification flags — checkout gates COD on them.
-            isEmailVerified: user.isEmailVerified ?? false,
-            isPhoneVerified: user.isPhoneVerified ?? false,
-          },
-          result.token
-        )
-
-        toast.success('Welcome back!', {
-          description: 'Signed in with your email.',
-        })
-
-        if (user.userType === 'supplier') {
-          navigate('supplier-dashboard')
-        } else if (user.userType === 'admin') {
-          navigate('admin-dashboard')
-        } else {
-          navigate('home')
-        }
-      }
-    } catch {
-      setError('Sign-in failed. Please try again.')
-    } finally {
-      setSocialLoading(null)
     }
   }
 
@@ -597,14 +503,11 @@ export function LoginPage() {
           <Button
             type="button"
             variant="outline"
-            disabled={socialLoading !== null}
+            disabled
             className="w-full h-11 bg-white dark:bg-gray-900 border-[#E0E0E0] dark:border-gray-800 hover:bg-[#F8F9FA] dark:bg-gray-950 rounded-lg text-[#1A1A1A] dark:text-white font-medium text-sm shadow-sm disabled:opacity-60"
-            onClick={() => handleSocialLogin('google')}
+            aria-label="Social sign-in unavailable"
           >
-            {socialLoading !== null && (
-              <span className="w-5 h-5 border-2 border-[#E0E0E0] dark:border-gray-800 border-t-primary rounded-full animate-spin" />
-            )}
-            <span>Continue with Email</span>
+            <span>Social sign-in unavailable</span>
           </Button>
         </motion.div>
 

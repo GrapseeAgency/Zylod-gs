@@ -24,6 +24,9 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_PATH = path.join(__dirname, '..', '..', 'db', 'custom.db')
 const BASE = 'http://127.0.0.1:3000'
+const fixturePassword=process.env.ZYLOD_DEMO_PASSWORD
+if(!fixturePassword||!process.env.ADMIN_BOOTSTRAP_SECRET||process.env.ZYLOD_QA_DISPOSABLE_DB!=='1')throw Error('Explicit disposable fixture password and administrator bootstrap required')
+
 const IMG = (f) => `/images/products/${f}`
 
 function makeSession() {
@@ -55,7 +58,7 @@ function makeSession() {
 }
 
 async function registerAndLogin(session, userType, email, password, fullName, businessName) {
-  const payload = { userType, authProvider: 'email', email, password, fullName, ...(businessName ? { businessName } : {}) }
+  const payload = { userType, authProvider: 'email', email, password, fullName, ...(businessName ? { businessName } : {}), ...(userType==='admin'&&process.env.ADMIN_BOOTSTRAP_SECRET?{adminBootstrapSecret:process.env.ADMIN_BOOTSTRAP_SECRET}:{}) }
   const reg = await session('POST', '/api/auth/register', payload)
   if (reg.status !== 201 && reg.status !== 200) throw new Error(`register ${email} -> ${reg.status}: ${JSON.stringify(reg.json).slice(0, 200)}`)
   const login = await session('POST', '/api/auth/login', { email, password })
@@ -66,7 +69,7 @@ const log = (m) => console.log(`[seed] ${m}`)
 
 // ─── 1. Accounts ───────────────────────────────────────────────
 const admin = makeSession()
-await registerAndLogin(admin, 'admin', 'market@zylod.bd', 'Passw0rd!23', 'Zylod Market Admin')
+await registerAndLogin(admin, 'admin', 'market@zylod.bd', fixturePassword, 'Zylod Market Admin')
 log('admin registered')
 
 const SUPPLIERS = [
@@ -81,7 +84,7 @@ const SUPPLIERS = [
 const supplierSessions = {}
 for (const s of SUPPLIERS) {
   const sess = makeSession()
-  await registerAndLogin(sess, 'supplier', s.email, 'Passw0rd!23', s.name, s.company)
+  await registerAndLogin(sess, 'supplier', s.email, fixturePassword, s.name, s.company)
   supplierSessions[s.email] = sess
   log(`supplier registered: ${s.company}`)
 }
@@ -93,7 +96,7 @@ const BUYERS = [
 const buyerSessions = {}
 for (const b of BUYERS) {
   const sess = makeSession()
-  await registerAndLogin(sess, 'buyer', b.email, 'Passw0rd!23', b.name)
+  await registerAndLogin(sess, 'buyer', b.email, fixturePassword, b.name)
   buyerSessions[b.email] = sess
   log(`buyer registered: ${b.name}`)
 }

@@ -45,24 +45,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or expired reset token' }, { status: 400 })
     }
 
-    // Update password and mark token as used
-    await db.$transaction([
-      db.users.update({
-        where: { id: otpRecord.userId },
-        data: { passwordHash: hashedPassword }
-      }),
-      db.otpCodes.update({
-        where: { id: otpRecord.id },
-        data: { isUsed: true }
-      })
-    ])
+    // Consume before changing password. Replays cannot overwrite it. Revoke
+    // existing login sessions and other outstanding reset/login challenges.
+    await db.$transaction(async tx=>{
+      const consumed=await tx.otpCodes.updateMany({where:{id:otpRecord.id,isUsed:false,expiresAt:{gt:new Date()}},data:{isUsed:true}})
+      if(consumed.count!==1)throw Error('RESET_ALREADY_USED')
+      await tx.users.update({where:{id:otpRecord.userId!},data:{passwordHash:hashedPassword}})
+      await tx.sessions.deleteMany({where:{userId:otpRecord.userId!}})
+      await tx.otpCodes.updateMany({where:{userId:otpRecord.userId!,purpose:{in:['reset_password_token','reset_password','2fa_login']},isUsed:false},data:{isUsed:true}})
+    })
 
     return NextResponse.json({ 
       success: true, 
       message: 'Password updated successfully' 
     })
   } catch (error) {
-    console.error('Reset password error:', error)
+    if(error instanceof Error&&error.message==='RESET_ALREADY_USED')return NextResponse.json({error:'Invalid or expired reset token'},{status:400})
+    console.error('Reset password error')
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
