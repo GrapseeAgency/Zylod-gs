@@ -3,7 +3,8 @@
 import { useWebLocale } from '@/lib/web-locale'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import { purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity } from '@/lib/purchase-display'
-import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {isUsableReviewedPurchaseBasis,reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 import React, { useState, useMemo, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -88,19 +89,20 @@ export function CartPage() {
   )
   const clearDraft=(id:string)=>setDrafts(prev=>{const next={...prev};delete next[id];return next})
   const hasUnreviewed=(item:CartItemData)=>drafts[item.id]!==undefined&&exactPurchaseQuantity(drafts[item.id])!==item.quantity
-  const blockedLine=(item:CartItemData)=>!!item.pricingIssue||hasUnreviewed(item)
+  const basisUnavailable=(item:CartItemData)=>!isUsableReviewedPurchaseBasis({unit:item.unit,bundleSize:item.bundleSize})
+  const blockedLine=(item:CartItemData)=>basisUnavailable(item)||!!item.pricingIssue||hasUnreviewed(item)
   const selectedBlocked=selectedItems.some(blockedLine)
   const inputName=(item:CartItemData)=>[item.productName,item.variantName,item.variantValue].filter(Boolean).join(' · ')
   const handleQtyChange = async (item: CartItemData, delta: number) => {
     const stepSize = item.unit === 'kg' ? 0.5 : Math.max(1, Math.round(item.moq / 5))
     const newQty = stepPurchaseQuantity(item.quantity,delta<0?-stepSize:stepSize)
-    if(purchaseDraftIssue(newQty,item.moq,item.maxOrderQty)||useCartStore.getState().syncing)return
+    if(basisUnavailable(item)||purchaseDraftIssue(newQty,item.moq,item.maxOrderQty)||useCartStore.getState().syncing)return
     if(await updateQuantity(item.id,newQty))clearDraft(item.id)
   }
 
   const handleQtyInput = async (item: CartItemData, value: string) => {
     const parsed=exactPurchaseQuantity(value)
-    if(purchaseDraftIssue(value,item.moq,item.maxOrderQty)||parsed===null)return
+    if(basisUnavailable(item)||purchaseDraftIssue(value,item.moq,item.maxOrderQty)||parsed===null)return
     if(parsed===item.quantity){clearDraft(item.id);return}
     if(useCartStore.getState().syncing)return
     if(await updateQuantity(item.id,parsed))clearDraft(item.id)
@@ -117,18 +119,10 @@ export function CartPage() {
   /* Buy a single product — bypasses everything else in the cart */
   const buyThisOnly = (item: CartItemData) => beginCheckout([item])
 
-  /* Task 55-c: bundle line label ONLY — '× N bundles (N×B pcs)' when the line
-     carries bundleSize > 1. Display depth only: totals/pricing unchanged. */
-  const formatLineQty = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 })
-  const lineQtyLabel = (item: CartItemData) => {
-    const b = item.bundleSize ?? null
-    if (b != null && b > 1) {
-      const baseUnit = item.unit === 'bundle' ? 'pcs' : item.unit || 'units'
-      const totalBase = Math.round(item.quantity * b * 100) / 100
-      return `× ${formatLineQty(item.quantity)} bundle${item.quantity === 1 ? '' : 's'} (${formatLineQty(totalBase)} ${baseUnit})`
-    }
-    return `${item.quantity} ${item.unit || 'units'}`
-  }
+  // Show the ordered count and the exact recorded purchasing unit/pack.
+  // Do not infer the contents of a bundle or round a historical pack size.
+  const lineUnit=(item:CartItemData)=>t(reviewedPurchaseUnitLabel({unit:item.unit,bundleSize:item.bundleSize}))
+  const lineQtyLabel=(item:CartItemData)=>String(item.quantity)+' '+lineUnit(item)
 
   /* ─── t195 GUEST WALL — after every hook, before any render branch ─── */
   if (!isAuthed) {
@@ -248,7 +242,8 @@ export function CartPage() {
             {items.map((item) => {
               const checked = isSelected(item.id)
               const draft=drafts[item.id]??String(item.quantity)
-              const issue=purchaseDraftIssue(draft,item.moq,item.maxOrderQty)
+              const invalidBasis=basisUnavailable(item)
+              const issue=invalidBasis?'Recorded purchase basis is unavailable. Ask the supplier to clarify the unit or pack before purchasing.':purchaseDraftIssue(draft,item.moq,item.maxOrderQty)
               const unresolved=hasUnreviewed(item)
               const stepSize=item.unit==="kg"?0.5:Math.max(1,Math.round(item.moq/5))
               return (
@@ -295,12 +290,12 @@ export function CartPage() {
                         <div className="min-w-0 flex-1">
                           <h2 className="text-sm font-bold leading-snug break-words">{item.productName}</h2>
                           <p className="text-xs text-muted-foreground mt-0.5 break-words">
-                            {item.supplierName}{" "}{t("· MOQ")}{" "}{item.moq} {purchasableUnitLabel(item.unit,item.bundleSize)}
+                            {item.supplierName}{" "}{t("· MOQ")}{" "}{item.moq} {lineUnit(item)}
                           </p>
                           {item.variantId&&<p className="text-xs text-muted-foreground break-words">{[item.variantName,item.variantValue].filter(Boolean).join(": ")}</p>}
                           <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5">
-                            <span className="text-sm font-black text-primary">{item.pricingIssue?"—":formatPrice(item.unitPrice)}</span>
-                            <span className="text-[10px] text-muted-foreground">/ {purchasableUnitLabel(item.unit,item.bundleSize)}</span>
+                            <span className="text-sm font-black text-primary">{invalidBasis||item.pricingIssue?"—":formatPrice(item.unitPrice)}</span>
+                            <span className="text-[10px] text-muted-foreground">/ {lineUnit(item)}</span>
                           </div>
                         </div>
                       </div>
@@ -310,7 +305,7 @@ export function CartPage() {
                         {/* Stepper */}
                         <div className="flex items-center border border-border rounded-xl bg-background p-1">
                           <button
-                            disabled={syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,-stepSize),item.moq,item.maxOrderQty)}
+                            disabled={invalidBasis || syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,-stepSize),item.moq,item.maxOrderQty)}
                             onClick={() => handleQtyChange(item, -1)}
                             className="w-11 h-11 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
                             aria-label={t("Decrease quantity")+": "+inputName(item)}
@@ -319,7 +314,7 @@ export function CartPage() {
                           </button>
                           <input
                             value={draft}
-                            disabled={syncing}
+                            disabled={invalidBasis||syncing}
                             onChange={e=>setDrafts(prev=>({...prev,[item.id]:e.target.value}))}
                             onBlur={e=>void handleQtyInput(item,e.target.value)}
                             onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.currentTarget.blur()}}}
@@ -330,7 +325,7 @@ export function CartPage() {
                             aria-describedby={issue?"cart-qty-"+item.id:undefined}
                           />
                           <button
-                            disabled={syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,stepSize),item.moq,item.maxOrderQty)}
+                            disabled={invalidBasis || syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,stepSize),item.moq,item.maxOrderQty)}
                             onClick={() => handleQtyChange(item, 1)}
                             className="w-11 h-11 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
                             aria-label={t("Increase quantity")+": "+inputName(item)}
@@ -341,7 +336,7 @@ export function CartPage() {
 
                         {/* Line total — tier priced */}
                         <div className="text-right">
-                          <div className="text-sm font-black">{item.pricingIssue?"—":formatPrice(item.totalPrice)}</div>
+                          <div className="text-sm font-black">{invalidBasis||item.pricingIssue?"—":formatPrice(item.totalPrice)}</div>
                           <div className="text-[10px] text-muted-foreground">{lineQtyLabel(item)}</div>
                         </div>
                       </div>

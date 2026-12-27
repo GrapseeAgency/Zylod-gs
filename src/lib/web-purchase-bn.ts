@@ -11,4 +11,7 @@ export const bnPurchaseMessages:Record<string,string>={
   "Goods subtotal":"পণ্যের উপমোট",
   "Quote or separate agreement":"দর বা পৃথক চুক্তি",
   "Select item":"পণ্য বাছাই করুন",
+  "Unavailable purchase basis":"ক্রয়ের একক ও প্যাকের তথ্য পাওয়া যাচ্ছে না",
+  "Recorded purchase basis is unavailable. Ask the supplier to clarify the unit or pack before purchasing.":"ক্রয়ের একক ও প্যাকের তথ্য ব্যবহারযোগ্য নয়। কেনার আগে বিক্রেতার কাছে একক বা প্যাকের তথ্য পরিষ্কার করুন।",
+  "kg recorded; purchase basis unavailable":"কেজি রেকর্ড করা আছে; ক্রয়ের একক বা প্যাকের তথ্য পাওয়া যাচ্ছে না",
 }

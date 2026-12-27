@@ -3,7 +3,8 @@
 import { useWebLocale } from '@/lib/web-locale'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import {purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity} from '@/lib/purchase-display'
-import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {isUsableReviewedPurchaseBasis,reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
 import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
 import {reviewMediaKind} from '@/components/reviews/review-draft'
@@ -520,18 +521,20 @@ function DesktopProductDetailPage() {
     }
     return max
   }, [product?.priceTiers, basePrice])
-  const unit = product?.unit || 'pcs'
+  const unit = product?.unit ?? ''
   // Task 55-c bundle semantics: bundleSize > 1 ⇒ the price is PER BUNDLE and
   // the effective per-unit kom-dam price is displayed next to it. Pricing
   // math itself does NOT change — display depth only.
-  const bundleSize = product?.bundleSize ?? null
-  const isBundle = bundleSize != null && bundleSize > 1
-  const priceUnitLabel = isBundle ? 'bundle' : unit
-  const purchasingUnit=purchasableUnitLabel(unit,bundleSize)
-  const quantityIssue=purchaseDraftIssue(quantityText,moq,product?.maxOrderQty,currentVariantStock)
+  const bundleSize = product?.bundleSize
+  const purchaseBasis={unit,bundleSize}
+  const basisUsable=isUsableReviewedPurchaseBasis(purchaseBasis)
+  const isBundle = basisUsable&&bundleSize != null && bundleSize > 1
+  const purchasingUnit=t(reviewedPurchaseUnitLabel(purchaseBasis))
+  const priceUnitLabel = basisUsable?(isBundle?'bundle':unit):purchasingUnit
+  const quantityIssue=basisUsable?purchaseDraftIssue(quantityText,moq,product?.maxOrderQty,currentVariantStock):'Recorded purchase basis is unavailable. Ask the supplier to clarify the unit or pack before purchasing.'
   const variantRequired=!!product?.variants?.length&&!selectedVariant
   const canPurchase=!quantityIssue&&!variantRequired
-  const canRequestQuote=parsedQuantity!==null&&!variantRequired
+  const canRequestQuote=basisUsable&&parsedQuantity!==null&&!variantRequired
   const effectivePerUnit = isBundle && bundleSize ? applicablePrice / bundleSize : applicablePrice
   const maxStock = product?.stockQuantity || 0
   // Task 57-b: the seller's own threshold drives the urgent state; the
@@ -759,10 +762,10 @@ function DesktopProductDetailPage() {
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <ProductQRCodeDialog productId={product?.id || ''} productName={productName} />
-              <ProductShareDialog productId={product?.id || ''} productName={productName} productPrice={basePrice} />
+              <ProductShareDialog productId={product?.id || ''} productName={productName} productPrice={basisUsable?basePrice:undefined} />
               {product && (
                 <SampleRequestDialog
-                  open={sampleOpen}
+                  open={sampleOpen&&basisUsable}
                   onOpenChange={setSampleOpen}
                   productId={product.id}
                   productName={productName}
@@ -784,14 +787,14 @@ function DesktopProductDetailPage() {
             {isBundle && (
               <Badge variant="outline" className="text-xs border-primary/40 text-primary bg-primary/5">
                 <Package className="h-3 w-3 mr-1" />
-                1 bundle = {formatQty(bundleSize ?? 0)} {unit === 'bundle' ? 'pcs' : unit}
+                1 bundle = {String(bundleSize)} {unit}
               </Badge>
             )}
             {/* Task 95: the filed shipping weight — buyers see what couriers quote against */}
-            {product.weightKg != null && Number.isFinite(product.weightKg) && product.weightKg>0 && (
+            {basisUsable&&product.weightKg != null && Number.isFinite(product.weightKg) && product.weightKg>0 && (
               <Badge variant="outline" className="text-xs border-slate-300 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
                 <Truck className="h-3 w-3 mr-1" />
-                {String(product.weightKg)} kg per {isBundle ? 'bundle' : unit === 'pcs' ? 'pc' : unit}
+                {String(product.weightKg)} kg per {isBundle ? 'bundle' : unit}
               </Badge>
             )}
             {/* t279 honesty: stars only when reviews exist — a rating cannot
@@ -816,7 +819,7 @@ function DesktopProductDetailPage() {
                 <div className="flex items-center gap-2">
                   <div className={`h-2.5 w-2.5 rounded-full ${stockStatus.barColor}`} />
                   <span className={`font-medium text-sm ${stockStatus.color}`}>
-                    {currentVariantStock > 0 ? `In Stock: ${formatQty(currentVariantStock)} ${unit} available` : 'Out of Stock'}
+                    {!basisUsable?t('Unavailable purchase basis'):currentVariantStock > 0 ? `In Stock: ${formatQty(currentVariantStock)} ${purchasingUnit} available` : 'Out of Stock'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -832,9 +835,9 @@ function DesktopProductDetailPage() {
                       {t("Live • stock updated")}
                     </Badge>
                   )}
-                  {stockStatus.urgency && (
+                  {basisUsable&&stockStatus.urgency && (
                     <Badge className="bg-amber-50 text-amber-700 border-amber-200 text-xs animate-pulse">
-                      <AlertCircle className="h-3 w-3 mr-1" /> Only {formatQty(currentVariantStock)} {unit} left!
+                      <AlertCircle className="h-3 w-3 mr-1" /> Only {formatQty(currentVariantStock)} {purchasingUnit} left!
                     </Badge>
                   )}
                 </div>
@@ -895,7 +898,7 @@ function DesktopProductDetailPage() {
           )}
 
           {/* Price tiers */}
-          {product?.priceTiers && product.priceTiers.length > 0 && (
+          {basisUsable&&product?.priceTiers && product.priceTiers.length > 0 && (
             <Card className="border-0 shadow-sm">
               <CardHeader className="pb-2 px-4 pt-4">
                 <CardTitle className="text-sm font-semibold">
@@ -931,8 +934,8 @@ function DesktopProductDetailPage() {
               <div>
                 <p className="text-xs text-muted-foreground mb-1">{t("Your price per")}{" "}{priceUnitLabel}</p>
                 <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-bold text-primary">{variantRequired?"—":formatPrice(applicablePrice)}</span>
-                  {!variantRequired&&savingsPercent > 0 && (
+                  <span className="text-3xl font-bold text-primary">{!basisUsable||variantRequired?"—":formatPrice(applicablePrice)}</span>
+                  {basisUsable&&!variantRequired&&savingsPercent > 0 && (
                     <Badge className="bg-green-100 text-green-700 text-xs">
                       <TrendingDown className="h-3 w-3 mr-0.5" />{" "}{t("Save")}{" "}{savingsPercent}%
                     </Badge>
@@ -940,10 +943,10 @@ function DesktopProductDetailPage() {
                 </div>
                 {/* Task 55-c: effective per-unit kom-dam line (display depth only).
                     The effective price is per BASE unit inside the bundle, so the
-                    label must be the base unit — for unit 'bundle' that is 'pc'. */}
+                    label is the exact recorded base unit; never invent an inner unit. */}
                 {isBundle && !variantRequired && (
                   <p className="text-xs text-muted-foreground mt-1">
-                    ≈ {formatPrice(effectivePerUnit)} / {unit === 'bundle' ? 'pc' : unit} — you pay per bundle of {formatQty(bundleSize ?? 0)}
+                    ≈ {formatPrice(effectivePerUnit)} / {unit} — you pay per bundle of {String(bundleSize)} {unit}
                   </p>
                 )}
               </div>
@@ -988,17 +991,17 @@ function DesktopProductDetailPage() {
               <div className="flex items-center border rounded-lg overflow-hidden">
                 <Button variant="ghost" size="icon" className="h-11 w-11 rounded-none"
                   aria-label={t("Decrease quantity")}
-                  disabled={parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,-qtyStep),moq,product.maxOrderQty,currentVariantStock)}
+                  disabled={!basisUsable||parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,-qtyStep),moq,product.maxOrderQty,currentVariantStock)}
                   onClick={()=>setQuantityText(String(stepPurchaseQuantity(quantity,-qtyStep)))}>
                   <Minus className="h-4 w-4" />
                 </Button>
-                <input id="pdp-purchase-qty" inputMode="decimal" value={quantityText}
+                <input id="pdp-purchase-qty" inputMode="decimal" value={quantityText} disabled={!basisUsable}
                   onChange={e=>setQuantityText(e.target.value)}
                   className="text-lg font-semibold w-24 text-center border-x h-11 focus-visible:ring-2 focus-visible:ring-primary bg-background"
                   aria-invalid={!!quantityIssue} aria-describedby={quantityIssue?"pdp-quantity-error":undefined}/>
                 <Button variant="ghost" size="icon" className="h-11 w-11 rounded-none"
                   aria-label={t("Increase quantity")}
-                  disabled={parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,qtyStep),moq,product.maxOrderQty,currentVariantStock)}
+                  disabled={!basisUsable||parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,qtyStep),moq,product.maxOrderQty,currentVariantStock)}
                   onClick={()=>setQuantityText(String(stepPurchaseQuantity(quantity,qtyStep)))}>
                   <Plus className="h-4 w-4" />
                 </Button>
@@ -1045,6 +1048,7 @@ function DesktopProductDetailPage() {
             <Button
               variant="outline"
               className="w-full h-11"
+              disabled={!basisUsable}
               onClick={() => setSampleOpen(true)}
             >
               <PackageOpen className="h-4 w-4 mr-2 text-primary" />
@@ -1219,11 +1223,11 @@ function DesktopProductDetailPage() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                 <div>
                   <span className="text-muted-foreground">{t("Unit Type")}</span>
-                  <p className="font-medium">{unit}</p>
+                  <p className="font-medium break-words">{purchasingUnit}</p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">{t("Stock")}</span>
-                  <p className={`font-medium ${currentVariantStock === 0 ? 'text-red-600' : ''}`}>{formatQty(currentVariantStock)} {unit}</p>
+                  <p className={`font-medium ${currentVariantStock === 0 ? 'text-red-600' : ''}`}>{formatQty(currentVariantStock)} {purchasingUnit}</p>
                 </div>
                 {productBrand && (
                   <div>
@@ -1237,11 +1241,11 @@ function DesktopProductDetailPage() {
                 </div>
                 <div>
                   <span className="text-muted-foreground">{t("MOQ")}</span>
-                  <p className="font-medium">{moq} {unit}</p>
+                  <p className="font-medium break-words">{moq} {purchasingUnit}</p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">{t("Max Order")}</span>
-                  <p className="font-medium">{product?.maxOrderQty?.toLocaleString() || 'N/A'} {unit}</p>
+                  <p className="font-medium break-words">{product?.maxOrderQty!=null?`${product.maxOrderQty.toLocaleString()} ${purchasingUnit}`:'N/A'}</p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">{t("Supplier")}</span>
@@ -1429,7 +1433,7 @@ function DesktopProductDetailPage() {
           <div>
             <p className="font-medium text-xs">Bulk Discounts</p>
             <p className="text-muted-foreground text-[10px]">
-              {maxSavingsPercent > 0 ? `Up to ${maxSavingsPercent}% off` : 'No tiered discounts set'}
+              {!basisUsable?t('Unavailable purchase basis'):maxSavingsPercent > 0 ? `Up to ${maxSavingsPercent}% off` : 'No tiered discounts set'}
             </p>
           </div>
         </div>

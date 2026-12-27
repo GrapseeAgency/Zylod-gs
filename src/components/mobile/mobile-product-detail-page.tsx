@@ -3,7 +3,8 @@
 import { useWebLocale } from '@/lib/web-locale'
 import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import {purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity} from '@/lib/purchase-display'
-import {formatSettlementBdt,purchasableUnitLabel} from '@/lib/settlement-display'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {isUsableReviewedPurchaseBasis,reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
 import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
 import {reviewMediaKind} from '@/components/reviews/review-draft'
@@ -307,16 +308,18 @@ export function MobileProductDetailPage() {
   }, [product, selectedVariantId])
 
   // Task 55-c bundle semantics (display depth only — price stays per bundle).
-  const bundleSize = product?.bundleSize ?? null
-  const isBundle = bundleSize != null && bundleSize > 1
-  const priceUnitLabel = isBundle ? 'bundle' : (product?.unit || 'pcs')
-  const purchasingUnit=purchasableUnitLabel(product?.unit,bundleSize)
+  const bundleSize = product?.bundleSize
+  const purchaseBasis={unit:product?.unit,bundleSize}
+  const basisUsable=isUsableReviewedPurchaseBasis(purchaseBasis)
+  const isBundle = basisUsable&&bundleSize != null && bundleSize > 1
+  const purchasingUnit=t(reviewedPurchaseUnitLabel(purchaseBasis))
+  const priceUnitLabel = basisUsable?(isBundle?'bundle':product?.unit):purchasingUnit
   const moq=product?.moq||1
   const qtyStep=product?.unit==='kg'?0.5:1
-  const quantityIssue=purchaseDraftIssue(quantityText,moq,product?.maxOrderQty,currentVariantStock)
+  const quantityIssue=basisUsable?purchaseDraftIssue(quantityText,moq,product?.maxOrderQty,currentVariantStock):'Recorded purchase basis is unavailable. Ask the supplier to clarify the unit or pack before purchasing.'
   const variantRequired=!!product?.variants?.length&&!selectedVariant
   const canPurchase=!quantityIssue&&!variantRequired
-  const canRequestQuote=parsedQuantity!==null&&!variantRequired
+  const canRequestQuote=basisUsable&&parsedQuantity!==null&&!variantRequired
   // CANONICAL WHOLESALE PRICING RULE (same as desktop): a variant with
   // priceOverride is priced individually (tiers do NOT apply); otherwise the
   // tier matching the current quantity applies; otherwise base price.
@@ -565,17 +568,17 @@ export function MobileProductDetailPage() {
         {/* Task 55-c: main price + bundle semantics (the mobile page previously had no main price row) */}
         <div className="mt-3">
           <div className="flex items-baseline gap-1.5 flex-wrap">
-            <span className="text-xl font-bold text-primary" data-testid="pdp-unit-price">{variantRequired?"—":formatPrice(currentPrice)}</span>
+            <span className="text-xl font-bold text-primary" data-testid="pdp-unit-price">{!basisUsable||variantRequired?"—":formatPrice(currentPrice)}</span>
             <span className="text-xs text-muted-foreground">/ {priceUnitLabel}</span>
             {isBundle && (
               <span className="text-[10px] font-medium text-primary bg-primary/5 border border-primary/30 rounded px-1.5 py-0.5">
-                1 bundle = {formatQty(bundleSize ?? 0)} {product.unit === 'bundle' ? 'pcs' : product.unit}
+                1 bundle = {String(bundleSize)} {product.unit}
               </span>
             )}
           </div>
           {isBundle && !variantRequired && (
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              ≈ {formatPrice(effectivePerUnit)} / {product.unit === 'bundle' ? 'pc' : product.unit} — you pay per bundle of {formatQty(bundleSize ?? 0)}
+              ≈ {formatPrice(effectivePerUnit)} / {product.unit} — you pay per bundle of {String(bundleSize)} {product.unit}
             </p>
           )}
         </div>
@@ -600,7 +603,7 @@ export function MobileProductDetailPage() {
               Stock updated live
             </span>
           )}
-          {currentVariantStock <= 0 ? (
+          {!basisUsable?<span className="rounded-full border border-border bg-muted px-2 py-1 text-xs font-semibold">{t('Unavailable purchase basis')}</span>:currentVariantStock <= 0 ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">
               <Package className="w-3 h-3" />
               {selectedVariant ? `${selectedVariantLabel} — Out of stock` : 'Out of stock'}
@@ -730,6 +733,7 @@ export function MobileProductDetailPage() {
         <Button
           variant="outline"
           className="w-full h-11 mt-3 text-sm"
+          disabled={!basisUsable}
           onClick={() => setSampleOpen(true)}
         >
           <PackageOpen className="w-4 h-4 mr-1.5 text-primary" />
@@ -743,7 +747,7 @@ export function MobileProductDetailPage() {
         <Button variant="outline" className="w-full min-h-11 mt-2 text-sm" onClick={()=>setInquiryOpen(true)}>{t('Ask privately about this product')}</Button>
 
         {/* Tiered Pricing */}
-        {product.priceTiers && product.priceTiers.length > 0 && (
+        {basisUsable&&product.priceTiers && product.priceTiers.length > 0 && (
           <div className="mt-4">
             <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Tiered Pricing</h2>
             <div className="border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden">
@@ -831,14 +835,14 @@ export function MobileProductDetailPage() {
           <label htmlFor="pdp-mobile-purchase-qty" className="text-sm font-semibold block">{t("Quantity")} ({purchasingUnit}) · {t("MOQ:")} {formatQty(moq)}</label>
           <div className="flex flex-wrap items-center gap-2 justify-between">
             <div className="flex items-center border border-border rounded-lg overflow-hidden">
-              <button type="button" disabled={parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,-qtyStep),moq,product.maxOrderQty,currentVariantStock)}
+              <button type="button" disabled={!basisUsable||parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,-qtyStep),moq,product.maxOrderQty,currentVariantStock)}
                 onClick={()=>setQuantityText(String(stepPurchaseQuantity(quantity,-qtyStep)))} className="w-11 h-11 grid place-items-center text-foreground disabled:opacity-40" aria-label={t("Decrease quantity")}>
                 <Minus className="w-4 h-4" />
               </button>
-              <input id="pdp-mobile-purchase-qty" inputMode="decimal" value={quantityText} onChange={e=>setQuantityText(e.target.value)}
+              <input id="pdp-mobile-purchase-qty" inputMode="decimal" value={quantityText} disabled={!basisUsable} onChange={e=>setQuantityText(e.target.value)}
                 className="w-20 h-11 text-center font-semibold text-foreground border-x border-border bg-background focus-visible:ring-2 focus-visible:ring-primary"
                 aria-invalid={!!quantityIssue} aria-describedby={quantityIssue?"pdp-mobile-qty-error":undefined}/>
-              <button type="button" disabled={parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,qtyStep),moq,product.maxOrderQty,currentVariantStock)}
+              <button type="button" disabled={!basisUsable||parsedQuantity===null||!!purchaseDraftIssue(stepPurchaseQuantity(quantity,qtyStep),moq,product.maxOrderQty,currentVariantStock)}
                 onClick={()=>setQuantityText(String(stepPurchaseQuantity(quantity,qtyStep)))} className="w-11 h-11 grid place-items-center text-foreground disabled:opacity-40" aria-label={t("Increase quantity")}>
                 <Plus className="w-4 h-4" />
               </button>
@@ -936,7 +940,7 @@ export function MobileProductDetailPage() {
                           ? 'text-amber-600'
                           : 'text-foreground'
                     }`}>
-                      {formatQty(product.stockQuantity)} {product.unit}
+                      {formatQty(product.stockQuantity)} {purchasingUnit}
                     </p>
                     {liveStockAt !== null && product.stockQuantity > 0 && (
                       <p className="text-[10px] text-emerald-600 mt-1 flex items-center gap-1">
@@ -947,7 +951,7 @@ export function MobileProductDetailPage() {
                   </div>
                   <div className="bg-gray-50 dark:bg-gray-950 rounded-lg p-3">
                     <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Min. Order</p>
-                    <p className="text-sm font-semibold text-foreground mt-0.5">{product.moq} {product.unit}</p>
+                    <p className="text-sm font-semibold text-foreground mt-0.5">{product.moq} {purchasingUnit}</p>
                   </div>
                 </div>
               </motion.div>
@@ -1100,7 +1104,7 @@ export function MobileProductDetailPage() {
           desktop PDP; the CTA button above toggles it) */}
       <InquiryRequestDialog open={inquiryOpen} onOpenChange={setInquiryOpen} supplierName={product.supplier?.companyName} product={{id:product.id,name:product.name,unit:product.unit,bundleSize:product.bundleSize}}/>
       <SampleRequestDialog
-        open={sampleOpen}
+        open={sampleOpen&&basisUsable}
         onOpenChange={setSampleOpen}
         productId={product.id}
         productName={product.name}
