@@ -35,6 +35,8 @@
  */
 
 import { useWebLocale } from '@/lib/web-locale'
+import {SupplierQuoteArchive} from '@/components/rfq/supplier-quote-archive'
+import {RfqFulfillmentReference,type ConvertedFulfillment} from '@/components/rfq/fulfillment-reference'
 import {SubmittedQuoteHistory} from '@/components/rfq/submitted-quote-history'
 import {SellerRevisionRequest,RevisionSummary,type RevisionRequest} from '@/components/rfq/revision-request'
 import {BasketOfferDetails,BasketRequestLineDetails,BasketQuoteEditor,basketQuotePayload,hasWholeBasket,isBasketRequest,bdt,type BasketDraftPrices,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
@@ -50,7 +52,7 @@ import {
 import { toast } from 'sonner'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt as formatPrice} from '@/lib/settlement-display'
 import { useRealtimeRoom, type RealtimeRoomMessage } from '@/hooks/use-realtime-room'
 import {
   FileText, Search, RefreshCw, AlertTriangle, ChevronDown, ChevronUp,
@@ -107,6 +109,7 @@ interface ApiRfq {
   buyer: { displayName: string | null }
   items: ApiRfqItem[]
   myQuote?: ApiMyQuote | null
+  convertedFulfillment?:ConvertedFulfillment|null
   createdAt: string
   updatedAt: string
 }
@@ -168,11 +171,17 @@ function fmtDate(iso: string | Date): string {
 const PAGE_SIZE = 20
 
 export function CustomerRfqInboxPage() {
+  const pageParams=useNavigationStore(s=>s.pageParams)
+  const role=useAuthStore(s=>s.user?.userType)
+  if(pageParams?.view==='submitted-quotes'&&role==='supplier')return <SupplierQuoteArchive/>
+  return <RfqOpportunityInbox/>
+}
+function RfqOpportunityInbox() {
   const {t,language}=useWebLocale()
   const { navigate,pageParams } = useNavigationStore()
   const directRfqId=pageParams?.rfqId??'',directQuoteId=pageParams?.quoteId??'',directQuoteRevision=pageParams?.quoteRevision??''
+  const fromArchive=pageParams?.source==='archive'
   const { user } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
   const isAdmin = user?.userType === 'admin'
 
   const [loading, setLoading] = useState(true)
@@ -531,7 +540,7 @@ export function CustomerRfqInboxPage() {
           </div>
           <div>
             <h1 className="text-lg md:text-xl font-black tracking-tight">{t("Quote Requests — RFQ Inbox")}</h1>
-            <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Buyer sourcing requests are marketplace-open: every seller sees the same open requests. Respond with your per-unit price — buyers see quotes in real time.")}</p>
+            <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Review eligible buyer sourcing requests and submit exact offered terms. Linked catalog requests belong to the selected supplier.")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -545,6 +554,7 @@ export function CustomerRfqInboxPage() {
               {t("Live updates unavailable")}
             </span>
           )}
+          {!isAdmin&&<Button variant="outline" className="min-h-11" onClick={()=>navigate('customer-rfq-inbox',{view:'submitted-quotes'})}>{t("My submitted quotes")}</Button>}
           <Button variant="outline" onClick={() => loadRfqs()} className="min-h-11 px-3 rounded-xl text-xs font-bold gap-1.5 border-slate-200 dark:border-neutral-800 dark:border-neutral-700">
             <RefreshCw className="h-3.5 w-3.5" />{" "}{t("Refresh")}
           </Button>
@@ -552,7 +562,7 @@ export function CustomerRfqInboxPage() {
       </div>
 
       {/* Status tabs (REAL rfqRequests.status values) + title search */}
-      {directRfqId?<div className="rounded-xl border bg-card p-3 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{t('RFQ linked from your notification')}</p>{directQuoteRevision&&<p className="text-xs text-muted-foreground">{t('Notification quote revision')}: {directQuoteRevision}</p>}</div><Button variant="outline" className="min-h-11" onClick={()=>navigate('customer-rfq-inbox',{})}>{t('View all RFQ opportunities')}</Button></div>:<>
+      {directRfqId?<div className="rounded-xl border bg-card p-3 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{t(fromArchive?'Quote linked from your archive':'RFQ linked from your notification')}</p>{directQuoteRevision&&<p className="text-xs text-muted-foreground">{t(fromArchive?'Archived quote revision':'Notification quote revision')}: {directQuoteRevision}</p>}</div><Button variant="outline" className="min-h-11" onClick={()=>navigate('customer-rfq-inbox',fromArchive?{view:'submitted-quotes',archiveQ:pageParams?.archiveQ??'',archiveOutcome:pageParams?.archiveOutcome??'all'}:{})}>{t(fromArchive?'Back to submitted quotes':'View all RFQ opportunities')}</Button></div>:<>
       <p className="text-xs text-muted-foreground">{t("Accepting offers shows live opportunities for you, including sourcing requests with another supplier’s quote. Open and Quoted are stored request statuses.")}</p>
       <div className="flex flex-wrap items-center gap-2">
         {RFQ_STATUS_TABS.filter(tab=>!isAdmin||!['needs-revision','accepting'].includes(tab.key)).map((tab) => (
@@ -736,6 +746,10 @@ export function CustomerRfqInboxPage() {
                           )}
                         </div>
 
+                        {!isAdmin&&shown.convertedFulfillment&&<div className="space-y-2">
+                          <RfqFulfillmentReference fulfillment={shown.convertedFulfillment}/>
+                          {shown.convertedFulfillment.evidence==='verified_shipment'&&<Button variant="outline" className="min-h-11" onClick={()=>navigate('seller-order-detail',{orderId:shown.convertedFulfillment!.orderId!})}>{t('View linked order')}</Button>}
+                        </div>}
                         {/* Your quote — real myQuote from the detail API */}
                         {myQuote && (
                           <div className="bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 rounded-xl p-3 space-y-1.5">
@@ -743,6 +757,7 @@ export function CustomerRfqInboxPage() {
                               <Quote className="h-3 w-3" />{" "}{t("Your quote")}
                             </p>
                             <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span className="text-xs text-muted-foreground">{t("Current submitted revision")}: {myQuote.revision}</span>
                               {isBasketRequest(shown.requestMode)?<span className="font-bold">{hasWholeBasket(myQuote,items)?t('Complete quote subtotal')+': '+bdt(myQuote.totalPrice):t('Exact basket terms unavailable')}</span>:<>
                               <span className="font-bold text-slate-800 dark:text-neutral-200">{myQuote.pricePerUnit===null?'—':formatPrice(myQuote.pricePerUnit)} / {shown.unit}</span>
                               <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400">·</span>
@@ -783,12 +798,12 @@ export function CustomerRfqInboxPage() {
                         ) : myQuote && myQuote.status === 'accepted' ? (
                           <p className="text-[10px] text-emerald-600 dark:text-emerald-400 flex items-start gap-1.5">
                             <Quote className="h-3 w-3 mt-0.5 shrink-0" />
-                            {t("The buyer accepted your quote — this RFQ is awarded.")}
+                            {t("Your quote was accepted. An award does not itself create a placed or paid order.")}
                           </p>
                         ) : myQuote && myQuote.status === 'rejected' ? (
                           <p className="text-[10px] text-red-500 dark:text-red-400 flex items-start gap-1.5">
                             <Quote className="h-3 w-3 mt-0.5 shrink-0" />
-                            {t("The buyer rejected your quote. Quoting is closed for this request.")}
+                            {t("This quote is no longer selectable. Review the recorded decision in My submitted quotes.")}
                           </p>
                         ) : (
                           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-start gap-1.5">

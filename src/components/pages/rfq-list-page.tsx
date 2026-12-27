@@ -1,6 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import {RfqFulfillmentReference,type ConvertedFulfillment} from '@/components/rfq/fulfillment-reference'
 import {SubmittedQuoteHistory} from '@/components/rfq/submitted-quote-history'
 import {BuyerRevisionRequest,type RevisionRequest} from '@/components/rfq/revision-request'
 import {BasketOfferDetails,BasketRequestLineDetails,BasketSkuDetails,hasWholeBasket,isBasketRequest,bdt,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
@@ -66,6 +67,7 @@ interface RfqListItem {
   submissionWindow?:string|null
   convertedOrderId?: string | null
   convertedOrderNumber?: string | null
+  convertedFulfillment?:ConvertedFulfillment|null
   createdAt: string
   items?: RfqItem[]
 }
@@ -126,12 +128,22 @@ function formatDate(iso: string | null | undefined): string {
 export function RfqListPage() {
   const {t,language}=useWebLocale()
   const { navigate, goBack } = useNavigationStore()
-  const { isAuthenticated } = useAuthStore()
+  const { isAuthenticated,user } = useAuthStore()
+  const accountId=user?.id
 
   const [rfqs, setRfqs] = useState<RfqListItem[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [needsAuth, setNeedsAuth] = useState(false)
+  const [query,setQuery]=useState('')
+  const [appliedQuery,setAppliedQuery]=useState('')
+  const [statusFilter,setStatusFilter]=useState('all')
+  const [nextCursor,setNextCursor]=useState<string|null>(null)
+  const [matchingTotal,setMatchingTotal]=useState<number|null>(null)
+  const [loadingMore,setLoadingMore]=useState(false)
+  const [moreError,setMoreError]=useState('')
+  const listSequence=useRef(0)
+  const detailSequence=useRef(0)
 
   // Expandable detail — one RFQ open at a time; quotes always refetched on expand.
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -167,66 +179,77 @@ export function RfqListPage() {
   const refreshRef = useRef<() => void>(() => {})
 
   /* ── List loader — cookie session, real res.ok, verbatim errors ── */
-  const loadList = useCallback(async () => {
-    if (!isAuthenticated) {
-      setNeedsAuth(true)
-      setIsLoading(false)
-      return
-    }
-    try {
-      const res = await fetch('/api/rfq?role=buyer&limit=30', { credentials: 'include' })
-      const json = await res.json().catch(() => null)
-      if (res.ok && json?.success && Array.isArray(json.data)) {
-        setRfqs(json.data)
-        setLoadError(null)
-      } else if (res.status === 401) {
-        setNeedsAuth(true)
-      } else {
-        setLoadError(
-          typeof json?.error === 'string' && json.error
-            ? json.error
-            : `Could not load your quote requests (HTTP ${res.status}).`
-        )
+  const loadList=useCallback(async (cursor?:string|null) => {
+    const seq=++listSequence.current
+    const append=!!cursor
+    if(!isAuthenticated){setNeedsAuth(true);setIsLoading(false);setRfqs([]);return}
+    setNeedsAuth(false)
+    if(append){setLoadingMore(true);setMoreError('')}else{setIsLoading(true);setLoadError(null);setMoreError('')}
+    const params=new URLSearchParams({role:'buyer',limit:'30'})
+    if(appliedQuery)params.set('q',appliedQuery)
+    if(statusFilter!=='all')params.set('status',statusFilter)
+    if(cursor)params.set('cursor',cursor)
+    try{
+      const res=await fetch('/api/rfq?'+params.toString(),{credentials:'include',cache:'no-store'})
+      const data=await res.json().catch(()=>null)
+      if(seq!==listSequence.current)return
+      if(!res.ok||!data?.success||!Array.isArray(data.data)){
+        if(res.status===401)setNeedsAuth(true)
+        throw Error(data?.error||'Could not load your quote requests.')
       }
-    } catch {
-      setLoadError('Network error. Please try again.')
-    } finally {
-      setIsLoading(false)
+      const rows=data.data as RfqListItem[]
+      setRfqs(prev=>append?[...prev,...rows.filter(x=>!prev.some(y=>y.id===x.id))]:rows)
+      setMatchingTotal(typeof data.pagination?.total==='number'?data.pagination.total:null)
+      setNextCursor(data.pagination?.hasMore&&typeof data.pagination?.nextCursor==='string'?data.pagination.nextCursor:null)
+    }catch(e){
+      if(seq!==listSequence.current)return
+      const msg=e instanceof Error?e.message:'Network error. Please try again.'
+      if(append)setMoreError(msg)
+      else{setRfqs([]);setNextCursor(null);setLoadError(msg)}
+    }finally{
+      if(seq===listSequence.current){setIsLoading(false);setLoadingMore(false)}
     }
-  }, [isAuthenticated])
+  },[isAuthenticated,accountId,appliedQuery,statusFilter])
 
-  /* ── Detail loader — GET /api/rfq/[id] (full quote list) ── */
-  const loadDetail = useCallback(async (rfqId: string) => {
-    setDetailLoading(true)
-    setDetailError(null)
-    try {
-      const res = await fetch(`/api/rfq/${rfqId}`, { credentials: 'include' })
-      const json = await res.json().catch(() => null)
-      if (res.ok && json?.success && json.data) {
-        setDetail(json.data)
-      } else if (res.status === 401) {
-        setNeedsAuth(true)
-        setDetailError('Authentication required')
-      } else {
-        setDetailError(
-          typeof json?.error === 'string' && json.error
-            ? json.error
-            : `Could not load the quotes (HTTP ${res.status}).`
-        )
+  const loadDetail=useCallback(async (rfqId:string)=>{
+    const seq=++detailSequence.current
+    setDetailLoading(true);setDetailError(null)
+    try{
+      const res=await fetch('/api/rfq/'+encodeURIComponent(rfqId),{credentials:'include',cache:'no-store'})
+      const data=await res.json().catch(()=>null)
+      if(seq!==detailSequence.current)return
+      if(!res.ok||!data?.success||data.data?.id!==rfqId){
+        if(res.status===401)setNeedsAuth(true)
+        throw Error(data?.error||'Could not load the quotes.')
       }
-    } catch {
-      setDetailError('Network error. Please try again.')
-    } finally {
-      setDetailLoading(false)
+      const row=data.data as RfqDetail
+      // Respect an explicit stored-status filter when an actual mutation changes it.
+      if(statusFilter!=="all"&&row.status!==statusFilter){
+        setRfqs(prev=>prev.filter(r=>r.id!==rfqId));setMatchingTotal(n=>n===null?null:Math.max(0,n-1));setExpandedId(null);setDetail(null);return
+      }
+      setDetail(row)
+      // Refresh this exact expanded row rather than reset an older loaded cursor
+      // page to the first 30 requests when an offer is accepted or updated.
+      setRfqs(prev=>prev.map(r=>r.id===rfqId?{...r,...row,quoteCount:row.quotes.length}:r))
+    }catch(e){
+      if(seq===detailSequence.current)setDetailError(e instanceof Error?e.message:'Network error. Please try again.')
+    }finally{
+      if(seq===detailSequence.current)setDetailLoading(false)
     }
-  }, [])
+  },[statusFilter])
 
-  useEffect(() => {
+  useEffect(()=>{
+    detailSequence.current++
+    setExpandedId(null);setDetail(null);setDetailLoading(false);setArmed(null)
+    setRfqs([]);setNextCursor(null);setMatchingTotal(null)
     void loadList()
-  }, [loadList])
+    return()=>{listSequence.current++;detailSequence.current++}
+  },[loadList])
 
   const toggleExpand = (rfqId: string) => {
     if (expandedId === rfqId) {
+      detailSequence.current++
+      setDetailLoading(false)
       setExpandedId(null)
       setDetail(null)
       setDetailError(null)
@@ -258,8 +281,8 @@ export function RfqListPage() {
         toast.success(
           `Quote ${json.data.quote.status} — RFQ is now "${json.data.rfqStatus}".`,
         )
-        // Contract: after any action refetch BOTH the list and the open detail.
-        await Promise.all([loadList(), loadDetail(expandedId)])
+        // Refresh actual expanded detail and its list row without discarding older cursor pages.
+        await loadDetail(expandedId)
       } else if (res.status === 401) {
         setNeedsAuth(true)
         toast.error('Authentication required')
@@ -269,7 +292,7 @@ export function RfqListPage() {
             ? json.error
             : `Could not ${action} the quote (HTTP ${res.status}).`
         )
-        if(res.status===409)await Promise.all([loadList(),loadDetail(expandedId)])
+        if(res.status===409)await loadDetail(expandedId)
       }
     } catch {
       toast.error('Network error. Please try again.')
@@ -329,8 +352,8 @@ export function RfqListPage() {
           description: convertTarget.basket ? t("Goods subtotal (excludes delivery)")+": "+formatBDT(json.data.totalAmount) : `${json.data.quantity} ${convertTarget.unit} × ${formatBDT(json.data.unitPrice)} — total ${formatBDT(json.data.totalAmount)}.`,
         })
         setConvertTarget(null)
-        // Refetch list (conversion state) + detail (honest view).
-        await Promise.all([loadList(), loadDetail(rfqId)])
+        // Refresh actual linked fulfillment and row without losing the current cursor page.
+        await loadDetail(rfqId)
       } else if (res.status === 401) {
         setNeedsAuth(true)
         setConvertError('Authentication required')
@@ -351,8 +374,8 @@ export function RfqListPage() {
   }
 
   const refreshAll = useCallback(() => {
-    void loadList()
     if (expandedId) void loadDetail(expandedId)
+    else void loadList()
   }, [loadList, loadDetail, expandedId])
   refreshRef.current = refreshAll
 
@@ -475,10 +498,28 @@ export function RfqListPage() {
             </button>
           </div>
         </div>
-        <div className="text-center">
+        <div className="text-center md:hidden">
           <h1 className="text-xl font-black text-[#1A1A1A] dark:text-white tracking-tight">{t("My Quote Requests")}</h1>
           <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">{t("Track RFQs and supplier responses in one place.")}</p>
         </div>
+
+        <form className="rounded-xl border border-border bg-card p-3 space-y-3" onSubmit={e=>{e.preventDefault();setAppliedQuery(query.trim())}}>
+          <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+            <label className="flex-1 min-w-0 text-xs font-semibold">{t('Search request history')}
+              <input value={query} onChange={e=>setQuery(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3 text-sm" placeholder={t('Title, RFQ ID or order reference')}/>
+            </label>
+            <button className="min-h-11 px-4 rounded-lg bg-primary text-white font-semibold text-sm" type="submit">{t('Search')}</button>
+            {(query||appliedQuery)&&<button className="min-h-11 px-4 rounded-lg border text-sm" type="button" onClick={()=>{setQuery('');setAppliedQuery('')}}>{t('Clear search')}</button>}
+          </div>
+          <div className="flex flex-wrap gap-2 items-center">
+            <label className="text-xs font-semibold" htmlFor="buyer-rfq-history-status">{t('Request status')}</label>
+            <select id="buyer-rfq-history-status" className="min-h-11 rounded-lg border bg-background px-3 text-sm" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>
+              {['all','open','quoted','awarded','closed','expired'].map(x=><option key={x} value={x}>{t(x)}</option>)}
+            </select>
+            <button className="min-h-11 rounded-lg border px-3 text-sm ml-auto" type="button" onClick={()=>void loadList()}>{t('Refresh')}</button>
+          </div>
+          {!isLoading&&matchingTotal!==null&&<p className="text-xs text-muted-foreground" role="status">{t('Loaded requests')}: {rfqs.length} / {matchingTotal}</p>}
+        </form>
 
         {/* ─── Loading / Error States ─── */}
         {isLoading && (
@@ -499,9 +540,9 @@ export function RfqListPage() {
         {!isLoading && !loadError && rfqs.length === 0 && (
           <div className="bg-white dark:bg-gray-900 rounded-2xl border border-[#E0E0E0] dark:border-gray-800 p-8 flex flex-col items-center gap-3 text-center shadow-sm">
             <FileText className="w-8 h-8 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-            <p className="text-sm font-semibold text-[#1A1A1A] dark:text-white">{t("No quote requests yet")}</p>
+            <p className="text-sm font-semibold text-[#1A1A1A] dark:text-white">{t(appliedQuery||statusFilter!=="all"?"No matching quote requests":"No quote requests yet")}</p>
             <p className="text-xs text-[#6B7280] dark:text-gray-400 max-w-[260px]">
-              {t("Start a new RFQ, or open any product and tap “Request Quote”.")}
+              {t(appliedQuery||statusFilter!=="all"?"Try another request title, reference or status.":"Start a new RFQ, or open any product and tap “Request Quote”.")}
             </p>
             <button
               onClick={() => navigate('quote-request')}
@@ -526,6 +567,7 @@ export function RfqListPage() {
             return (
               <motion.div
                 key={rfq.id}
+                data-testid="buyer-rfq-request-card" data-rfq-id={rfq.id}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: Math.min(idx * 0.04, 0.3) }}
@@ -568,15 +610,7 @@ export function RfqListPage() {
                     <span>{formatDate(rfq.createdAt)}</span>
                   </div>
 
-                  {/* Task 55-b: emphasis chip on converted RFQs — real order number. */}
-                  {rfq.convertedOrderNumber && (
-                    <div className="mt-2">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
-                        <PackageCheck className="h-3 w-3" />
-                        {t("Order placed ·")}{" "}{rfq.convertedOrderNumber}
-                      </span>
-                    </div>
-                  )}
+                  {rfq.convertedFulfillment&&<div className="mt-2"><RfqFulfillmentReference fulfillment={rfq.convertedFulfillment}/></div>}
                 </button>
 
                 {/* ─── Expanded detail ─── */}
@@ -735,7 +769,7 @@ export function RfqListPage() {
                                       </div>
                                     )}
 
-                                    {basketMode&&<BuyerRevisionRequest key={quote.id+':'+quote.revision} rfqId={rfq.id} quote={quote} canRequest={basketReady&&!blockReason&&(detail.submissionWindow?detail.submissionWindow==='open':!detail.deadline||Date.parse(detail.deadline)>=Date.now())} onRefresh={async()=>{await Promise.all([loadList(),loadDetail(rfq.id)])}}/>}
+                                    {basketMode&&<BuyerRevisionRequest key={quote.id+':'+quote.revision} rfqId={rfq.id} quote={quote} canRequest={basketReady&&!blockReason&&(detail.submissionWindow?detail.submissionWindow==='open':!detail.deadline||Date.parse(detail.deadline)>=Date.now())} onRefresh={async()=>{await loadDetail(rfq.id)}}/>}
                                     <SubmittedQuoteHistory rfqId={rfq.id} quoteId={quote.id}/>
                                     {/* Award rail — Accept/Reject ONLY while pending AND rfq open|quoted */}
                                     {!blockReason ? (
@@ -795,16 +829,9 @@ export function RfqListPage() {
                          * button that could only ever 409. */}
                         {detail?.status === 'awarded' && (
                           rfq.convertedOrderNumber || rfq.convertedOrderId ? (
-                            <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-                              <PackageCheck className="h-4 w-4 text-emerald-700 mt-0.5 shrink-0" />
-                              <div className="text-xs">
-                                <p className="font-bold text-emerald-800">
-                                  {t("Order placed")}{rfq.convertedOrderNumber ? ` · ${rfq.convertedOrderNumber}` : ''}
-                                </p>
-                                <p className="text-[11px] text-emerald-700 mt-0.5">
-                                  {t("The accepted quote became a real order — track it in your orders.")}
-                                </p>
-                              </div>
+                            <div className="space-y-2">
+                              <RfqFulfillmentReference fulfillment={detail.convertedFulfillment??{evidence:'unknown',orderId:null,orderNumber:null,shipmentId:null,status:null}}/>
+                              {detail.convertedFulfillment?.evidence==='verified_shipment'&&<button className="min-h-11 rounded-lg px-3 border text-xs text-primary font-semibold" onClick={()=>navigate('order-detail',{orderId:detail.convertedFulfillment!.orderId!})}>{t('View linked order')}</button>}
                             </div>
                           ) : acceptedQuote && (isBasketRequest(detail.requestMode)?hasWholeBasket(acceptedQuote,detail.items??[]):acceptedQuote.offer||acceptedQuote.legacyOffer) ? (
                             <button
@@ -834,6 +861,11 @@ export function RfqListPage() {
             )
           })}
         </div>
+
+        {!isLoading&&nextCursor&&<div className="text-center space-y-2">
+          {moreError&&<p role="alert" className="text-xs text-destructive break-words">{moreError}</p>}
+          <button type="button" onClick={()=>void loadList(nextCursor)} disabled={loadingMore} className="min-h-11 px-5 rounded-xl border bg-card text-sm font-semibold">{t(loadingMore?'Loading more…':'Load more requests')}</button>
+        </div>}
 
         {/* ─── Convert confirm dialog (Task 55-b) — states EXACTLY what will
              happen: qty × negotiated unit price = total, delivery days. ─── */}
