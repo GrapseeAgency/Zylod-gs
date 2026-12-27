@@ -41,6 +41,14 @@ export const normalizeExactPurchaseInput = (value: unknown): unknown => exactPur
 /** Sellable stock declarations also allow an explicitly entered zero. Reject
  * a tiny nonzero decimal lost in a Number conversion; never round it to zero. */
 export function exactNonNegativePurchaseQuantity(value: unknown): number | null {
-  if (value === 0 || (typeof value === 'string' && /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?$/i.test(value.trim()))) return 0
+  if (value === 0) return 0
+  if (typeof value === 'string') {
+    let raw = value.trim().replace(/[০-৯]/g, c => String(c.charCodeAt(0) - 0x09e6))
+    if (raw.includes(',')) {
+      if (normalizeWholesaleNumber(raw) === undefined) return null
+      raw = raw.replace(/,/g, '')
+    }
+    if (/^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?$/i.test(raw)) return 0
+  }
   return exactPurchaseQuantity(value)
 }
