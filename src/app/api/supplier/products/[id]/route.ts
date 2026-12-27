@@ -8,7 +8,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { productPayloadSchema } from '@/lib/product-contract'
 import { readCatalogInputJson, catalogIssueMap } from '@/lib/catalog-precision'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
-import { notifyBackInStock } from '@/lib/stock-alerts'
+import { notifyBackInStock, notifyVariantBackInStock } from '@/lib/stock-alerts'
 import { notifyPriceDrop } from '@/lib/price-alerts'
 import { invalidateCacheKeys } from '@/lib/api-cache'
 import { z } from 'zod'
@@ -295,6 +295,14 @@ export async function PATCH(
       if (updated.stockQuantity > before.stockQuantity) {
         notifyBackInStock(id)
       }
+    }
+
+    // An exact existing option can restock without changing aggregate
+    // stock (another option may decrease). Preserve its committed identity.
+    const previousVariants=new Map(before.variants.map(v=>[v.id,v.stockQuantity]))
+    for(const variant of updated.variants){
+      const prior=previousVariants.get(variant.id)
+      if(prior!==undefined&&variant.stockQuantity>prior)notifyVariantBackInStock(id,variant.id)
     }
 
     // Task 138: the PRICE mirror of the back-in-stock rail — the only real

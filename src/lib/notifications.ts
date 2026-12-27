@@ -1,3 +1,4 @@
+import type { Prisma, notifications } from '@prisma/client'
 import { db } from '@/lib/db'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { recordedServiceTarget } from '@/lib/service-notice-target'
@@ -29,11 +30,10 @@ export interface CreateNotificationParams {
   relatedComplaintOrderId?: string | null
 }
 
-/**
- * Central Notification Dispatcher.
- * Automatically checks user notification preferences before persisting.
- */
-export async function sendNotification({
+/** Shared persisted notice write. Business flows that require an actual
+ * notice receipt may use their own DB transaction and broadcast only after
+ * commit, preserving the same existing preference rules. */
+export async function persistNotification(client: Pick<Prisma.TransactionClient,'notificationPreferences'|'notifications'>, {
   userId,
   type,
   title,
@@ -46,65 +46,73 @@ export async function sendNotification({
   relatedComplaintTargetKind = null,
   relatedComplaintOrderId = null,
 }: CreateNotificationParams) {
-  try {
-    // Check user preferences if exists
-    const prefs = await db.notificationPreferences.findUnique({
-      where: { userId },
-    })
+  // Check user preferences if exists
+  const prefs = await client.notificationPreferences.findUnique({
+    where: { userId },
+  })
 
-    // If quiet hours enabled and in range, still persist but can tag silent
-    if (prefs) {
-      if (type === 'promotion' && prefs.pushPromotions === false && prefs.emailPromotions === false) {
-        // User opted out of marketing promos
-        return null
-      }
-      if (type === 'price_drop' && prefs.pushPriceDrops === false && prefs.emailPriceDrops === false) {
-        return null
-      }
-      if (type === 'back_in_stock' && prefs.pushBackInStock === false && prefs.emailBackInStock === false) {
-        return null
-      }
+  // If quiet hours enabled and in range, still persist but can tag silent
+  if (prefs) {
+    if (type === 'promotion' && prefs.pushPromotions === false && prefs.emailPromotions === false) {
+      // User opted out of marketing promos
+      return null
     }
+    if (type === 'price_drop' && prefs.pushPriceDrops === false && prefs.emailPriceDrops === false) {
+      return null
+    }
+    if (type === 'back_in_stock' && prefs.pushBackInStock === false && prefs.emailBackInStock === false) {
+      return null
+    }
+  }
 
-    // Persist real notification to PostgreSQL DB
-    const notif = await db.notifications.create({
-      data: {
-        userId,
-        type,
-        title,
-        body,
-        isRead: false,
-        relatedEntityId: relatedEntityId || null,
-        relatedShipmentId: relatedShipmentId || null,
-        relatedPaymentId: relatedPaymentId || null,
-        relatedServiceKind,
-        relatedServiceOrderId,
-        relatedComplaintTargetKind,
-        relatedComplaintOrderId,
-      },
-    })
+  // Persist the real in-app notification.
+  return await client.notifications.create({
+    data: {
+      userId,
+      type,
+      title,
+      body,
+      isRead: false,
+      relatedEntityId: relatedEntityId || null,
+      relatedShipmentId: relatedShipmentId || null,
+      relatedPaymentId: relatedPaymentId || null,
+      relatedServiceKind,
+      relatedServiceOrderId,
+      relatedComplaintTargetKind,
+      relatedComplaintOrderId,
+    },
+  })
+}
 
-    // Task 62: push the REAL persisted row into the recipient's private
-    // user:<id> room — every notification source in the platform (order
-    // milestones, payments, back-in-stock, system) becomes live the moment
-    // it is persisted. Fire-and-forget; the DB row is already the truth.
-    void broadcastToRoom(`user:${userId}`, 'notification:new', {
-      id: notif.id,
-      type: notif.type,
-      title: notif.title,
-      message: notif.body,
-      isRead: notif.isRead,
-      relatedId: notif.relatedEntityId,
-      relatedShipmentId: notif.relatedShipmentId,
-      relatedPaymentId: notif.relatedPaymentId,
-      serviceTarget: recordedServiceTarget(notif),
-      complaintTarget: recordedComplaintTarget(notif),
-      timestamp: notif.createdAt.toISOString(),
-    })
+export function broadcastPersistedNotification(notif:notifications) {
+  // Task 62: push the REAL persisted row into the recipient's private
+  // user:<id> room — every notification source in the platform (order
+  // milestones, payments, back-in-stock, system) becomes live the moment
+  // it is persisted. Fire-and-forget; the DB row is already the truth.
+  void broadcastToRoom(`user:${notif.userId}`, 'notification:new', {
+    id: notif.id,
+    type: notif.type,
+    title: notif.title,
+    message: notif.body,
+    isRead: notif.isRead,
+    relatedId: notif.relatedEntityId,
+    relatedShipmentId: notif.relatedShipmentId,
+    relatedPaymentId: notif.relatedPaymentId,
+    serviceTarget: recordedServiceTarget(notif),
+    complaintTarget: recordedComplaintTarget(notif),
+    timestamp: notif.createdAt.toISOString(),
+  })
+}
 
+/** Central Notification Dispatcher: retain the existing preference check,
+ * persisted row, then existing fire-and-forget realtime broadcast. */
+export async function sendNotification(params:CreateNotificationParams) {
+  try {
+    const notif=await persistNotification(db,params)
+    if (notif) broadcastPersistedNotification(notif)
     return notif
-  } catch (error) {
-    console.error('sendNotification error:', error)
+  } catch(error) {
+    console.error('sendNotification error:',error)
     return null
   }
 }
@@ -204,7 +212,7 @@ export async function notifyRestockTriggered(
     userId,
     type: 'back_in_stock',
     title: `Restocked: ${productName}`,
-    body: `${productName} is back in stock with ${unitsAvailable} units ready for immediate wholesale order dispatch.`,
+    body: `${productName} has recorded stock of ${unitsAvailable} purchase units. Check current listing, minimum quantity and delivery terms before ordering.`,
     relatedEntityId: productId,
   })
 }

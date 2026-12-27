@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { sendNotification } from '@/lib/notifications'
+import { stockWatchAvailability, stockWatchProductSelect, stockWatchVariantSelect } from '@/lib/stock-watch-availability'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     const products = productIds.length > 0
       ? await db.products.findMany({
           where: { id: { in: productIds } },
-          select: { id: true, basePrice: true, stockQuantity: true, thumbnailUrl: true, name: true },
+          select: stockWatchProductSelect,
         })
       : []
     const prodMap = new Map(products.map(p => [p.id, p]))
@@ -58,7 +59,7 @@ export async function GET(request: NextRequest) {
     const variants = variantIds.length > 0
       ? await db.productVariants.findMany({
           where: { id: { in: variantIds } },
-          select: { id: true, variantName: true, variantValue: true, stockQuantity: true },
+          select: stockWatchVariantSelect,
         })
       : []
     const variantMap = new Map(variants.map(v => [v.id, v]))
@@ -66,22 +67,14 @@ export async function GET(request: NextRequest) {
     const data = alerts.map(a => {
       const prod = prodMap.get(a.productId)
       const variant = a.variantId ? variantMap.get(a.variantId) : undefined
-      const variantLabel = variant
-        ? `${variant.variantName}: ${variant.variantValue}`.replace(/\s+/g, ' ').trim()
-        : a.variantLabel ?? null
-      const relevantStock = variant ? variant.stockQuantity : (prod?.stockQuantity ?? 0)
-      const isNowInStock = relevantStock > 0
+      const availability=stockWatchAvailability(a,prod,variant)
       return {
-        id: a.id,
-        productId: a.productId,
-        productName: a.productName,
-        productImage: a.productImage ?? prod?.thumbnailUrl ?? null,
-        variantId: a.variantId ?? null,
-        variantLabel,
-        currentPrice: prod?.basePrice ?? 0,
-        stockQuantity: relevantStock,
-        inStock: isNowInStock,
-        status: a.status === 'active' && isNowInStock ? 'notified' : a.status,
+        id:a.id,
+        productId:a.productId,
+        productName:a.productName,
+        variantId:a.variantId,
+        ...availability,
+        status:a.status,
         lastNotifiedAt: a.lastNotifiedAt?.toISOString() ?? null,
         createdAt: a.createdAt.toISOString(),
       }
@@ -197,8 +190,8 @@ export async function POST(request: NextRequest) {
         ? `Restock Watch Activated: ${product.name} — ${variantLabel}`
         : `Restock Watch Activated: ${product.name}`,
       body: variantLabel
-        ? `We are monitoring ${variantLabel} of ${product.name}. As soon as its factory inventory is replenished, you will receive an immediate restock alert.`
-        : `We are monitoring ${product.name}. As soon as factory inventory is replenished, you will receive an immediate restock alert.`,
+        ? `Your restock watch is active for ${variantLabel} of ${product.name}. A recorded stock increase can create an in-app notice according to your notification settings.`
+        : `Your restock watch is active for ${product.name}. A recorded stock increase can create an in-app notice according to your notification settings.`,
       relatedEntityId: productId,
     })
 

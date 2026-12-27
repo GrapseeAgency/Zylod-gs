@@ -2,7 +2,8 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
-import { notifyPriceDropTriggered, notifyRestockTriggered } from '@/lib/notifications'
+import { notifyPriceDropTriggered } from '@/lib/notifications'
+import { evaluateRestockWatch } from '@/lib/stock-alerts'
 
 /**
  * POST & GET /api/notifications/evaluate-alerts
@@ -95,32 +96,10 @@ async function evaluateAlerts() {
     results.stockAlertsChecked = activeStockAlerts.length
 
     for (const alert of activeStockAlerts) {
-      const product = await db.products.findUnique({
-        where: { id: alert.productId },
-        select: { id: true, name: true, stockQuantity: true, isActive: true },
-      })
-
-      if (product && product.isActive && product.stockQuantity > 0) {
-        // Restock occurred!
-        await db.stockAlerts.update({
-          where: { id: alert.id },
-          data: {
-            status: 'notified',
-            lastNotifiedAt: new Date(),
-          },
-        })
-
-        const notif = await notifyRestockTriggered(
-          alert.userId,
-          product.id,
-          product.name,
-          product.stockQuantity
-        )
-
-        if (notif) {
-          results.stockAlertsTriggered++
-          results.notificationsSent.push(`Restock: ${product.name}`)
-        }
+      const triggered=await evaluateRestockWatch(alert.id)
+      if(triggered){
+        results.stockAlertsTriggered++
+        results.notificationsSent.push(`Restock: ${triggered.productName}${triggered.label?` — ${triggered.label}`:''}`)
       }
     }
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { stockWatchAvailability, stockWatchProductSelect, stockWatchVariantSelect } from '@/lib/stock-watch-availability'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
@@ -17,20 +18,13 @@ export async function GET(
     const alert = await db.stockAlerts.findFirst({ where: { id, userId: auth.user.id } })
     if (!alert) return NextResponse.json({ error: 'Alert not found' }, { status: 404 })
 
-    const product = await db.products.findUnique({
-      where: { id: alert.productId },
-      select: { id: true, name: true, thumbnailUrl: true, basePrice: true, stockQuantity: true },
-    })
-
+    const [product,variant]=await Promise.all([
+      db.products.findUnique({where:{id:alert.productId},select:stockWatchProductSelect}),
+      alert.variantId?db.productVariants.findUnique({where:{id:alert.variantId},select:stockWatchVariantSelect}):null,
+    ])
     return NextResponse.json({
-      success: true,
-      data: {
-        ...alert,
-        currentPrice: product?.basePrice ?? 0,
-        stockQuantity: product?.stockQuantity ?? 0,
-        inStock: (product?.stockQuantity ?? 0) > 0,
-        productImage: alert.productImage ?? product?.thumbnailUrl,
-      },
+      success:true,
+      data:{...alert,...stockWatchAvailability(alert,product,variant)},
     })
   } catch (error) {
     console.error('Stock alert GET [id] error:', error)

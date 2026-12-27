@@ -1,120 +1,68 @@
 import { db } from '@/lib/db'
-import { sendNotification } from '@/lib/notifications'
+import { persistNotification, broadcastPersistedNotification } from '@/lib/notifications'
+import { checkoutTransaction } from '@/lib/checkout-write'
+import { stockWatchAvailability, stockWatchProductSelect, stockWatchVariantSelect } from '@/lib/stock-watch-availability'
 
-/**
- * Event-driven back-in-stock evaluation.
+/** Existing event-driven evaluators and the explicit sweep share one exact
+ * committed watch/notice transition. Stock restoration is already committed;
+ * an alert is a courtesy, never a condition of the warehouse write.
  *
- * Owner doctrine: NO CRON. There is no background poller anywhere in the
- * platform; instead every stock-restoring writer (buyer cancel, admin force
- * cancel, seller return receipt, seller inventory edit, product edit) calls
- * the matching evaluator AFTER its transaction commits, exactly like the
- * realtime broadcast.
- *
- * Task 65 — two honest scopes:
- *   • notifyBackInStock(productId)            → completes PRODUCT-level watches
- *     only (variantId null). Gated on the products row: active + stock > 0.
- *   • notifyVariantBackInStock(productId, id) → completes watches for THAT
- *     exact variant only. Gated on the productVariants row: stock > 0 (and
- *     the parent product still active — an inactive listing has nothing to
- *     buy, so a "restocked" push would be a lie).
- *
- * A variant restock alone never completes product-level watches while the
- * products row still reads 0 — the PDP shows out of stock in that state and
- * the push would contradict the page. The products row itself only moves
- * through the product-level paths, which call the product evaluator.
- *
- * Both evaluators: re-read REAL persisted state (a concurrent write may have
- * drained the stock again), flip via updateMany whose status filter is the
- * race guard against double-notify, then persist one real notification per
- * subscriber through the shared preference-respecting dispatcher.
- *
- * Fire-and-forget: they NEVER block or fail the stock write they follow.
- * Any error is logged and swallowed — the stock truth is already committed;
- * alerts are a courtesy rail, not a correctness rail.
+ * Product-level stock >0 and active listing remain the existing trigger.
+ * Selected variants use ONLY their actual stored variant stock. No order,
+ * MOQ or dispatch promise is made by a stock observation.
  */
+class WatchChanged extends Error {}
 
-export function notifyBackInStock(productId: string): void {
-  void (async () => {
-    try {
-      const product = await db.products.findUnique({
-        where: { id: productId },
-        select: { id: true, name: true, stockQuantity: true, isActive: true },
+/** Atomically persist the real in-app restock notification and one watch
+ * status/timestamp. Preferences keep their existing meaning: a suppressed
+ * notice is not a sent notice and does not consume the active watch.
+ * Concurrent event/sweep calls cannot both consume the same active watch.
+ */
+export async function evaluateRestockWatch(id:string) {
+  try {
+    const outcome=await checkoutTransaction(true,async tx=>{
+      const alert=await tx.stockAlerts.findUnique({where:{id}})
+      if(!alert||alert.status!=='active')return null
+      const [product,variant]=await Promise.all([
+        tx.products.findUnique({where:{id:alert.productId},select:stockWatchProductSelect}),
+        alert.variantId?tx.productVariants.findUnique({where:{id:alert.variantId},select:stockWatchVariantSelect}):null,
+      ])
+      const availability=stockWatchAvailability(alert,product,variant)
+      if(!product||!availability.inStock)return null
+      const label=availability.stockEvidence==='exact_variant'?availability.variantLabel:null
+      const item=label?`${product.name} — ${label}`:product.name
+      const notif=await persistNotification(tx,{
+        userId:alert.userId,type:'back_in_stock',title:`Restocked: ${item}`,
+        body:`${item} has recorded stock of ${availability.stockQuantity} ${availability.unit??'purchase unit'}(s). Check the current listing, minimum quantity and delivery terms before ordering.`,
+        relatedEntityId:product.id,
       })
-      if (!product || !product.isActive || product.stockQuantity <= 0) return
-
-      const activeAlerts = await db.stockAlerts.findMany({
-        where: { productId, status: 'active', variantId: null },
-        select: { id: true, userId: true },
-      })
-      if (activeAlerts.length === 0) return
-
-      // Flip first — updateMany's status filter is the race guard against a
-      // concurrent evaluator notifying the same subscriber twice.
-      const flipped = await db.stockAlerts.updateMany({
-        where: { id: { in: activeAlerts.map((a) => a.id) }, status: 'active' },
-        data: { status: 'notified', lastNotifiedAt: new Date() },
-      })
-      if (flipped.count === 0) return
-
-      for (const alert of activeAlerts) {
-        await sendNotification({
-          userId: alert.userId,
-          type: 'back_in_stock',
-          title: `Restocked: ${product.name}`,
-          body: `${product.name} is back in stock with ${product.stockQuantity} units ready for immediate wholesale order dispatch.`,
-          relatedEntityId: product.id,
-        })
-      }
-    } catch (error) {
-      console.error('Back-in-stock evaluation error:', error)
-    }
-  })()
+      if(!notif)return null
+      const changed=await tx.stockAlerts.updateMany({where:{id,status:'active'},
+        data:{status:'notified',lastNotifiedAt:notif.createdAt}})
+      if(changed.count!==1)throw new WatchChanged()
+      return {notif,productName:product.name,label}
+    })
+    if(outcome)broadcastPersistedNotification(outcome.notif)
+    return outcome
+  }catch(error){
+    if(!(error instanceof WatchChanged))console.error('Back-in-stock evaluation error:',error)
+    return null
+  }
 }
 
-export function notifyVariantBackInStock(productId: string, variantId: string): void {
-  void (async () => {
-    try {
-      const [product, variant] = await Promise.all([
-        db.products.findUnique({
-          where: { id: productId },
-          select: { id: true, name: true, isActive: true },
-        }),
-        db.productVariants.findUnique({
-          where: { id: variantId },
-          select: { id: true, productId: true, variantName: true, variantValue: true, stockQuantity: true },
-        }),
-      ])
-      if (!product || !product.isActive) return
-      if (!variant || variant.stockQuantity <= 0) return
-      if (variant.productId !== productId) return
+async function evaluateScope(productId:string,variantId:string|null){
+  try{
+    const active=await db.stockAlerts.findMany({where:{productId,variantId,status:'active',...(variantId===null?{variantLabel:null}:{})},select:{id:true}})
+    for(const row of active)await evaluateRestockWatch(row.id)
+  }catch(error){console.error('Back-in-stock evaluation error:',error)}
+}
 
-      const label = `${variant.variantName}: ${variant.variantValue}`.replace(/\s+/g, ' ').trim()
-
-      const activeAlerts = await db.stockAlerts.findMany({
-        where: { productId, variantId, status: 'active' },
-        select: { id: true, userId: true },
-      })
-      if (activeAlerts.length === 0) return
-
-      // Same race guard as the product evaluator — the status filter in the
-      // flip means a concurrent evaluator can never notify a subscriber twice.
-      const flipped = await db.stockAlerts.updateMany({
-        where: { id: { in: activeAlerts.map((a) => a.id) }, status: 'active' },
-        data: { status: 'notified', lastNotifiedAt: new Date() },
-      })
-      if (flipped.count === 0) return
-
-      for (const alert of activeAlerts) {
-        await sendNotification({
-          userId: alert.userId,
-          type: 'back_in_stock',
-          title: `Restocked: ${product.name} — ${label}`,
-          body: `${label} of ${product.name} is back in stock with ${variant.stockQuantity} units ready for immediate wholesale order dispatch.`,
-          relatedEntityId: product.id,
-        })
-      }
-    } catch (error) {
-      console.error('Variant back-in-stock evaluation error:', error)
-    }
-  })()
+/** Product and variant hooks retain their existing fire-and-forget contract.
+ * The explicit sweep uses the identical exact predicate, not aggregate stock
+ * as a substitute for a watched variant. */
+export function notifyBackInStock(productId:string):void{
+  void evaluateScope(productId,null)
+}
+export function notifyVariantBackInStock(productId:string,variantId:string):void{
+  void evaluateScope(productId,variantId)
 }
