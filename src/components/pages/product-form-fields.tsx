@@ -62,6 +62,7 @@ export interface TierRow {
 }
 
 export interface VariantRow {
+  id?: string; // existing catalog option; new rows have no ID
   variantName: string;
   variantValue: string;
   sku: string;

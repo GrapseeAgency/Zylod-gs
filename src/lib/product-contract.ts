@@ -113,6 +113,8 @@ export const productVideoSchema = z.object({
 })
 
 export const productVariantSchema = z.object({
+  // Existing-row identity for edits only; creation still assigns its own ID.
+  id: z.string().min(1).max(160).optional(),
   variantName: z.string().trim().min(1, 'Variant name is required (e.g. "Color")'),
   variantValue: z.string().trim().min(1, 'Variant value is required (e.g. "Red")'),
   sku: z.string().trim().max(100).optional(),
@@ -126,6 +128,8 @@ export const productVariantSchema = z.object({
 
 export const productPayloadSchema = z
   .object({
+    expectedInventoryRevision: z.number().int().min(0).optional(),
+    expectedUpdatedAt: z.string().datetime({offset:true}).optional(),
     name: z.string().trim().min(1, 'Product name is required').max(200),
     categoryId: z.string().min(1, 'Category is required'),
     description: z
@@ -150,6 +154,7 @@ export const productPayloadSchema = z
     // = platform default (5). Must be ≥ 0 when supplied.
     stockAlertThreshold: z.number().min(0, 'Low-stock threshold cannot be negative').nullable().optional(),
     isCustomizable: z.boolean().optional(),
+    isActive: z.boolean().optional(), // existing seller visibility choice on full edit
     thumbnailUrl: z.string().nullable().optional(),
     images: z.array(productImageSchema),
     videos: z.array(productVideoSchema).optional(),

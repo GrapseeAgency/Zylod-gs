@@ -36,6 +36,8 @@ import {
 
 interface ApiProduct {
   id: string;
+  inventoryRevision: number;
+  updatedAt: string;
   name: string;
   categoryId: string;
   description: string;
@@ -55,6 +57,7 @@ interface ApiProduct {
   images: Array<{ imageUrl: string; sortOrder: number }>;
   videos: Array<{ id: string; videoUrl: string; title: string | null; sortOrder: number }>;
   variants: Array<{
+    id: string;
     variantName: string;
     variantValue: string;
     sku: string | null;
@@ -80,6 +83,7 @@ export function SellerEditProductPage() {
   const [fetchError, setFetchError] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [needsAuth, setNeedsAuth] = useState(false);
+  const [editVersion,setEditVersion]=useState<{productId:string;revision:number;updatedAt:string}|null>(null);
   const [moderation, setModeration] = useState<{ isActive: boolean; isApproved: boolean } | null>(null);
 
   const [form, setForm] = useState<ProductFormState>({
@@ -145,6 +149,7 @@ export function SellerEditProductPage() {
       const res = await fetch(`/api/supplier/products/${productId}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         credentials: 'include',
+        cache: 'no-store',
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) {
@@ -162,6 +167,7 @@ export function SellerEditProductPage() {
         return;
       }
       const p = json.data as ApiProduct;
+      setEditVersion({productId:p.id,revision:p.inventoryRevision,updatedAt:p.updatedAt});
       setModeration({ isActive: p.isActive, isApproved: p.isApproved });
       setForm({
         name: p.name ?? '',
@@ -190,6 +196,7 @@ export function SellerEditProductPage() {
       if ((p.priceTiers ?? []).length === 0) setTiers([emptyTier()]);
       setVariants(
         (p.variants ?? []).map((v) => ({
+          id: v.id,
           variantName: v.variantName,
           variantValue: v.variantValue,
           sku: v.sku ?? '',
@@ -259,6 +266,7 @@ export function SellerEditProductPage() {
     const weightKg = parseWeightKg(form.weightKg);
     const readyImages = images.filter((img) => img.status === 'ready');
     return {
+      ...(editVersion?.productId===productId?{expectedInventoryRevision:editVersion.revision,expectedUpdatedAt:editVersion.updatedAt}:{}),
       name: form.name.trim(),
       categoryId: form.categoryId,
       description: form.description.trim(),
@@ -293,6 +301,7 @@ export function SellerEditProductPage() {
       variants: variants
         .filter((v) => v.variantName.trim() && v.variantValue.trim())
         .map((v) => ({
+          ...(v.id?{id:v.id}:{}),
           variantName: v.variantName.trim(),
           variantValue: v.variantValue.trim(),
           ...(v.sku.trim() ? { sku: v.sku.trim() } : {}),
@@ -373,6 +382,7 @@ export function SellerEditProductPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading || !productId) return;
+    if(editVersion?.productId!==productId){setError('Reload the current listing before saving its quantities or options.');return;}
 
     const uploadingCount = images.filter((i) => i.status === 'uploading').length;
     if (uploadingCount > 0) {
@@ -426,6 +436,10 @@ export function SellerEditProductPage() {
         toast.error(message);
         return; // never navigate on failure
       }
+
+      const saved=json.data as ApiProduct;
+      setEditVersion({productId:saved.id,revision:saved.inventoryRevision,updatedAt:saved.updatedAt});
+      setVariants(saved.variants.map(v=>({id:v.id,variantName:v.variantName,variantValue:v.variantValue,sku:v.sku??'',stockQuantity:String(v.stockQuantity),priceOverride:v.priceOverride==null?'':String(v.priceOverride)})));
 
       // Task 55-c two-step video attach — AFTER the PATCH succeeded. A
       // failure here never un-updates the product: surface it verbatim.

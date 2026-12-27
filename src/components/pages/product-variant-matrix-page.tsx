@@ -11,8 +11,7 @@
  * PATCH /api/supplier/products/[id] full-replace (the same contract
  * seller-edit-product-page uses). On Save, the page rebuilds the full
  * canonical payload from the loaded product, overrides only the variants
- * array with the seller's edited matrix, and PATCHes. A 409 (variant FK
- * restrict from active carts/orders) is surfaced honestly.
+ * array with the seller's edited matrix, and PATCHes. A 409 from stale stock or an in-use variant is surfaced honestly.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
@@ -48,6 +47,8 @@ interface ApiVideo {
 }
 interface ApiProduct {
   id: string;
+  inventoryRevision: number;
+  updatedAt: string;
   name: string;
   categoryId: string;
   description: string;
@@ -70,6 +71,7 @@ interface ApiProduct {
 }
 
 interface VariantRow {
+  id?: string;
   variantName: string;
   variantValue: string;
   sku: string;
@@ -81,6 +83,7 @@ type LoadState = 'loading' | 'auth' | 'notfound' | 'error' | 'ready';
 
 function toRows(variants: ApiVariant[]): VariantRow[] {
   return variants.map((v) => ({
+    id: v.id,
     variantName: v.variantName,
     variantValue: v.variantValue,
     sku: v.sku ?? '',
@@ -91,6 +94,8 @@ function toRows(variants: ApiVariant[]): VariantRow[] {
 
 function buildFullReplacePayload(p: ApiProduct, variants: VariantRow[]) {
   return {
+    expectedInventoryRevision: p.inventoryRevision,
+    expectedUpdatedAt: p.updatedAt,
     name: p.name,
     categoryId: p.categoryId,
     description: p.description,
@@ -122,6 +127,7 @@ function buildFullReplacePayload(p: ApiProduct, variants: VariantRow[]) {
     variants: variants
       .filter((v) => v.variantName.trim() && v.variantValue.trim())
       .map((v) => ({
+        ...(v.id?{id:v.id}:{}),
         variantName: v.variantName.trim(),
         variantValue: v.variantValue.trim(),
         ...(v.sku.trim() ? { sku: v.sku.trim() } : {}),
@@ -155,17 +161,15 @@ export function ProductVariantMatrixPage() {
       setLoadError('No product was selected. Open this page from a product listing.');
       return;
     }
-    if (!token) {
-      setState('auth');
-      setLoadError('Sign in as the product owner to manage variants.');
-      return;
-    }
+    // A restored browser session may authenticate by HTTP-only cookie.
+    // Let the actual API decide whether this owner is signed in.
     setState('loading');
     setLoadError('');
     try {
       const res = await fetch(`/api/supplier/products/${productId}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         credentials: 'include',
+        cache: 'no-store',
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) {
@@ -265,7 +269,7 @@ export function ProductVariantMatrixPage() {
         const message =
           json?.error ||
           (res.status === 409
-            ? 'Cannot replace variants: this product has variants referenced by active carts or orders. Hide the listing instead.'
+            ? 'The listing changed or an exact variant is in use. Reload before editing.'
             : `Variant save failed (HTTP ${res.status})`);
         toast.error(message);
         return;

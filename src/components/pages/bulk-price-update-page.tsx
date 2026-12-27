@@ -34,6 +34,8 @@ interface ApiVideo { id: string; videoUrl: string; title: string | null; sortOrd
 interface ApiCategory { id: string; name: string; slug: string; }
 interface ApiProduct {
   id: string;
+  inventoryRevision: number;
+  updatedAt: string;
   name: string;
   categoryId: string;
   description: string;
@@ -70,6 +72,8 @@ const money = (n: number) => `৳${n.toLocaleString('en-US', { maximumFractionDi
 
 function buildFullReplacePayload(p: ApiProduct, basePrice: number, moq: number) {
   return {
+    expectedInventoryRevision: p.inventoryRevision,
+    expectedUpdatedAt: p.updatedAt,
     name: p.name,
     categoryId: p.categoryId,
     description: p.description,
@@ -99,6 +103,7 @@ function buildFullReplacePayload(p: ApiProduct, basePrice: number, moq: number) 
         ...(v.title ? { title: v.title } : {}),
       })),
     variants: p.variants.map((v) => ({
+      id: v.id,
       variantName: v.variantName,
       variantValue: v.variantValue,
       ...(v.sku ? { sku: v.sku } : {}),
@@ -132,18 +137,16 @@ export function BulkPriceUpdatePage() {
   const LIMIT = 20;
 
   const load = useCallback(async () => {
-    if (!token) {
-      setState('auth');
-      setLoadError('Sign in as a supplier to manage prices.');
-      return;
-    }
+    // A restored browser session may authenticate by HTTP-only cookie.
+    // Let the actual API decide whether this owner is signed in.
     setState('loading');
     setLoadError('');
     try {
       const url = `/api/supplier/products?page=${page}&limit=${LIMIT}${search ? `&search=${encodeURIComponent(search.trim())}` : ''}`;
       const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         credentials: 'include',
+        cache: 'no-store',
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) {
@@ -238,11 +241,11 @@ export function BulkPriceUpdatePage() {
         if (res.ok && json?.success) {
           okCount++;
           // Mirror the persisted values back into local state so the row is no longer dirty.
-          setProducts((prev) => prev.map((x) => (x.id === p.id ? { ...x, basePrice: price, moq } : x)));
+          setProducts((prev) => prev.map((x) => (x.id === p.id ? json.data as ApiProduct : x)));
         } else {
           failCount++;
           if (res.status === 409 && !firstConflict) {
-            firstConflict = json?.error || `"${p.name}" has variants referenced by active carts or orders — price update blocked.`;
+            firstConflict = json?.error || `"${p.name}" changed since it was opened — reload and review the current listing.`;
           }
         }
       } catch {

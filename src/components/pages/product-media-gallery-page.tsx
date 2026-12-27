@@ -62,6 +62,8 @@ interface ApiVariant {
 }
 interface ApiProduct {
   id: string;
+  inventoryRevision: number;
+  updatedAt: string;
   name: string;
   categoryId: string;
   description: string;
@@ -92,6 +94,8 @@ const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 function buildFullReplacePayload(p: ApiProduct, images: { imageUrl: string }[]) {
   return {
+    expectedInventoryRevision: p.inventoryRevision,
+    expectedUpdatedAt: p.updatedAt,
     name: p.name,
     categoryId: p.categoryId,
     description: p.description,
@@ -118,6 +122,7 @@ function buildFullReplacePayload(p: ApiProduct, images: { imageUrl: string }[]) 
         ...(v.title ? { title: v.title } : {}),
       })),
     variants: p.variants.map((v) => ({
+      id: v.id,
       variantName: v.variantName,
       variantValue: v.variantValue,
       ...(v.sku ? { sku: v.sku } : {}),
@@ -155,17 +160,15 @@ export function ProductMediaGalleryPage() {
       setLoadError('No product was selected. Open this page from a product listing.');
       return;
     }
-    if (!token) {
-      setState('auth');
-      setLoadError('Sign in as the product owner to manage media.');
-      return;
-    }
+    // A restored browser session may authenticate by HTTP-only cookie.
+    // Let the actual API decide whether this owner is signed in.
     setState('loading');
     setLoadError('');
     try {
       const res = await fetch(`/api/supplier/products/${productId}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         credentials: 'include',
+        cache: 'no-store',
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) {
@@ -398,7 +401,7 @@ export function ProductMediaGalleryPage() {
         const message =
           json?.error ||
           (res.status === 409
-            ? 'Cannot remove the image: this product has variants referenced by active carts or orders. Try again from the Edit Product page.'
+            ? 'Listing changed before the image edit. Reload the current product and try again.'
             : `Image removal failed (HTTP ${res.status})`);
         toast.error(message);
         return;

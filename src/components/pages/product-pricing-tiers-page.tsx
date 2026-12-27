@@ -46,6 +46,8 @@ interface ApiVideo {
 }
 interface ApiProduct {
   id: string;
+  inventoryRevision: number;
+  updatedAt: string;
   name: string;
   categoryId: string;
   description: string;
@@ -85,6 +87,8 @@ function toRows(tiers: ApiTier[]): TierRow[] {
 
 function buildFullReplacePayload(p: ApiProduct, tiers: TierRow[]) {
   return {
+    expectedInventoryRevision: p.inventoryRevision,
+    expectedUpdatedAt: p.updatedAt,
     name: p.name,
     categoryId: p.categoryId,
     description: p.description,
@@ -114,6 +118,7 @@ function buildFullReplacePayload(p: ApiProduct, tiers: TierRow[]) {
         ...(v.title ? { title: v.title } : {}),
       })),
     variants: p.variants.map((v) => ({
+      id: v.id,
       variantName: v.variantName,
       variantValue: v.variantValue,
       ...(v.sku ? { sku: v.sku } : {}),
@@ -147,17 +152,15 @@ export function ProductPricingTiersPage() {
       setLoadError('No product was selected. Open this page from a product listing.');
       return;
     }
-    if (!token) {
-      setState('auth');
-      setLoadError('Sign in as the product owner to manage pricing tiers.');
-      return;
-    }
+    // A restored browser session may authenticate by HTTP-only cookie.
+    // Let the actual API decide whether this owner is signed in.
     setState('loading');
     setLoadError('');
     try {
       const res = await fetch(`/api/supplier/products/${productId}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         credentials: 'include',
+        cache: 'no-store',
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) {

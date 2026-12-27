@@ -1,4 +1,5 @@
-import { roundQty } from '@/lib/product-contract'
+import { applySellerVariantEdit, planSellerProductEdit, SellerProductEditError } from '@/lib/seller-product-edit'
+import { InventoryGridError } from '@/lib/inventory-quantity-grid'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { Prisma } from '@prisma/client'
@@ -15,7 +16,7 @@ import { z } from 'zod'
  * GET    /api/supplier/products/[id] — owner-or-admin product detail (401 unauth,
  *        404 for strangers so unapproved products never leak existence).
  * PATCH  /api/supplier/products/[id] — full canonical-contract replace with
- *        delete+recreate child strategies inside ONE transaction, plus an
+ *        stable existing variant identities and revision checks inside ONE transaction, plus an
  *        optional isActive-only quick toggle (schema-backed products.isActive).
  * DELETE /api/supplier/products/[id] — SOFT delete (isActive:false). Hard delete
  *        is forbidden: orderItems/cartItems/reviews reference products and
@@ -156,8 +157,8 @@ export async function PATCH(
       return NextResponse.json({ success: true, data: updated, message: 'Listing visibility updated' })
     }
 
-    // Full replace mode: the complete canonical contract (child collections are
-    // replaced wholesale — tiers/images/videos/variants delete+recreate).
+    // Complete edit contract: tiers/media can be replaced, but exact SKU
+    // identities and current stock are not disposable child rows.
     const parsed = productPayloadSchema.safeParse(body)
     if (!parsed.success) {
       const flattened = parsed.error.flatten()
@@ -182,21 +183,20 @@ export async function PATCH(
     const thumbnailUrl =
       payload.thumbnailUrl?.trim() || (payload.images.length > 0 ? payload.images[0].imageUrl : null)
 
-    let updated
+    let updated:NonNullable<typeof existing>
+    let before=existing
     try {
-      updated = await db.$transaction(async (tx) => {
-        // Replace strategies — children are rebuilt inside the same transaction
-        // so a failure anywhere rolls the whole edit back.
-        await tx.productPriceTiers.deleteMany({ where: { productId: id } })
-        await tx.productImages.deleteMany({ where: { productId: id } })
-        await tx.productVideos.deleteMany({ where: { productId: id } })
-        // Variants can be referenced by cartItems/orderItems (FK restrict) — a
-        // referenced variant surfaces as P2003 and rolls the edit back with a
-        // real 409 rather than silently corrupting history.
-        await tx.productVariants.deleteMany({ where: { productId: id } })
+      const transaction = await db.$transaction(async (tx) => {
+        const current=await tx.products.findUnique({where:{id},include:productInclude})
+        if(!current||current.supplierId!==existing.supplierId)throw new SellerProductEditError('This listing changed. Reload before saving.','PRODUCT_EDIT_STALE')
+        const plan=await planSellerProductEdit(tx,current,payload)
+        await tx.productPriceTiers.deleteMany({where:{productId:id}})
+        await tx.productImages.deleteMany({where:{productId:id}})
+        await tx.productVideos.deleteMany({where:{productId:id}})
+        await applySellerVariantEdit(tx,id,plan)
 
-        return tx.products.update({
-          where: { id },
+        const updated = await tx.products.update({
+          where: { id, inventoryRevision: current.inventoryRevision, updatedAt: current.updatedAt },
           data: {
             name: payload.name,
             description: payload.description,
@@ -212,11 +212,12 @@ export async function PATCH(
             maxOrderQty: payload.maxOrderQty ?? null,
             basePrice: payload.basePrice,
             currency: payload.currency,
-            inventoryRevision: { increment: 1 },
-            stockQuantity: payload.variants?.length ? roundQty(payload.variants.reduce((sum,v)=>sum+roundQty(v.stockQuantity),0)) : roundQty(payload.stockQuantity),
+            ...(plan.revisionChanged?{inventoryRevision:{increment:1}}:{}),
+            stockQuantity: plan.total,
             // Task 57-b: seller-tuned PDP low-stock threshold (null = platform default 5).
             stockAlertThreshold: payload.stockAlertThreshold ?? null,
             isCustomizable: payload.isCustomizable ?? false,
+            ...(payload.isActive!==undefined?{isActive:payload.isActive}:{}),
             thumbnailUrl,
             priceTiers:
               payload.priceTiers.length > 0
@@ -249,60 +250,37 @@ export async function PATCH(
                     })),
                   }
                 : undefined,
-            variants:
-              payload.variants && payload.variants.length > 0
-                ? {
-                    create: payload.variants.map((v) => ({
-                      variantName: v.variantName,
-                      variantValue: v.variantValue,
-                      sku: v.sku || null,
-                      stockQuantity: roundQty(v.stockQuantity),
-                      priceOverride: v.priceOverride ?? null,
-                    })),
-                  }
-                : undefined,
           },
           include: productInclude,
         })
-      })
+        await tx.auditLogs.create({data:{
+          actorId:auth.user!.id,action:'product_updated',entityType:'products',entityId:id,
+          metadata:JSON.stringify({supplierId:current.supplierId,before:summarizeProduct(current),after:summarizeProduct(updated),
+            variantIdsBefore:current.variants.map(v=>v.id),variantIdsAfter:updated.variants.map(v=>v.id),inventoryRevisionBefore:current.inventoryRevision,inventoryRevisionAfter:updated.inventoryRevision})
+        }})
+        return {updated,before:current}
+      },{maxWait:8_000,timeout:30_000})
+      updated=transaction.updated
+      before=transaction.before
     } catch (txError) {
-      if (
-        txError instanceof Prisma.PrismaClientKnownRequestError &&
-        txError.code === 'P2003'
-      ) {
-        return NextResponse.json(
-          { error: 'Cannot replace variants: this product has variants referenced by carts or orders. Hide the listing instead.' },
-          { status: 409 }
-        )
+      if(txError instanceof SellerProductEditError)return NextResponse.json({error:txError.message,code:txError.code},{status:409})
+      if(txError instanceof InventoryGridError)return NextResponse.json({error:'Enter exact stock quantities with up to two decimal places; reconcile any historical off-grid count before editing.',code:'PRODUCT_INVENTORY_OFF_GRID'},{status:422})
+      if(txError instanceof Prisma.PrismaClientKnownRequestError&&['P2003','P2025','P2028','P2034'].includes(txError.code)){
+        return NextResponse.json({error:'The listing or its stock changed during this edit. No update was confirmed; reload and review before saving.',code:'PRODUCT_EDIT_STALE'},{status:409})
       }
       throw txError
     }
 
-    // Task 68: the full-replace changed name/category/brand/stock/unit — all
-    // of which the cached public lists + tree serve. Invalidate before the
-    // audit row (a failing audit must never leave pre-write truth cached).
+    // The committed complete edit and its audit record agree. Revalidate
+    // cached catalog identities only after the transaction succeeds.
     invalidateCacheKeys('products:list:', 'brands:list:', 'categories:tree')
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'product_updated',
-        entityType: 'products',
-        entityId: id,
-        metadata: JSON.stringify({
-          supplierId: existing.supplierId,
-          before: summarizeProduct(existing),
-          after: summarizeProduct(updated),
-        }),
-      },
-    })
 
     // Real-time (Task 56-c): when the full-replace edit actually CHANGED the
     // product-level stock, push the canonical `product:stock` availability
     // event into the public product room from the REAL persisted after-row.
     // Identical before/after stock (or a stock-less isActive toggle) is a
     // no-op — nothing is broadcast. soldCount is not written by this route.
-    if (existing.stockQuantity !== updated.stockQuantity) {
+    if (before.stockQuantity !== updated.stockQuantity) {
       void broadcastToRoom(`product:${id}`, 'product:stock', {
         productId: id,
         stockQuantity: updated.stockQuantity,
@@ -312,7 +290,7 @@ export async function PATCH(
       })
       // Task 61: only a genuine RESTOCK (increase) completes back-in-stock
       // watches. Decreases and no-ops never notify.
-      if (updated.stockQuantity > existing.stockQuantity) {
+      if (updated.stockQuantity > before.stockQuantity) {
         notifyBackInStock(id)
       }
     }
@@ -323,8 +301,8 @@ export async function PATCH(
     // genuine decrease completes price watches; increases and no-ops never
     // notify. The evaluator re-reads committed state and race-guards the
     // flip, and is fire-and-forget like every post-commit courtesy rail.
-    if (updated.basePrice < existing.basePrice) {
-      notifyPriceDrop(id, existing.basePrice, updated.basePrice)
+    if (updated.basePrice < before.basePrice) {
+      notifyPriceDrop(id, before.basePrice, updated.basePrice)
     }
 
     return NextResponse.json({
