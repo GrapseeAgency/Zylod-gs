@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 
+import { parseAddressSnapshot } from '@/lib/addresses'
 import { overallOrderStatus } from '@/lib/order-overall-status'
 
 // GET /api/orders/my-orders — List the authenticated buyer's orders
@@ -38,29 +39,41 @@ export async function GET(request: NextRequest) {
       : []
     const supplierNameById = new Map(suppliers.map(s => [s.id, s.companyName]))
 
-    let data = orders.map(order => ({
-      id: order.id,
-      order_number: order.orderNumber,
-      total_amount: order.totalAmount,
-      payment_status: order.paymentStatus,
-      status: overallOrderStatus(order.subOrders.map(so=>so.status)),
-      placed_at: order.placedAt.toISOString(),
-      updated_at: order.createdAt.toISOString(),
-      shipping_address: order.shippingAddress
-        ? {
-            label: order.shippingAddress.label,
-            address_line1: order.shippingAddress.addressLine1,
-            city: order.shippingAddress.city,
-          }
-        : null,
-      sub_orders: order.subOrders.map(so => ({
-        id: so.id,
-        status: so.status,
-        supplier: {
-          company_name: supplierNameById.get(so.supplierId) || 'Supplier',
-        },
-      })),
-    }))
+    let data = orders.map(order => {
+      // Recorded shipment address is history, not the buyer's mutable address
+      // book. A legacy row without a snapshot may show the current reference
+      // only when it remains available, explicitly marked unverified.
+      const snapshot = parseAddressSnapshot(order.shippingAddressSnapshot)
+      const stringOrNull = (value: unknown) => typeof value === 'string' && value.length ? value : null
+      const recorded = snapshot ? {
+        label: stringOrNull(snapshot.label),
+        address_line1: stringOrNull(snapshot.addressLine1),
+        city: stringOrNull(snapshot.city),
+      } : null
+      const original = recorded && Object.values(recorded).some(Boolean) ? recorded : null
+      const live = !order.shippingAddressSnapshot ? order.shippingAddress : null
+      const shippingAddress = original ? { ...original, from_snapshot: true } : live ? {
+        label: live.label, address_line1: live.addressLine1, city: live.city, from_snapshot: false,
+      } : null
+      return ({
+        id: order.id,
+        order_number: order.orderNumber,
+        total_amount: order.totalAmount,
+        payment_status: order.paymentStatus,
+        status: overallOrderStatus(order.subOrders.map(so=>so.status)),
+        placed_at: order.placedAt.toISOString(),
+        updated_at: order.createdAt.toISOString(),
+        shipping_address: shippingAddress,
+        shipping_address_evidence: original ? 'order_snapshot' : live ? 'live_unverified' : 'not_recorded',
+        sub_orders: order.subOrders.map(so => ({
+          id: so.id,
+          status: so.status,
+          supplier: {
+            company_name: supplierNameById.get(so.supplierId) || 'Supplier',
+          },
+        })),
+      })
+    })
 
     if (status && status !== 'all') {
       data = data.filter(o => o.status === status || (status==='processing' && ['pending','confirmed','packed'].includes(o.status)))
