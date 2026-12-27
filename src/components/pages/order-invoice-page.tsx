@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { PageLoader } from '@/components/ui/page-loader'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt as formatPrice} from '@/lib/settlement-display'
+import {StatementPrintLayout,StatementProcurement,type StatementProcurementReference} from '@/components/rfq/statement-procurement-reference'
 import {
   Printer, Download, CheckCircle2, Clock, AlertTriangle, FileText, RefreshCw, XCircle
 } from 'lucide-react'
@@ -53,6 +54,8 @@ interface InvoiceApiData {
   tax: number
   otherCharge: number
   documentType: string
+  currency: string
+  procurementReference?: StatementProcurementReference | null
   discount: number
   grandTotal: number
   paymentMethod: string
@@ -61,7 +64,6 @@ interface InvoiceApiData {
 
 export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
 
@@ -177,6 +179,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
   if (!invoice) return null
 
   const isPaid = invoice.paymentStatus === 'paid'
+  const documentLabel = invoice.documentType === 'supplier_order_statement' ? 'Supplier shipment statement' : 'Order statement'
   const issuedDate = new Date(invoice.invoiceDate)
 
   return (
@@ -193,13 +196,13 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
         </div>
       </header>
 
-      <main className="px-4 py-5 md:px-6 md:py-8 space-y-4 md:space-y-6 max-w-lg mx-auto md:max-w-2xl">
+      <div className="px-4 py-5 md:px-6 md:py-8 space-y-4 md:space-y-6 max-w-lg mx-auto md:max-w-2xl">
         {/* Top Invoice Actions Card */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs flex items-center justify-between gap-3 print:hidden">
+        <div className="bg-white dark:bg-gray-900 rounded-3xl p-4 border border-slate-200 dark:border-neutral-800 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
           <div className="min-w-0">
-            <h1 className="text-sm md:text-base font-black truncate">
-              Invoice — Order #{invoice.orderNumber || '--'}
-            </h1>
+            <p className="text-sm md:text-base font-black break-words">
+              {documentLabel} — Order #{invoice.orderNumber || '--'}
+            </p>
             <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
               Issued: {issuedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} · {invoice.invoiceNumber}
             </p>
@@ -209,14 +212,14 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
             <Button
               variant="outline"
               onClick={handlePrint}
-              className="h-9 px-3 rounded-xl text-xs font-bold text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 dark:border-neutral-700 flex items-center gap-1.5"
+              className="h-11 px-3 rounded-xl text-xs font-bold text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 dark:border-neutral-700 flex items-center gap-1.5"
             >
               <Printer className="h-3.5 w-3.5" />
               Print
             </Button>
             <Button
               onClick={handlePrint}
-              className="h-9 px-3 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-white flex items-center gap-1.5 shadow-xs"
+              className="h-11 px-3 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-white flex items-center gap-1.5 shadow-xs"
             >
               <Download className="h-3.5 w-3.5" />
               Save PDF
@@ -225,35 +228,41 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
         </div>
 
         {/* Main Invoice Sheet */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-6">
+        <div data-commercial-statement-print className="bg-white dark:bg-gray-900 rounded-3xl p-3 sm:p-6 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-6">
+          <StatementPrintLayout/>
           {/* Document Header — company identity from the endpoint, not hardcoded */}
-          <div className="flex items-start justify-between">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
             <div>
-              <h2 className="text-base font-black tracking-wider uppercase">TAX INVOICE</h2>
+              <h1 className="text-base font-black tracking-wider uppercase">{documentLabel}</h1>
+              <p className="text-xs font-semibold break-words">Order #{invoice.orderNumber}</p>
+              <p className="text-xs break-all">{invoice.invoiceNumber}</p>
+              <p className="text-xs">Issued: {issuedDate.toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"})}</p>
               <div className="mt-1">
                 {isPaid ? (
                   <span className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-emerald-100 dark:border-emerald-900 flex items-center gap-1 inline-flex">
                     <CheckCircle2 className="h-3 w-3" />
-                    PAID
+                    ORDER PAYMENT: PAID
                   </span>
                 ) : (
                   <span className="bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-400 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-amber-100 dark:border-amber-900 flex items-center gap-1 inline-flex">
                     <Clock className="h-3 w-3" />
-                    {(invoice.paymentStatus || 'unpaid').toUpperCase()} — PAYMENT PENDING VERIFICATION
+                    ORDER PAYMENT: {(invoice.paymentStatus || 'unpaid').toUpperCase()}
                   </span>
                 )}
               </div>
             </div>
 
-            <div className="text-right">
+            <div className="sm:text-right break-words">
               <span className="text-sm font-black text-primary block">{invoice.company.name}</span>
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-tight mt-0.5">
                 {invoice.company.address}<br />
-                {invoice.company.city}, {invoice.company.country}<br />
+                {[invoice.company.city, invoice.company.country].filter(Boolean).join(", ")}<br />
                 {invoice.company.taxId}
               </p>
             </div>
           </div>
+
+          <StatementProcurement reference={invoice.procurementReference}/>
 
           {/* BILLED TO (real buyer of record from the endpoint) / SHIPPED TO */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -279,10 +288,10 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
           {/* Items Table — per-line supplier from the endpoint */}
           <div className="space-y-2">
             <div className="flex text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 border-b border-slate-100 dark:border-neutral-800 pb-2">
-              <span className="w-8">#</span>
+              <span className="w-6 sm:w-8">#</span>
               <span className="flex-1">Item Description</span>
-              <span className="w-14 text-right">Qty</span>
-              <span className="w-24 text-right">Amount</span>
+              <span className="w-10 sm:w-14 text-right">Qty</span>
+              <span className="w-20 sm:w-24 text-right">Amount</span>
             </div>
 
             {invoice.items.length === 0 ? (
@@ -291,27 +300,23 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
               <div className="divide-y divide-slate-100 dark:divide-neutral-800 space-y-2">
                 {invoice.items.map((item, idx) => (
                   <div key={item.id} className="flex pt-2 text-xs">
-                    <span className="w-8 font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{idx + 1}</span>
+                    <span className="w-6 sm:w-8 font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{idx + 1}</span>
                     <div className="flex-1 min-w-0 pr-2">
-                      <p className="font-bold truncate">{item.productName}</p>
+                      <p className="font-bold break-words">{item.productName}</p>
                       <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
                         {item.variant || ''}
                         {item.supplier ? `${item.variant ? ' · ' : ''}${item.supplier}` : ''}
                       </p>
                     </div>
-                    <span className="w-14 text-right font-semibold">{item.quantity}</span>
-                    <span className="w-24 text-right font-bold">{formatPrice(item.total)}</span>
+                    <span className="w-10 sm:w-14 text-right font-semibold">{item.quantity}</span>
+                    <span className="w-20 sm:w-24 text-right font-bold">{formatPrice(item.total)}</span>
                   </div>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Financial Breakdown — EVERY number server-computed. VAT is a
-              regulatory REFERENCE line, never summed into the charged total
-              (the platform's wholesale prices carry no separate VAT charge —
-              pretending otherwise, or netting it back as a fake "discount",
-              would both be lies). */}
+          {/* Recorded statement amounts, not a separately assessed tax. */}
           <div className="pt-4 border-t border-slate-100 dark:border-neutral-800 space-y-2 text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
             <div className="flex justify-between">
               <span>Subtotal</span>
@@ -330,7 +335,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
             )}
 
             <div className="pt-2 border-t border-slate-200 dark:border-neutral-800 dark:border-neutral-700 flex justify-between items-baseline">
-              <span className="text-sm font-bold text-slate-900 dark:text-neutral-100">{invoice.documentType === "supplier_order_statement" ? "Supplier shipment statement total" : "Total (as charged)"}</span>
+              <span className="text-sm font-bold text-slate-900 dark:text-neutral-100">{invoice.documentType === "supplier_order_statement" ? "Supplier shipment statement total (BDT)" : "Total recorded charge (BDT)"}</span>
               <span className="text-xl font-black text-primary">{formatPrice(invoice.grandTotal)}</span>
             </div>
             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
@@ -340,7 +345,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
 
           {/* Payment info footnote — from the endpoint's real payment records */}
           <div className="pt-4 border-t border-slate-100 dark:border-neutral-800 text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed space-y-2">
-            <span className="font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300 uppercase tracking-wider block mb-0.5">Payment Information</span>
+            <span className="font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300 uppercase tracking-wider block mb-0.5">Order Payment Information</span>
             <p>
               Method: <span className="font-bold uppercase">{invoice.paymentMethod || '—'}</span> · Status:{' '}
               <span className="font-bold uppercase">{invoice.paymentStatus || '--'}</span> · Reference: Order #{invoice.orderNumber || '--'}
@@ -348,7 +353,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
             <p>For discrepancies, contact {invoice.company.email || "Zylod support"}.</p>
           </div>
         </div>
-      </main>
+      </div>
     </div>
   )
 }

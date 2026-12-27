@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt as formatPrice} from '@/lib/settlement-display'
+import {StatementProcurement,type StatementProcurementReference} from '@/components/rfq/statement-procurement-reference'
 import { AccountGate } from '@/components/shared/account-gate'
 import {
   ArrowLeft, FileText, Download, Printer,
@@ -31,9 +32,7 @@ interface InvoiceItem {
   itemsCount: number
 }
 
-// Task 132: the Mushak 6.3 document from GET /api/invoices/[id] — a DIFFERENT
-// real document from the order invoice (NBR-style 5% VAT + MUSHAK number vs
-// the 15% VAT company invoice on the order-invoice page).
+// Commercial document comes from the same authorized order statement as the printable view.
 interface MushakDoc {
   invoiceNumber: string
   mushakNumber: string | null
@@ -50,13 +49,14 @@ interface MushakDoc {
   shippingCost: number
   grandTotal: number
   paymentStatus: string
-  paymentMethod: string
+  paymentMethod: string | null
+  documentType: string
+  procurementReference?: StatementProcurementReference | null
 }
 
 export function InvoiceManagementPage() {
   const { goBack, navigate } = useNavigationStore()
   const { token, isAuthenticated } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
 
   const [invoices, setInvoices] = useState<InvoiceItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -64,8 +64,7 @@ export function InvoiceManagementPage() {
   const [loadError, setLoadError] = useState('')
   const [filter, setFilter] = useState('all')
 
-  // Task 132: the Mushak 6.3 detail dialog — consumes GET /api/invoices/[id],
-  // which had ZERO consumers since it shipped.
+  // Commercial statement dialog.
   const [mushakDoc, setMushakDoc] = useState<MushakDoc | null>(null)
   const [mushakLoading, setMushakLoading] = useState(false)
   const [mushakError, setMushakError] = useState('')
@@ -75,17 +74,18 @@ export function InvoiceManagementPage() {
     setMushakError('')
     setMushakLoading(true)
     try {
-      const res = await fetch(`/api/invoices/${encodeURIComponent(orderId)}`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/invoice`, {
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || !json?.success) {
-        setMushakError(json?.error || `Could not load the Mushak document (HTTP ${res.status}).`)
+        setMushakError(json?.error || `Could not load the order statement (HTTP ${res.status}).`)
         return
       }
       setMushakDoc(json.data as MushakDoc)
     } catch {
-      setMushakError('Network error while loading the Mushak document. Check your connection and retry.')
+      setMushakError('Network error while loading the order statement. Check your connection and retry.')
     } finally {
       setMushakLoading(false)
     }
@@ -100,7 +100,7 @@ export function InvoiceManagementPage() {
 
   useEffect(() => {
     async function loadInvoices() {
-      if (!isAuthenticated || !token) {
+      if (!isAuthenticated) {
         setLoading(false)
         return
       }
@@ -108,7 +108,8 @@ export function InvoiceManagementPage() {
       setLoadError('')
       try {
         const res = await fetch(`/api/invoices?status=${filter}`, {
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: "include",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
         })
         const json = await res.json().catch(() => null)
         if (res.status === 401 || res.status === 403) {
@@ -150,14 +151,14 @@ export function InvoiceManagementPage() {
     <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-8">
       {/* Header */}
       <header className="sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
+        <button onClick={goBack} className="h-11 w-11 grid place-items-center text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back" aria-label="Go back">
           <ArrowLeft className="h-5 w-5" />
         </button>
         <span className="text-base font-black tracking-tight text-primary">Commercial Invoices</span>
         <div className="w-8" />
       </header>
 
-      <main className="max-w-lg mx-auto px-4 py-5 space-y-4 md:max-w-4xl md:px-6 md:py-6 md:space-y-6 lg:max-w-5xl">
+      <div className="max-w-lg mx-auto px-4 py-5 space-y-4 md:max-w-4xl md:px-6 md:py-6 md:space-y-6 lg:max-w-5xl">
         {/* Banner */}
         <div className="bg-gradient-to-br from-slate-100 to-rose-100 dark:from-neutral-900 dark:to-rose-950 rounded-3xl p-5 md:p-6 text-gray-900 dark:text-white shadow-xl space-y-2">
           <div className="flex items-center gap-3">
@@ -177,15 +178,16 @@ export function InvoiceManagementPage() {
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {[
             { id: 'all', label: 'All Invoices' },
-            { id: 'paid', label: 'Settled / Paid' },
-            { id: 'pending', label: 'Unpaid / Invoiced' },
+            { id: 'paid', label: 'Payment recorded paid' },
+            { id: 'pending', label: 'Payment pending' },
           ].map(({ id, label }) => {
             const isSelected = filter === id
             return (
               <button
                 key={id}
+                aria-pressed={isSelected}
                 onClick={() => setFilter(id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                className={`min-h-11 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
                   isSelected
                     ? 'bg-primary text-white shadow-xs'
                     : 'bg-white dark:bg-gray-900 text-slate-600 dark:text-neutral-400 border border-slate-200 dark:border-neutral-800 hover:bg-slate-50 dark:hover:bg-card'
@@ -205,7 +207,7 @@ export function InvoiceManagementPage() {
             </div>
           )}
           {loading ? (
-            <PageLoader label="Generating Invoice Documents…" />
+            <PageLoader label="Loading order statements…" />
           ) : invoices.length > 0 ? (
             <>
               {/* Mobile card list */}
@@ -224,7 +226,7 @@ export function InvoiceManagementPage() {
                           </span>
                         </div>
                         <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono block mt-0.5">
-                          PO #{inv.orderNumber}
+                          Order #{inv.orderNumber}
                         </span>
                       </div>
 
@@ -241,7 +243,7 @@ export function InvoiceManagementPage() {
                     <div className="flex gap-2">
                       <Button
                         onClick={() => openMushak(inv.id)}
-                        className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-10 rounded-xl text-xs flex items-center justify-center gap-1.5"
+                        className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-11 rounded-xl text-xs flex items-center justify-center gap-1.5"
                       >
                         <Receipt className="h-3.5 w-3.5" />
                         View statement
@@ -249,8 +251,8 @@ export function InvoiceManagementPage() {
                       <Button
                         onClick={() => navigate('order-invoice', { orderId: inv.id })}
                         variant="outline"
-                        className="h-10 px-3 rounded-xl border-slate-200 dark:border-neutral-800 text-xs font-bold text-slate-700 dark:text-neutral-300"
-                        title="Full tax invoice"
+                        className="h-11 w-11 rounded-xl border-slate-200 dark:border-neutral-800 text-xs font-bold text-slate-700 dark:text-neutral-300"
+                        title="View printable order statement" aria-label="View printable order statement"
                       >
                         <FileText className="h-3.5 w-3.5" />
                       </Button>
@@ -265,7 +267,7 @@ export function InvoiceManagementPage() {
                   <thead>
                     <tr className="bg-red-50/50 text-left text-xs uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
                       <th className="px-4 py-3 font-semibold">Invoice</th>
-                      <th className="px-4 py-3 font-semibold">Order / PO</th>
+                      <th className="px-4 py-3 font-semibold">Order</th>
                       <th className="px-4 py-3 font-semibold">Client</th>
                       <th className="px-4 py-3 font-semibold">Issued</th>
                       <th className="px-4 py-3 font-semibold">Total</th>
@@ -284,7 +286,7 @@ export function InvoiceManagementPage() {
                           </div>
                         </td>
                         <td className="px-4 py-3 text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">
-                          PO #{inv.orderNumber}
+                          Order #{inv.orderNumber}
                         </td>
                         <td className="px-4 py-3 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{inv.buyerName}</td>
                         <td className="px-4 py-3 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{new Date(inv.date).toLocaleDateString()}</td>
@@ -293,7 +295,7 @@ export function InvoiceManagementPage() {
                           <div className="flex items-center gap-2">
                             <Button
                               onClick={() => openMushak(inv.id)}
-                              className="bg-primary hover:bg-primary/90 text-white font-bold h-8 px-3 rounded-xl text-xs flex items-center gap-1.5"
+                              className="bg-primary hover:bg-primary/90 text-white font-bold h-11 px-3 rounded-xl text-xs flex items-center gap-1.5"
                             >
                               <Receipt className="h-3.5 w-3.5" />
                               View statement
@@ -301,8 +303,8 @@ export function InvoiceManagementPage() {
                             <Button
                               onClick={() => navigate('order-invoice', { orderId: inv.id })}
                               variant="outline"
-                              className="h-8 px-2.5 rounded-xl border-slate-200 dark:border-neutral-800 text-slate-700 dark:text-neutral-300"
-                              title="Full tax invoice"
+                              className="h-11 w-11 rounded-xl border-slate-200 dark:border-neutral-800 text-slate-700 dark:text-neutral-300"
+                              title="View printable order statement" aria-label="View printable order statement"
                             >
                               <FileText className="h-3.5 w-3.5" />
                             </Button>
@@ -321,9 +323,9 @@ export function InvoiceManagementPage() {
             </div>
           )}
         </div>
-      </main>
+      </div>
 
-      {/* Task 132: Mushak 6.3 document dialog — the /api/invoices/[id] consumer */}
+      {/* Authorized commercial order statement dialog */}
       <Dialog open={mushakLoading || !!mushakDoc || !!mushakError} onOpenChange={(o) => { if (!o) { setMushakDoc(null); setMushakError('') } }}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto" data-testid="mushak-dialog">
           <DialogHeader>
@@ -352,7 +354,7 @@ export function InvoiceManagementPage() {
               <div className="flex items-start justify-between border-b border-slate-100 dark:border-neutral-800 pb-3">
                 <div>
                   <p className="font-black text-sm">{mushakDoc.invoiceNumber}</p>
-                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">PO #{mushakDoc.orderNumber}</p>
+                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">Order #{mushakDoc.orderNumber}</p>
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Issued {new Date(mushakDoc.date).toLocaleDateString()}</p>
                 </div>
                 <span className={`text-[9px] font-black px-2 py-0.5 rounded-full border uppercase ${mushakDoc.paymentStatus === 'paid' ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-amber-700 bg-amber-50 border-amber-100'}`}>
@@ -375,6 +377,8 @@ export function InvoiceManagementPage() {
                 </div>
               </div>
 
+              <StatementProcurement reference={mushakDoc.procurementReference}/>
+
               <table className="w-full">
                 <thead>
                   <tr className="text-left text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 border-b border-slate-100 dark:border-neutral-800">
@@ -386,7 +390,7 @@ export function InvoiceManagementPage() {
                 <tbody>
                   {mushakDoc.items.map((it, i) => (
                     <tr key={i} className="border-b border-slate-50">
-                      <td className="py-1.5 font-bold">{it.name}<span className="block text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">৳{it.unitPrice} / {it.unit}</span></td>
+                      <td className="py-1.5 font-bold">{it.name}<span className="block text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{formatPrice(it.unitPrice)} / {it.unit}</span></td>
                       <td className="py-1.5 text-right font-semibold">{it.quantity}</td>
                       <td className="py-1.5 text-right font-bold">{formatPrice(it.totalPrice)}</td>
                     </tr>
@@ -401,7 +405,7 @@ export function InvoiceManagementPage() {
                 {mushakDoc.discount > 0 && <div className="flex justify-between"><span>Discounts</span><span>− {formatPrice(mushakDoc.discount)}</span></div>}
                 {mushakDoc.otherCharge > 0 && <div className="flex justify-between"><span>Other recorded charge</span><span>{formatPrice(mushakDoc.otherCharge)}</span></div>}
                 <div className="flex justify-between items-baseline pt-1.5 border-t border-slate-200 dark:border-neutral-800">
-                  <span className="font-bold text-slate-900 dark:text-neutral-100">Grand Total</span>
+                  <span className="font-bold text-slate-900 dark:text-neutral-100">{mushakDoc.documentType === "supplier_order_statement" ? "Shipment statement total (BDT)" : "Recorded charge (BDT)"}</span>
                   <span className="text-lg font-black text-primary">{formatPrice(mushakDoc.grandTotal)}</span>
                 </div>
                 <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 pt-1">Payment method: {mushakDoc.paymentMethod || '—'} · status {mushakDoc.paymentStatus}.</p>

@@ -134,4 +134,9 @@ export const bnProcurementFollowupMessages:Record<string,string>={
  "Enter a positive exact quantity without rounding to hundredths.":"শূন্যের চেয়ে বেশি সঠিক পরিমাণ দিন; দুই দশমিক পর্যন্ত সংখ্যা বদলে গোল করবেন না।",
  "Notification quote revision":"বিজ্ঞপ্তিতে উল্লেখিত দরপত্রের সংস্করণ",
  "Submission deadline passed. New or revised supplier offers are not available.":"দর জমার সময় শেষ। নতুন বা সংশোধিত সরবরাহকারী দর দেওয়া যাবে না।",
+ "Accepted quote reference":"গৃহীত দরপত্রের রেফারেন্স",
+ "Accepted revision":"গৃহীত সংস্করণ",
+ "Conversion recorded at (UTC)":"অর্ডারে রূপান্তরের রেকর্ডের সময় (UTC)",
+ "Reference to the recorded negotiated award; not evidence of payment, dispatch or tax issuance.":"এটি রেকর্ডকৃত সম্মত দরপত্রের রেফারেন্স; পেমেন্ট, প্রেরণ বা কর নথি জারির প্রমাণ নয়।",
+ "Linked request only. The accepted quote and revision could not be independently verified.":"শুধু সংযুক্ত অনুরোধ। গৃহীত দরপত্র এবং সংস্করণ স্বাধীনভাবে যাচাই করা যায়নি।",
 }

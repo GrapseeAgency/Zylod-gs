@@ -3,28 +3,16 @@
 import React, { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt as formatPrice} from '@/lib/settlement-display'
+import {StatementPrintLayout,StatementProcurement,type StatementProcurementReference} from '@/components/rfq/statement-procurement-reference'
+import { PageLoader } from '@/components/ui/page-loader'
 import {
   X, Printer, Check, CreditCard, Loader2, AlertCircle, LogIn, Search, Package,
 } from 'lucide-react'
 
-/**
- * REAL order receipt — replaces the fabricated "Industrial Grade Steel
- * Bearings / Conveyor Belt Sections" receipt with invented money math
- * (subtotal 3460, shipping 150, a fake "Tax (8.25%)" the platform never
- * charges — the real rate is 15% VAT), a fake "Corporate Visa ending in
- * 4242", a fake "Oct 24, 2023 14:32 PST" date, and a decorative QR block
- * with an invented "TXN: 0x9a8f…" string.
- *
- * Source of truth: GET /api/orders/[id]/receipt (the purpose-built receipt
- * endpoint — buyer, a supplier on the order, or admin; every number
- * server-computed: subtotal from real line items, shipping from real
- * subOrder legs, tax at the platform VAT rate).
- *
- * pageParams.orderId required. Print/Save-PDF is the browser print dialog —
- * honest, no fabricated PDF generation.
- */
-
+/** Commercial order receipt from the authenticated statement API.
+ * Print / Save PDF uses the browser; recorded order amounts and payment
+ * status do not establish a statutory tax document or dispatch. */
 interface ApiReceipt {
   orderNumber: string
   orderDate: string
@@ -39,6 +27,8 @@ interface ApiReceipt {
   documentType: string
   total: number
   currency: string
+  procurementReference?: StatementProcurementReference | null
+  company?: {name:string;address:string;city:string;country:string}
   buyer: { name: string; businessName: string | null }
   shippingAddress: { address: string; city: string; district: string; country: string } | null
 }
@@ -72,7 +62,6 @@ const PAYMENT_BADGE: Record<string, string> = {
 
 export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
 
@@ -166,20 +155,20 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
     <div className="min-h-screen bg-background pb-20 md:pb-8 text-slate-900 dark:text-neutral-100">
       {/* Header */}
       <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between print:hidden md:hidden">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back" aria-label="Back">
+        <button onClick={goBack} className="h-11 w-11 grid place-items-center text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back" aria-label="Back">
           <X className="h-5 w-5" />
         </button>
         <span className="text-base font-black tracking-tight text-primary">Zylod</span>
-        <button onClick={handlePrint} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Print receipt" aria-label="Print receipt">
+        <button onClick={handlePrint} className="h-11 w-11 grid place-items-center text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Print receipt" aria-label="Print receipt">
           <Printer className="h-5 w-5" />
         </button>
       </header>
 
-      <main className="px-4 py-6 md:px-6 md:py-8 space-y-6 max-w-lg mx-auto md:max-w-2xl">
+      <div className="px-4 py-6 md:px-6 md:py-8 space-y-6 max-w-lg mx-auto md:max-w-2xl">
         {/* Desktop header row */}
         <div className="hidden md:flex items-center justify-between">
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-neutral-100">Order receipt</h1>
+            <p className="text-2xl font-bold text-slate-900 dark:text-neutral-100">Order receipt</p>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 font-mono">{receipt.orderNumber}</p>
           </div>
           <Button onClick={handlePrint} variant="outline" className="text-xs font-bold gap-2 print:hidden">
@@ -204,20 +193,21 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
             )}
           </div>
           <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">
-            {isPaid ? 'Payment received' : 'Payment pending'}
+            {isPaid ? 'Payment recorded' : 'Payment not confirmed as received'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-xs mx-auto">
             {isPaid
-              ? 'Payment verified — the order is moving through fulfilment.'
-              : 'This receipt reflects the current order state. The seller confirms payment before dispatch.'}
+              ? 'Payment is recorded as received. See the order for its current fulfilment status.'
+              : 'This receipt reflects the recorded order payment status, not proof of payment.'}
           </p>
         </div>
 
         {/* Receipt card */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-5">
+        <div data-commercial-statement-print className="bg-white dark:bg-gray-900 rounded-3xl p-4 sm:p-6 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-5">
+          <StatementPrintLayout/>
           <div className="text-center">
-            <h2 className="text-base font-black tracking-wider text-slate-900 dark:text-neutral-100 uppercase">Digital receipt</h2>
-            <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">Zylod Wholesale Hub · Dhaka, Bangladesh</p>
+            <h1 className="text-base font-black tracking-wider text-slate-900 dark:text-neutral-100 uppercase">{receipt.documentType === "supplier_order_statement" ? "Supplier shipment statement" : "Order receipt"}</h1>
+            <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">{receipt.company?.name || "Order statement"}</p>
           </div>
 
           {/* Meta */}
@@ -231,7 +221,7 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
               <span className="font-semibold text-slate-700 dark:text-neutral-300">{fmtDate(receipt.orderDate)}</span>
             </div>
             <div>
-              <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">Payment</span>
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">Order payment</span>
               <span
                 className={
                   'inline-block mt-0.5 text-[10px] font-bold px-2 py-0.5 rounded-md ' +
@@ -240,9 +230,11 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
               >
                 {(receipt.paymentStatus || 'unpaid').toUpperCase()}
               </span>
-              <span className="block text-slate-600 dark:text-neutral-400 dark:text-neutral-500 mt-1">{METHOD_LABEL[receipt.paymentMethod] || receipt.paymentMethod}</span>
+              <span className="block text-slate-600 dark:text-neutral-400 dark:text-neutral-500 mt-1">{METHOD_LABEL[receipt.paymentMethod] || receipt.paymentMethod || "Not recorded for this statement"}</span>
             </div>
           </div>
+
+          <StatementProcurement reference={receipt.procurementReference}/>
 
           {/* Buyer + address */}
           <div className="text-xs space-y-1">
@@ -270,9 +262,9 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
                 <div key={item.id} className="space-y-1 pt-1 first:pt-0">
                   <h4 className="text-xs font-bold text-slate-900 dark:text-neutral-100 leading-snug">{item.productName}</h4>
                   <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">SKU: {item.sku}</p>
-                  <div className="flex justify-between items-baseline text-xs pt-1">
+                  <div className="flex flex-wrap justify-between gap-2 items-baseline text-xs pt-1">
                     <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                      Qty: {item.quantity} &nbsp; Price: {formatPrice(item.unitPrice)}
+                      Qty: {item.quantity} · Price: {formatPrice(item.unitPrice)}
                     </span>
                     <span className="font-black text-slate-900 dark:text-neutral-100">{formatPrice(item.total)}</span>
                   </div>
@@ -281,10 +273,7 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
             </div>
           </div>
 
-          {/* Money — server-computed. VAT is a REGULATORY REFERENCE line, never
-              summed into the charged total (the same honest presentation as the
-              invoice page, Task 132: the platform's wholesale prices carry no
-              separate VAT charge — pretending otherwise would be a lie). */}
+          {/* Recorded statement amounts, not separately assessed tax. */}
           <div className="pt-3 border-t border-slate-100 dark:border-neutral-800 space-y-2 text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
             <div className="flex justify-between">
               <span>Subtotal</span>
@@ -299,7 +288,7 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
             {receipt.discount > 0 && <div className="flex justify-between"><span>Discounts applied</span><span>− {formatPrice(receipt.discount)}</span></div>}
             {receipt.otherCharge > 0 && <div className="flex justify-between"><span>Other recorded charge</span><span>{formatPrice(receipt.otherCharge)}</span></div>}
             <div className="pt-2 border-t border-slate-200 dark:border-neutral-800 flex justify-between items-baseline">
-              <span className="text-base font-bold text-slate-900 dark:text-neutral-100">{receipt.documentType === "supplier_order_statement" ? "Supplier shipment statement total" : "Total (as charged)"}</span>
+              <span className="text-base font-bold text-slate-900 dark:text-neutral-100">{receipt.documentType === "supplier_order_statement" ? "Supplier shipment statement total (BDT)" : "Total recorded charge (BDT)"}</span>
               <span className="text-2xl font-black text-primary">{formatPrice(receipt.total)}</span>
             </div>
             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
@@ -324,10 +313,9 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
             View full order
           </Button>
         </div>
-      </main>
+      </div>
     </div>
   )
 }
 
 export default OrderReceiptPage
-import { PageLoader } from '@/components/ui/page-loader'

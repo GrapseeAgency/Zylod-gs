@@ -8,6 +8,8 @@ import {
 } from '@/components/ui/dialog'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt} from '@/lib/settlement-display'
+import {StatementProcurement,type StatementProcurementReference} from '@/components/rfq/statement-procurement-reference'
 import { useAuthStore } from '@/store/auth-store'
 import {useWebLocale} from '@/lib/web-locale'
 import { useRealtimeRoom, type RealtimeRoomMessage } from '@/hooks/use-realtime-room'
@@ -83,6 +85,7 @@ interface ReceiptData {
   otherCharge: number
   total: number
   currency: string
+  procurementReference?: StatementProcurementReference | null
   buyer: { name: string; businessName: string | null }
   shippingAddress: { address: string; city: string; district: string; country: string } | null
 }
@@ -1238,7 +1241,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                 </div>
                 <div className="bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-xl px-3 py-2">
                   <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Payment</span>
-                  <span className="font-bold text-slate-800 dark:text-neutral-200 capitalize">{receipt.paymentMethod.replace(/_/g, ' ')}</span>
+                  <span className="font-bold text-slate-800 dark:text-neutral-200 capitalize">{(receipt.paymentMethod || "Unknown").replace(/_/g, ' ')}</span>
                   <span className={`block font-black uppercase ${receipt.paymentStatus === 'paid' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
                     {receipt.paymentStatus}
                   </span>
@@ -1251,6 +1254,8 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                   <span className="font-bold">{receipt.shippingAddress.address}, {receipt.shippingAddress.city}, {receipt.shippingAddress.district}, {receipt.shippingAddress.country}</span>
                 </div>
               )}
+
+              <StatementProcurement reference={receipt.procurementReference}/>
 
               <div className="border border-slate-100 dark:border-neutral-800 rounded-2xl overflow-hidden">
                 <div className="max-h-56 overflow-y-auto">
@@ -1270,20 +1275,20 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                             <span className="block text-[9px] font-normal text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{it.sku}</span>
                           </td>
                           <td className="px-2 py-2 text-right text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{it.quantity}</td>
-                          <td className="px-3 py-2 text-right font-bold text-slate-800 dark:text-neutral-200">{formatPrice(it.total)}</td>
+                          <td className="px-3 py-2 text-right font-bold text-slate-800 dark:text-neutral-200">{formatSettlementBdt(it.total)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
                 <div className="bg-slate-50 dark:bg-background border-t border-slate-100 dark:border-neutral-800 px-3 py-2 space-y-1 text-[11px]">
-                  <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>Subtotal</span><span className="font-bold">{formatPrice(receipt.subtotal)}</span></div>
-                  <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>Shipping</span><span className="font-bold">{formatPrice(receipt.shipping)}</span></div>
+                  <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>Subtotal</span><span className="font-bold">{formatSettlementBdt(receipt.subtotal)}</span></div>
+                  <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>Shipping</span><span className="font-bold">{formatSettlementBdt(receipt.shipping)}</span></div>
                   <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>VAT</span><span>Not separately recorded</span></div>
-                  {receipt.discount > 0 && <div className="flex justify-between"><span>Discounts</span><span>− {formatPrice(receipt.discount)}</span></div>}
-                  {receipt.otherCharge > 0 && <div className="flex justify-between"><span>Other charge</span><span>{formatPrice(receipt.otherCharge)}</span></div>}
+                  {receipt.discount > 0 && <div className="flex justify-between"><span>Discounts</span><span>− {formatSettlementBdt(receipt.discount)}</span></div>}
+                  {receipt.otherCharge > 0 && <div className="flex justify-between"><span>Other charge</span><span>{formatSettlementBdt(receipt.otherCharge)}</span></div>}
                   <div className="flex justify-between text-slate-900 dark:text-neutral-100 font-black pt-1 border-t border-slate-200 dark:border-neutral-800">
-                    <span>Total</span><span>{formatPrice(receipt.total)}</span>
+                    <span>Recorded charge (BDT)</span><span>{formatSettlementBdt(receipt.total)}</span>
                   </div>
                 </div>
               </div>
