@@ -66,7 +66,7 @@ async function databaseCheck(): Promise<DatabaseCheck> {
 function releaseIdentity() {
   const expectedCommit = process.env.ZYLOD_EXPECTED_WEB_COMMIT
   const known = /^[a-f0-9]{40}$/i.test(BUNDLE_IDENTITY.commit) && Number.isFinite(Date.parse(BUNDLE_IDENTITY.builtAt))
-  const status = !known ? 'unknown' : expectedCommit
+  const status = !known ? 'unknown' : String(BUNDLE_IDENTITY.sourceTreeState) !== 'clean' ? 'source_tree_unverified' : expectedCommit
     ? (/^[a-f0-9]{40}$/i.test(expectedCommit) && expectedCommit.toLowerCase() === BUNDLE_IDENTITY.commit.toLowerCase() ? 'expected_match' : 'expected_mismatch')
     : 'known_unpinned'
   return { status, bundle: BUNDLE_IDENTITY }
@@ -86,7 +86,7 @@ async function probe() {
   const release = releaseIdentity()
   const status = database.status === 'reachable' && database.schema === 'compatible' &&
     database.fileAccess === 'reported' && privateKycStorage === 'accessible' &&
-    release.status !== 'unknown' && release.status !== 'expected_mismatch'
+    release.status !== 'unknown' && release.status !== 'expected_mismatch' && release.status !== 'source_tree_unverified'
     ? 'ready' as const : 'not_ready' as const
   return {
     status, checkedAt, database, privateKycStorage, release,

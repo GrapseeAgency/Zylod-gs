@@ -11,7 +11,7 @@
 // - Fallback is the git HEAD of the tree the bundle was built from.
 // - The file is only rewritten when its content changes, so `next dev` is
 //   not restarted by an identical regeneration.
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -44,7 +44,35 @@ function androidVersion() {
   }
 }
 
-const commit = process.env.ZYLOD_WEB_COMMIT || gitCommit() || 'unknown'
+const detectedCommit = gitCommit()
+const override = process.env.ZYLOD_WEB_COMMIT || ''
+const strict = process.env.ZYLOD_REQUIRE_CLEAN_WEB_BUILD === '1'
+let sourceTreeState = 'unknown'
+if (detectedCommit) {
+  try {
+    const changed = execFileSync('git', ['status', '--porcelain=v1', '--untracked-files=normal'], {
+      cwd: repoRoot, stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString().trim()
+    sourceTreeState = changed ? 'dirty' : 'clean'
+  } catch { sourceTreeState = 'unknown' }
+}
+if (override && detectedCommit && override.toLowerCase() !== detectedCommit.toLowerCase()) {
+  sourceTreeState = 'identity_mismatch'
+}
+// Only the verified web-CI workflow enables this strict source gate. Native
+// capture/dev workflows retain their existing generator entry point, while
+// the baked identity explicitly describes dirty/unverified local sources.
+if (strict) {
+  const expected = process.env.GITHUB_SHA || ''
+  if (!/^[a-f0-9]{40}$/i.test(expected) || detectedCommit.toLowerCase() !== expected.toLowerCase()) {
+    throw Error('Clean web candidate required: Git HEAD does not equal the CI source SHA')
+  }
+  if (override && override.toLowerCase() !== expected.toLowerCase()) {
+    throw Error('Clean web candidate required: identity override differs from the CI source SHA')
+  }
+  if (sourceTreeState !== 'clean') throw Error('Clean web candidate required: checkout contains changes or cannot be verified')
+}
+const commit = strict ? detectedCommit : override || detectedCommit || 'unknown'
 const shortCommit = commit === 'unknown' ? 'unknown' : commit.slice(0, 7)
 const version = process.env.ZYLOD_WEB_VERSION || androidVersion() || '0.0.0'
 const builtAt = process.env.ZYLOD_WEB_BUILT_AT || new Date().toISOString()
@@ -58,6 +86,8 @@ export const BUNDLE_IDENTITY = {
   shortCommit: ${JSON.stringify(shortCommit)},
   version: ${JSON.stringify(version)},
   builtAt: ${JSON.stringify(builtAt)},
+  sourceTreeState: ${JSON.stringify(sourceTreeState)},
+  ciVerifiedCheckout: ${JSON.stringify(strict)},
 } as const;
 
 export type BundleIdentity = typeof BUNDLE_IDENTITY;

@@ -73,30 +73,49 @@ jobs:
 
       # src/generated/bundle-identity.ts is gitignored and created by the
       # predev/prebuild hooks locally — CI must create it before tsc/build.
-      - name: Generate bundle identity (provenance gate requirement)
+      - name: Verify exact clean checkout bundle identity
         run: node scripts/generate-bundle-identity.mjs
+        env:
+          ZYLOD_REQUIRE_CLEAN_WEB_BUILD: '1'
+
+      - name: Source identity regression (disposable Git fixture)
+        run: node scripts/qa/provenance-guard-smoke.mjs
 
       - name: TypeScript type-check (tsc --noEmit)
+        id: types
         run: bunx tsc --noEmit
 
       - name: ESLint
+        id: lint
         run: bun run lint
 
       - name: Production build (Next.js)
+        id: build
         run: bun run build
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+          ZYLOD_REQUIRE_CLEAN_WEB_BUILD: '1'
 
       - name: Wholesale launch guards (isolated production HTTP tests)
+        id: guards
         run: bash scripts/qa/run-launch-guards.sh
 
-      - name: Upload build artifact
-        if: always()
+      - name: Record verified web candidate evidence
+        id: evidence
+        run: |
+          node scripts/qa/release-evidence.mjs
+          cp "$RUNNER_TEMP/verified-web-candidate.json" .next/verified-web-candidate.json
+
+      - name: Upload verified web build output and evidence (not a deployment package)
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: web-build-${{ github.sha }}
-          path: .next/
-          if-no-files-found: ignore
+          name: verified-web-build-${{ github.sha }}
+          path: |
+            .next/
+            !.next/cache/**
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 7
 
       - name: Summary
@@ -104,6 +123,8 @@ jobs:
         run: |
           echo "## Web CI Result" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- TypeScript: ${{ job.status == 'success' && '✅ pass' || '❌ fail' }}" >> $GITHUB_STEP_SUMMARY
-          echo "- ESLint: ${{ job.status == 'success' && '✅ pass' || '❌ fail' }}" >> $GITHUB_STEP_SUMMARY
-          echo "- Build: ${{ job.status == 'success' && '✅ pass' || '❌ fail' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- TypeScript: ${{ steps.types.outcome }}" >> $GITHUB_STEP_SUMMARY
+          echo "- ESLint: ${{ steps.lint.outcome }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Build: ${{ steps.build.outcome }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Production launch guards: ${{ steps.guards.outcome }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Candidate provenance evidence: ${{ steps.evidence.outcome }}" >> $GITHUB_STEP_SUMMARY
