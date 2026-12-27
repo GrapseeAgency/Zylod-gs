@@ -181,6 +181,8 @@ export const bnMessages: Record<string, string> = {
   "Items (": "পণ্যসমূহ (",
   "Qty:": "পরিমাণ:",
   "to": "গন্তব্য",
+  "No usable weight": "ব্যবহারযোগ্য ওজন নেই",
+  "A usable measured shipment weight is unavailable. Shipping must be arranged separately with the supplier.": "এই চালানের ব্যবহারযোগ্য মাপা ওজন নেই। ডেলিভারির ব্যবস্থা সরবরাহকারীর সঙ্গে আলাদাভাবে করতে হবে।",
   "A product in this shipment has no weight on file — shipping settles directly with the supplier.": "এই চালানের একটি পণ্যের ওজন দেওয়া নেই। ডেলিভারির খরচ সরবরাহকারীর সঙ্গে সরাসরি মেটাতে হবে।",
   "Quoting couriers for": "কুরিয়ারের দর হিসাব হচ্ছে:",
   "Retry quote": "দর আবার দেখুন",

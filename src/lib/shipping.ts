@@ -1,4 +1,6 @@
 import { isExactBdtAmount } from './shipping-admin-input'
+import { exactCatalogWeight } from './catalog-precision'
+import { exactPurchaseQuantity } from './purchase-quantity'
 
 /**
  * THE SHIPPING CONFIG RAIL (Task 94) — shared server helpers for the
@@ -158,22 +160,32 @@ export function computeQuote(
 }
 
 /**
- * Task 95: weigh a shipment from its order lines. `weightKg` is filed per
- * ONE purchasable unit (a bundle when bundleSize > 1) and `quantity` is in
- * purchasable units, so the line weight is a straight multiply — no bundle
- * double-count, no client-side math. Returns null when ANY line lacks a
- * filed weight: the caller must treat that shipment as UNQUOTABLE (settle
- * with the supplier), never price it as 0 kg.
+ * Measured kg per whole purchased unit × actual purchase quantities.
+ * Quantities use hundredths and stored positive weights use grams, so the
+ * exact shipment can be represented in 1/100,000 kg ticks (1/100 gram).
+ * Sum integer ticks rather than floating products: a mathematically exact
+ * adjacent rate boundary must be selected identically by UI and server.
+ * No rounding to grams, pack multiplication, or invented weight. Historical
+ * zero, negative, missing or off-grid weights are unquotable. The public
+ * quoting rail already limits shipments to 100,000kg.
  */
 export function shipmentWeightKg(
-  lines: Array<{ quantity: number; weightKg: number | null }>
+  lines: ReadonlyArray<{ quantity: number; weightKg?: number | null }>
 ): number | null {
-  let total = 0
+  if (!lines.length) return null
+  const maxTicks = 100_000 * 100_000
+  let ticks = 0
   for (const line of lines) {
-    if (line.weightKg === null || line.weightKg === undefined) return null
-    total += line.quantity * line.weightKg
+    const qty = exactPurchaseQuantity(line.quantity)
+    const kg = exactCatalogWeight(line.weightKg)
+    if (qty === null || kg === null || kg > 100_000) return null
+    const qtyTicks = Number(qty.toFixed(2).replace('.', ''))
+    const gramTicks = Number(kg.toFixed(3).replace('.', ''))
+    const lineTicks = qtyTicks * gramTicks
+    if (!Number.isSafeInteger(lineTicks) || lineTicks <= 0 || lineTicks > maxTicks - ticks) return null
+    ticks += lineTicks
   }
-  return total
+  return ticks / 100_000
 }
 
 /**

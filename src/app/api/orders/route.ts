@@ -606,9 +606,8 @@ export async function POST(request: NextRequest) {
             }
             const weightKg = shipmentWeightKg(group.items)
             if (weightKg === null) {
-              const unweighed = group.items.find((i) => i.weightKg === null || i.weightKg === undefined)
               throw new ShippingChoiceError(
-                `Shipping cannot be quoted: "${unweighed?.productName ?? 'a product'}" has no weight on file — place the order without a shipping choice and settle shipping with the supplier`,
+                'Shipping cannot be quoted: a usable measured shipment weight is unavailable. Review separate supplier shipping.',
                 400
               )
             }

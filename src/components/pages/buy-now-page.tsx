@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
+import { shipmentWeightKg as calculateShipmentWeightKg } from '@/lib/shipping'
 import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
 import { resolveClientUnitPrice } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -235,7 +236,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   useEffect(()=>{setAcceptSeparateShipping(false)},[variantId,stock,moq,selectedAddressId,quantity])
   // Task 95: this shipment's weight — null when the supplier never filed one.
   const shipmentWeightKg =
-    product?.weightKg != null && quantity != null ? quantity * product.weightKg : null
+    product && quantity != null ? calculateShipmentWeightKg([{quantity, weightKg:product.weightKg}]) : null
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId) || null
   const quotedOption = useMemo(
     () => quote?.options.find((o) => o.methodId === shippingMethodId) ?? null,
@@ -675,7 +676,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
               <p className="text-xs text-muted-foreground">Choose a current delivery address for a configured quote.</p>
             ) : shipmentWeightKg === null ? (
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                No weight on file for this product — shipping settles directly with the supplier.
+                A usable measured shipment weight is unavailable. Shipping must be arranged separately with the supplier.
               </p>
             ) : !quote || quote.loading ? (
               <p className="flex items-center gap-2 text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">

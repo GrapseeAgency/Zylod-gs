@@ -6,6 +6,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
+import { shipmentWeightKg } from '@/lib/shipping'
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import {
@@ -235,16 +236,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     }
     const groups = Array.from(map.values())
     for (const g of groups) {
-      let w = 0
-      let unweighed = false
-      for (const it of g.items) {
-        if (it.weightKg == null) {
-          unweighed = true
-          break
-        }
-        w += it.quantity * it.weightKg
-      }
-      g.weightKg = unweighed ? null : w
+      g.weightKg = shipmentWeightKg(g.items)
     }
     return groups
   }, [items])
@@ -797,7 +789,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold text-slate-800 dark:text-neutral-200 truncate">{g.supplierName}</p>
                   <p className="text-[10px] text-slate-600 dark:text-neutral-300 shrink-0">
-                    {g.weightKg === null ? 'no weight on file' : `${g.weightKg} kg · ships separately`}
+                    {g.weightKg === null ? t("No usable weight") : `${g.weightKg} kg · ships separately`}
                   </p>
                 </div>
 
@@ -805,7 +797,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   <p className="text-xs text-muted-foreground">{t("Choose a current delivery address for a configured quote.")}</p>
                 ) : g.weightKg === null ? (
                   <p className="text-[10px] text-slate-600 dark:text-neutral-300 leading-relaxed">
-                    {t("A product in this shipment has no weight on file — shipping settles directly with the supplier.")}
+                    {t("A usable measured shipment weight is unavailable. Shipping must be arranged separately with the supplier.")}
                   </p>
                 ) : !q || q.loading ? (
                   <p className="flex items-center gap-2 text-[10px] text-slate-600 dark:text-neutral-300">

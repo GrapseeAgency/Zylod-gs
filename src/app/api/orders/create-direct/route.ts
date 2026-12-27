@@ -297,14 +297,14 @@ export async function POST(request: NextRequest) {
           }
           if (product.weightKg === null || product.weightKg === undefined) {
             throw new ShippingChoiceError(
-              `Shipping cannot be quoted: "${product.name}" has no weight on file — place the order without a shipping choice and settle shipping with the supplier`,
+              `Shipping cannot be quoted: "${product.name}" has no usable measured weight — review separate supplier shipping before placing the order`,
               400
             )
           }
           const weightKg = shipmentWeightKg([{ quantity: qty, weightKg: product.weightKg }])
           if (weightKg === null) {
             throw new ShippingChoiceError(
-              `Shipping cannot be quoted: "${product.name}" has no weight on file`,
+              `Shipping cannot be quoted for "${product.name}": a usable measured shipment weight is unavailable. Review separate supplier shipping.`,
               400
             )
           }
