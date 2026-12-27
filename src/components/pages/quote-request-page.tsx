@@ -107,6 +107,9 @@ export function QuoteRequestPage() {
   const [productError, setProductError] = useState<string | null>(null)
   const [productStatus, setProductStatus] = useState<number | null>(null)
   const [productRetry, setProductRetry] = useState(0)
+  // A linked route is a buyer's explicit product choice. Never silently turn
+  // it into a general RFQ while the catalog request is pending or failed.
+  const attachedProductBlocked = !!productId && (productLoading || !!productError || product?.id !== productId)
 
   /* ─── Picker state (only when navigated without a productId) ─── */
   const [pickerQuery, setPickerQuery] = useState('')
@@ -295,6 +298,10 @@ export function QuoteRequestPage() {
     if (submitting) return
     setSubmitError(null)
     setSubmitStatus(null)
+    if (attachedProductBlocked) {
+      setSubmitError('Wait for the attached product to load, or retry its catalog lookup before submitting.')
+      return
+    }
 
     const errors = validate()
     setFieldErrors(errors)
@@ -368,7 +375,7 @@ export function QuoteRequestPage() {
     } finally {
       setSubmitting(false)
     }
-  }, [submitting, validate, form, product, token])
+  }, [submitting, attachedProductBlocked, validate, form, product, token])
 
   /* ─── Success state — real id, real navigation ─── */
   if (created) {
@@ -420,7 +427,7 @@ export function QuoteRequestPage() {
       <main className="px-4 py-4 space-y-4 max-w-lg mx-auto md:max-w-2xl md:px-6 md:py-6">
         {/* ─── Product context ─── */}
         {productId || product ? (
-          productLoading ? (
+          (productLoading || (!product && !productError)) ? (
             <div className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 shadow-2xs p-4 flex gap-3">
               <Skeleton className="w-14 h-14 rounded-xl shrink-0" />
               <div className="flex-1 space-y-2 py-1">
@@ -719,11 +726,13 @@ export function QuoteRequestPage() {
             </div>
           )}
 
-          <Button type="submit" disabled={submitting} className="w-full min-h-11 text-xs font-bold rounded-2xl shadow-md">
+          <Button type="submit" disabled={submitting || attachedProductBlocked} className="w-full min-h-11 text-xs font-bold rounded-2xl shadow-md">
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> Submitting request…
               </>
+            ) : attachedProductBlocked ? (
+              productError ? 'Retry the attached product first' : 'Loading attached product…'
             ) : (
               'Submit Quote Request'
             )}
