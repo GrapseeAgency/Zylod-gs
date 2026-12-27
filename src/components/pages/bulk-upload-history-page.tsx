@@ -27,7 +27,7 @@ interface UploadRow {
 
 export function BulkUploadHistoryPage() {
   const { goBack } = useNavigationStore();
-  const { token } = useAuthStore();
+  const { token,user } = useAuthStore();
   const [rows, setRows] = useState<UploadRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -41,7 +41,7 @@ export function BulkUploadHistoryPage() {
     try {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('/api/supplier/bulk-upload', { headers });
+      const res = await fetch('/api/supplier/bulk-upload', { headers, credentials:'include', cache:'no-store' });
       if (res.status === 401) { setNeedsAuth(true); setRows([]); return }
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
@@ -56,7 +56,7 @@ export function BulkUploadHistoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token,user?.id]);
 
   useEffect(() => { load(); }, [load]);
 

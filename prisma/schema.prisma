@@ -1925,10 +1925,15 @@ model sellerBulkUploads {
   successCount Int      @default(0)
   failureCount Int      @default(0)
   errors       String? // JSON string of error details
+  // Optional explicit upload intent. Legacy unkeyed files remain deliberate
+  // independent imports; never infer a duplicate from names or CSV contents.
+  requestKey   String?
+  requestHash  String?
   createdAt    DateTime @default(now())
 
   supplier supplierProfiles @relation(fields: [supplierId], references: [id], onDelete: Cascade)
 
+  @@unique([supplierId, requestKey])
   @@index([supplierId])
   @@index([status])
   @@index([createdAt])

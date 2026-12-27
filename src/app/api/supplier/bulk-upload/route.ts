@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { PRODUCT_UNITS, roundQty } from '@/lib/product-contract'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import type { sellerBulkUploads } from '@prisma/client'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
+import { acquireSellerUpload } from '@/lib/seller-upload-intent'
 
 /**
  * GET  /api/supplier/bulk-upload — REAL sellerBulkUploads rows for the signed-in
@@ -17,8 +19,9 @@ import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplie
  * Every row is strictly validated (Zod + real categoryId existence check);
  * valid rows become products with isApproved=false (moderation queue) for MY
  * supplierProfile inside one transaction. A sellerBulkUploads row records the
- * REAL total/success/failure counts and the per-row errors — 422 when every
- * row failed. There is NO fake success path.
+ * REAL total/success/failure counts and per-row errors. An optional explicit
+ * Idempotency-Key recovers that receipt for the same file and rejects changed
+ * files under the same intent. Unkeyed clients retain the legacy contract.
  */
 
 const MAX_ROWS = 100
@@ -107,22 +110,38 @@ export async function GET(request: NextRequest) {
   }
 }
 
+type Recovery={supplierId:string;key:string;hash:string}
+function receipt(row:sellerBulkUploads,replayed:boolean){
+  if(row.status!=='completed'&&row.status!=='failed')return NextResponse.json({error:'This upload outcome is not confirmed. Review upload history and retry the same intent.'},{status:409})
+  const data={uploadId:row.id,totalRows:row.totalRows,createdCount:row.successCount,successCount:row.successCount,failureCount:row.failureCount,errors:row.errors?JSON.parse(row.errors):[],replayed}
+  if(row.status==='failed')return NextResponse.json({error:'All rows failed validation — no products were created',data},{status:422})
+  return NextResponse.json({success:true,data},{status:replayed?200:201})
+}
+function changedIntent(){
+  return NextResponse.json({error:'This upload intent belongs to a different file. Review the recorded upload before starting a new import.',code:'UPLOAD_INTENT_CONFLICT'},{status:409})
+}
+async function recover(attempt:Recovery){
+  const row=await db.sellerBulkUploads.findUnique({where:{supplierId_requestKey:{supplierId:attempt.supplierId,requestKey:attempt.key}}})
+  return row?(row.requestHash===attempt.hash?receipt(row,true):changedIntent()):null
+}
+
 export async function POST(request: NextRequest) {
+  let attempt:Recovery|null=null
+  let release=()=>{}
   try {
     const auth = await requireUserType(request, ['supplier', 'admin'])
     if (!auth.authenticated || !auth.user) {
       return NextResponse.json({ error: auth.error || 'Authentication required' }, { status: 401 })
     }
-
-    const rl = checkRateLimit(request, 'supplier-bulk-upload-post', 5, 60_000)
+    const actorId=auth.user.id,key=request.headers.get('Idempotency-Key')
+    if(key!==null&&!/^[A-Za-z0-9_-]{16,100}$/.test(key))return NextResponse.json({error:'Invalid upload intent key'},{status:400})
+    // Recovery gets a bounded separate read budget. New writes, including
+    // legacy unkeyed clients, retain the existing five-new-uploads limit.
+    const rl = checkRateLimit(request,key?'supplier-bulk-upload-recovery':'supplier-bulk-upload-post',key?60:5,60_000)
     if (!rl.ok) return rateLimitResponse(rl)
-
     const profile = await resolveSupplierProfile(auth.user)
-    if (!profile) {
-      return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
-    }
+    if (!profile) return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
 
-    // Accept multipart (file) or JSON ({ csv, fileName? }) — both real paths.
     let csvText: string | null = null
     let fileName = 'upload.csv'
     const contentType = request.headers.get('content-type') || ''
@@ -141,176 +160,74 @@ export async function POST(request: NextRequest) {
         if (typeof body.fileName === 'string' && body.fileName.trim()) fileName = body.fileName
       }
     }
-
-    if (csvText == null) {
-      return NextResponse.json(
-        { error: 'Provide a CSV file (multipart field "file") or JSON { csv }' },
-        { status: 400 }
-      )
-    }
-
+    if (csvText == null) return NextResponse.json({error:'Provide a CSV file (multipart field "file") or JSON { csv }'},{status:400})
     if(Buffer.byteLength(csvText)>1024*1024)return NextResponse.json({error:'CSV exceeds 1MB'},{status:413})
+    if(key){
+      attempt={supplierId:profile.id,key,hash:createHash('sha256').update(JSON.stringify({fileName,csvText})).digest('hex')}
+      release=await acquireSellerUpload(profile.id,key)
+      const previous=await recover(attempt)
+      if(previous)return previous
+      const newUploadLimit=checkRateLimit(request,'supplier-bulk-upload-post',5,60_000)
+      if(!newUploadLimit.ok)return rateLimitResponse(newUploadLimit)
+    }
     const parsed = parseCsv(csvText)
-    if (!parsed) {
-      return NextResponse.json({ error: 'CSV is empty or contains malformed quotation' }, { status: 400 })
-    }
+    if (!parsed) return NextResponse.json({error:'CSV is empty or contains malformed quotation'},{status:400})
+    const headerOk=parsed.header.length===EXPECTED_HEADER.length&&EXPECTED_HEADER.every((col,idx)=>parsed.header[idx]===col)
+    if(!headerOk)return NextResponse.json({error:`CSV header must be exactly: ${EXPECTED_HEADER.join(',')}`},{status:400})
+    if(parsed.rows.length===0)return NextResponse.json({error:'CSV contains no data rows'},{status:400})
+    if(parsed.rows.length>MAX_ROWS)return NextResponse.json({error:`Too many rows — the limit is ${MAX_ROWS} rows per request`,receivedRows:parsed.rows.length},{status:400})
 
-    // Strict header check — the documented contract, nothing else accepted.
-    const headerOk =
-      parsed.header.length === EXPECTED_HEADER.length &&
-      EXPECTED_HEADER.every((col, idx) => parsed.header[idx] === col)
-    if (!headerOk) {
-      return NextResponse.json(
-        { error: `CSV header must be exactly: ${EXPECTED_HEADER.join(',')}` },
-        { status: 400 }
-      )
-    }
-
-    if (parsed.rows.length === 0) {
-      return NextResponse.json({ error: 'CSV contains no data rows' }, { status: 400 })
-    }
-    if (parsed.rows.length > MAX_ROWS) {
-      return NextResponse.json(
-        { error: `Too many rows — the limit is ${MAX_ROWS} rows per request`, receivedRows: parsed.rows.length },
-        { status: 400 }
-      )
-    }
-
-    // ─── Strict per-row validation ───
-    const validRows: Array<{ data: z.infer<typeof csvRowSchema>; rowIndex: number }> = []
-    const rowErrors: RowError[] = []
-
-    parsed.rows.forEach((cells, idx) => {
-      const rowNumber = idx + 2 // +1 header, +1 for 1-based numbering
-      if (cells.length !== EXPECTED_HEADER.length) {
-        rowErrors.push({ row: rowNumber, error: `Expected ${EXPECTED_HEADER.length} columns, found ${cells.length}` })
-        return
+    const validRows:Array<{data:z.infer<typeof csvRowSchema>;rowIndex:number}>=[]
+    const initialErrors:RowError[]=[]
+    parsed.rows.forEach((cells,idx)=>{
+      const rowNumber=idx+2
+      if(cells.length!==EXPECTED_HEADER.length){initialErrors.push({row:rowNumber,error:`Expected ${EXPECTED_HEADER.length} columns, found ${cells.length}`});return}
+      const result=csvRowSchema.safeParse({name:cells[0],categoryId:cells[1],unit:cells[2],moq:cells[3],basePrice:cells[4],stockQuantity:cells[5]})
+      if(!result.success){initialErrors.push({row:rowNumber,error:result.error.issues[0]?.message||'Invalid row'});return}
+      validRows.push({data:result.data,rowIndex:rowNumber})
+    })
+    const current=attempt
+    const result=await db.$transaction(async tx=>{
+      // The DB unique supplier/key protects the same intent across processes.
+      if(current){
+        const prior=await tx.sellerBulkUploads.findUnique({where:{supplierId_requestKey:{supplierId:profile.id,requestKey:current.key}}})
+        if(prior)return {row:prior,replayed:true}
       }
-      const result = csvRowSchema.safeParse({
-        name: cells[0],
-        categoryId: cells[1],
-        unit: cells[2],
-        moq: cells[3],
-        basePrice: cells[4],
-        stockQuantity: cells[5],
+      const ids=Array.from(new Set(validRows.map(r=>r.data.categoryId)))
+      const categories=ids.length?await tx.categories.findMany({where:{id:{in:ids},isActive:true},select:{id:true}}):[]
+      const categorySet=new Set(categories.map(c=>c.id)),errors=[...initialErrors]
+      const finalRows=validRows.filter(r=>{
+        if(!categorySet.has(r.data.categoryId)){errors.push({row:r.rowIndex,error:`categoryId "${r.data.categoryId}" does not exist`});return false}
+        return true
       })
-      if (!result.success) {
-        rowErrors.push({ row: rowNumber, error: result.error.issues[0]?.message || 'Invalid row' })
-        return
+      const totalRows=parsed.rows.length,successCount=finalRows.length,failureCount=errors.length
+      if(successCount){
+        const slugStamp=randomUUID()
+        const created=await tx.products.createMany({data:finalRows.map(row=>({
+          supplierId:profile.id,categoryId:row.data.categoryId,name:row.data.name,
+          slug:`${slugify(row.data.name)}-${slugStamp}-${row.rowIndex}`,description:'',
+          unit:row.data.unit,moq:row.data.moq,basePrice:row.data.basePrice,currency:'BDT',stockQuantity:roundQty(row.data.stockQuantity),isActive:true,isApproved:false,
+        }))})
+        if(created.count!==successCount)throw Error('Upload did not create the validated row count')
       }
-      validRows.push({ data: result.data, rowIndex: rowNumber })
-    })
-
-    // Real category existence check — rows pointing at unknown categories fail.
-    const requestedCategoryIds = Array.from(new Set(validRows.map((r) => r.data.categoryId)))
-    const existingCategories = requestedCategoryIds.length
-      ? await db.categories.findMany({ where: { id: { in: requestedCategoryIds },isActive:true }, select: { id: true } })
-      : []
-    const categorySet = new Set(existingCategories.map((c) => c.id))
-    const finalRows = validRows.filter((r) => {
-      if (!categorySet.has(r.data.categoryId)) {
-        rowErrors.push({ row: r.rowIndex, error: `categoryId "${r.data.categoryId}" does not exist` })
-        return false
-      }
-      return true
-    })
-
-    const totalRows = parsed.rows.length
-    const failureCount = rowErrors.length
-    const successCount = totalRows - failureCount
-
-    const slugStamp = randomUUID()
-
-    // All rows invalid → nothing is created; still record the real failed run.
-    if (finalRows.length === 0) {
-      const failedUpload = await db.sellerBulkUploads.create({
-        data: {
-          supplierId: profile.id,
-          fileName,
-          status: 'failed',
-          totalRows,
-          successCount: 0,
-          failureCount,
-          errors: JSON.stringify(rowErrors),
-        },
-      })
-      return NextResponse.json(
-        {
-          error: 'All rows failed validation — no products were created',
-          data: { uploadId: failedUpload.id, totalRows, successCount: 0, failureCount, errors: rowErrors },
-        },
-        { status: 422 }
-      )
-    }
-
-    // Create the valid products + the upload record atomically.
-    const { upload, createdCount } = await db.$transaction(async (tx) => {
-      let count = 0
-      for (const row of finalRows) {
-        await tx.products.create({
-          data: {
-            supplierId: profile.id,
-            categoryId: row.data.categoryId,
-            name: row.data.name,
-            slug: `${slugify(row.data.name)}-${slugStamp}-${row.rowIndex}`,
-            description: '',
-            unit: row.data.unit,
-            moq: row.data.moq,
-            basePrice: row.data.basePrice,
-            currency: 'BDT',
-            stockQuantity: roundQty(row.data.stockQuantity),
-            // Bulk-created products ALWAYS await moderation — they are not
-            // buyer-visible until an admin approves them.
-            isActive: true,
-            isApproved: false,
-          },
-        })
-        count++
-      }
-
-      const upload = await tx.sellerBulkUploads.create({
-        data: {
-          supplierId: profile.id,
-          fileName,
-          // 'completed' = the run finished processing (partial failures are
-          // recorded honestly in failureCount + errors).
-          status: 'completed',
-          totalRows,
-          successCount,
-          failureCount,
-          errors: rowErrors.length > 0 ? JSON.stringify(rowErrors) : null,
-        },
-      })
-
-      return { upload, createdCount: count }
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'seller_bulk_upload_processed',
-        entityType: 'sellerBulkUploads',
-        entityId: upload.id,
-        metadata: JSON.stringify({ supplierId: profile.id, fileName, totalRows, successCount, failureCount }),
-      },
-    })
-
-    return NextResponse.json(
-      {
-        success: true,
-        data: {
-          uploadId: upload.id,
-          totalRows,
-          createdCount,
-          successCount,
-          failureCount,
-          errors: rowErrors,
-        },
-      },
-      { status: 201 }
-    )
+      const row=await tx.sellerBulkUploads.create({data:{
+        supplierId:profile.id,fileName,status:successCount?'completed':'failed',totalRows,successCount,failureCount,
+        errors:errors.length?JSON.stringify(errors):null,...(current?{requestKey:current.key,requestHash:current.hash}:{})
+      }})
+      await tx.auditLogs.create({data:{actorId,action:'seller_bulk_upload_processed',entityType:'sellerBulkUploads',entityId:row.id,metadata:JSON.stringify({supplierId:profile.id,fileName,totalRows,successCount,failureCount})}})
+      return {row,replayed:false}
+    },{maxWait:8_000,timeout:30_000})
+    if(current&&result.row.requestHash!==current.hash)return changedIntent()
+    return receipt(result.row,result.replayed)
   } catch (error) {
+    if(attempt){
+      // Do not blindly repeat a possibly committed upload. A stored receipt
+      // is the only recovery proof; the client can retry the same key.
+      try{const previous=await recover(attempt);if(previous)return previous}catch{}
+      console.warn('Seller bulk upload outcome not confirmed; retry explicit intent')
+      return NextResponse.json({error:'Upload outcome is not confirmed. Retry the same file and upload intent; review upload history before starting a new import.',code:'UPLOAD_OUTCOME_UNKNOWN'},{status:503})
+    }
     console.error('Supplier bulk-upload POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
+  } finally {release()}
 }
