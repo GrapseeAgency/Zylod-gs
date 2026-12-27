@@ -5,6 +5,9 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { serializeComplaint, notifyComplaintFiled } from '@/lib/complaints'
+import { fileCommercialComplaint, supportsCommercialComplaintRetry, ComplaintFilingError } from '@/lib/commercial-complaint-filing'
+import { validSupportRequestKey } from '@/lib/support-ticket-filing-receipt'
+import { isCheckoutBusy } from '@/lib/checkout-write'
 
 /**
  * POST /api/complaints — the authenticated buyer files a complaint.
@@ -35,6 +38,7 @@ export async function POST(request: NextRequest) {
   const rl = checkRateLimit(request, 'complaints-create', 10, 5 * 60 * 1000)
   if (!rl.ok) return rateLimitResponse(rl)
 
+  let keyedCommercialFiling = false
   try {
     let body: unknown
     try {
@@ -51,6 +55,27 @@ export async function POST(request: NextRequest) {
       )
     }
     const { category, title, description, orderId, subOrderId } = parsed.data
+    const key = request.headers.get('Idempotency-Key')
+    // The existing text-only and unkeyed paths retain their filing behavior.
+    // Explicit retry applies only to the supported order-linked commercial rail.
+    if (orderId && supportsCommercialComplaintRetry(category, orderId) && key !== null) {
+      if (!validSupportRequestKey(key)) return NextResponse.json({ error: 'Use a valid complaint retry key.' }, { status: 400 })
+      keyedCommercialFiling = true
+      const result = await fileCommercialComplaint(auth.user.id, key, { category, title, description, orderId, subOrderId: subOrderId ?? null })
+      // The existing notification rail deliberately remains best-effort after
+      // persistence. A receipt recovery never sends another filing notice.
+      if (!result.replayed) await notifyComplaintFiled(result.row, { orderNumber: result.orderNumber })
+      const remedy = result.replayed ? (await linkedComplaintRemedies([result.row.id])).get(result.row.id) ?? null : null
+      return NextResponse.json({
+        success: true,
+        data: serializeComplaint(result.row, remedy),
+        filingReceipt: result.receipt,
+        replayed: result.replayed,
+        message: result.replayed
+          ? `Existing complaint recovered. Your reference is ${result.row.id}.`
+          : `Complaint filed. Your reference is ${result.row.id} — it is now open and waiting for review by the Zylod team.`,
+      }, { status: result.replayed ? 200 : 201 })
+    }
     // Captured when orderId is given — the cohesion rails (notifyComplaintFiled)
     // reference the real order number even though the ownership block ends below.
     let orderNumber: string | null = null
@@ -119,6 +144,12 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     )
   } catch (error) {
+    if (error instanceof ComplaintFilingError) return NextResponse.json({
+      error: error.message, ...(error.existingComplaintId ? { existingComplaintId: error.existingComplaintId } : {}),
+    }, { status: error.status })
+    if (keyedCommercialFiling && isCheckoutBusy(error)) return NextResponse.json({
+      error: 'Filing is temporarily busy. Retry the same complaint with the same key.',
+    }, { status: 503 })
     console.error('Complaint create error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
