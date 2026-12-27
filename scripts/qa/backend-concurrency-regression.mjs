@@ -122,14 +122,20 @@ try {
  const returns=await Promise.all([request(b1.token,'/api/orders/'+paidOrder+'/return',claim),request(b1.token,'/api/orders/'+paidOrder+'/return',claim)])
  expectOne('concurrent duplicate return request',returns,sql("select count(*) n from returnRequests where orderId=?",paidOrder).n===1)
  const rid=sql("select id from returnRequests where orderId=?",paidOrder).id
- await call(admin,'/api/admin/returns/'+rid,{action:'approve',note:'Fixture return'},'PATCH')
- const rref=ref(),refund={amount:5,method:'bank_transfer',reference:rref}
+ const review=await Promise.all([request(admin,'/api/admin/returns/'+rid,{action:'approve',note:'Fixture return'},'PATCH'),request(admin,'/api/admin/returns/'+rid,{action:'approve',note:'Fixture return'},'PATCH')])
+ expectOne('concurrent return review is atomic',review,sql("select count(*) n from auditLogs where entityType='returnRequests' and entityId=? and action='return_reviewed'",rid).n===1)
+ const payoutEvidence = (amount) => ({amount,settledAt:new Date().toISOString(),statementLocator:'SYNTHETIC-FIXTURE-'+randomUUID(),beneficiaryConfirmed:true,completedExternally:true})
+ const refundProof=(amount,reference)=>({amount,method:'bank_transfer',reference,transferEvidence:payoutEvidence(amount),allocations:[{supplierId:seller.profile,source:'supplier_external',amount}],fundingSourceConfirmed:true})
+ const rref=ref(),refund=refundProof(5,rref)
  const refunds=await Promise.all([request(admin,'/api/admin/returns/'+rid+'/refund',refund),request(admin,'/api/admin/returns/'+rid+'/refund',refund)])
  expectOne('concurrent duplicate refund reference',refunds,sql("select sum(amount) n from refunds where returnRequestId=?",rid).n===5)
- const remainderRace=await Promise.all([request(admin,'/api/admin/returns/'+rid+'/refund',{amount:10,method:'bank_transfer',reference:ref()}),request(admin,'/api/admin/returns/'+rid+'/refund',{amount:10,method:'bank_transfer',reference:ref()})])
+ const remainderRace=await Promise.all([request(admin,'/api/admin/returns/'+rid+'/refund',refundProof(10,ref())),request(admin,'/api/admin/returns/'+rid+'/refund',refundProof(10,ref()))])
  expectOne('concurrent distinct refunds against remainder',remainderRace,sql("select sum(amount) n from refunds where returnRequestId=?",rid).n===15&&sql("select status from returnRequests where id=?",rid).status==='approved')
- await call(admin,'/api/admin/returns/'+rid+'/refund',{amount:5,method:'bank_transfer',reference:ref()})
+ await call(admin,'/api/admin/returns/'+rid+'/refund',refundProof(5,ref()))
  assert.equal(sql("select status from returnRequests where id=?",rid).status,'refunded')
+ assert.equal(sql("select sum(amount) n from refundFundingAllocations where returnRequestId=? and source='supplier_external'",rid).n,20)
+ assert.equal(balance(seller.id)-beforeSeller,50,'Direct supplier external refund must not debit marketplace wallet again')
+ assert.equal(sql("select count(*) n from outboundTransferRecords where rail='return_refund'").n,3)
  // Signed loopback-only gateway replay.
  const gp=await product(4);const gid=(await call(b2.token,'/api/orders/create-direct',{productId:gp.id,quantity:2,paymentMethod:'bank_transfer',shippingAddressId:b2.address,acceptSeparateShipping:true},'POST',[201],key())).data.orderId
  const gr=ref(),gbody=JSON.stringify({orderId:gid,transactionId:gr,amount:20,status:'success',method:'bank_transfer',gateway:'synthetic-local'})
@@ -143,9 +149,8 @@ try {
  const withdrawals=await Promise.all([request(b2.token,'/api/buyer/withdrawals',withdrawal),request(b2.token,'/api/buyer/withdrawals',withdrawal)])
  expectOne('concurrent withdrawal requests exceed spendable amount',withdrawals,balance(b2.id)===100&&sql("select sum(amount) n from buyerPayouts where userId=? and status='pending'",b2.id).n===75)
  const wid=sql("select id from buyerPayouts where userId=? and status='pending'",b2.id).id
- const payoutEvidence = (amount) => ({amount,settledAt:new Date().toISOString(),statementLocator:'SYNTHETIC-FIXTURE-'+randomUUID(),beneficiaryConfirmed:true,completedExternally:true});
 const wr=ref(),payouts=await Promise.all([request(admin,'/api/admin/buyer-payouts/'+wid,{action:'complete',reference:wr,transferEvidence:payoutEvidence(75)},'PATCH'),request(admin,'/api/admin/buyer-payouts/'+wid,{action:'complete',reference:wr,transferEvidence:payoutEvidence(75)},'PATCH')])
- expectOne('concurrent duplicate payout decision',payouts,balance(b2.id)===25&&sql("select count(*) n from buyerPayouts where id=? and status='completed'",wid).n===1)
+ expectOne('concurrent duplicate payout decision',payouts,balance(b2.id)===25&&sql("select count(*) n from buyerPayouts where id=? and status='completed'",wid).n===1&&sql("select count(*) n from outboundTransferRecords where rail='buyer_payout' and ledgerEntryId=?",wid).n===1)
  console.log(JSON.stringify({cases:cases.length,passed:cases.filter(x=>x.ok).length,failed:errors}))
  if(errors.length)process.exitCode=1
 }finally{db.close();await prisma.$disconnect()}

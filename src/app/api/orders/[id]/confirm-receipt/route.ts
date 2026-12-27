@@ -1,3 +1,4 @@
+import { platformFundedRefundCents } from '@/lib/refund-funding'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireUserType } from '@/lib/auth'
@@ -42,12 +43,12 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
       const [holds,received,refunded]=await Promise.all([
         tx.escrowAccounts.findMany({where:{orderId:id,status:{in:['held','released']}}}),
         tx.payments.aggregate({where:{orderId:id,status:'success'},_sum:{amount:true}}),
-        tx.refunds.aggregate({where:{orderId:id,status:'processed'},_sum:{amount:true}}),
+        platformFundedRefundCents(tx,id),
       ])
       const sellerRows=holds.filter(h=>h.supplierId===supplierId)
       const held=sellerRows.filter(h=>h.status==='held')
       const allocated=holds.reduce((sum,h)=>sum+cent(h.amount),0)
-      if (!sellerRows.length || allocated>cent(received._sum.amount??0)-cent(refunded._sum.amount??0)) {
+      if (!sellerRows.length || allocated>cent(received._sum.amount??0)-refunded) {
         return {confirmed:true,releasedAmount:0,reason:'Receipt confirmed; marketplace finance must reconcile the funded settlement before release.',notifyUserId:null}
       }
       if (!held.length) return {confirmed:true,releasedAmount:0,reason:'Settlement already released',notifyUserId:null}
@@ -56,6 +57,7 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
       const changed=await tx.escrowAccounts.updateMany({where:{id:{in:held.map(h=>h.id)},status:'held'},data:{status:'released',releasedAt:new Date()}})
       if(changed.count!==held.length) throw new ConfirmationError('Settlement concurrently changed; retry')
       const amount=held.reduce((sum,h)=>sum+cent(h.amount),0)/100
+      if(amount===0) return {confirmed:true,releasedAmount:0,reason:'All held supplier proceeds were allocated to recorded refunds',notifyUserId:null}
       const wallet=await tx.wallets.upsert({where:{userId:profile.userId},update:{},create:{userId:profile.userId,balance:0,currency:'BDT'}})
       const credited=await tx.wallets.update({where:{id:wallet.id},data:{balance:{increment:amount}}})
       await tx.walletTransactions.create({data:{walletId:wallet.id,type:'payout',amount,balanceAfter:credited.balance,description:'Buyer-confirmed escrow release',relatedEntityId:id}})

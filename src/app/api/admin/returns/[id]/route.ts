@@ -28,7 +28,7 @@ const BodySchema = z.object({
   action: z.enum(['approve', 'reject', 'refunded']),
   note: z.string().max(2000).optional(),
   refundAmount: z.number().min(0).optional(),
-})
+}).strict()
 
 export async function PATCH(
   request: NextRequest,
@@ -106,15 +106,23 @@ export async function PATCH(
     if (action === 'approve' && refundAmount !== undefined && refundAmount > existing.estimatedRefund + 1e-8) {
       return NextResponse.json({ error: 'Approved refund cannot exceed the verified return estimate' }, { status: 422 })
     }
+    if(action==='approve'){
+      const proposed=refundAmount??existing.estimatedRefund
+      if(!Number.isSafeInteger(Math.round(proposed*100)) || proposed<=0 || Math.abs(proposed-Math.round(proposed*100)/100)>1e-8){
+        return NextResponse.json({error:'Approve a positive refund in whole poisha. If no financial remedy is due, record a reasoned rejection or use the separate complaint process.'},{status:422})
+      }
+    }
+    const adminId = auth.user.id
     const now = new Date()
-    const updated = await db.returnRequests.update({
-      where: { id },
+    const updated = await db.$transaction(async tx=>{
+      const changed = await tx.returnRequests.updateMany({
+      where: { id,status:'pending' },
       data:
         action === 'approve'
           ? {
               status: 'approved',
               resolutionNote: trimmedNote.length > 0 ? trimmedNote : null,
-              resolvedById: auth.user.id,
+              resolvedById: adminId,
               resolvedAt: now,
               // The admin's real refund decision, when explicitly provided.
               ...(refundAmount !== undefined
@@ -124,28 +132,33 @@ export async function PATCH(
           : {
               status: 'rejected',
               resolutionNote: trimmedNote,
-              resolvedById: auth.user.id,
+              resolvedById: adminId,
               resolvedAt: now,
             },
-    })
-
-    await db.auditLogs.create({
+      })
+      if(changed.count!==1) return null
+      const row=await tx.returnRequests.findUniqueOrThrow({where:{id}})
+      await tx.auditLogs.create({
       data: {
-        actorId: auth.user.id,
+        actorId: adminId,
         action: 'return_reviewed',
         entityType: 'returnRequests',
-        entityId: updated.id,
+        entityId: row.id,
         metadata: JSON.stringify({
-          returnNumber: updated.returnNumber,
+          returnNumber: row.returnNumber,
           decision: action,
-          adminId: auth.user.id,
+          adminId: adminId,
           previousStatus: existing.status,
-          newStatus: updated.status,
-          ...(refundAmount !== undefined ? { refundAmount: updated.estimatedRefund } : {}),
-          note: updated.resolutionNote,
+          newStatus: row.status,
+          ...(refundAmount !== undefined ? { refundAmount: row.estimatedRefund } : {}),
+          note: row.resolutionNote,
         }),
       },
+      })
+      await tx.notifications.create({data:{userId:row.buyerId,type:'payment',title:action==='approve'?'Return reviewed and approved':'Return rejected',body:action==='approve'?`Return ${row.returnNumber} approved for ৳${row.estimatedRefund.toLocaleString()}. This is not a completed refund.`:`Return ${row.returnNumber} rejected. Review the decision note.`,relatedEntityId:row.id}})
+      return row
     })
+    if(!updated) return NextResponse.json({error:'Return was already reviewed; reload the current decision'},{status:409})
 
     // Serialize the updated row exactly like GET so the UI can replace state
     // (includes the real refunds ledger, if any, for refundTotal accuracy,

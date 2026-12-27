@@ -1,4 +1,5 @@
-import { TransferEvidenceConflict } from '@/lib/outbound-transfers'
+import { TransferEvidenceConflict, transferEvidenceSchema, validateExternalTransfer, recordExternalTransfer, shapeTransferEvidence } from '@/lib/outbound-transfers'
+import { getRefundFunding, allocateRefundFunding, refundAllocationsSchema } from '@/lib/refund-funding'
 import { PayoutConflict, assertUniquePayoutReference } from '@/lib/payouts'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -6,6 +7,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { serializeAdminReturn } from '@/lib/admin-returns'
+import { listEvidence } from '@/lib/evidence'
 
 /**
  * POST /api/admin/returns/[id]/refund — record a REAL refund for an approved
@@ -35,7 +37,10 @@ const BodySchema = z.object({
   method: z.enum(['bank_transfer', 'mobile_banking', 'cash']),
   reference: z.string().trim().min(4).max(120),
   note: z.string().max(2000).optional(),
-})
+  transferEvidence: transferEvidenceSchema,
+  allocations:refundAllocationsSchema,
+  fundingSourceConfirmed:z.literal(true),
+}).strict()
 
 const round2 = (n: number): number => Math.round(n * 100) / 100
 const cents = (n: number): number => Math.round(n * 100)
@@ -77,13 +82,13 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            'Invalid payload — amount must be a positive number, method one of bank_transfer | mobile_banking | cash, reference required (4–120 chars).',
+            'Invalid refund payload — positive amount, payment method, actual transfer evidence and explicit supplier funding allocation are required.',
           issues: parsed.error.flatten().fieldErrors,
         },
         { status: 400 }
       )
     }
-    const { amount, method, reference, note } = parsed.data
+    const { amount, method, reference, note,transferEvidence,allocations } = parsed.data
     if (cents(amount) <= 0 || Math.abs(amount - round2(amount)) > 1e-8) {
       return NextResponse.json({ error: 'Refund must be a positive amount in whole poisha.' }, { status: 422 })
     }
@@ -113,7 +118,7 @@ export async function POST(
     // Guard: amount must fit within the real remaining budget
     // = estimatedRefund − Σ existing refunds.amount for this return.
     const priorRefunds = await db.refunds.findMany({
-      where: { returnRequestId: id },
+      where: { returnRequestId: id,status:"processed" },
       select: { amount: true },
     })
     const refundedSoFar = round2(priorRefunds.reduce((sum, f) => sum + f.amount, 0))
@@ -129,7 +134,7 @@ export async function POST(
 
     // ONE transaction: ledger row + the parent status flip. Guards are
     // re-checked inside so a concurrent write cannot slip a bad amount through.
-    const { refund, updated } = await db.$transaction(async (tx) => {
+    const { refund, updated, evidence } = await db.$transaction(async (tx) => {
       const current = await tx.returnRequests.findUnique({ where: { id } })
       if (!current) throw new GuardError(404, 'Return request not found')
       if (current.status !== 'approved' && current.status !== 'refunded') {
@@ -139,7 +144,7 @@ export async function POST(
         )
       }
       const txPrior = await tx.refunds.findMany({
-        where: { returnRequestId: id },
+        where: { returnRequestId: id,status:"processed" },
         select: { amount: true },
       })
       const txRefunded = round2(txPrior.reduce((sum, f) => sum + f.amount, 0))
@@ -152,7 +157,8 @@ export async function POST(
       }
 
       // Record each transfer once and cap all refunds by the order's confirmed receipts.
-      await assertUniquePayoutReference(tx, reference, method)
+      const referenceKey=await assertUniquePayoutReference(tx, reference, method)
+      const settledAt=validateExternalTransfer(transferEvidence,amount,current.resolvedAt??current.createdAt)
       const order = await tx.orders.findUnique({ where: { id: current.orderId }, select: { totalAmount: true } })
       if (!order) throw new GuardError(409, 'Order is missing; reconcile before recording a refund')
       const [paid, priorOrderRefunds] = await Promise.all([
@@ -176,14 +182,20 @@ export async function POST(
           note: trimmedNote.length > 0 ? trimmedNote : null,
         },
       })
+      // The helper excludes only this newly created row from the historic
+      // allocation check; every previous refund must already reconcile.
+      // Allocation and evidence are committed together with the refund record.
+      const evidence=await recordExternalTransfer(tx,{rail:'return_refund',ledgerEntryId:created.id,beneficiaryUserId:current.buyerId,amount,method,reference,referenceKey,evidence:transferEvidence,settledAt,actorId:adminId})
+      await allocateRefundFunding(tx,current,created.id,amount,allocations)
       // resolutionNote is intentionally kept (it documents the approval);
       // updatedAt is bumped automatically via @updatedAt.
       const updatedRow = await tx.returnRequests.update({
         where: { id },
         data: { status: cents(amount) === cents(txRemaining) ? 'refunded' : 'approved' },
       })
-      await tx.auditLogs.create({ data: { actorId: adminId, action: 'refund_recorded', entityType: 'refunds', entityId: created.id, metadata: JSON.stringify({returnNumber:updatedRow.returnNumber,amount:created.amount,method:created.method,reference:created.reference,buyerId:created.buyerId}) } })
-      return { refund: created, updated: updatedRow }
+      await tx.auditLogs.create({ data: { actorId: adminId, action: 'refund_recorded', entityType: 'refunds', entityId: created.id, metadata: JSON.stringify({returnNumber:updatedRow.returnNumber,amount:created.amount,method:created.method,reference:created.reference,buyerId:created.buyerId,transferEvidenceId:evidence.id,allocations}) } })
+      await tx.notifications.create({data:{userId:current.buyerId,type:'payment',title:'External refund recorded',body:`A refund of ৳${amount.toLocaleString()} was recorded for ${current.returnNumber}. Verify receipt against transfer reference ${reference}.`,relatedEntityId:current.id}})
+      return { refund: created, updated: updatedRow, evidence }
     })
 
     // Serialize the updated row exactly like GET so the UI can replace state.
@@ -192,6 +204,13 @@ export async function POST(
       where: { returnRequestId: updated.id },
       orderBy: { createdAt: 'desc' },
     })
+    const [evidenceRows,allocationRows,receiptRows,returnEvidence,supplierRows]=await Promise.all([
+      db.outboundTransferRecords.findMany({where:{rail:'return_refund',ledgerEntryId:{in:refunds.map(r=>r.id)}}}),
+      db.refundFundingAllocations.findMany({where:{refundId:{in:refunds.map(r=>r.id)}}}),
+      db.returnReceipts.findMany({where:{returnRequestId:updated.id}}),
+      listEvidence('return',updated.id),
+      db.orderItems.findMany({where:{id:{in:items.map(i=>i.orderItemId)}},select:{subOrder:{select:{supplierId:true}}}})
+    ])
     const order = await db.orders.findUnique({
       where: { id: updated.orderId },
       select: {
@@ -216,6 +235,8 @@ export async function POST(
         processedById: refund.processedById,
         note: refund.note,
         createdAt: refund.createdAt.toISOString(),
+        transferEvidence:shapeTransferEvidence(evidence),
+        allocations,
       },
       return: serializeAdminReturn(
         updated,
@@ -224,7 +245,7 @@ export async function POST(
         buyerUser
           ? { id: buyerUser.id, email: buyerUser.email, fullName: buyerUser.buyerProfile?.fullName ?? null }
           : null,
-        refunds
+        refunds,returnEvidence,receiptRows,new Set(supplierRows.map(r=>r.subOrder.supplierId)).size,{evidence:evidenceRows,allocations:allocationRows}
       ),
       message: updated.status === 'refunded' ? 'Refund recorded; approved amount is fully settled.' : 'Partial refund recorded; remaining amount stays open for settlement.',
     })
@@ -239,4 +260,25 @@ export async function POST(
 
 function formatAmount(n: number): string {
   return `৳${n.toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+// Read-only funding choices for the operator. Never infer a seller liability
+// from a platform discount or a buyer's own assertion of an external transfer.
+export async function GET(request:NextRequest,{params}:{params:Promise<{id:string}>}){
+  const auth=await requireUserType(request,['admin'])
+  if(!auth.authenticated||!auth.user) return NextResponse.json({error:'Admin authentication required'},{status:401})
+  const rate=checkRateLimit(request,'admin-return-funding-options',60,60000)
+  if(!rate.ok) return rateLimitResponse(rate)
+  try {
+    const {id}=await params
+    const ret=await db.returnRequests.findUnique({where:{id},select:{id:true,orderId:true,status:true}})
+    if(!ret) return NextResponse.json({error:'Return request not found'},{status:404})
+    if(!['approved','refunded'].includes(ret.status)) return NextResponse.json({error:'Review the return first'},{status:409})
+    const data=await db.$transaction(tx=>getRefundFunding(tx,ret))
+    return NextResponse.json({success:true,data})
+  } catch(error){
+    if(error instanceof TransferEvidenceConflict) return NextResponse.json({error:error.message},{status:error.status})
+    console.error('Admin refund funding options error',error)
+    return NextResponse.json({error:'Unable to reconcile funding options'},{status:500})
+  }
 }

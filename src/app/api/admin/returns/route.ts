@@ -83,6 +83,11 @@ export async function GET(request: NextRequest) {
           orderBy: { createdAt: 'desc' },
         })
       : []
+    const refundIds=allRefunds.map(r=>r.id)
+    const [refundEvidence,refundAllocations]=await Promise.all([
+      db.outboundTransferRecords.findMany({where:{rail:'return_refund',ledgerEntryId:{in:refundIds}}}),
+      db.refundFundingAllocations.findMany({where:{refundId:{in:refundIds}}}),
+    ])
     const refundsByReturn = new Map<string, typeof allRefunds>()
     for (const refund of allRefunds) {
       const list = refundsByReturn.get(refund.returnRequestId) ?? []
@@ -206,7 +211,8 @@ export async function GET(request: NextRequest) {
             refundsByReturn.get(r.id) ?? [],
             evidenceByReturn.get(r.id) ?? [],
             receiptsByReturn.get(r.id) ?? [],
-            supplierSetsByReturn.get(r.id)?.size ?? 0
+            supplierSetsByReturn.get(r.id)?.size ?? 0,
+            {evidence:refundEvidence,allocations:refundAllocations}
           )
         ),
         counts: { ...counts, total },

@@ -1,4 +1,5 @@
 'use client'
+import { ExternalTransferEvidence, emptyEvidence, transferEvidencePayload } from '@/components/admin/external-transfer-evidence'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -28,6 +29,8 @@ interface ApiRefund {
   /** Real-world transaction id / UTR / TxnID from the actual transfer. */
   reference: string
   status: string
+  transferEvidence?:{statementLocator:string;settledAt:string;verification:string}|null
+  allocations?:{supplierId:string;source:string;amount:number}[]
   processedById: string
   note: string | null
   createdAt: string
@@ -190,6 +193,12 @@ export function AdminReturnsPage() {
   const [refundNote, setRefundNote] = useState('')
   const [refundError, setRefundError] = useState('')
   const [refundSubmitting, setRefundSubmitting] = useState(false)
+  const [externalEvidence,setExternalEvidence]=useState(emptyEvidence)
+  const [fundingOptions,setFundingOptions]=useState<{supplierId:string;supplierName:string;claimRemaining:number;heldAvailable:number;externallyFundable:number}[]>([])
+  const [fundingDraft,setFundingDraft]=useState<Record<string,{source:'held_seller_proceeds'|'supplier_external'|'';amount:string}>>({})
+  const [fundingConfirmed,setFundingConfirmed]=useState(false)
+  const [fundingLoading,setFundingLoading]=useState(false)
+  const refundOptionsSeq=useRef(0)
 
   const inflightRef = useRef(false)
   const seqRef = useRef(0)
@@ -273,9 +282,22 @@ export function AdminReturnsPage() {
     setRefundRef('')
     setRefundNote('')
     setRefundError('')
+    setExternalEvidence(emptyEvidence())
+    setFundingDraft({})
+    setFundingConfirmed(false)
+    setFundingOptions([])
+    setFundingLoading(true)
+    const seq=++refundOptionsSeq.current
+    void fetch(`/api/admin/returns/${ret.id}/refund`,{credentials:'include'}).then(async r=>{
+      const j=await r.json()
+      if(seq!==refundOptionsSeq.current) return
+      if(!r.ok) {setRefundError(j.error||'Unable to reconcile funding options');return}
+      setFundingOptions(j.data??[])
+    }).catch(()=>{if(seq===refundOptionsSeq.current)setRefundError('Unable to load funding options')}).finally(()=>{if(seq===refundOptionsSeq.current)setFundingLoading(false)})
   }
 
   const closeRefundDialog = () => {
+    refundOptionsSeq.current++
     setRefundDialog(null)
     setRefundAmount('')
     setRefundMethod('')
@@ -310,6 +332,12 @@ export function AdminReturnsPage() {
       setRefundError('Select the transfer method that was actually used.')
       return
     }
+    const evidence=transferEvidencePayload(externalEvidence,amount)
+    const allocations=Object.entries(fundingDraft).filter(([,d])=>Number(d.amount)>0).map(([supplierId,d])=>({supplierId,source:d.source,amount:Number(d.amount)}))
+    if(!evidence || !fundingConfirmed || !allocations.length || allocations.some(a=>!a.source) || Math.round(allocations.reduce((n,a)=>n+a.amount,0)*100)!==Math.round(amount*100)){
+      setRefundError('Verify actual transfer evidence and confirm the precise payer/funding allocations; the allocated amount must match the transfer.')
+      return
+    }
     const trimmedNote = refundNote.trim()
 
     setRefundSubmitting(true)
@@ -323,6 +351,9 @@ export function AdminReturnsPage() {
           amount: Math.round(amount * 100) / 100,
           method: refundMethod,
           reference: trimmedRef,
+          transferEvidence:evidence,
+          allocations,
+          fundingSourceConfirmed:fundingConfirmed,
           ...(trimmedNote.length > 0 ? { note: trimmedNote } : {}),
         }),
       })
@@ -650,6 +681,8 @@ export function AdminReturnsPage() {
                             {formatPrice(f.amount)} <span className="font-bold">· {refundMethodLabel(f.method)}</span>
                           </p>
                           <p className="text-[10px] font-mono text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-all">ref {f.reference}</p>
+                          {f.transferEvidence ? <p className="text-[10px] text-muted-foreground">Operator-attested: {f.transferEvidence.statementLocator}</p> : <p className="text-[10px] text-muted-foreground">Historical transfer: no supporting evidence recorded</p>}
+                          {f.allocations?.map(a=><p key={a.supplierId} className="text-[10px] text-muted-foreground">{a.source==='supplier_external'?'Direct supplier transfer':'Held proceeds'} · {formatPrice(a.amount)}</p>)}
                           {f.note && <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 break-words">&ldquo;{f.note}&rdquo;</p>}
                         </div>
                         <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0">{formatTimestamp(f.createdAt)}</span>
@@ -869,13 +902,37 @@ export function AdminReturnsPage() {
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Transaction ID / UTR from the real transfer — no reference, no refund record.</p>
                 </div>
 
+                <ExternalTransferEvidence value={externalEvidence} onChange={setExternalEvidence} expected={Number(refundAmount)||0}/>
+                <fieldset className="border rounded-lg p-3 space-y-3 text-xs">
+                  <legend className="font-semibold px-1">Actual payer and funding allocation</legend>
+                  {fundingLoading && <p>Checking funded balances…</p>}
+                  {!fundingLoading && fundingOptions.length===0 && <p>No reconciled funding options. Do not record a transfer against another supplier.</p>}
+                  {fundingOptions.map(option=>{
+                    const draft=fundingDraft[option.supplierId]??{source:'',amount:''}
+                    return <div key={option.supplierId} className="space-y-2 border-b pb-3">
+                      <div className="font-semibold">{option.supplierName}</div>
+                      <p className="text-muted-foreground">Remaining claim cap: {formatPrice(option.claimRemaining)}. Held: {formatPrice(option.heldAvailable)}. Previously released and not directly refunded: {formatPrice(option.externallyFundable)}.</p>
+                      <label className="block">Confirmed source
+                        <select className="w-full bg-background border rounded p-2" value={draft.source} onChange={e=>setFundingDraft(prev=>({...prev,[option.supplierId]:{...draft,source:e.target.value as typeof draft.source}}))}>
+                          <option value="">Not allocated</option>
+                          {option.heldAvailable>0&&<option value="held_seller_proceeds">Marketplace transfer from this supplier's held proceeds</option>}
+                          {option.externallyFundable>0&&<option value="supplier_external">Supplier directly paid the buyer outside Zylod</option>}
+                        </select>
+                      </label>
+                      <label className="block">Amount from this source (BDT)
+                        <Input type="number" min="0" step="0.01" value={draft.amount} onChange={e=>setFundingDraft(prev=>({...prev,[option.supplierId]:{...draft,amount:e.target.value}}))}/>
+                      </label>
+                    </div>
+                  })}
+                  <label className="flex gap-2 items-start"><input type="checkbox" className="mt-0.5" checked={fundingConfirmed} onChange={e=>setFundingConfirmed(e.target.checked)}/><span>I verified the actual payer and funding source against the external evidence. Do not use a direct supplier payment as a platform outgoing transfer (or vice versa).</span></label>
+                </fieldset>
                 <div className="space-y-1.5">
                   <Label htmlFor="refund-record-note" className="text-xs font-bold">Note (optional)</Label>
                   <Textarea
                     id="refund-record-note"
                     value={refundNote}
                     onChange={(e) => setRefundNote(e.target.value)}
-                    placeholder="Optional context — e.g. which bank account received it…"
+                    placeholder="Optional context, without account numbers or private documents"
                     className="min-h-[64px] rounded-xl text-xs"
                   />
                 </div>

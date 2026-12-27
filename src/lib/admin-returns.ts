@@ -13,7 +13,8 @@
  * — no real payment write-back rail exists, and flipping it would fake
  * financial truth.
  */
-import type { returnRequests, returnRequestItems, refunds, returnReceipts } from '@prisma/client'
+import type { returnRequests, returnRequestItems, refunds, returnReceipts, outboundTransferRecords, refundFundingAllocations } from '@prisma/client'
+import { shapeTransferEvidence } from '@/lib/outbound-transfers'
 import type { EvidencePhotoMeta } from '@/lib/evidence'
 
 /** Legal return statuses (mirrors the schema comment). */
@@ -46,6 +47,8 @@ export interface SerializedRefund {
   processedById: string
   note: string | null
   createdAt: string
+  transferEvidence:ReturnType<typeof shapeTransferEvidence>
+  allocations:{supplierId:string;source:string;amount:number}[]
 }
 
 export interface SerializedReceipt {
@@ -130,7 +133,8 @@ export function serializeAdminReturn(
   refundRows: refunds[] = [],
   evidenceRows: EvidencePhotoMeta[] = [],
   receiptRows: returnReceipts[] = [],
-  supplierCount = 0
+  supplierCount = 0,
+  reconciliation?:{evidence:outboundTransferRecords[],allocations:refundFundingAllocations[]}
 ): SerializedAdminReturn {
   const refundsSerialized: SerializedRefund[] = refundRows.map((f) => ({
     id: f.id,
@@ -141,8 +145,10 @@ export function serializeAdminReturn(
     processedById: f.processedById,
     note: f.note,
     createdAt: f.createdAt.toISOString(),
+    transferEvidence:shapeTransferEvidence(reconciliation?.evidence.find(e=>e.ledgerEntryId===f.id)),
+    allocations:(reconciliation?.allocations??[]).filter(a=>a.refundId===f.id).map(a=>({supplierId:a.supplierId,source:a.source,amount:a.amount})),
   }))
-  const refundTotal = round2(refundRows.reduce((sum, f) => sum + f.amount, 0))
+  const refundTotal = round2(refundRows.filter(f=>f.status==='processed').reduce((sum, f) => sum + f.amount, 0))
   return {
     id: r.id,
     returnNumber: r.returnNumber,

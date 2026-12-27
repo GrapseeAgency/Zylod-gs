@@ -2997,3 +2997,23 @@ model outboundTransferRecords {
   @@index([beneficiaryUserId])
   @@index([createdAt])
 }
+
+// Explicit operator-selected funding allocation for a recorded return refund.
+// An externally paid supplier refund does not debit the platform wallet or
+// consume the platform's held escrow. A marketplace-funded transfer may only
+// consume the actual held proceeds of the affected supplier(s).
+model refundFundingAllocations {
+  id              String   @id @default(cuid())
+  refundId        String
+  orderId         String
+  returnRequestId String
+  supplierId      String
+  source          String   // held_seller_proceeds | supplier_external
+  amount          Float
+  escrowAccountId String
+  createdAt       DateTime @default(now())
+
+  @@unique([refundId, supplierId])
+  @@index([orderId, supplierId])
+  @@index([returnRequestId])
+}
