@@ -12,6 +12,7 @@ import { useAuthStore } from '@/store/auth-store'
 import { useRealtimeRoom, type RealtimeRoomMessage } from '@/hooks/use-realtime-room'
 import { toast } from 'sonner'
 import { InspectionCard } from '@/components/shared/inspection-card'
+import { ManualDeliveryAgreement } from '@/components/shared/manual-delivery-agreement'
 import {
   ArrowLeft, HelpCircle, Check, Package, Truck, Home,
   Download, AlertTriangle, MapPin, CreditCard, FileText, RefreshCw, XCircle,
@@ -50,7 +51,7 @@ interface ApiSubOrder {
   supplierId: string
   supplier: { companyName: string; slug: string; ratingAvg: number; ratingCount: number } | null
   subtotal: number
-  shippingCost: number
+  shippingCost: number | null
   // Task 95: which courier the buyer picked for this shipment (null = none).
   shippingMethodName: string | null
   status: string
@@ -619,6 +620,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
   const status = deriveStatus(order.subOrders)
   const subtotal = order.subOrders.reduce((sum, so) => sum + (typeof so.subtotal === 'number' ? so.subtotal : 0), 0)
   const shipping = order.subOrders.reduce((sum, so) => sum + (typeof so.shippingCost === 'number' ? so.shippingCost : 0), 0)
+  const separateShippingCount = order.subOrders.filter(so => so.shippingCost === null && so.status !== 'cancelled').length
   // Task 95: the couriers the buyer picked, for the receipt's shipping row.
   const shippingMethodNames = Array.from(
     new Set(order.subOrders.map((so) => so.shippingMethodName).filter((n): n is string => typeof n === 'string' && n.length > 0))
@@ -809,6 +811,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                         </div>
                       ))}
                     </div>
+                    {so.shippingCost === null && <ManualDeliveryAgreement orderId={order.id} shipmentId={so.id} />}
                     {/* Task 80: the REAL tracking timeline for THIS shipment */}
                     {(so.tracking?.length ?? 0) > 0 && <ShipmentTimeline rows={so.tracking} />}
                   </div>
@@ -849,9 +852,10 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                 )}
               </span>
               <span className={`font-semibold ${shipping === 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-neutral-100'}`}>
-                {shipping === 0 ? 'With supplier' : formatPrice(shipping)}
+                {separateShippingCount > 0 && shipping === 0 ? 'Separate, not included' : formatPrice(shipping)}
               </span>
             </div>
+            {separateShippingCount > 0 && <p className="text-[11px] text-muted-foreground">Separate delivery terms for {separateShippingCount} shipment{separateShippingCount===1?'':'s'} are shown with the shipment. An accepted agreement does not change the marketplace payment total or record payment.</p>}
 
             {/* Task 100: the platform campaign's real ৳ — server-computed at order time. */}
             {(order.promotionDiscount ?? 0) > 0 && (

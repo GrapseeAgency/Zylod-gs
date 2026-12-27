@@ -45,8 +45,9 @@ run() {
   stop_server
 }
 node scripts/qa/registry-doctor.mjs
+node scripts/qa/order-overall-status-smoke.mjs
 node --experimental-transform-types scripts/qa/auth-transport-smoke.mjs
-for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer unavailable-offers kyc-private inventory-warehouse warehouse-reconciliation backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
+for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer manual-delivery-agreement unavailable-offers kyc-private inventory-warehouse warehouse-reconciliation backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
 
 # An intentionally wrong but reachable SQLite schema cannot pass readiness.
 unset QA_EXPECT_BOOT_SENTINEL ZYLOD_DISPOSABLE_FINANCE_TEST PAYMENT_WEBHOOK_SECRET
@@ -85,4 +86,4 @@ restore_candidate() {
   node scripts/qa/restored-candidate-smoke.mjs "$manifest" || { tail -40 "$root/$test-restored.log"; exit 1; }
   stop_server
 }
-for test in backend-finance backend-cancellation-returns warehouse-reconciliation; do restore_candidate "$test"; done
+for test in backend-finance backend-cancellation-returns warehouse-reconciliation manual-delivery-agreement; do restore_candidate "$test"; done

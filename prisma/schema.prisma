@@ -614,6 +614,7 @@ model subOrders {
 
   // Order Tracking
   trackingHistory orderTracking[]
+  manualDeliveryQuotes manualDeliveryQuotes[]
 
   // Live Delivery
   deliveryAssignments deliveryAssignments[]
@@ -621,6 +622,35 @@ model subOrders {
   @@index([orderId])
   @@index([supplierId])
   @@index([status])
+}
+
+// Immutable revisions of a supplier-entered delivery proposal for a shipment
+// whose marketplace shippingCost is NULL (unquoted). Buyer acceptance records
+// a separate agreement only: never an order charge, payment, escrow or carrier
+// booking. Closed decisions and previous revisions remain reviewable.
+model manualDeliveryQuotes {
+  id           String   @id @default(cuid())
+  subOrderId   String
+  supplierId   String
+  buyerId      String
+  revision     Int
+  amountMinor  Int
+  currency     String   @default("BDT")
+  terms        String
+  expiresAt    DateTime?
+  // proposed | accepted | declined | superseded | withdrawn
+  status       String   @default("proposed")
+  proposedById String
+  proposedAt   DateTime @default(now())
+  closedById   String?
+  closedAt     DateTime?
+  closureNote  String?
+
+  shipment subOrders @relation(fields: [subOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([subOrderId, revision])
+  @@index([supplierId])
+  @@index([buyerId])
 }
 
 model orderItems {

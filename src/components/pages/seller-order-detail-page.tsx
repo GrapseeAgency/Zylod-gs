@@ -1,196 +1,128 @@
-'use client';
+'use client'
 
-import React, { useEffect, useState } from 'react';
-import { useNavigationStore } from '@/store/navigation-store';
-import { toast } from 'sonner';
-import { motion } from 'framer-motion';
-import { ArrowLeft, Package, User, MapPin, Receipt, ShieldAlert } from 'lucide-react';
-import { format } from 'date-fns';
+import React, { useCallback, useEffect, useState } from 'react'
+import { ArrowLeft, Package, MapPin, AlertTriangle, User, RefreshCw } from 'lucide-react'
+import { useNavigationStore } from '@/store/navigation-store'
+import { useAuthStore } from '@/store/auth-store'
+import { ManualDeliveryAgreement } from '@/components/shared/manual-delivery-agreement'
+import { toast } from 'sonner'
+import { PageLoader } from '@/components/ui/page-loader'
 
-export function SellerOrderDetailPage() {
-  const { pageParams, goBack, navigate } = useNavigationStore();
-  const [order, setOrder] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [accepting, setAccepting] = useState(false);
-
-  useEffect(() => {
-    if (!pageParams?.orderId) {
-      goBack();
-      return;
-    }
-
-    const fetchOrder = async () => {
-      try {
-        const res = await fetch(`/api/supplier/orders/${pageParams.orderId}`);
-        const data = await res.json();
-        setOrder(data.order);
-      } catch (err) {
-        console.error('Failed to fetch order', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchOrder();
-  }, [pageParams?.orderId]);
-
-  if (loading) {
-    return <div className="min-h-screen bg-gray-50 dark:bg-gray-950 p-4 flex items-center justify-center">Loading...</div>;
-  }
-
-  if (!order) {
-    return <div className="min-h-screen bg-gray-50 dark:bg-gray-950 p-4 text-center">Order not found</div>;
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950 pb-[calc(var(--bottom-nav-h)+140px)]">
-      <header className="md:hidden bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-4 py-3 sticky top-0 z-10 flex items-center">
-        <button onClick={goBack} className="p-1 -ml-1 text-gray-600 dark:text-gray-400 dark:text-gray-500 mr-2">
-          <ArrowLeft className="w-6 h-6" />
-        </button>
-        <div>
-          <h1 className="text-lg font-bold text-gray-900 dark:text-gray-100">Order #{order.orderNumber}</h1>
-          <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{format(new Date(order.createdAt), 'MMM dd, yyyy HH:mm')}</p>
-        </div>
-      </header>
-
-      <div className="p-4 space-y-4 md:p-6 md:max-w-3xl md:mx-auto md:pt-6">
-        <h1 className="hidden md:block text-2xl font-bold text-gray-900 dark:text-gray-100">Order #{order.orderNumber}</h1>
-        {/* Status Card */}
-        <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 flex items-center justify-between">
-          <div>
-            <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500">Status</p>
-            <p className="font-semibold text-gray-900 dark:text-gray-100 text-lg">{order.status}</p>
-          </div>
-          <div>
-            <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 text-right">Payment Status</p>
-            <p className="font-semibold text-green-600">{order.paymentStatus}</p>
-          </div>
-        </div>
-
-        {/* Buyer Info */}
-        <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-3">
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-            <User className="w-4 h-4" /> Buyer Details
-          </h3>
-          <div className="text-sm">
-            <p className="font-medium">{order.buyerCompanyName}</p>
-            <p className="text-gray-600 dark:text-gray-400 dark:text-gray-500">{order.buyerName}</p>
-            <p className="text-gray-600 dark:text-gray-400 dark:text-gray-500">{order.buyerPhone}</p>
-          </div>
-        </div>
-
-        {/* Shipping Info */}
-        <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-3">
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-            <MapPin className="w-4 h-4" /> Shipping Address
-          </h3>
-          <div className="text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500">
-            <p>{order.shippingAddress?.street}</p>
-            <p>{order.shippingAddress?.area}, {order.shippingAddress?.city}</p>
-            <p>Method: <span className="font-medium text-gray-900 dark:text-gray-100">{order.shippingMethod}</span></p>
-          </div>
-        </div>
-
-        {/* Items */}
-        <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-3">
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-            <Package className="w-4 h-4" /> Order Items
-          </h3>
-          <div className="space-y-4">
-            {order.items?.map((item: any, idx: number) => (
-              <div key={idx} className="flex gap-3 pb-4 border-b border-gray-50 last:border-0 last:pb-0">
-                <div className="w-16 h-16 bg-gray-100 dark:bg-gray-900 rounded-md overflow-hidden">
-                  <img src={item.imageUrl} alt="" className="w-full h-full object-cover" />
-                </div>
-                <div className="flex-1 text-sm">
-                  <p className="font-medium text-gray-900 dark:text-gray-100">{item.name}</p>
-                  <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500 text-xs">SKU: {item.sku} | Qty: {item.quantity}</p>
-                  <div className="mt-1 flex justify-between">
-                    <p className="text-gray-600 dark:text-gray-400 dark:text-gray-500">৳{item.price.toLocaleString()} x {item.quantity}</p>
-                    <p className="font-medium">৳{(item.price * item.quantity).toLocaleString()}</p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Summary */}
-        <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-3">
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-            <Receipt className="w-4 h-4" /> Payment Summary
-          </h3>
-          <div className="space-y-2 text-sm">
-            <div className="flex justify-between text-gray-600 dark:text-gray-400 dark:text-gray-500">
-              <span>Subtotal</span>
-              <span>৳{order.subtotal?.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between text-gray-600 dark:text-gray-400 dark:text-gray-500">
-              <span>Shipping</span>
-              <span>৳{order.shippingFee?.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between text-gray-600 dark:text-gray-400 dark:text-gray-500">
-              <span>VAT/Tax</span>
-              <span>৳{order.tax?.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between font-bold text-gray-900 dark:text-gray-100 pt-2 border-t border-gray-100 dark:border-gray-800 text-base">
-              <span>Total</span>
-              <span className="text-primary">৳{order.totalAmount?.toLocaleString()}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Action Bottom Bar */}
-      <div className="fixed bottom-[var(--bottom-nav-h)] left-0 right-0 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 p-4 pb-safe flex gap-3 md:static md:bottom-auto md:border-0 md:bg-transparent md:p-0 md:shadow-none">
-        {order.status === 'pending' && (
-          <>
-            <button 
-              className="flex-1 py-3 px-4 bg-white dark:bg-gray-900 border border-gray-300 text-gray-700 dark:text-gray-300 font-medium rounded-xl"
-              onClick={() => navigate('seller-order-cancellation', { orderId: order.id })}
-            >
-              Reject
-            </button>
-            <button
-              onClick={async () => {
-                if (!order?.id) return
-                setAccepting(true)
-                try {
-                  const res = await fetch(`/api/supplier/orders/${order.id}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ status: 'confirmed' }),
-                  })
-                  if (!res.ok) throw new Error('Failed to accept order')
-                  const data = await res.json()
-                  setOrder((prev: any) => ({ ...prev, status: 'confirmed', ...(data?.order || {}) }))
-                  toast.success('Order accepted', { description: 'The buyer has been notified. Proceed to fulfillment.' })
-                } catch (err) {
-                  console.error(err)
-                  toast.error('Could not accept order')
-                } finally {
-                  setAccepting(false)
-                }
-              }}
-              disabled={accepting}
-              className="flex-1 py-3 px-4 bg-primary text-white font-medium rounded-xl shadow-sm disabled:opacity-60"
-              aria-label="Accept this order"
-            >
-              {accepting ? 'Accepting…' : 'Accept Order'}
-            </button>
-          </>
-        )}
-        {order.status === 'processing' && (
-          <button 
-            className="w-full py-3 px-4 bg-primary text-white font-medium rounded-xl shadow-sm"
-            onClick={() => navigate('seller-order-fulfillment', { orderId: order.id })}
-          >
-            Fulfill Order
-          </button>
-        )}
-      </div>
-    </div>
-  );
+type Item = { id:string; quantity:number; unitPrice:number; totalPrice:number; product?:{id:string;name:string;thumbnailUrl:string|null;unit:string|null}; variant?:{variantName:string;variantValue:string}|null }
+type Shipment = { id:string; status:string; subtotal:number; shippingCost:number|null; shippingMethodName?:string|null; trackingNumber?:string|null; items:Item[] }
+type SellerOrder = {
+  id:string; orderNumber:string; placedAt?:string; createdAt?:string; paymentStatus?:string
+  buyer?:{phone?:string|null;email?:string|null;buyerProfile?:{fullName?:string|null;businessName?:string|null}|null}
+  shippingAddress?:{addressLine1?:string|null;addressLine2?:string|null;city?:string|null;district?:string|null;postalCode?:string|null}|null
+  subOrders:Shipment[]
 }
-
-export default SellerOrderDetailPage;
+const bdt=(n:number)=>'৳'+n.toLocaleString('en-BD',{maximumFractionDigits:2})
+const formatDate=(s?:string)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString():'Date unavailable'
+const next:Record<string,{status:string;label:string}>={
+  pending:{status:'confirmed',label:'Confirm this shipment'},
+  confirmed:{status:'packed',label:'Record goods packed'},
+  packed:{status:'shipped',label:'Record actual shipment handoff'},
+  shipped:{status:'delivered',label:'Record actual delivery'},
+}
+export function SellerOrderDetailPage() {
+  const { pageParams,goBack }=useNavigationStore()
+  const token=useAuthStore(s=>s.token)
+  const orderId=pageParams?.orderId
+  const [order,setOrder]=useState<SellerOrder|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState<string|null>(null)
+  const [tracking,setTracking]=useState<Record<string,string>>({})
+  const load=useCallback(async(signal?:AbortSignal)=>{
+    setLoading(true);setError('')
+    if(!orderId){setOrder(null);setError('Order reference is missing.');setLoading(false);return}
+    try{
+      const r=await fetch('/api/supplier/orders/'+encodeURIComponent(orderId),{credentials:'include',cache:'no-store',...(token?{headers:{Authorization:'Bearer '+token}}:{}),signal})
+      const j=await r.json().catch(()=>null)
+      if(!r.ok||!j?.success||!Array.isArray(j.data?.subOrders))throw Error(j?.error||'Order details unavailable')
+      if(!signal?.aborted)setOrder(j.data)
+    }catch(e){if(!signal?.aborted){setOrder(null);setError(e instanceof Error?e.message:'Unable to load this order')}}
+    finally{if(!signal?.aborted)setLoading(false)}
+  },[orderId,token])
+  useEffect(()=>{const c=new AbortController();void load(c.signal);return()=>c.abort()},[load])
+  const advance=async(shipment:Shipment)=>{
+    const action=next[shipment.status]
+    if(!order||!action||busy)return
+    const reference=(tracking[shipment.id]??'').trim()
+    if(action.status==='shipped'&&!reference){toast.error('Enter the actual tracking or handoff reference first.');return}
+    setBusy(shipment.id)
+    try{
+      // Use the existing server-guarded shipment lifecycle. This never
+      // books a courier or releases money from the separate agreement panel.
+      const r=await fetch('/api/supplier/orders/'+encodeURIComponent(order.id),{method:'PATCH',credentials:'include',headers:{'content-type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({subOrderId:shipment.id,status:action.status,...(action.status==='shipped'?{trackingNumber:reference}:{})})})
+      const j=await r.json().catch(()=>null)
+      if(!r.ok||!j?.success)throw Error(j?.error||'Shipment status could not be recorded')
+      toast.success('Shipment status recorded');await load()
+    }catch(e){toast.error(e instanceof Error?e.message:'Unable to update the shipment')}
+    finally{setBusy(null)}
+  }
+  if(loading&&!order)return <PageLoader/>
+  return <div className="min-h-screen bg-gray-50 dark:bg-gray-950 pb-20 md:pb-8">
+    <header className="sticky top-0 z-10 border-b bg-white dark:bg-gray-900 dark:border-gray-800 px-4 py-3 md:static">
+      <div className="max-w-4xl mx-auto flex gap-3 items-start">
+        <button onClick={goBack} aria-label="Go back" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg"><ArrowLeft className="h-5 w-5"/></button>
+        <div className="min-w-0"><h1 className="font-semibold text-lg break-words">{order?'Order #'+order.orderNumber:'Seller order details'}</h1>{order&&<p className="text-xs text-muted-foreground">Placed {formatDate(order.placedAt??order.createdAt)}</p>}</div>
+      </div>
+    </header>
+    <main className="max-w-4xl mx-auto p-4 md:p-6 space-y-4">
+      {error&&<div role="alert" className="rounded-xl border p-4 text-sm text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-900"><p className="flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0"/>{error}</p><button type="button" onClick={()=>void load()} className="min-h-11 inline-flex items-center gap-2 mt-2 border px-3 rounded-lg"><RefreshCw size={15}/> Retry</button></div>}
+      {order&&<>
+        <div className="rounded-xl border p-4 bg-white dark:bg-gray-900 space-y-1">
+          <p className="text-sm font-medium">Marketplace payment record: <span className="font-semibold capitalize">{order.paymentStatus??'Unknown'}</span></p>
+          <p className="text-xs text-muted-foreground">This status is not a supplier payout or a separate delivery payment confirmation. Fulfillment transitions remain subject to the server's payment and shipment rules.</p>
+        </div>
+        <div className="grid md:grid-cols-2 gap-4">
+          <section className="rounded-xl border p-4 bg-white dark:bg-gray-900 space-y-2">
+            <h2 className="font-medium flex items-center gap-2"><User size={16}/> Buyer details</h2>
+            {order.buyer?.buyerProfile?.businessName&&<p className="text-sm break-words">{order.buyer.buyerProfile.businessName}</p>}
+            {order.buyer?.buyerProfile?.fullName&&<p className="text-sm break-words">{order.buyer.buyerProfile.fullName}</p>}
+            {order.buyer?.phone&&<p className="text-sm break-words">{order.buyer.phone}</p>}
+            {!order.buyer?.buyerProfile?.fullName&&!order.buyer?.buyerProfile?.businessName&&!order.buyer?.phone&&<p className="text-sm text-muted-foreground">Contact details not returned for this shipment.</p>}
+          </section>
+          <section className="rounded-xl border p-4 bg-white dark:bg-gray-900 space-y-2">
+            <h2 className="font-medium flex items-center gap-2"><MapPin size={16}/> Delivery address</h2>
+            {order.shippingAddress?.addressLine1?<div className="text-sm break-words">
+              <p>{order.shippingAddress.addressLine1}</p>{order.shippingAddress.addressLine2&&<p>{order.shippingAddress.addressLine2}</p>}
+              <p>{[order.shippingAddress.city,order.shippingAddress.district,order.shippingAddress.postalCode].filter(Boolean).join(', ')}</p>
+            </div>:<p className="text-sm text-muted-foreground">Address detail not returned. Confirm the recorded destination through the authorized order workflow.</p>}
+          </section>
+        </div>
+        {order.subOrders.length===0&&<p className="text-sm text-muted-foreground">No shipments were returned for your account.</p>}
+        {order.subOrders.map((shipment,i)=><section key={shipment.id} className="rounded-xl border p-4 bg-white dark:bg-gray-900 space-y-4">
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold flex gap-2 items-center"><Package size={17}/> Shipment {i+1}</h2><span className="rounded-lg border px-2 py-1 text-xs capitalize">{shipment.status}</span>
+          </header>
+          <ul className="divide-y dark:divide-gray-800">
+            {shipment.items.map(item=><li key={item.id} className="flex items-start gap-3 py-3">
+              <div className="h-14 w-14 rounded-md bg-muted overflow-hidden flex items-center justify-center shrink-0">
+                {item.product?.thumbnailUrl?<img src={item.product.thumbnailUrl} alt="" className="h-full w-full object-cover"/>:<Package size={20} className="text-muted-foreground"/>}
+              </div>
+              <div className="min-w-0 flex-1"><p className="font-medium text-sm break-words">{item.product?.name??'Recorded product'}</p>
+                {item.variant&&<p className="text-xs text-muted-foreground break-words">{item.variant.variantName}: {item.variant.variantValue}</p>}
+                <p className="text-xs text-muted-foreground">{item.quantity} × {bdt(item.unitPrice)}</p>
+              </div><p className="font-medium text-sm shrink-0">{bdt(item.totalPrice)}</p>
+            </li>)}
+          </ul>
+          <dl className="space-y-1 text-sm border-t pt-3">
+            <div className="flex justify-between gap-2"><dt>Recorded goods amount</dt><dd className="font-medium">{bdt(shipment.subtotal)}</dd></div>
+            <div className="flex justify-between gap-2"><dt>Marketplace shipping charge</dt><dd className="font-medium">{shipment.shippingCost===null?'Separate, not included':bdt(shipment.shippingCost)}</dd></div>
+            {shipment.shippingMethodName&&<p className="text-xs text-muted-foreground break-words">Recorded method: {shipment.shippingMethodName}</p>}
+          </dl>
+          {shipment.shippingCost===null&&<ManualDeliveryAgreement orderId={order.id} shipmentId={shipment.id}/>}
+          {shipment.trackingNumber&&<p className="text-xs break-all text-muted-foreground">Recorded tracking reference: {shipment.trackingNumber}</p>}
+          {next[shipment.status]&&<div className="space-y-2 pt-2 border-t">
+            {shipment.status==='packed'&&<label className="block text-xs font-medium">Actual tracking or handoff reference<input value={tracking[shipment.id]??''} onChange={e=>setTracking(t=>({...t,[shipment.id]:e.target.value}))} maxLength={120} className="w-full min-h-11 border rounded-lg mt-1 px-3 bg-transparent text-sm" placeholder="Enter the real dispatch reference"/></label>}
+            <button type="button" disabled={busy!==null||(shipment.status==='packed'&&!(tracking[shipment.id]??'').trim())} onClick={()=>void advance(shipment)} className="min-h-11 w-full sm:w-auto bg-primary text-white px-4 rounded-lg text-sm font-medium disabled:opacity-50">{busy===shipment.id?'Recording…':next[shipment.status].label}</button>
+            <p className="text-xs text-muted-foreground">Record only an actual fulfillment step. Separate delivery agreement acceptance does not itself dispatch the shipment or collect money.</p>
+          </div>}
+        </section>)}
+      </>}
+    </main>
+  </div>
+}
+export default SellerOrderDetailPage
