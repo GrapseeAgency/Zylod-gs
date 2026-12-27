@@ -1,4 +1,5 @@
 'use client'
+import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -7,8 +8,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
-import {formatSettlementBdt} from '@/lib/settlement-display'
+import { formatSettlementBdt } from '@/lib/settlement-display'
 import {StatementProcurement,type StatementProcurementReference} from '@/components/rfq/statement-procurement-reference'
 import { useAuthStore } from '@/store/auth-store'
 import {useWebLocale} from '@/lib/web-locale'
@@ -48,6 +48,7 @@ interface ApiItem {
   unitPrice: number
   totalPrice: number
   product: ApiProduct
+  purchaseBasis?: RecordedPurchaseBasis|null
   variant: ApiVariant | null
 }
 interface ApiTracking { id: string; status: string; location: string | null; note: string | null; lat: number | null; lng: number | null; trackedAt: string }
@@ -237,7 +238,6 @@ function ShipmentTimeline({ rows }: { rows: ApiTracking[] }) {
 export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const {t}=useWebLocale()
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const user = useAuthStore((s) => s.user)
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
@@ -519,7 +519,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
         description:
           `${d.subOrdersCancelled ?? 0} shipment(s) cancelled · stock restored` +
           (typeof d.totalAmount === 'number' && typeof d.totalBefore === 'number' && d.totalAmount !== d.totalBefore
-            ? ` · order total now ${formatPrice(d.totalAmount)}`
+            ? ` · order total now ${formatSettlementBdt(d.totalAmount)}`
             : '') +
           (d.paymentsVoided ? ` · ${d.paymentsVoided} pending payment reference voided` : '') +
           (remaining !== null && remaining > 0 ? ` · ${remaining} shipment(s) remain active` : ''),
@@ -791,7 +791,8 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                     <div className="divide-y divide-slate-100 dark:divide-neutral-800">
                       {(so.items || []).map((item) => {
                         const historical=agreedOrderOffer(order.procurement,item.id)
-                        return <div key={item.id} className="flex gap-3 items-center py-2">
+                        const originalUnit=historical?offerUnitLabel(historical):recordedPurchaseBasisLabel(item.purchaseBasis)
+                        return <div key={item.id} data-order-line={item.id} className="flex gap-3 items-start py-2">
                           <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-card dark:bg-card border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 overflow-hidden shrink-0">
                             {item.product?.thumbnailUrl ? (
                               <img src={item.product.thumbnailUrl} alt={item.product?.name || 'Product'} className="w-full h-full object-cover" />
@@ -800,22 +801,22 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                             )}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <h3 className="text-xs font-bold line-clamp-1 leading-snug">
+                            <h3 className="text-sm font-semibold break-words leading-snug">
                               {historical?.productName||item.product?.name||'--'}
                             </h3>
                             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
                               {historical?.variantId?`${historical.variantName}: ${historical.variantValue} · `:item.variant?`${item.variant.variantName}: ${item.variant.variantValue} · `:''}
-                              {historical?`Sold per ${offerUnitLabel(historical)}`:item.product?.unit?`Current listing unit: ${item.product.unit}`:''}
+                              {originalUnit?`Original purchasing unit: ${originalUnit}`:'Original purchasing unit not recorded'}
                             </p>
-                            <div className="flex items-baseline justify-between mt-1.5">
+                            <div className="flex flex-wrap items-baseline justify-between gap-1.5 mt-1.5">
                               <span className="text-xs font-black text-primary">
-                                {formatPrice(item.totalPrice)}{' '}
+                                {formatSettlementBdt(item.totalPrice)}{' '}
                                 <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-normal">
-                                  ({formatPrice(item.unitPrice)}/{historical?offerUnitLabel(historical):'unit'})
+                                  ({formatSettlementBdt(item.unitPrice)}{originalUnit?'/'+originalUnit:' per recorded quantity'})
                                 </span>
                               </span>
                               <span className="bg-slate-100 dark:bg-card dark:bg-card text-slate-700 dark:text-neutral-300 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                                Qty: {item.quantity}{historical?' '+offerUnitLabel(historical):''}
+                                Qty: {item.quantity}{originalUnit?' '+originalUnit:''}
                               </span>
                             </div>
                           </div>
@@ -853,7 +854,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
           <div className="space-y-1.5 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 pt-1">
             <div className="flex justify-between">
               <span>Subtotal</span>
-              <span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(subtotal)}</span>
+              <span className="font-semibold text-slate-900 dark:text-neutral-100">{formatSettlementBdt(subtotal)}</span>
             </div>
             <div className="flex justify-between">
               <span>
@@ -863,7 +864,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                 )}
               </span>
               <span className={`font-semibold ${shipping === 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-neutral-100'}`}>
-                {separateShippingCount > 0 && shipping === 0 ? 'Separate, not included' : formatPrice(shipping)}
+                {separateShippingCount > 0 && shipping === 0 ? 'Separate, not included' : formatSettlementBdt(shipping)}
               </span>
             </div>
             {separateShippingCount > 0 && <p className="text-[11px] text-muted-foreground">Separate delivery terms for {separateShippingCount} shipment{separateShippingCount===1?'':'s'} are shown with the shipment. An accepted agreement does not change the marketplace payment total or record payment.</p>}
@@ -874,14 +875,14 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                 <span>
                   Promotion{order.promotionName ? ` · ${order.promotionName}` : ''}
                 </span>
-                <span className="font-semibold">−{formatPrice(order.promotionDiscount)}</span>
+                <span className="font-semibold">−{formatSettlementBdt(order.promotionDiscount)}</span>
               </div>
             )}
 
             <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 flex justify-between items-baseline">
               <span className="text-sm font-bold text-slate-900 dark:text-neutral-100">Total</span>
               <span className="text-xl md:text-2xl font-black text-primary">
-                {formatPrice(order.totalAmount)}
+                {formatSettlementBdt(order.totalAmount)}
               </span>
             </div>
           </div>
@@ -895,7 +896,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
               >
                 <Wallet className="h-4 w-4" />
                 {order.paymentStatus === 'partial'
-                  ? `Submit payment for remaining ${formatPrice(remainingDue)}`
+                  ? `Submit payment for remaining ${formatSettlementBdt(remainingDue)}`
                   : 'Submit payment'}
               </Button>
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-1.5 leading-relaxed">
@@ -951,7 +952,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                       )}
                     </span>
                     <span className="text-right">
-                      <span className="font-bold text-slate-900 dark:text-neutral-100 block">{formatPrice(p.amount)}</span>
+                      <span className="font-bold text-slate-900 dark:text-neutral-100 block">{formatSettlementBdt(p.amount)}</span>
                       <span className={`text-[10px] uppercase ${p.status === 'pending' ? 'text-sky-600 dark:text-sky-400 font-bold' : 'text-slate-400 dark:text-neutral-500'}`}>
                         {p.status === 'pending' ? 'verification pending' : (p.status || '--')}
                       </span>
@@ -1099,7 +1100,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
               <span className="text-[11px] font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
                 {order?.paymentStatus === 'partial' ? 'Remaining due' : 'Order total'}
               </span>
-              <span className="text-lg font-black text-primary">{formatPrice(order?.paymentStatus === 'partial' ? remainingDue : (order?.totalAmount ?? 0))}</span>
+              <span className="text-lg font-black text-primary">{formatSettlementBdt(order?.paymentStatus === 'partial' ? remainingDue : (order?.totalAmount ?? 0))}</span>
             </div>
 
             <div className="space-y-1">

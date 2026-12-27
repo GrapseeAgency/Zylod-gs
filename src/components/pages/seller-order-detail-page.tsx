@@ -1,4 +1,5 @@
 'use client'
+import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 
 import React, { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, Package, MapPin, AlertTriangle, User, RefreshCw } from 'lucide-react'
@@ -9,8 +10,9 @@ import {agreedOrderOffer,OrderProcurementDetails,type NegotiatedOrderSource} fro
 import {offerUnitLabel} from '@/lib/rfq-offer'
 import { toast } from 'sonner'
 import { PageLoader } from '@/components/ui/page-loader'
+import { formatSettlementBdt } from '@/lib/settlement-display'
 
-type Item = { id:string; quantity:number; unitPrice:number; totalPrice:number; product?:{id:string;name:string;thumbnailUrl:string|null;unit:string|null}; variant?:{variantName:string;variantValue:string}|null }
+type Item = { id:string; purchaseBasis?:RecordedPurchaseBasis|null; quantity:number; unitPrice:number; totalPrice:number; product?:{id:string;name:string;thumbnailUrl:string|null;unit:string|null}; variant?:{variantName:string;variantValue:string}|null }
 type Shipment = { id:string; status:string; subtotal:number; shippingCost:number|null; shippingMethodName?:string|null; trackingNumber?:string|null; items:Item[] }
 type SellerOrder = {
   id:string; orderNumber:string; placedAt?:string; createdAt?:string; paymentStatus?:string
@@ -19,7 +21,7 @@ type SellerOrder = {
   subOrders:Shipment[]
   procurement?:NegotiatedOrderSource|null
 }
-const bdt=(n:number)=>'৳'+n.toLocaleString('en-BD',{maximumFractionDigits:2})
+const bdt=formatSettlementBdt
 const formatDate=(s?:string)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString():'Date unavailable'
 const next:Record<string,{status:string;label:string}>={
   pending:{status:'confirmed',label:'Confirm this shipment'},
@@ -102,13 +104,14 @@ export function SellerOrderDetailPage() {
             <h2 className="font-semibold flex gap-2 items-center"><Package size={17}/> Shipment {i+1}</h2><span className="rounded-lg border px-2 py-1 text-xs capitalize">{shipment.status}</span>
           </header>
           <ul className="divide-y dark:divide-gray-800">
-            {shipment.items.map(item=>{const historical=agreedOrderOffer(order.procurement,item.id);return <li key={item.id} className="flex items-start gap-3 py-3">
+            {shipment.items.map(item=>{const historical=agreedOrderOffer(order.procurement,item.id);const originalUnit=historical?offerUnitLabel(historical):recordedPurchaseBasisLabel(item.purchaseBasis);return <li key={item.id} data-order-line={item.id} className="flex items-start gap-3 py-3">
               <div className="h-14 w-14 rounded-md bg-muted overflow-hidden flex items-center justify-center shrink-0">
                 {item.product?.thumbnailUrl?<img src={item.product.thumbnailUrl} alt="" className="h-full w-full object-cover"/>:<Package size={20} className="text-muted-foreground"/>}
               </div>
               <div className="min-w-0 flex-1"><p className="font-medium text-sm break-words">{historical?.productName??item.product?.name??'Recorded product'}</p>
                 {historical?.variantId?<p className="text-xs text-muted-foreground break-words">{historical.variantName}: {historical.variantValue}</p>:item.variant&&<p className="text-xs text-muted-foreground break-words">{item.variant.variantName}: {item.variant.variantValue}</p>}
-                <p className="text-xs text-muted-foreground">{item.quantity}{historical?' '+offerUnitLabel(historical):''} × {bdt(item.unitPrice)}</p>
+                <p className="text-xs text-muted-foreground">{item.quantity}{originalUnit?' '+originalUnit:''} × {bdt(item.unitPrice)}</p>
+                {!originalUnit&&<p className="text-xs text-muted-foreground">Original purchasing unit not recorded</p>}
               </div><p className="font-medium text-sm shrink-0">{bdt(item.totalPrice)}</p>
             </li>})}
           </ul>

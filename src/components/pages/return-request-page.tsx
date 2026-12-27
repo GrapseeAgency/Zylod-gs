@@ -1,11 +1,14 @@
 'use client'
+import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
+import { formatSettlementBdt } from '@/lib/settlement-display'
 
 import { useWebLocale } from '@/lib/web-locale'
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { useAuthStore } from '@/store/auth-store'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
 import {
   ArrowLeft, Minus, Plus,
   Package, ChevronRight, AlertCircle, RefreshCw, LogIn, Box
@@ -17,6 +20,7 @@ interface OrderItem {
   quantity: number
   unitPrice: number
   totalPrice: number
+  purchaseBasis?: RecordedPurchaseBasis|null
   product: { id: string; name: string; thumbnailUrl: string | null; unit: string; slug: string } | null
   variant: { id: string; variantName: string; variantValue: string } | null
 }
@@ -37,6 +41,13 @@ interface OrderData {
   subOrders: SubOrder[]
 }
 
+type PendingReturn = { key: string; hash: string }
+
+async function returnFingerprint(body: unknown): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(body)))
+  return Array.from(new Uint8Array(bytes), b=>b.toString(16).padStart(2,'0')).join('')
+}
+
 const REASONS = [
   { value: 'damaged', label: 'Damaged on arrival' },
   { value: 'wrong', label: 'Wrong item received' },
@@ -47,9 +58,26 @@ const REASONS = [
 export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const {t,language}=useWebLocale()
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
+  const buyer = useAuthStore(s=>s.isAuthenticated && s.user?.userType==='buyer' ? s.user : null)
+  const scope = buyer?.id && orderId ? `zylod-return-retry:${buyer.id}:${orderId}` : null
+  const scopeRef=useRef(scope);scopeRef.current=scope
+  const [pending,setPending] = useState<PendingReturn|null>(null)
+  const submittingRef=useRef(false)
+  useEffect(()=>{
+    submittingRef.current=false
+    setSubmitting(false)
+    try {
+      const saved=scope?JSON.parse(sessionStorage.getItem(scope)||'null'):null
+      setPending(saved?.key && saved?.hash ? saved : null)
+    }catch{setPending(null)}
+  },[scope])
+  const clearPending=()=>{
+    if(scope)try{sessionStorage.removeItem(scope)}catch{/* in-memory retry only */}
+    setPending(null)
+  }
+
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -58,7 +86,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
   const [order, setOrder] = useState<OrderData | null>(null)
 
   const [selectedItems, setSelectedItems] = useState<Record<string, boolean>>({})
-  const [quantities, setQuantities] = useState<Record<string, number>>({})
+  const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [reasons, setReasons] = useState<Record<string, string>>({})
   const [comments, setComments] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -95,7 +123,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
     } finally {
       setLoading(false)
     }
-  }, [orderId])
+  }, [orderId, buyer?.id])
 
   useEffect(() => {
     fetchOrder()
@@ -103,70 +131,85 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
 
   const items = useMemo<OrderItem[]>(() => {
     if (!order) return []
-    return order.subOrders.flatMap((so) => so.items || [])
+    return order.subOrders.filter(so=>so.status==='delivered').flatMap((so) => so.items || [])
   }, [order])
 
   const toggleItem = (id: string) => {
     setSelectedItems((prev) => ({ ...prev, [id]: !prev[id] }))
-    setQuantities((prev) => ({ ...prev, [id]: prev[id] || Math.min(1, items.find(item => item.id === id)?.quantity || 1) }))
+    setQuantities((prev) => ({ ...prev, [id]: prev[id] ?? String(Math.min(1, items.find(item => item.id === id)?.quantity ?? 1)) }))
+  }
+
+  const quantityFor = (id: string) => {
+    const value = exactPurchaseQuantity(quantities[id])
+    const ordered = items.find(item => item.id === id)?.quantity
+    return value !== null && ordered !== undefined && value <= ordered ? value : null
   }
 
   const handleQtyChange = (id: string, delta: number, max: number) => {
-    setQuantities((prev) => ({
-      ...prev,
-      [id]: Math.round(Math.max(0.01, Math.min(max, (prev[id] || Math.min(1, max)) + delta)) * 100) / 100,
-    }))
+    // An explicit button press changes a valid quantity. A typed invalid
+    // value stays visible; never correct or round it behind the buyer's back.
+    const current = quantityFor(id)
+    if(current===null)return
+    const next = Math.max(0.01, Math.min(max, (Math.round(current * 100) + delta * 100) / 100))
+    if(exactPurchaseQuantity(next)!==null) setQuantities(prev=>({...prev,[id]:String(next)}))
   }
 
-  const selectedIds = Object.keys(selectedItems).filter((k) => selectedItems[k])
+  const selectedIds = Object.keys(selectedItems).filter(k=>selectedItems[k])
   const selectedCount = selectedIds.length
-  const selectedQty = selectedIds.reduce((acc, id) => acc + (quantities[id] || 1), 0)
-  const totalRefund = items.reduce((acc, item) => {
-    if (selectedItems[item.id]) {
-      return acc + item.unitPrice * (quantities[item.id] || Math.min(1, item.quantity))
-    }
-    return acc
-  }, 0)
-
-  const missingReason = selectedIds.some((id) => !reasons[id])
+  const invalidQuantity = selectedIds.some(id=>quantityFor(id)===null)
+  const totalRefund = invalidQuantity ? null : items.reduce((sum,item)=>selectedItems[item.id]?sum+item.unitPrice*quantityFor(item.id)!:sum,0)
+  const missingReason = selectedIds.some(id=>!reasons[id])
+  const paid = order?.paymentStatus==='paid'
 
   const handleContinue = async () => {
-    if (!orderId) return
+    if (!scope || !orderId || !paid || submittingRef.current || !selectedCount || invalidQuantity) return
     if (missingReason) {
       setSubmitError('Please choose a reason for every selected item.')
       return
     }
+    submittingRef.current=true
     setSubmitting(true)
     setSubmitError(null)
+    const body = {
+      items: [...selectedIds].sort().map(id=>({
+        itemId:id, reason:reasons[id], quantity:quantityFor(id)!, comments:comments.trim()||undefined
+      })),
+    }
     try {
-      const res = await fetch(`/api/orders/${orderId}/return`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          items: selectedIds.map((id) => ({
-            itemId: id,
-            reason: reasons[id],
-            quantity: quantities[id] || 1,
-            comments: comments.trim() || undefined,
-          })),
-        }),
-      })
-      const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        if (res.status === 401) {
-          setNeedsAuth(true)
-          setSubmitError('Your session has expired. Please sign in again to submit this return.')
-        } else {
-          setSubmitError(data?.error || `Return request failed (${res.status})`)
-        }
+      const hash=await returnFingerprint(body)
+      if(scopeRef.current!==scope)return
+      if(pending && pending.hash!==hash) {
+        setSubmitError(t('The previous return result is not confirmed. Re-enter the same request to retry, or review your recorded returns before starting a different request.'))
         return
       }
-      // Real backend confirmation — navigate to the order's return view
-      navigate('return-detail', { orderId })
-    } catch (e) {
-      setSubmitError(e instanceof Error ? e.message : 'Network error while submitting the return request')
+      const operation=pending??{key:crypto.randomUUID(),hash}
+      setPending(operation)
+      try{sessionStorage.setItem(scope,JSON.stringify(operation))}catch{/* in-memory retry only */}
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/return`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key':operation.key },
+        body: JSON.stringify(body),
+      })
+      const data = await res.json().catch(() => null)
+      if(scopeRef.current!==scope)return
+      if(res.ok&&data?.success&&typeof data.data?.id==='string'){
+        clearPending()
+        navigate('return-detail', { orderId, returnId:data.data.id })
+        return
+      }
+      // A conflict, expiry or uncertain response can still concern a recorded
+      // earlier filing. Retain the exact key until consciously reviewed.
+      if (res.status === 401) {
+        setNeedsAuth(true)
+        setSubmitError(t('Your session has expired. Sign in and retry the same return request.'))
+      } else {
+        if(res.status>=400 && res.status<500 && ![408,409,429].includes(res.status))clearPending()
+        setSubmitError(data?.error || t('Could not confirm this return request. Retry the same request.'))
+      }
+    } catch {
+      if(scopeRef.current===scope)setSubmitError(t('Could not confirm this return request. Retry the same request.'))
     } finally {
-      setSubmitting(false)
+      if(scopeRef.current===scope){submittingRef.current=false;setSubmitting(false)}
     }
   }
 
@@ -286,7 +329,16 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">{t("Select items to return")}</p>
+          <p className="text-xs text-muted-foreground leading-relaxed">{t('Submitting a return requests review only. It does not schedule collection, approve a refund or transfer money.')}</p>
         </div>
+
+        {pending && <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/20 p-4 text-sm space-y-2 text-amber-900 dark:text-amber-200">
+          <p>{t('A previous return request is not confirmed. Retry the same details, or review your recorded returns before starting a different request.')}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={submitting} onClick={()=>navigate('return-detail',{orderId})}>{t('Review recorded returns')}</Button>
+            <Button variant="outline" disabled={submitting} onClick={()=>{clearPending();setSubmitError(null)}}>{t('Start a different return request')}</Button>
+          </div>
+        </div>}
 
         {/* Section: Select Items */}
         <div className="space-y-3">
@@ -294,13 +346,16 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
 
           {items.map((item) => {
             const isSelected = !!selectedItems[item.id]
-            const qty = quantities[item.id] || Math.min(1, item.quantity)
+            const qty = quantities[item.id] ?? String(Math.min(1, item.quantity))
+            const exact = quantityFor(item.id)
+            const basis=item.purchaseBasis
+            const unit=recordedPurchaseBasisLabel(basis)??t('Original purchasing unit not recorded')
             const orderedQty = item.quantity
             const image = item.product?.thumbnailUrl || null
 
             return (
               <div
-                key={item.id}
+                key={item.id} data-return-order-item={item.id}
                 className={`bg-white dark:bg-gray-900 rounded-3xl border transition-all overflow-hidden shadow-2xs ${
                   isSelected ? 'border-primary ring-1 ring-primary/20 border-l-4 border-l-primary' : 'border-slate-200 dark:border-neutral-800'
                 }`}
@@ -311,7 +366,9 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                     type="checkbox"
                     checked={isSelected}
                     onChange={() => toggleItem(item.id)}
-                    className="w-4 h-4 rounded text-primary accent-primary mt-1 shrink-0 cursor-pointer"
+                    aria-label={`${t("Select item")}: ${item.product?.name ?? item.id}`}
+                    disabled={!paid || submitting}
+                    className="size-6 rounded text-primary accent-primary mt-1 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                   />
 
                   <div className="w-16 h-16 rounded-2xl overflow-hidden shrink-0 border border-slate-200 dark:border-neutral-800">
@@ -335,9 +392,9 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                     )}
                     <div className="flex justify-between items-baseline mt-2">
                       <span className="text-xs font-black text-primary">
-                        {formatPrice(item.unitPrice)}{' '}
+                        {formatSettlementBdt(item.unitPrice)}{' '}
                         <span className="text-[10px] font-normal text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                          / {item.product?.unit || 'unit'}
+                          / {unit}
                         </span>
                       </span>
                       <span className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">
@@ -352,10 +409,10 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                   <div className="p-4 bg-slate-50 dark:bg-background/70 border-t border-slate-100 dark:border-neutral-800 space-y-4">
                     {/* Reason */}
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-800 dark:text-neutral-200">
+                      <label htmlFor={`return-reason-${item.id}`} className="text-sm font-semibold text-slate-800 dark:text-neutral-200">
                         {t("Reason for Return *")}
                       </label>
-                      <select
+                      <select id={`return-reason-${item.id}`} disabled={submitting}
                         value={reasons[item.id] || ''}
                         onChange={(e) => setReasons((prev) => ({ ...prev, [item.id]: e.target.value }))}
                         className="w-full h-11 rounded-2xl bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 text-xs font-medium px-3 text-slate-800 dark:text-neutral-200 focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -369,51 +426,48 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
 
                     {/* Quantity Stepper */}
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-800 dark:text-neutral-200">
+                      <label htmlFor={`return-qty-${item.id}`} className="text-sm font-semibold text-slate-800 dark:text-neutral-200">
                         {t("Quantity to Return")}
                       </label>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <div className="flex items-center border border-slate-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-gray-900 p-1">
                           <button
-                            onClick={() => handleQtyChange(item.id, -1, orderedQty)}
-                            className="w-7 h-7 rounded-lg bg-slate-50 dark:bg-background hover:bg-slate-100 dark:bg-card dark:hover:bg-card flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500"
+                            onClick={() => handleQtyChange(item.id, -1, orderedQty)} aria-label={t("Decrease return quantity")} disabled={submitting||exact===null||exact<=0.01}
+                            className="size-11 rounded-lg bg-slate-50 dark:bg-background hover:bg-slate-100 dark:bg-card dark:hover:bg-card flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500"
                           >
                             <Minus className="h-3 w-3" />
                           </button>
-                          <input aria-label={t("Return quantity")} type="number" inputMode="decimal" min={0.01} max={orderedQty} step={0.01} value={qty}
-                            onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n)) setQuantities(prev => ({ ...prev, [item.id]: n })) }}
-                            onBlur={() => handleQtyChange(item.id, 0, orderedQty)}
-                            className="w-20 text-center text-xs font-bold text-slate-900 dark:text-neutral-100 bg-transparent" />
+                          <input id={`return-qty-${item.id}`} aria-label={t("Return quantity")} type="text" inputMode="decimal" autoComplete="off" value={qty}
+                            disabled={submitting} aria-invalid={exact===null} aria-describedby={`return-qty-help-${item.id}`}
+                            onChange={e => setQuantities(prev=>({...prev,[item.id]:e.target.value}))}
+                            className="w-20 min-h-11 text-center text-base font-bold text-slate-900 dark:text-neutral-100 bg-transparent focus-visible:outline-2 focus-visible:outline-primary" />
                           <button
-                            onClick={() => handleQtyChange(item.id, 1, orderedQty)}
-                            className="w-7 h-7 rounded-lg bg-slate-50 dark:bg-background hover:bg-slate-100 dark:bg-card dark:hover:bg-card flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500"
+                            onClick={() => handleQtyChange(item.id, 1, orderedQty)} aria-label={t("Increase return quantity")} disabled={submitting||exact===null||exact>=orderedQty}
+                            className="size-11 rounded-lg bg-slate-50 dark:bg-background hover:bg-slate-100 dark:bg-card dark:hover:bg-card flex items-center justify-center text-slate-600 dark:text-neutral-400 dark:text-neutral-500"
                           >
                             <Plus className="h-3 w-3" />
                           </button>
                         </div>
-                        <span className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">of {orderedQty}{" "}{t("ordered")}</span>
+                        <span className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">of {orderedQty} {unit}{" "}{t("ordered")}</span>
                       </div>
+                      <p id={`return-qty-help-${item.id}`} className={exact===null?'text-xs text-destructive':'text-xs text-muted-foreground'}>
+                        {t('Enter a positive exact quantity with up to two decimal places, no more than ordered.')}
+                      </p>
                     </div>
 
-                    {/* Additional Comments */}
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-800 dark:text-neutral-200">
-                        {t("Additional Comments")}
-                      </label>
-                      <Textarea
-                        value={comments}
-                        onChange={(e) => setComments(e.target.value)}
-                        placeholder={t("Describe the issue in detail...")}
-                        rows={2}
-                        className="rounded-2xl bg-white dark:bg-gray-900 border-slate-200 dark:border-neutral-800 text-xs font-medium resize-none"
-                      />
-                    </div>
                   </div>
                 )}
               </div>
             )
           })}
         </div>
+
+        {selectedCount>0 && <div className="bg-card rounded-2xl border p-4 space-y-2">
+          <label htmlFor="return-comments" className="text-sm font-semibold">{t("Additional Comments")}</label>
+          <Textarea id="return-comments" disabled={submitting} value={comments} onChange={e=>setComments(e.target.value)} placeholder={t("Describe the issue in detail...")} rows={3} className="text-sm"/>
+          <p className="text-xs text-muted-foreground">{t('This note applies to the selected return lines.')}</p>
+        </div>}
+        {!paid && <p role="status" className="rounded-lg border bg-card p-3 text-sm">{t('Only paid orders may be returned. No request can be submitted for this order yet.')}</p>}
 
         {/* Empty order items — honest */}
         {items.length === 0 && (
@@ -423,7 +477,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
             </div>
             <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">{t("Nothing to return")}</h2>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-sm mx-auto leading-relaxed">
-              {t("This order doesn't contain any line items, so there is nothing to return.")}
+              {t("There are no delivered order lines available to request a return.")}
             </p>
           </div>
         )}
@@ -442,20 +496,21 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
 
             <div className="flex justify-between items-baseline text-xs">
               <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                {t("Selected:")}{" "}<strong>{selectedCount}</strong>{" "}{t("item")}{selectedCount === 1 ? '' : 's'}{" "}{t("· Qty:")}{" "}<strong>{selectedQty}</strong>
+                {t("Selected:")}{" "}<strong>{selectedCount}</strong> {t("order line(s)")}
               </span>
               <div className="text-right">
                 <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 text-[10px] block">{t("Estimated Refund:")}</span>
-                <span className="text-sm font-black text-primary">{formatPrice(totalRefund)}</span>
+                <span className="text-sm font-black text-primary">{totalRefund===null ? t("Check quantities") : formatSettlementBdt(totalRefund)}</span>
               </div>
             </div>
 
+            <p className="text-xs text-muted-foreground">{t('The estimate uses the selected line prices; the final eligible amount is checked by the server.')}</p>
             <Button
               onClick={handleContinue}
-              disabled={selectedCount === 0 || submitting || missingReason}
+              disabled={!scope || !paid || selectedCount === 0 || submitting || missingReason || invalidQuantity}
               className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              {t(submitting ? 'Submitting Request…' : 'Submit Return Request')}
+              {t(submitting ? 'Submitting Request…' : pending ? 'Retry same return request' : 'Submit Return Request')}
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
