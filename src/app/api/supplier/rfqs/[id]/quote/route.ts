@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
-import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { broadcastRfqActivity } from '@/lib/rfq-activity-notice'
 import { advisoryQuoteQuantity, createRfqOffer, matchesRequestedSku, orderableRequestQuantity, parseRequestedSku, parseRfqOffer, rfqSku, type RfqOffer } from '@/lib/rfq-offer'
 import { rfqErrorResponse, rfqTransaction, RfqContractError } from '@/lib/rfq-write'
 import { roundQty } from '@/lib/product-contract'
@@ -103,7 +103,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       const negotiation=own&&isBasketMode(rfq.requestMode)?await tx.rfqQuoteRevisionRequests.findFirst({where:{quoteId:saved.id},orderBy:{quoteRevision:'desc'}}):null
       return {...saved,revisionRequest:revisionRequestView(negotiation??undefined)}
     })
-    void broadcastToRoom(`rfq:${id}`,'rfq:new-quote',{rfqId:id,quoteId:quote.id,pricePerUnit:quote.pricePerUnit,totalPrice:quote.totalPrice,deliveryDays:quote.deliveryDays,status:quote.status,revision:quote.revision,updatedAt:quote.createdAt.toISOString()})
+    void broadcastRfqActivity(id,'rfq:new-quote')
     return NextResponse.json({success:true,data:{...quoteView(quote),revisionRequest:quote.revisionRequest}},{status:201})
   }catch(error){
     const known=rfqErrorResponse(error);if(known)return known

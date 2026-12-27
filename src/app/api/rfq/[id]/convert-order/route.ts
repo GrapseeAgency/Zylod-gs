@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { authenticateRequest } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { broadcastRfqActivity } from '@/lib/rfq-activity-notice'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { buildAddressSnapshot } from '@/lib/addresses'
@@ -84,7 +85,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
     const {order,subOrder,stockAfter,supplierId,offers,isBasket}=result
     const first=offers[0]
     void Promise.allSettled([
-      broadcastToRoom(`rfq:${id}`,'rfq:converted',{rfqId:id,orderId:order.id,orderNumber:order.orderNumber,totalAmount:order.totalAmount}),
+      broadcastRfqActivity(id,'rfq:converted'),
       broadcastToRoom(`seller:${supplierId}`,'order:new',{orderId:order.id,subOrderIds:[subOrder.id],itemCount:isBasket?offers.length:first.quantity,totalAmount:order.totalAmount,createdAt:order.createdAt.toISOString()}),
       ...stockAfter.map(({id:productId,...stock})=>broadcastToRoom(`product:${productId}`,'product:stock',{productId,...stock,inStock:stock.stockQuantity>0})),
     ])

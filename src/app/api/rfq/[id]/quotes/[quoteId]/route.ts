@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { broadcastRfqActivity } from '@/lib/rfq-activity-notice'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { parseRfqOffer } from '@/lib/rfq-offer'
 import { resolveLiveRfqOffer } from '@/lib/rfq-live-offer'
@@ -51,7 +52,7 @@ export async function PATCH(request:NextRequest,{params}:{params:Promise<{id:str
       return {quote:updated,rfqStatus}
     })
     const q=result.quote,event=action==='accept'?'rfq:quote-accepted':'rfq:quote-rejected',payload={rfqId:id,quoteId,revision:q.revision,rfqStatus:result.rfqStatus}
-    void Promise.allSettled([broadcastToRoom(`rfq:${id}`,event,payload),broadcastToRoom(`seller:${q.supplierId}`,event,payload)])
+    void Promise.allSettled([broadcastRfqActivity(id,event),broadcastToRoom(`seller:${q.supplierId}`,event,payload)])
     return NextResponse.json({success:true,data:{quote:{id:q.id,rfqId:q.rfqId,supplierId:q.supplierId,pricePerUnit:q.pricePerUnit,totalPrice:q.totalPrice,deliveryDays:q.deliveryDays,message:q.message,status:q.status,createdAt:q.createdAt,revision:q.revision,offerMode:q.offerMode,offer:parseRfqOffer(q.offerSnapshot),lines:parseBasketOffer(q.offerSnapshot,q.offerMode)},rfqStatus:result.rfqStatus}})
   }catch(error){const known=rfqErrorResponse(error);if(known)return known;console.error('RFQ quote PATCH error:',error);return NextResponse.json({error:'Internal server error'},{status:500})}
 }
