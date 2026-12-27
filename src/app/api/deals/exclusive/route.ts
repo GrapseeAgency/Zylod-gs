@@ -19,20 +19,20 @@ export async function GET(_request: NextRequest) {
     const now = new Date()
     const promoProducts = await db.promotionProducts.findMany({
       where: {
-        promotion: { isActive: true, validFrom: { lte: now }, validUntil: { gte: now } },
-        product: { isActive: true, isApproved: true },
+        promotion: { supplierId: { not: null }, isActive: true, validFrom: { lte: now }, validUntil: { gte: now } },
+        product: { isActive: true, isApproved: true, stockQuantity: { gt: 0 } },
       },
       include: {
         promotion: {
           select: {
-            id: true, name: true, description: true, type: true, value: true,
+            id: true, name: true, description: true, type: true, value: true, supplierId: true, usageLimit: true, usedCount: true,
             minOrderAmount: true, maxDiscount: true, validUntil: true,
           },
         },
         product: {
           select: {
             id: true, name: true, slug: true, basePrice: true, moq: true,
-            stockQuantity: true, thumbnailUrl: true,
+            stockQuantity: true, thumbnailUrl: true, supplierId: true,
             supplier: { select: { companyName: true } },
           },
         },
@@ -44,18 +44,12 @@ export async function GET(_request: NextRequest) {
       (a, b) => a.promotion.validUntil.getTime() - b.promotion.validUntil.getTime()
     )
 
-    const deals = promoProducts.slice(0, 20).map((pp) => {
+    const deals = promoProducts.filter(pp => pp.promotion.supplierId === pp.product.supplierId && ['percentage','fixed'].includes(pp.promotion.type) && (pp.promotion.usageLimit === null || pp.promotion.usedCount < pp.promotion.usageLimit)).slice(0, 20).map((pp) => {
       const p = pp.product
       const promo = pp.promotion
-      let dealPriceBDT: number | null = null
-      if (promo.type === 'percentage') {
-        const discount = promo.maxDiscount != null
-          ? Math.min((p.basePrice * promo.value) / 100, promo.maxDiscount)
-          : (p.basePrice * promo.value) / 100
-        dealPriceBDT = Math.max(0, Math.round(p.basePrice - discount))
-      } else if (promo.type === 'fixed') {
-        dealPriceBDT = Math.max(0, Math.round(p.basePrice - promo.value))
-      }
+      // Campaign discount applies to the whole eligible order subtotal, not
+      // each unit. MOQ, tier price, floor/cap and best-campaign choice matter.
+      // Never advertise a fabricated per-unit sale price.
       return {
         id: `promo-deal-${pp.id}`,
         productId: p.id,
@@ -64,7 +58,10 @@ export async function GET(_request: NextRequest) {
         thumbnailUrl: p.thumbnailUrl,
         supplierName: p.supplier?.companyName || null,
         regularPriceBDT: p.basePrice,
-        dealPriceBDT,
+        dealPriceBDT: null,
+        pricingBasis: 'eligible_pinned_order_subtotal',
+        promotionValue: promo.value,
+        maxDiscount: promo.maxDiscount,
         promotionName: promo.name,
         promotionType: promo.type,
         minOrderAmount: promo.minOrderAmount,

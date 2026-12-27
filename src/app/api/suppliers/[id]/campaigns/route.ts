@@ -38,7 +38,7 @@ export async function GET(
       include: {
         products: {
           take: 12,
-          where: { product: { isActive: true, isApproved: true, supplierId: id } },
+          where: { product: { isActive: true, isApproved: true, supplierId: id, stockQuantity: { gt: 0 } } },
           select: {
             product: {
               select: {
@@ -60,12 +60,15 @@ export async function GET(
       success: true,
       data: {
         supplier: { id: supplier.id, companyName: supplier.companyName },
-        campaigns: campaigns.map((c) => ({
+        campaigns: campaigns.filter(c => c.products.length > 0 && (c.usageLimit === null || c.usedCount < c.usageLimit) && ['percentage','fixed'].includes(c.type)).map((c) => ({
           id: c.id,
           name: c.name,
           description: c.description,
           type: c.type,
           value: c.value,
+          minOrderAmount: c.minOrderAmount,
+          maxDiscount: c.maxDiscount,
+          funding: 'seller',
           bannerImageUrl: c.bannerImageUrl,
           validFrom: c.validFrom.toISOString(),
           validUntil: c.validUntil.toISOString(),

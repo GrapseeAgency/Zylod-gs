@@ -24,6 +24,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { scheduledDealsAvailable, FLASH_DEAL_REASON } from '@/lib/merchandising-availability'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -736,16 +737,17 @@ function DealsTab({ deals, stats, busyId, onToggle, onDelete, onCreated }: {
         <StatChip label="Expired" value={stats?.expired} />
         <StatChip label="Inactive" value={stats?.inactive} />
         <div className="flex-1" />
-        <Button size="sm" onClick={() => setDialogOpen(true)}>
+        <Button disabled={!scheduledDealsAvailable()} size="sm" onClick={() => setDialogOpen(true)}>
           <Plus className="h-4 w-4 mr-1" /> New deal
         </Button>
       </div>
 
+      <p role="status" className="text-xs rounded-lg border p-3 text-muted-foreground">{FLASH_DEAL_REASON}</p>
       {deals.length === 0 ? (
         <EmptyState
           icon={<Zap className="h-8 w-8 text-muted-foreground/40" />}
           title="No deals yet"
-          body="/api/deals has always read flashDeals and dailyDeals — until now nothing could write them. Create the first real deal."
+          body={FLASH_DEAL_REASON}
         />
       ) : (
         <div className="rounded-lg border divide-y">
@@ -781,7 +783,7 @@ function DealsTab({ deals, stats, busyId, onToggle, onDelete, onCreated }: {
               <div className="flex items-center gap-2 shrink-0">
                 <Switch
                   checked={d.isActive}
-                  disabled={busyId === d.id}
+                  disabled={busyId === d.id || (!d.isActive && !scheduledDealsAvailable())}
                   onCheckedChange={() => void onToggle(d)}
                   aria-label={d.isActive ? 'Deactivate deal' : 'Activate deal'}
                 />

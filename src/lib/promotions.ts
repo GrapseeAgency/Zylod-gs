@@ -1,4 +1,5 @@
 import { PromotionUsageError } from './promotions-errors'
+import { platformDiscountsAvailable } from '@/lib/merchandising-availability'
 
 /**
  * Task 100 — PLATFORM PROMOTION PRICING ENGINE (server truth).
@@ -52,6 +53,7 @@ export type PromotedLine = {
 export function activePromotionFilter(now: Date) {
   return {
     isActive: true,
+    ...(platformDiscountsAvailable() ? {} : { supplierId: { not: null } }),
     validFrom: { lte: now },
     validUntil: { gte: now },
   }
@@ -67,7 +69,7 @@ export function computePromotionDiscount(promotion: PromotionRow, promotedSubtot
         ? promotion.value
         : 0 // unsupported types compute to nothing — creation rejects them anyway
   const capped = Math.min(raw, promotion.maxDiscount ?? Number.POSITIVE_INFINITY)
-  return Math.max(0, Math.min(capped, promotedSubtotal))
+  return Math.max(0, Math.min(Math.round(capped * 100) / 100, Math.floor((promotedSubtotal + 1e-8) * 100) / 100))
 }
 
 /**
@@ -87,6 +89,7 @@ export function resolveBestPromotionApplication(
   let best: { promotion: PromotionRow; discount: number; promotedSubtotal: number } | null = null
 
   for (const { promotion, pinnedProductIds } of campaigns) {
+    if (!platformDiscountsAvailable() && promotion.supplierId === null) continue
     if (!promotion.isActive || now < promotion.validFrom || now > promotion.validUntil) continue
     if (promotion.usageLimit !== null && promotion.usedCount >= promotion.usageLimit) continue
 
@@ -123,6 +126,7 @@ export async function claimPromotionUsage(
   }) => Promise<{ count: number }> } },
   promotion: PromotionRow
 ): Promise<void> {
+  if (!platformDiscountsAvailable() && promotion.supplierId === null) throw new PromotionUsageError('Platform promotion funding has not been verified. No order was placed.')
   const claimed = await tx.promotions.updateMany({
     where: {
       id: promotion.id,

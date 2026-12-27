@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, COUPON_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { randomBytes } from 'node:crypto'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -34,6 +35,7 @@ export async function GET(request: NextRequest) {
     const auth = await authenticateRequest(request)
     const userId = auth.authenticated && auth.user ? auth.user.id : null
 
+    if (!platformDiscountsAvailable()) return NextResponse.json({ success: true, data: [], program: unavailableProgram(COUPON_REASON) })
     const tasks = await db.couponEarningTasks.findMany({
       where: { isActive: true },
       orderBy: { sortOrder: 'asc' },
@@ -87,6 +89,7 @@ export async function POST(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
+    if (!platformDiscountsAvailable()) return NextResponse.json({ error: COUPON_REASON, ...unavailableProgram(COUPON_REASON) }, { status: 409 })
     const body = await request.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })

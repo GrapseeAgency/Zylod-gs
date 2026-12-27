@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, PLATFORM_DISCOUNT_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
   const rl = checkRateLimit(request, 'admin-promotions-list', 60, 60_000)
   if (!rl.ok) return rateLimitResponse(rl)
   try {
-    const [promotions, groupBy] = await Promise.all([
+    const [promotions] = await Promise.all([
       db.promotions.findMany({
         orderBy: { createdAt: 'desc' },
         include: {
@@ -44,14 +45,10 @@ export async function GET(request: NextRequest) {
           supplier: { select: { companyName: true } },
         },
       }),
-      db.promotions.groupBy({ by: ['isActive'], _count: { isActive: true } }),
     ])
-    const stats = { total: 0, live: 0, notActive: 0 }
-    for (const g of groupBy) {
-      stats.total += g._count.isActive
-      if (g.isActive) stats.live += g._count.isActive
-      else stats.notActive += g._count.isActive
-    }
+    const now = new Date()
+    const live = promotions.filter(p => (p.supplierId || platformDiscountsAvailable()) && p.isActive && p.validFrom <= now && p.validUntil >= now && (p.usageLimit === null || p.usedCount < p.usageLimit)).length
+    const stats = { total: promotions.length, live, notActive: promotions.length - live }
     return NextResponse.json({
       success: true,
       data: promotions.map((p) => ({
@@ -64,6 +61,7 @@ export async function GET(request: NextRequest) {
         ownerName: p.supplier ? p.supplier.companyName : 'Platform',
       })),
       stats,
+      platformProgram: unavailableProgram(PLATFORM_DISCOUNT_REASON),
     })
   } catch (error) {
     console.error('Admin promotions GET error:', error)
@@ -87,6 +85,7 @@ export async function POST(request: NextRequest) {
       )
     }
     const input = normalizePromotionInput(parsed.data)
+    if (input.isActive && !platformDiscountsAvailable()) return NextResponse.json({ error: PLATFORM_DISCOUNT_REASON, ...unavailableProgram(PLATFORM_DISCOUNT_REASON) }, { status: 409 })
 
     const { found, missing } = await validatePinnedProducts(parsed.data.productIds)
     if (missing.length > 0) {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, PLATFORM_DISCOUNT_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -64,6 +65,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       )
     }
     const d = parsed.data
+    if (!existing.supplierId && d.isActive === true && !platformDiscountsAvailable()) return NextResponse.json({ error: PLATFORM_DISCOUNT_REASON, ...unavailableProgram(PLATFORM_DISCOUNT_REASON) }, { status: 409 })
+    // An administrator may suspend a seller offer for moderation, but not
+    // change the supplier-funded commitment or resume it for that seller.
+    if (existing.supplierId && !(Object.keys(d).length === 1 && d.isActive === false)) return NextResponse.json({ error: 'The seller must authorize its own offer terms; administrators may pause the offer only.' }, { status: 409 })
 
     // Full-set pin sync (only when productIds arrived).
     if (d.productIds !== undefined) {

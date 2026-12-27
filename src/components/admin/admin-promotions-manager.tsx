@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { platformDiscountsAvailable, PLATFORM_DISCOUNT_REASON } from '@/lib/merchandising-availability'
 import { BadgePercent, Plus, Trash2, Loader2, Pencil, Search, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -47,6 +48,8 @@ interface Campaign {
   // subtotal shrinks); platform rows are admin-curated and platform-funded.
   supplierId?: string | null;
   ownerType?: 'platform' | 'seller';
+  fundingAvailable?: boolean;
+  availabilityReason?: string | null;
   ownerName?: string;
 }
 
@@ -373,6 +376,7 @@ export function AdminPromotionsManager() {
                     {c.computedStatus}
                   </span>
                   <span className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded">{valueLabel(c)}</span>
+                  {c.availabilityReason&&<span className="text-[10px] text-amber-700 dark:text-amber-300">{c.availabilityReason}</span>}
                   {/* Task 115: the owner chip — an admin must see whose pocket the discount comes from. */}
                   {c.ownerType === 'seller' ? (
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title={`Seller-funded — ${c.ownerName ?? 'seller'}'s subOrder subtotal carries the discount`}>
@@ -391,11 +395,11 @@ export function AdminPromotionsManager() {
               <div className="flex items-center gap-2 shrink-0">
                 <Switch
                   checked={c.isActive}
-                  disabled={busyId === c.id}
+                  disabled={busyId === c.id || (!c.isActive && (c.ownerType === 'seller' || c.fundingAvailable === false))}
                   onCheckedChange={() => toggleActive(c)}
                   aria-label={`${c.isActive ? 'Pause' : 'Resume'} ${c.name}`}
                 />
-                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(c)} aria-label={`Edit ${c.name}`}>
+                <Button variant="ghost" size="icon" className="h-8 w-8" disabled={c.ownerType === 'seller'} onClick={() => openEdit(c)} aria-label={`Edit ${c.name}`}>
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>
                 <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => toggleExpand(c)} aria-label={`${expandedId === c.id ? 'Hide' : 'Show'} usage history for ${c.name}`}>
@@ -548,7 +552,7 @@ export function AdminPromotionsManager() {
                   <p className="text-sm font-medium">Go live immediately</p>
                   <p className="text-xs text-muted-foreground">Otherwise it is saved paused — flip it on when the window should open.</p>
                 </div>
-                <Switch checked={form.isActive} onCheckedChange={(c) => setForm({ ...form, isActive: c })} aria-label="Go live immediately" />
+                <Switch disabled={!platformDiscountsAvailable()} checked={form.isActive} onCheckedChange={(c) => setForm({ ...form, isActive: c })} aria-label="Go live immediately" /><span className="text-xs text-muted-foreground">{PLATFORM_DISCOUNT_REASON}</span>
               </div>
             )}
             {formError && (

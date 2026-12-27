@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, COUPON_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType, authenticateRequest } from '@/lib/auth'
@@ -22,6 +23,7 @@ export async function GET(request: NextRequest) {
     const page = Math.max(1, Number(searchParams.get('page') || 1))
     const limit = Math.min(50, Math.max(1, Number(searchParams.get('limit') || 30)))
     const skip = (page - 1) * limit
+    if (!platformDiscountsAvailable()) return NextResponse.json({ success: true, data: [], pagination: { page, limit, total: 0, totalPages: 0 }, program: unavailableProgram(COUPON_REASON) })
 
     const where: Record<string, unknown> = {
       isActive: true,
@@ -107,6 +109,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'validUntil must be after validFrom' }, { status: 400 })
     }
 
+    if (!platformDiscountsAvailable()) return NextResponse.json({ error: COUPON_REASON, ...unavailableProgram(COUPON_REASON) }, { status: 409 })
     const existing = await db.coupons.findUnique({
       where: { code: code.toUpperCase() },
     })

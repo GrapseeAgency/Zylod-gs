@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
 import { Button } from '@/components/ui/button'
@@ -60,7 +61,7 @@ export function CouponDetailPage() {
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-100 dark:border-gray-800 shadow-sm text-center space-y-3">
             <p className="text-sm font-bold text-gray-800 dark:text-gray-200">Coupon Details</p>
             <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-              This voucher can be applied during checkout to get wholesale savings on qualified bulk orders.
+              {COUPON_REASON}
             </p>
             <Button onClick={() => navigate('coupons')} className="bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold">
               Browse All Coupons
@@ -93,7 +94,7 @@ export function CouponDetailPage() {
                 )}
                 <li className="flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  Applies once per transaction at checkout.
+                  {COUPON_REASON}
                 </li>
               </ul>
             </div>
@@ -103,7 +104,7 @@ export function CouponDetailPage() {
                 {copied ? <Check className="w-4 h-4 mr-1 text-green-600" /> : <Copy className="w-4 h-4 mr-1" />}
                 {copied ? 'Code Copied' : 'Copy Code'}
               </Button>
-              <Button onClick={() => navigate('category-browser')} className="w-1/2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold">
+              <Button disabled={!platformDiscountsAvailable()} onClick={() => navigate('category-browser')} className="w-1/2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold">
                 Shop Wholesale →
               </Button>
             </div>

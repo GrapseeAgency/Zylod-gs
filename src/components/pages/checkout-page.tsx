@@ -1,6 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -329,6 +330,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   const couponSubtotalRef = useRef(subtotal)
 
   const applyCoupon = async (codeArg?: string) => {
+    if (!platformDiscountsAvailable()) { setCouponApplied(null);setCouponError(COUPON_REASON);return }
     const code = (codeArg ?? couponInput).trim().toUpperCase()
     if (!code) {
       setCouponError('Enter a coupon code first.')
@@ -1075,7 +1077,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           <div className="pt-2 space-y-1.5">
             {/* Task 100: platform promotions are automatic — stated, never precomputed. */}
             <p className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-1.5 leading-relaxed">
-              {t("Platform promotions on your items apply automatically — before any coupon code. The receipt shows the exact ৳ each discount saved you.")}
+              {t("Eligible seller-funded promotions may apply automatically. Platform promotions and coupon use are paused until funding is verified.")}
             </p>
             {couponApplied ? (
               <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
@@ -1099,6 +1101,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
             ) : (
               <div className="flex gap-2">
                 <input
+                  disabled={!platformDiscountsAvailable()}
                   value={couponInput}
                   onChange={(e) => { setCouponInput(e.target.value); setCouponError('') }}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void applyCoupon() } }}
@@ -1111,7 +1114,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                   type="button"
                   variant="outline"
                   onClick={() => void applyCoupon()}
-                  disabled={couponChecking}
+                  disabled={couponChecking || !platformDiscountsAvailable()}
                   className="h-9 px-4 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-800 text-slate-700 dark:text-neutral-300 hover:bg-slate-50 dark:bg-background dark:hover:bg-card"
                 >
                   {t(couponChecking ? 'Checking…' : 'Apply')}

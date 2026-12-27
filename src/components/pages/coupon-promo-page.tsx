@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useState } from 'react'
+import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -112,7 +113,7 @@ export function CouponPromoPage() {
   const claimByTypedCode = async (e: React.FormEvent) => {
     e.preventDefault()
     const code = promoInput.trim().toUpperCase()
-    if (!code || claimingCode) return
+    if (!platformDiscountsAvailable() || !code || claimingCode) return
     setClaimingCode(true)
     try {
       const res = await fetch('/api/coupons/claim', {
@@ -171,14 +172,14 @@ export function CouponPromoPage() {
             Coupons &amp; Promo Codes
           </h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-            Collect vouchers to your vault — codes are applied at checkout.
+            {COUPON_REASON}
           </p>
         </div>
 
         {/* Code box — the honest action is a real CLAIM to the vault */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
           <label htmlFor="promo-code-input" className="text-xs font-bold text-slate-900 dark:text-neutral-100 block">
-            Have a code? Collect it to your vault
+            Coupon collection is currently unavailable
           </label>
 
           <form onSubmit={claimByTypedCode} className="flex gap-2">
@@ -186,6 +187,7 @@ export function CouponPromoPage() {
               <Tag className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
               <Input
                 id="promo-code-input"
+                disabled={!platformDiscountsAvailable()}
                 value={promoInput}
                 onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
                 placeholder="E.G. BULK2024"
@@ -195,7 +197,7 @@ export function CouponPromoPage() {
 
             <Button
               type="submit"
-              disabled={claimingCode}
+              disabled={claimingCode || !platformDiscountsAvailable()}
               className="bg-primary hover:bg-primary/90 text-white font-bold h-11 px-6 rounded-2xl text-xs shadow-sm disabled:opacity-60"
             >
               {claimingCode ? 'Checking…' : 'Collect'}
@@ -242,7 +244,7 @@ export function CouponPromoPage() {
               <Ticket className="h-8 w-8 text-slate-300 mx-auto mb-2" />
               <p className="text-sm font-semibold text-slate-700 dark:text-neutral-300">No active coupons right now</p>
               <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1">
-                New offers appear here the moment the platform publishes them — nothing is faked.
+                {COUPON_REASON}
               </p>
             </div>
           ) : (

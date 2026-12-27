@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { platformDiscountsAvailable, PLATFORM_DISCOUNT_REASON } from '@/lib/merchandising-availability'
 
 /**
  * Task 100 — admin promotion contract (shared by POST and PATCH so the two
@@ -87,11 +88,14 @@ export function shapePromotion(
     validFrom: Date
     validUntil: Date
     createdAt: Date
+    supplierId?: string | null
   },
   pinned: Array<{ id: string; name: string }>
 ) {
   const now = new Date()
-  const computedStatus = promotion.isActive
+  const fundingAvailable = Boolean(promotion.supplierId) || platformDiscountsAvailable()
+  const exhausted = promotion.usageLimit !== null && promotion.usedCount >= promotion.usageLimit
+  const computedStatus = promotion.isActive && fundingAvailable && !exhausted
     ? now < promotion.validFrom
       ? 'scheduled'
       : now > promotion.validUntil
@@ -109,6 +113,8 @@ export function shapePromotion(
     usageLimit: promotion.usageLimit,
     usedCount: promotion.usedCount,
     isActive: promotion.isActive,
+    fundingAvailable,
+    availabilityReason: fundingAvailable ? (exhausted ? 'Usage limit reached' : null) : PLATFORM_DISCOUNT_REASON,
     validFrom: promotion.validFrom.toISOString(),
     validUntil: promotion.validUntil.toISOString(),
     createdAt: promotion.createdAt.toISOString(),

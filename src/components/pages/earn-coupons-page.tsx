@@ -9,6 +9,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react'
+import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { AccountGate } from '@/components/shared/account-gate'
@@ -150,7 +151,7 @@ export function EarnCouponsPage() {
           </button>
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-amber-500" />
-            <h1 className="font-bold text-gray-900 dark:text-gray-100 text-base">Earn Free Vouchers</h1>
+            <h1 className="font-bold text-gray-900 dark:text-gray-100 text-base">Voucher Task Program</h1>
           </div>
         </div>
 
@@ -166,7 +167,7 @@ export function EarnCouponsPage() {
       <div className="flex-1 px-4 py-6 md:px-6 md:py-8 max-w-3xl mx-auto lg:max-w-5xl w-full space-y-6 md:space-y-8 pb-24 md:pb-8">
         {/* Desktop Page Header */}
         <div className="hidden md:flex items-center justify-between">
-          <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-gray-100">Earn Free Vouchers</h1>
+          <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-gray-100">Voucher Task Program</h1>
           <Button
             size="sm"
             onClick={() => navigate('my-coupons')}
@@ -182,9 +183,9 @@ export function EarnCouponsPage() {
             <Gift className="w-4 h-4 text-amber-200" />
             Wholesale Merchant Rewards
           </div>
-          <h2 className="text-base sm:text-lg md:text-2xl font-bold">Complete Business Milestones to Earn Vouchers</h2>
+          <h2 className="text-base sm:text-lg md:text-2xl font-bold">New Voucher Rewards Paused</h2>
           <p className="text-xs text-amber-100">
-            Every reward is verified against your real account activity — orders placed, reviews written, check-ins kept — before the voucher lands in your vault.
+            {COUPON_REASON}
           </p>
         </div>
 
@@ -213,7 +214,7 @@ export function EarnCouponsPage() {
             <div className="bg-white dark:bg-gray-900 rounded-2xl border border-dashed border-gray-200 dark:border-gray-800 p-10 text-center">
               <Gift className="h-10 w-10 mx-auto text-gray-300 mb-2" />
               <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300">No reward tasks are live right now</h3>
-              <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 mt-1">Check back soon — new ways to earn are added by the platform team.</p>
+              <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 mt-1">{COUPON_REASON}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

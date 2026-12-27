@@ -1,4 +1,5 @@
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { pendingBuyerHold } from '@/lib/payouts'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
@@ -516,6 +517,7 @@ export async function POST(request: NextRequest) {
         let shippingVoucher: { id: string; savingsBDT: number; code: string } | null = null
         let shippingDiscount = 0
         if (couponCode) {
+          if (!platformDiscountsAvailable()) throw new CouponError(COUPON_REASON)
           // Task 144: the buyer's OWN claimed/earned voucher wins the code.
           // Claim rows carry the platform coupon's code, and claiming already
           // counted against the platform row's usedCount — consuming the

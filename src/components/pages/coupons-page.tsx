@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useCallback } from 'react'
+import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -174,11 +175,11 @@ export function CouponsPage() {
         <div className="bg-gradient-to-r from-red-600 via-rose-600 to-amber-600 rounded-3xl p-5 text-white shadow-md space-y-1.5">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-100">
             <Sparkles className="w-4 h-4 text-amber-200" />
-            Verified B2B Volume Vouchers
+            Wholesale Voucher Program
           </div>
-          <h2 className="text-base sm:text-lg md:text-2xl font-bold">Collect Discounts for Your Purchase Orders</h2>
+          <h2 className="text-base sm:text-lg md:text-2xl font-bold">Voucher Collection Paused</h2>
           <p className="text-xs text-red-100">
-            Apply these codes at checkout to reduce unit prices or get free cargo transit across Bangladesh.
+            {COUPON_REASON}
           </p>
         </div>
       </div>
@@ -186,7 +187,7 @@ export function CouponsPage() {
       {/* Coupons List */}
       <div className="flex-1 px-4 py-4 md:px-6 md:py-6 max-w-3xl mx-auto w-full space-y-4 md:space-y-5 pb-24 md:pb-8 lg:max-w-5xl">
         {/* Task 74: ADMIN creation panel — admin-only, collapsed by default. */}
-        {isAdmin && (
+        {isAdmin && platformDiscountsAvailable() && (
           <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
             <button
               type="button"
@@ -295,7 +296,7 @@ export function CouponsPage() {
           <div className="text-center py-16 text-gray-500 dark:text-gray-400 dark:text-gray-500 space-y-2">
             <Gift className="w-12 h-12 text-gray-300 mx-auto" />
             <p className="font-bold text-sm text-gray-800 dark:text-gray-200">No public coupons active right now</p>
-            <p className="text-xs">Check back soon or earn vouchers by completing tasks.</p>
+            <p className="text-xs">{COUPON_REASON}</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5">

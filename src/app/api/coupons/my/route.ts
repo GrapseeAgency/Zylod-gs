@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, COUPON_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 
@@ -129,7 +130,8 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: paged,
+      data: paged.map(c => ({ ...c, redeemable: platformDiscountsAvailable() && c.status === 'active', availabilityReason: c.status === 'active' && !platformDiscountsAvailable() ? COUPON_REASON : null })),
+      program: unavailableProgram(COUPON_REASON),
       pagination: { page, limit, total, totalPages },
     })
   } catch (error) {

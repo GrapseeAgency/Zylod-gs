@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, PLATFORM_DISCOUNT_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
@@ -17,6 +18,7 @@ export async function GET(request: NextRequest) {
     const rl = checkRateLimit(request, 'promotions-public', 120, 60_000)
     if (!rl.ok) return rateLimitResponse(rl)
 
+    if (!platformDiscountsAvailable()) return NextResponse.json({ success: true, data: [], program: unavailableProgram(PLATFORM_DISCOUNT_REASON) })
     const now = new Date()
     const campaigns = await db.promotions.findMany({
       // Task 115: this rail stays PLATFORM-ONLY (supplierId null). Seller

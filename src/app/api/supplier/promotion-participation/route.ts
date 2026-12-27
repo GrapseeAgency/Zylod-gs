@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, PLATFORM_DISCOUNT_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -32,11 +33,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
     }
 
+    if (!platformDiscountsAvailable()) return NextResponse.json({ success: true, data: [], program: unavailableProgram(PLATFORM_DISCOUNT_REASON) })
     const now = new Date()
     const pins = await db.promotionProducts.findMany({
       where: {
         product: { supplierId: profile.id },
-        promotion: { isActive: true, validFrom: { lte: now }, validUntil: { gte: now } },
+        promotion: { supplierId: null, isActive: true, validFrom: { lte: now }, validUntil: { gte: now } },
       },
       select: {
         promotion: {

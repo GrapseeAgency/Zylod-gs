@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { PLATFORM_DISCOUNT_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
 import {
@@ -102,7 +103,7 @@ export function PromotionsPage() {
           </button>
           <div>
             <h1 className="text-lg font-bold tracking-tight">Platform Promotions</h1>
-            <p className="text-[11px] text-muted-foreground">Automatic discounts — applied at checkout, no code needed</p>
+            <p className="text-[11px] text-muted-foreground">Platform-funded offers</p>
           </div>
         </div>
       </div>
@@ -122,7 +123,7 @@ export function PromotionsPage() {
             <BadgePercent className="h-12 w-12 mx-auto text-muted-foreground/30 mb-3" />
             <h2 className="text-base font-semibold">No promotions running right now</h2>
             <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
-              When the platform launches a campaign, it appears here and applies automatically to the pinned products at checkout.
+              {PLATFORM_DISCOUNT_REASON} Eligible seller-funded discounts remain available through seller storefronts.
             </p>
           </div>
         ) : (

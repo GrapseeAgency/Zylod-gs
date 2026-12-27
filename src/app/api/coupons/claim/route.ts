@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, COUPON_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { sendNotification } from '@/lib/notifications'
@@ -50,6 +51,7 @@ export async function POST(request: NextRequest) {
     const rl = checkRateLimit(request, 'coupons-claim', 10, 60_000)
     if (!rl.ok) return rateLimitResponse(rl)
 
+    if (!platformDiscountsAvailable()) return NextResponse.json({ error: COUPON_REASON, ...unavailableProgram(COUPON_REASON) }, { status: 409 })
     const body = await request.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })

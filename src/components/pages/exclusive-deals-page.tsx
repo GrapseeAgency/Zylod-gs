@@ -25,6 +25,8 @@ interface ExclusiveDeal {
   dealPriceBDT: number | null
   promotionName: string
   promotionType: string
+  promotionValue: number
+  maxDiscount: number | null
   minOrderAmount: number | null
   validUntil: string
   moq: number
@@ -165,11 +167,7 @@ export function ExclusiveDealsPage() {
                         <span className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 line-through">{formatPrice(deal.regularPriceBDT)}</span>
                       )}
                     </div>
-                    {realSaving > 0 && (
-                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
-                        Save {formatPrice(realSaving)}/unit
-                      </span>
-                    )}
+                    <p className="text-[10px] text-muted-foreground">Base unit price. {deal.promotionType==='percentage'?`${deal.promotionValue}%`:formatPrice(deal.promotionValue)} off eligible order subtotal, not per unit.{deal.minOrderAmount!=null?` Minimum ${formatPrice(deal.minOrderAmount)}.`:''}{deal.maxDiscount!=null?` Cap ${formatPrice(deal.maxDiscount)}.`:''} Checkout applies the best eligible campaign.</p>
                   </div>
 
                   <Button

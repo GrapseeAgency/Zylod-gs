@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import { scheduledDealsAvailable, FLASH_DEAL_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
@@ -160,11 +161,12 @@ export function DailyDealsPage() {
         {/* ─── Editorial Headline ─── */}
         <div className="text-center">
           <h1 className="text-2xl md:text-3xl font-serif font-black text-[#1A1A1A] dark:text-white tracking-tight">
-            Curated Daily Deals
+            Daily Deal Program
           </h1>
+          {!scheduledDealsAvailable()&&<p className="text-xs text-muted-foreground">{FLASH_DEAL_REASON}</p>}
           <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1.5 leading-relaxed">
-            Exclusive wholesale lots, available for 24 hours.
-            {hoursLeft !== null && hoursLeft > 0 && ` ${hoursLeft}h left today.`}
+            {scheduledDealsAvailable()?'Exclusive wholesale lots, available for 24 hours.':'No new daily deal can be published or purchased through this program.'}
+            {scheduledDealsAvailable() && hoursLeft !== null && hoursLeft > 0 && ` ${hoursLeft}h left today.`}
           </p>
         </div>
 
@@ -340,7 +342,7 @@ export function DailyDealsPage() {
               <Zap className="h-5 w-5 text-[#FF4D6D]" />
             </div>
             <div className="flex-1">
-              <h4 className="text-sm font-bold text-white">Flash Deals live now</h4>
+              <h4 className="text-sm font-bold text-white">Flash Deal Program</h4>
               <p className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400 mt-0.5">Steeper cuts, ticking clock — while stock lasts.</p>
             </div>
           </button>

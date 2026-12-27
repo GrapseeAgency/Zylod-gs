@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { scheduledDealsAvailable, FLASH_DEAL_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -45,7 +46,7 @@ function dealStatus(row: {
   liveStart?: Date | null
   liveEnd?: Date | null
 }, now: Date): 'live' | 'upcoming' | 'expired' | 'inactive' {
-  if (!row.isActive) return 'inactive'
+  if (!scheduledDealsAvailable() || !row.isActive) return 'inactive'
   const start = row.liveStart
   const end = row.liveEnd
   if (start && start > now) return 'upcoming'
@@ -156,7 +157,7 @@ export async function GET(request: NextRequest) {
       inactive: all.filter((d) => d.status === 'inactive').length,
     }
 
-    return NextResponse.json({ success: true, data: { deals: all, stats } })
+    return NextResponse.json({ success: true, data: { deals: all, stats }, program: unavailableProgram(FLASH_DEAL_REASON) })
   } catch (err) {
     console.error('GET /api/admin/deals error:', err)
     return NextResponse.json({ error: 'Failed to load deals' }, { status: 500 })
@@ -197,6 +198,7 @@ export async function POST(request: NextRequest) {
       )
     }
     const input = parsed.data
+    if (!scheduledDealsAvailable()) return NextResponse.json({ error: FLASH_DEAL_REASON, ...unavailableProgram(FLASH_DEAL_REASON) }, { status: 409 })
     // Kind-guards on the CREATE payload too: a daily deal must not smuggle
     // flash-only fields and vice-versa (mirrors the PATCH route's guards).
     if (input.type === 'daily' && (input.startAt !== undefined || input.endAt !== undefined || input.totalStock !== undefined || input.maxPerBuyer !== undefined)) {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { platformDiscountsAvailable, COUPON_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -35,7 +36,7 @@ export async function GET(
       }
     }
 
-    return NextResponse.json({ success: true, data: coupon })
+    return NextResponse.json({ success: true, data: { ...coupon, redeemable: platformDiscountsAvailable(), availabilityReason: COUPON_REASON }, program: unavailableProgram(COUPON_REASON) })
   } catch (error) {
     console.error('Coupon GET [id] error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

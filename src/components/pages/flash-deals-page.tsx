@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import { scheduledDealsAvailable, FLASH_DEAL_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
@@ -252,7 +253,7 @@ export function FlashDealsPage() {
             Flash Deals
           </h1>
           <p className="text-xs text-gray-400 dark:text-gray-500 mt-1 max-w-[280px] mx-auto leading-relaxed">
-            Premium B2B inventory at lowest prices. Limited stock. Offers expire soon.
+            {scheduledDealsAvailable()?'Time-limited B2B offers from participating suppliers.':FLASH_DEAL_REASON}
           </p>
 
           {/* Countdown timer container */}
@@ -298,7 +299,7 @@ export function FlashDealsPage() {
           <div className="flex flex-col items-center gap-3 py-16 text-center">
             <Zap className="w-8 h-8 text-gray-500 dark:text-gray-400 dark:text-gray-500" />
             <p className="text-sm text-gray-400 dark:text-gray-500 max-w-[260px]">
-              No flash deals are running right now. Check back soon — new drops go live regularly.
+              {FLASH_DEAL_REASON}
             </p>
             <button
               onClick={() => navigate('daily-deals')}

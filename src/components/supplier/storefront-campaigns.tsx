@@ -21,6 +21,8 @@ export interface StorefrontCampaign {
   description: string | null;
   type: string;
   value: number;
+  minOrderAmount: number | null;
+  maxDiscount: number | null;
   bannerImageUrl: string | null;
   validFrom: string;
   validUntil: string;
@@ -69,6 +71,7 @@ const CampaignCard = ({ c }: { c: StorefrontCampaign }) => {
           <CalendarClock className="w-3 h-3" />
           {daysLeft > 0 ? `Ends in ${daysLeft} day${daysLeft > 1 ? 's' : ''}` : 'Ending today'}
         </div>
+        <p className="text-[11px] text-muted-foreground mt-2">Seller-funded discount on eligible goods subtotal, not a guaranteed per-unit price. {c.minOrderAmount!=null?`Minimum ৳${c.minOrderAmount}. `:''}{c.maxDiscount!=null?`Cap ৳${c.maxDiscount}. `:''}Checkout applies the best eligible campaign.</p>
         {c.products.length > 0 ? (
           <div className="mt-3">
             <div className="text-[10px] uppercase tracking-wide text-gray-400 dark:text-gray-500 mb-1.5">

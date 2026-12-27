@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { scheduledDealsAvailable, FLASH_DEAL_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 
 interface DealRow {
@@ -63,6 +64,7 @@ export async function GET(request: NextRequest) {
     const limit = Math.min(50, Math.max(1, Number(searchParams.get('limit') || 20)))
     const now = new Date()
     const skip = (page - 1) * limit
+    if (!scheduledDealsAvailable()) return NextResponse.json({ success: true, data: { flashDeals: [], dailyDeals: [] }, pagination: { flash: { page, limit, total: 0, totalPages: 0 }, daily: { page, limit, total: 0, totalPages: 0 } }, program: unavailableProgram(FLASH_DEAL_REASON) })
 
     const dealWhere = {
       isActive: true,

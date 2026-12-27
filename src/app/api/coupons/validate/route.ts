@@ -1,4 +1,5 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { platformDiscountsAvailable, COUPON_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -21,6 +22,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Coupon code is required' }, { status: 400 })
     }
 
+    if (!platformDiscountsAvailable()) return NextResponse.json({ error: COUPON_REASON, valid: false, ...unavailableProgram(COUPON_REASON) }, { status: 409 })
     const now = new Date()
 
     // ── (1) the buyer's OWN personal voucher ──

@@ -11,6 +11,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react'
+import { FLASH_DEAL_REASON, PLATFORM_DISCOUNT_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
@@ -302,8 +303,7 @@ export function DealsPage() {
             <h1 className="text-2xl md:text-3xl font-black">Deals &amp; Sales</h1>
           </div>
           <p className="text-white/85 text-sm md:text-base max-w-2xl">
-            Every live discount on Zylod in one place — flash deals, today&apos;s daily deals, and
-            platform campaigns. Prices and stock come straight from the marketplace.
+            Flash and daily deals and unfunded platform campaigns are paused. Eligible seller-funded campaign terms can still be found on seller storefronts.
           </p>
 
           {timeLeft && (
@@ -332,6 +332,7 @@ export function DealsPage() {
           <div className="flex flex-col items-center gap-3 py-16 text-center">
             <BadgePercent className="w-10 h-10 text-muted-foreground/60" />
             <h2 className="font-semibold text-foreground">No active deals right now</h2>
+            <p className="text-xs text-muted-foreground max-w-sm mx-auto">{FLASH_DEAL_REASON} {PLATFORM_DISCOUNT_REASON}</p>
             <p className="text-sm text-muted-foreground max-w-[320px]">
               Nothing is on sale at this moment. New flash deals and campaigns go live regularly — check back soon.
             </p>

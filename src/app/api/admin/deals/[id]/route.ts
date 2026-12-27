@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { scheduledDealsAvailable, FLASH_DEAL_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -59,6 +60,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       )
     }
     const data = parsed.data
+    if (data.isActive === true && !scheduledDealsAvailable()) return NextResponse.json({ error: FLASH_DEAL_REASON, ...unavailableProgram(FLASH_DEAL_REASON) }, { status: 409 })
 
     const flash = await db.flashDeals.findUnique({ where: { id } })
     const daily = flash ? null : await db.dailyDeals.findUnique({ where: { id } })

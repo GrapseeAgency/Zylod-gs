@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useCallback } from 'react'
+import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -118,7 +119,7 @@ export function MyCouponsPage() {
       {/* Filter Tabs */}
       <div className="bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-2 flex items-center gap-2">
         {[
-          { key: 'active', label: 'Active Available' },
+          { key: 'active', label: 'Recorded Vouchers' },
           { key: 'used', label: 'Used Vouchers' },
           { key: 'expired', label: 'Expired' },
         ].map(tab => (
@@ -138,6 +139,7 @@ export function MyCouponsPage() {
 
       {/* Content */}
       <div className="flex-1 px-4 py-4 md:px-6 md:py-6 max-w-3xl mx-auto lg:max-w-6xl w-full space-y-4 md:space-y-6 pb-24 md:pb-8">
+        {!platformDiscountsAvailable()&&<p role="status" className="rounded-xl border p-3 text-xs text-muted-foreground">{COUPON_REASON}</p>}
         {loading ? (
           <div className="space-y-3">
             {[1, 2, 3].map(i => (
@@ -238,7 +240,7 @@ export function MyCouponsPage() {
                     )}
                   </Button>
 
-                  {activeTab === 'active' && (
+                  {activeTab === 'active' && platformDiscountsAvailable() && (
                     <Button
                       size="sm"
                       onClick={(e) => {
