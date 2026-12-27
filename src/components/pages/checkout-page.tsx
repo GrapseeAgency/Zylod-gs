@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
 import { shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
+import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import {
@@ -268,7 +269,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           try {
             const res = await fetch(
               `/api/shipping/quote?district=${encodeURIComponent(district)}&weightKg=${encodeURIComponent(String(g.weightKg))}&subtotal=${encodeURIComponent(String(exactShippingGoodsSubtotal(g.items) ?? g.subtotal))}`,
-              { credentials: 'include' }
+              { credentials: 'include',cache:'no-store' }
             )
             const data = await res.json().catch(() => null)
             if (cancelled) return
@@ -411,13 +412,22 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       setError('One or more selected products are unavailable. Return to the cart.')
       return
     }
+    const reviewedChoices = Object.entries(shippingChoices)
+      .filter(([sid])=>supplierGroups.some(g=>g.supplierId===sid))
+      .map(([supplierId,methodId])=>({
+        supplierId,methodId,expectedPrice:quotes[supplierId]?.options.find(o=>o.methodId===methodId)?.price
+      }))
+    if(!pendingIntent&&reviewedChoices.some(c=>!isExactExpectedShippingPrice(c.expectedPrice))){
+      setShippingChoices({});setSeparateShippingAccepted(false);setQuoteTick(t=>t+1)
+      setError('Review and select a current shipping quote before placing this order.');return
+    }
     const intent = pendingIntent ?? {
       key: crypto.randomUUID(),
       body: JSON.stringify({
         shippingAddressId: selectedAddress?.id,
         paymentMethod,
         couponCode: couponApplied?.code,
-        shippingChoices: Object.entries(shippingChoices).filter(([sid]) => supplierGroups.some(g => g.supplierId === sid)).map(([supplierId, methodId]) => ({ supplierId, methodId })),
+        shippingChoices: reviewedChoices,
         acceptSeparateShipping: separateShippingAccepted,
         cartItemIds: items.map(i => i.id),
         items: items.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity })),
@@ -451,6 +461,21 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         setPaymentMethod('')
         setError(data?.error || 'Insufficient wallet balance.')
         return
+      }
+      if (res.status===409 && data?.code==='SHIPPING_QUOTE_CHANGED') {
+        const sid=data.supplierId,mid=data.methodId,current=data.currentQuote
+        setSeparateShippingAccepted(false)
+        if(typeof sid==='string'&&typeof mid==='string'&&supplierGroups.some(g=>g.supplierId===sid)&&isCurrentShippingQuote(current,mid)){
+          // Use the actual authenticated re-quote, especially when an
+          // existing historical entitlement changes the ordinary estimate.
+          // Update the visible offer, never the buyer's selected method.
+          setShippingChoices(prev=>{const next={...prev};delete next[sid];return next})
+          setQuotes(prev=>{
+            const old=prev[sid]?.options??[]
+            return {...prev,[sid]:{loading:false,error:'',options:[...old.filter(o=>o.methodId!==mid),current]}}
+          })
+        }else{setShippingChoices({});setQuoteTick(t=>t+1)}
+        setError(data?.error||'Shipping quote changed. Review and select the current delivery option.');return
       }
       if (res.status === 409 && /coupon/i.test(data?.error ?? '')) {
         // The coupon could not be honored — the error names the real reason.

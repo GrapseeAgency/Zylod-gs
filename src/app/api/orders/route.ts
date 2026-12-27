@@ -19,6 +19,7 @@ import { notifyPaymentVerified, notifySellerNewOrder, notifyAdminNewOrder } from
 import { holdEscrowInTx } from '@/lib/escrow'
 import { roundQty } from '@/lib/product-contract'
 import { buildAddressSnapshot } from '@/lib/addresses'
+import { assertExpectedShippingQuote, ShippingQuoteChangedError, isExactExpectedShippingPrice, matchesExpectedShippingDigits } from '@/lib/shipping-quote-precondition'
 import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal, type ShippingGoodsBasis } from '@/lib/shipping'
 import { activePromotionFilter, resolveBestPromotionApplication, claimPromotionUsage } from '@/lib/promotions'
 import { PromotionUsageError } from '@/lib/promotions-errors'
@@ -129,13 +130,14 @@ const createOrderSchema = z.object({
     .enum(['wallet', 'bank_transfer', 'mobile_banking', 'cod'])
     .optional(),
   // Task 95: the shipping method the buyer picked PER SUPPLIER SHIPMENT.
-  // The client NEVER sends a price — the server re-quotes every shipment
-  // against the live zones/methods/rates book and lands the quoted fee.
+  // The optional reviewed price is only a precondition. The server still
+  // re-quotes against the active configuration and calculates the fee.
   shippingChoices: z
     .array(
       z.object({
         supplierId: z.string().min(1, 'supplierId is required'),
         methodId: z.string().min(1, 'methodId is required'),
+        expectedPrice: z.number().refine(isExactExpectedShippingPrice,'Reviewed shipping price must be an exact nonnegative BDT amount.').optional(),
       })
     )
     .max(20, 'Too many shipping choices')
@@ -200,6 +202,11 @@ export async function POST(request: NextRequest) {
       )
     }
     const { shippingAddressId, couponCode, items, payWithWallet, paymentMethod, shippingChoices, cartItemIds, acceptSeparateShipping } = parsed.data
+    for (const [index,choice] of (shippingChoices??[]).entries()) {
+      if(choice.expectedPrice!==undefined&&!matchesExpectedShippingDigits(submitted?.shippingChoiceExpectedPrices[index],choice.expectedPrice)) {
+        return NextResponse.json({error:'Reviewed shipping price must be an exact nonnegative BDT amount.'},{status:400})
+      }
+    }
 
     // t194: a payment intent is MANDATORY. payWithWallet=true is the legacy
     // spelling of method 'wallet'; anything else must name its method.
@@ -620,6 +627,7 @@ export async function POST(request: NextRequest) {
             const quoteSubtotal = exactShippingGoodsSubtotal(group.shippingBasis) ?? group.subtotal
             const options = computeQuote(zones, methods, rates, shippingDistrict, weightKg, quoteSubtotal)
             const picked = options.find((o) => o.methodId === choice.methodId)
+            assertExpectedShippingQuote(choice.supplierId,choice.methodId,choice.expectedPrice,picked)
             if (!picked) {
               throw new ShippingChoiceError(
                 `The selected shipping method no longer covers this shipment (${weightKg}kg to ${shippingDistrict}) — refresh the shipping options and pick again`,
@@ -1058,6 +1066,9 @@ export async function POST(request: NextRequest) {
       if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
+      if (txError instanceof ShippingQuoteChangedError) {
+        return NextResponse.json(txError.response(),{status:409})
       }
       if (txError instanceof ShippingChoiceError) {
         return NextResponse.json({ error: txError.message }, { status: txError.status })

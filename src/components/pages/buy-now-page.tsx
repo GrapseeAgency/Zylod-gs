@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
 import { shipmentWeightKg as calculateShipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
+import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
 import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
 import { resolveClientUnitPrice } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -265,7 +266,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
       try {
         const res = await fetch(
           `/api/shipping/quote?district=${encodeURIComponent(selectedAddress.district || '')}&weightKg=${encodeURIComponent(String(shipmentWeightKg))}&subtotal=${encodeURIComponent(String(quoteSubtotal))}`,
-          { credentials: 'include' }
+          { credentials: 'include',cache:'no-store' }
         )
         const data = await res.json().catch(() => null)
         if (cancelled) return
@@ -312,10 +313,14 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     if (!pending && (quote?.loading || (!shippingMethodId && !acceptSeparateShipping))) {
       setSubmitError('Review the shipping quote and accept any separately arranged shipping.');return
     }
+    if(!pending&&shippingMethodId&&!isExactExpectedShippingPrice(quotedOption?.price)){
+      setShippingMethodId('');setAcceptSeparateShipping(false);setQuoteTick(t=>t+1)
+      setSubmitError('Review and select a current shipping quote before placing this order.');return
+    }
     const intent = pending || {
       key:crypto.randomUUID(),
       body:JSON.stringify({productId,quantity,variantId:selectedVariant?.id || null,shippingAddressId:selectedAddressId,paymentMethod,
-        ...(shippingMethodId ? {shippingMethodId} : {}),acceptSeparateShipping})
+        ...(shippingMethodId ? {shippingMethodId,expectedShippingPrice:quotedOption?.price} : {}),acceptSeparateShipping})
     }
     setPending(intent)
     if(pendingKey)try{sessionStorage.setItem(pendingKey,JSON.stringify(intent))}catch{}
@@ -333,6 +338,13 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
           // The server re-checked the REAL balance at write time — trust it.
           setPaymentMethod('')
           setSubmitError(data?.error || 'Insufficient wallet balance — pick another payment method.')
+        } else if(res.status===409&&data?.code==='SHIPPING_QUOTE_CHANGED'){
+          const mid=data.methodId,current=data.currentQuote
+          setShippingMethodId('');setAcceptSeparateShipping(false)
+          if(typeof mid==='string'&&data.supplierId===product?.supplier?.id&&isCurrentShippingQuote(current,mid)){
+            setQuote(prev=>({loading:false,error:'',options:[...(prev?.options??[]).filter(o=>o.methodId!==mid),current]}))
+          }else setQuoteTick(t=>t+1)
+          setSubmitError(data?.error||'Shipping quote changed. Select the current delivery option.')
         } else if ((res.status === 409 || res.status === 400) && /shipping|method/i.test(data?.error ?? '')) {
           setQuoteTick((t) => t + 1)
           setSubmitError(data?.error || 'Shipping options changed — pick a method again.')

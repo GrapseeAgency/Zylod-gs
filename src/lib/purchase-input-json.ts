@@ -4,27 +4,39 @@
  * and historical idempotency fingerprints. */
 export function parsePurchaseInputJson(text: string) {
   const digits = new WeakMap<object, string>()
+  const quoteDigits = new WeakMap<object, Partial<Record<"expectedPrice"|"expectedShippingPrice",string>>>()
   let needsFallback = false
   const body = JSON.parse(text, function (this: object, key: string, value: unknown, context?: { source?: string }) {
     if (key === 'quantity' && typeof value === 'number') {
       if (typeof context?.source === 'string') digits.set(this, context.source)
       else needsFallback = true
     }
+    if ((key === 'expectedPrice' || key === 'expectedShippingPrice') && typeof value === 'number') {
+      if (typeof context?.source === 'string') {
+        const existing = quoteDigits.get(this) ?? {}
+        existing[key]=context.source
+        quoteDigits.set(this,existing)
+      } else needsFallback=true
+    }
     return value
   })
   // Older JS engines lack reviver source text. Only on those engines parse
   // a second view of the already valid JSON: keep complete JSON strings
   // untouched, and quote numeric tokens outside strings. This view is used
-  // only for the original quantity digits, never as the application payload.
+  // only for original quantity and optional reviewed shipping price digits, never as the application payload.
   const sourceBody = needsFallback ? JSON.parse(text.replace(
     /"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
     token => token.startsWith('"') ? token : JSON.stringify(token),
   )) : body
   const original = (row: unknown): unknown => row && typeof row === 'object'
     ? digits.get(row) ?? (row as { quantity?: unknown }).quantity : undefined
+  const originalQuote=(row:unknown,key:'expectedPrice'|'expectedShippingPrice'):unknown=>row&&typeof row==='object'
+    ? quoteDigits.get(row)?.[key] ?? (row as Record<string,unknown>)[key] : undefined
   return { body, quantity: original(sourceBody),
     itemQuantities: Array.isArray(sourceBody?.items) ? sourceBody.items.map(original) as unknown[] : [] as unknown[],
-    restockItemQuantities: Array.isArray(sourceBody?.restockItems) ? sourceBody.restockItems.map(original) as unknown[] : [] as unknown[] }
+    restockItemQuantities: Array.isArray(sourceBody?.restockItems) ? sourceBody.restockItems.map(original) as unknown[] : [] as unknown[],
+    expectedShippingPrice: originalQuote(sourceBody,'expectedShippingPrice'),
+    shippingChoiceExpectedPrices: Array.isArray(sourceBody?.shippingChoices)?sourceBody.shippingChoices.map((row:unknown)=>originalQuote(row,'expectedPrice')) as unknown[]:[] as unknown[] }
 }
 
 export async function readPurchaseInputJson(request: Request) {

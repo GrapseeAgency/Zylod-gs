@@ -16,6 +16,7 @@ import { notifyOrderMilestone } from '@/lib/notifications'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { buildAddressSnapshot } from '@/lib/addresses'
+import { assertExpectedShippingQuote, ShippingQuoteChangedError, isExactExpectedShippingPrice, matchesExpectedShippingDigits } from '@/lib/shipping-quote-precondition'
 import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { activePromotionFilter, resolveBestPromotionApplication, claimPromotionUsage } from '@/lib/promotions'
 import { PromotionUsageError } from '@/lib/promotions-errors'
@@ -64,9 +65,10 @@ const createDirectSchema = z.object({
     message: 'paymentMethod is required — choose wallet, bank transfer, mobile banking or cash on delivery',
   }),
   // Task 95: the shipping method the buyer picked for this shipment. The
-  // client NEVER sends a price — the server re-quotes the shipment against
-  // the live zones/methods/rates book.
+  // client may supply its reviewed price only as a precondition. The server
+  // re-quotes the shipment and calculates the fee.
   shippingMethodId: z.string().min(1).optional(),
+  expectedShippingPrice: z.number().refine(isExactExpectedShippingPrice,'Reviewed shipping price must be an exact nonnegative BDT amount.').optional(),
   acceptSeparateShipping: z.boolean().optional(),
 })
 
@@ -106,7 +108,10 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping } = parsed.data
+    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping, expectedShippingPrice } = parsed.data
+    if(expectedShippingPrice!==undefined&&(!shippingMethodId||!matchesExpectedShippingDigits(submitted?.expectedShippingPrice,expectedShippingPrice))) {
+      return NextResponse.json({error:'A reviewed shipping price requires a selected method and an exact nonnegative BDT amount.'},{status:400})
+    }
 
     // t196 ZERO-PAYMENT GATE: cash on delivery ships goods before any money
     // arrives, so an UNVERIFIED account must never be able to place one.
@@ -316,6 +321,7 @@ export async function POST(request: NextRequest) {
           const quoteSubtotal = exactShippingGoodsSubtotal([{unitPrice:resolved.unitPrice,quantity:qty,recordedSavings:pool.savings}]) ?? totalPrice
           const options = computeQuote(zones, methods, rates, shippingDistrict, weightKg, quoteSubtotal)
           const picked = options.find((o) => o.methodId === shippingMethodId)
+          assertExpectedShippingQuote(supplierId,shippingMethodId,expectedShippingPrice,picked)
           if (!picked) {
             throw new ShippingChoiceError(
               `The selected shipping method no longer covers this shipment (${weightKg}kg to ${shippingDistrict}) — refresh the shipping options and pick again`,
@@ -543,6 +549,9 @@ export async function POST(request: NextRequest) {
       if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
+      if (txError instanceof ShippingQuoteChangedError) {
+        return NextResponse.json(txError.response(),{status:409})
       }
       if (txError instanceof ShippingChoiceError) {
         return NextResponse.json({ error: txError.message }, { status: txError.status })
