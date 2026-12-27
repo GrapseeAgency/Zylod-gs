@@ -1,5 +1,9 @@
 'use client';
 
+import { parseCatalogInput } from '@/lib/catalog-precision';
+import { purchasableUnitLabel } from '@/lib/settlement-display';
+import { variantDraftHasValue, exactVariantTotal } from './product-form-fields';
+
 /**
  * Product variant matrix (Task 175-a) — REAL hydration + REAL save.
  *
@@ -125,15 +129,15 @@ function buildFullReplacePayload(p: ApiProduct, variants: VariantRow[]) {
         ...(v.title ? { title: v.title } : {}),
       })),
     variants: variants
-      .filter((v) => v.variantName.trim() && v.variantValue.trim())
+      .filter(variantDraftHasValue)
       .map((v) => ({
         ...(v.id?{id:v.id}:{}),
         variantName: v.variantName.trim(),
         variantValue: v.variantValue.trim(),
         ...(v.sku.trim() ? { sku: v.sku.trim() } : {}),
-        stockQuantity: v.stockQuantity.trim() === '' ? 0 : Number(v.stockQuantity),
+        stockQuantity: parseCatalogInput(v.stockQuantity),
         ...(v.priceOverride.trim()
-          ? { priceOverride: Number(v.priceOverride) }
+          ? { priceOverride: parseCatalogInput(v.priceOverride) }
           : { priceOverride: null }),
       })),
     priceTiers: p.priceTiers.map((t) => ({
@@ -219,7 +223,7 @@ export function ProductVariantMatrixPage() {
         variantName: groupName,
         variantValue: '',
         sku: '',
-        stockQuantity: '0',
+        stockQuantity: '',
         priceOverride: '',
       },
     ]);
@@ -238,17 +242,17 @@ export function ProductVariantMatrixPage() {
   const handleSave = async () => {
     if (saving || !product || !productId) return;
     // Validate before submit.
-    for (const r of rows) {
-      if (r.variantName.trim() && !r.variantValue.trim()) {
+    for (const r of rows.filter(variantDraftHasValue)) {
+      if (!r.variantName.trim() || !r.variantValue.trim()) {
         toast.error('Every variant value must be filled in (or remove the empty row).');
         return;
       }
-      if (r.stockQuantity.trim() !== '' && (!Number.isFinite(Number(r.stockQuantity)) || Number(r.stockQuantity) < 0)) {
-        toast.error('Variant stock must be a number ≥ 0.');
+      if (!Number.isFinite(parseCatalogInput(r.stockQuantity)) || parseCatalogInput(r.stockQuantity) < 0) {
+        toast.error('Enter explicit nonnegative variant stock with up to two decimal places.');
         return;
       }
-      if (r.priceOverride.trim() !== '' && (!Number.isFinite(Number(r.priceOverride)) || Number(r.priceOverride) <= 0)) {
-        toast.error('Variant price override must be a number > 0.');
+      if (r.priceOverride.trim() !== '' && (!Number.isFinite(parseCatalogInput(r.priceOverride)) || parseCatalogInput(r.priceOverride) <= 0)) {
+        toast.error('Enter a positive BDT override with up to two decimal places.');
         return;
       }
     }
@@ -333,7 +337,7 @@ export function ProductVariantMatrixPage() {
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Variant Matrix</h1>
           {product && (
             <span className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 truncate min-w-0">
-              {product.name}
+              {product.name} · {purchasableUnitLabel(product.unit,product.bundleSize)}
             </span>
           )}
         </div>
@@ -420,19 +424,20 @@ export function ProductVariantMatrixPage() {
                               className="sm:col-span-3 px-2 py-1.5 border border-gray-200 dark:border-gray-800 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
                             />
                             <input
-                              type="number"
-                              inputMode="numeric"
+                              type="text"
+                              inputMode="decimal"
                               value={row.stockQuantity}
                               onChange={(e) => updateRow(index, 'stockQuantity', e.target.value)}
+                              aria-label={`Variant ${index+1} stock`}
                               placeholder="Stock"
                               className="sm:col-span-2 px-2 py-1.5 border border-gray-200 dark:border-gray-800 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
                             />
                             <input
-                              type="number"
+                              type="text"
                               inputMode="decimal"
-                              step="0.01"
                               value={row.priceOverride}
                               onChange={(e) => updateRow(index, 'priceOverride', e.target.value)}
+                              aria-label={`Variant ${index+1} BDT price override`}
                               placeholder="Price ৳"
                               className="sm:col-span-3 px-2 py-1.5 border border-gray-200 dark:border-gray-800 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
                             />
@@ -468,7 +473,7 @@ export function ProductVariantMatrixPage() {
                 <div>
                   <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Total stock</p>
                   <p className="font-semibold text-gray-900 dark:text-gray-100">
-                    {rows.reduce((sum, r) => sum + (Number(r.stockQuantity) || 0), 0)}
+                    {Number.isFinite(exactVariantTotal(rows)) ? exactVariantTotal(rows) : 'Check stock counts'}
                   </p>
                 </div>
                 <div>

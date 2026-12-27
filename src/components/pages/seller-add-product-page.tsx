@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
 import { AccountGate } from '@/components/shared/account-gate';
+import { parseCatalogInput } from '@/lib/catalog-precision';
 import { productPayloadSchema } from '@/lib/product-contract';
 import { useListingCreationIntent } from '@/lib/listing-creation-client';
 import {
@@ -29,6 +30,9 @@ import {
   flattenApiCategories,
   parseBundleSize,
   parseWeightKg,
+  variantDraftHasValue,
+  tierDraftHasValue,
+  exactVariantTotal,
   uploadAndAttachVideo,
   type ApiCategoryRow,
   type ProductFormState,
@@ -39,12 +43,6 @@ import {
   type CategoryOption,
 } from '@/components/pages/product-form-fields';
 
-function optionalQty(value: string): number | null {
-  const t = value.trim();
-  if (t === '') return null;
-  const n = Number(t);
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : NaN; // NaN → surfaced by the Zod check
-}
 
 export function SellerAddProductPage() {
   const { goBack, navigate } = useNavigationStore();
@@ -110,13 +108,13 @@ export function SellerAddProductPage() {
   };
 
   const buildPayload = () => {
-    const moq = optionalQty(form.moq);
-    const maxOrderQty = optionalQty(form.maxOrderQty);
+    const moq = parseCatalogInput(form.moq);
+    const maxOrderQty = parseCatalogInput(form.maxOrderQty,2,true);
     const bundleSize = parseBundleSize(form.bundleSize);
     const weightKg = parseWeightKg(form.weightKg);
-    const stockQuantity = variants.some(v=>v.variantName.trim()&&v.variantValue.trim()) ? variants.filter(v=>v.variantName.trim()&&v.variantValue.trim()).reduce((sum,v)=>sum+Number(v.stockQuantity),0) : form.stockQuantity.trim() === '' ? NaN : Number(form.stockQuantity);
+    const stockQuantity = variants.some(variantDraftHasValue) ? exactVariantTotal(variants) : parseCatalogInput(form.stockQuantity);
     // Task 57-b: '' = platform default (omit); otherwise decimal ≥ 0.
-    const stockAlertThreshold = form.stockAlertThreshold.trim() === '' ? null : Number(form.stockAlertThreshold);
+    const stockAlertThreshold = parseCatalogInput(form.stockAlertThreshold,2,true);
     const readyImages = images.filter((img) => img.status === 'ready');
 
     return {
@@ -131,7 +129,7 @@ export function SellerAddProductPage() {
       weightKg,
       moq,
       ...(maxOrderQty !== null ? { maxOrderQty } : { maxOrderQty: null }),
-      basePrice: form.basePrice.trim() === '' ? NaN : Number(form.basePrice),
+      basePrice: parseCatalogInput(form.basePrice),
       currency: 'BDT' as const,
       stockQuantity,
       stockAlertThreshold,
@@ -151,20 +149,20 @@ export function SellerAddProductPage() {
           ...(v.title.trim() ? { title: v.title.trim() } : {}),
         })),
       variants: variants
-        .filter((v) => v.variantName.trim() && v.variantValue.trim())
+        .filter(variantDraftHasValue)
         .map((v) => ({
           variantName: v.variantName.trim(),
           variantValue: v.variantValue.trim(),
           ...(v.sku.trim() ? { sku: v.sku.trim() } : {}),
-          stockQuantity: v.stockQuantity.trim() === '' ? NaN : Number(v.stockQuantity),
-          ...(v.priceOverride.trim() ? { priceOverride: Number(v.priceOverride) } : { priceOverride: null }),
+          stockQuantity: parseCatalogInput(v.stockQuantity),
+          ...(v.priceOverride.trim() ? { priceOverride: parseCatalogInput(v.priceOverride) } : { priceOverride: null }),
         })),
       priceTiers: tiers
-        .filter((t) => t.minQty.trim() !== '' || t.pricePerUnit.trim() !== '')
+        .filter(tierDraftHasValue)
         .map((t) => ({
-          minQty: t.minQty.trim() === '' ? NaN : Number(t.minQty),
-          ...(t.maxQty.trim() !== '' ? { maxQty: Number(t.maxQty) } : { maxQty: null }),
-          pricePerUnit: t.pricePerUnit.trim() === '' ? NaN : Number(t.pricePerUnit),
+          minQty: parseCatalogInput(t.minQty),
+          ...(t.maxQty.trim() !== '' ? { maxQty: parseCatalogInput(t.maxQty) } : { maxQty: null }),
+          pricePerUnit: parseCatalogInput(t.pricePerUnit),
         })),
     };
   };
@@ -200,19 +198,6 @@ export function SellerAddProductPage() {
       setError(message);toast.error(message);return
     }
 
-    const bundleSizeNumber = Number(form.bundleSize);
-    if (
-      form.unit !== 'pcs' &&
-      form.bundleSize.trim() !== '' &&
-      (!Number.isFinite(bundleSizeNumber) || bundleSizeNumber <= 1)
-    ) {
-      const message = 'Bundle size must be greater than 1 (units per bundle) — or leave it empty for single units.';
-      setError(message);
-      toast.error(message);
-      return;
-    }
-
-    // Client-side validation with the SAME contract the server enforces.
     const payload = buildPayload();
     const parsed = productPayloadSchema.safeParse(payload);
     if (!parsed.success) {

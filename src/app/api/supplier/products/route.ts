@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
-import { productPayloadSchema, slugifyProductName } from '@/lib/product-contract'
+import { productPayloadSchema, legacyProductPayloadSchema, slugifyProductName } from '@/lib/product-contract'
+import { readCatalogInputJson, catalogIssueMap } from '@/lib/catalog-precision'
 import crypto from 'crypto'
 import type { Prisma, sellerProductCreateReceipts } from '@prisma/client'
 import { acquireSellerUpload } from '@/lib/seller-upload-intent'
@@ -135,17 +136,21 @@ export async function GET(request: NextRequest) {
   }
 }
 
-type CreateAttempt = {supplierId:string;key:string;hash:string}
+type CreateAttempt = {supplierId:string;key:string;legacyHash:string;strictHash:string|null}
+const strictPrefix='catalog-v1:'
 class CatalogCreateConflict extends Error {}
 function changedIntent(){return NextResponse.json({error:'This listing creation intent belongs to a different product request. Recover the recorded listing before starting another.',code:'PRODUCT_CREATE_INTENT_CONFLICT'},{status:409})}
-function replayCreation(row:sellerProductCreateReceipts,hash:string){
-  if(row.requestHash!==hash)return changedIntent()
+function replayCreation(row:sellerProductCreateReceipts,attempt:CreateAttempt){
+  // Historical receipts retain their prior normalized fingerprint; only a
+  // prior receipt can use it. Fresh writes use exact validated terms.
+  const hash=row.requestHash.startsWith(strictPrefix)?attempt.strictHash:attempt.legacyHash
+  if(!hash||row.requestHash!==hash)return changedIntent()
   const recorded=JSON.parse(row.responseJson)
   return NextResponse.json({...recorded,replayed:true,message:'Recovered the recorded listing creation. Open your listings for its current product and moderation state.'})
 }
 async function recoverCreation(attempt:CreateAttempt){
   const row=await db.sellerProductCreateReceipts.findUnique({where:{supplierId_requestKey:{supplierId:attempt.supplierId,requestKey:attempt.key}}})
-  return row?replayCreation(row,attempt.hash):null
+  return row?replayCreation(row,attempt):null
 }
 
 export async function POST(request: NextRequest) {
@@ -167,20 +172,20 @@ export async function POST(request: NextRequest) {
   let release=()=>{}
 
   try {
-    const body = await request.json().catch(() => null)
-    const parsed = productPayloadSchema.safeParse(body)
-    if (!parsed.success) {
-      const flattened = parsed.error.flatten()
-      const firstFieldIssue = Object.values(flattened.fieldErrors)[0]?.[0]
-      return NextResponse.json(
-        {
-          error: flattened.formErrors[0] ?? firstFieldIssue ?? 'Invalid product payload',
-          issues: flattened.fieldErrors,
-        },
-        { status: 400 }
-      )
+    const {body,issues:rawIssues}=await readCatalogInputJson(request)
+    const legacy=legacyProductPayloadSchema.safeParse(body)
+    if(!legacy.success){
+      const flattened=legacy.error.flatten()
+      return NextResponse.json({error:flattened.formErrors[0]??Object.values(flattened.fieldErrors)[0]?.[0]??'Invalid product payload',issues:flattened.fieldErrors},{status:400})
     }
-    const payload = parsed.data
+    const parsed=productPayloadSchema.safeParse(body)
+    const payload=parsed.success&&rawIssues.length===0?parsed.data:null
+    const exactError=()=>{
+      if(rawIssues.length)return NextResponse.json({error:rawIssues[0].message,issues:catalogIssueMap(rawIssues),code:'PRODUCT_TERMS_PRECISION'},{status:400})
+      if(!parsed.success){const flattened=parsed.error.flatten();return NextResponse.json({error:flattened.formErrors[0]??Object.values(flattened.fieldErrors)[0]?.[0]??'Invalid exact product terms',issues:flattened.fieldErrors,code:'PRODUCT_TERMS_PRECISION'},{status:400})}
+      return NextResponse.json({error:'Invalid exact product terms',code:'PRODUCT_TERMS_PRECISION'},{status:400})
+    }
+    if(!key&&!payload)return exactError()
 
     // REAL supplier resolution — never fabricate a profile (de-fake mandate).
     const profile = await resolveSupplierProfile(auth.user.id)
@@ -192,14 +197,16 @@ export async function POST(request: NextRequest) {
     }
 
     if(key){
-      attempt={supplierId:profile.id,key,hash:crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex')}
+      attempt={supplierId:profile.id,key,legacyHash:crypto.createHash('sha256').update(JSON.stringify(legacy.data)).digest('hex'),strictHash:payload?strictPrefix+crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'):null}
       release=await acquireSellerUpload('listing:'+profile.id,key)
       const previous=await recoverCreation(attempt)
       if(previous)return previous
+      if(!payload)return exactError()
       const newLimit=checkRateLimit(request,'supplier-products-write',WRITE_LIMIT.limit,WRITE_LIMIT.windowMs)
       if(!newLimit.ok)return rateLimitResponse(newLimit)
     }
 
+    if(!payload)return exactError()
     const thumbnailUrl =
       payload.thumbnailUrl?.trim() || (payload.images.length > 0 ? payload.images[0].imageUrl : null)
 
@@ -315,10 +322,10 @@ export async function POST(request: NextRequest) {
       })
 
       const response={success:true,data:product,replayed:false,message:'Product created — it is pending admin review before buyers can see it'}
-      if(currentAttempt)await tx.sellerProductCreateReceipts.create({data:{supplierId:profile.id,actorId,requestKey:currentAttempt.key,requestHash:currentAttempt.hash,productId:product.id,responseJson:JSON.stringify(response)}})
+      if(currentAttempt)await tx.sellerProductCreateReceipts.create({data:{supplierId:profile.id,actorId,requestKey:currentAttempt.key,requestHash:currentAttempt.strictHash!,productId:product.id,responseJson:JSON.stringify(response)}})
       return {replayed:false as const,response}
     },{maxWait:8_000,timeout:30_000})
-    if(created.replayed)return replayCreation(created.prior,currentAttempt!.hash)
+    if(created.replayed)return replayCreation(created.prior,currentAttempt!)
     return NextResponse.json(created.response,{status:201})
   } catch (error) {
     if(attempt){try{const previous=await recoverCreation(attempt);if(previous)return previous}catch{}}

@@ -29,6 +29,7 @@
  *   - at most ONE open-ended tier (maxQty null) and it must be the last tier
  */
 import { z } from 'zod'
+import { catalogPrecisionIssues } from './catalog-precision'
 
 /** The exact unit values stored in products.unit (schema comment). */
 export const PRODUCT_UNITS = ['pcs', 'dozen', 'kg', 'carton', 'box', 'set', 'bundle'] as const
@@ -126,7 +127,9 @@ export const productVariantSchema = z.object({
     .optional(),
 })
 
-export const productPayloadSchema = z
+/** Original normalized shape only for recovering a previously recorded legacy
+ * creation receipt. Do not use it to accept fresh product writes. */
+export const legacyProductPayloadSchema = z
   .object({
     expectedInventoryRevision: z.number().int().min(0).optional(),
     expectedUpdatedAt: z.string().datetime({offset:true}).optional(),
@@ -208,6 +211,13 @@ export const productPayloadSchema = z
       }
     })
   })
+
+// Validate the original in-memory digits before the historical shape's
+// bundle/weight normalization. Raw HTTP lexemes are additionally checked
+// by readCatalogInputJson before a fresh write.
+export const productPayloadSchema=z.unknown().superRefine((input,ctx)=>{
+  for(const issue of catalogPrecisionIssues(input))ctx.addIssue({code:'custom',path:issue.path,message:issue.message})
+}).pipe(legacyProductPayloadSchema)
 
 export type ProductPayload = z.infer<typeof productPayloadSchema>
 

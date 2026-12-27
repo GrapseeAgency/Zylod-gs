@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { productPayloadSchema } from '@/lib/product-contract'
+import { readCatalogInputJson, catalogIssueMap } from '@/lib/catalog-precision'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyBackInStock } from '@/lib/stock-alerts'
 import { notifyPriceDrop } from '@/lib/price-alerts'
@@ -121,7 +122,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Product not found' }, { status: 404 })
     }
 
-    const body = await request.json().catch(() => null)
+    const {body,issues:rawIssues}=await readCatalogInputJson(request)
     if (body === null || typeof body !== 'object') {
       return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
     }
@@ -159,6 +160,7 @@ export async function PATCH(
 
     // Complete edit contract: tiers/media can be replaced, but exact SKU
     // identities and current stock are not disposable child rows.
+    if(rawIssues.length)return NextResponse.json({error:rawIssues[0].message,issues:catalogIssueMap(rawIssues),code:'PRODUCT_TERMS_PRECISION'},{status:400})
     const parsed = productPayloadSchema.safeParse(body)
     if (!parsed.success) {
       const flattened = parsed.error.flatten()

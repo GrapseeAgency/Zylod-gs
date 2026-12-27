@@ -1,5 +1,8 @@
 'use client';
 
+import { parseCatalogInput } from '@/lib/catalog-precision';
+import { purchasableUnitLabel } from '@/lib/settlement-display';
+
 /**
  * Bulk Price Update (Task 175-b) — REAL hydration + REAL save.
  *
@@ -184,8 +187,8 @@ export function BulkPriceUpdatePage() {
     for (const p of products) {
       const e = edits[p.id];
       if (!e) continue;
-      const priceChanged = Number(e.basePrice) !== p.basePrice;
-      const moqChanged = Number(e.moq) !== p.moq;
+      const priceChanged = parseCatalogInput(e.basePrice) !== p.basePrice;
+      const moqChanged = parseCatalogInput(e.moq) !== p.moq;
       if (priceChanged || moqChanged) n++;
     }
     return n;
@@ -201,17 +204,17 @@ export function BulkPriceUpdatePage() {
     for (const p of products) {
       const e = edits[p.id];
       if (!e) continue;
-      const priceChanged = Number(e.basePrice) !== p.basePrice;
-      const moqChanged = Number(e.moq) !== p.moq;
+      const priceChanged = parseCatalogInput(e.basePrice) !== p.basePrice;
+      const moqChanged = parseCatalogInput(e.moq) !== p.moq;
       if (!priceChanged && !moqChanged) continue;
-      const price = Number(e.basePrice);
-      const moq = Number(e.moq);
+      const price = parseCatalogInput(e.basePrice);
+      const moq = parseCatalogInput(e.moq);
       if (!Number.isFinite(price) || price <= 0) {
-        toast.error(`"${p.name}": price must be greater than 0.`);
+        toast.error(`"${p.name}": price must be positive BDT with up to two decimal places.`);
         return;
       }
-      if (!Number.isFinite(moq) || moq < 1 || !Number.isInteger(moq)) {
-        toast.error(`"${p.name}": MOQ must be a whole number ≥ 1.`);
+      if (!Number.isFinite(moq) || moq <= 0) {
+        toast.error(`"${p.name}": MOQ must be positive with up to two decimal places.`);
         return;
       }
     }
@@ -222,8 +225,8 @@ export function BulkPriceUpdatePage() {
     for (const p of products) {
       const e = edits[p.id];
       if (!e) continue;
-      const price = Number(e.basePrice);
-      const moq = Number(e.moq);
+      const price = parseCatalogInput(e.basePrice);
+      const moq = parseCatalogInput(e.moq);
       const priceChanged = price !== p.basePrice;
       const moqChanged = moq !== p.moq;
       if (!priceChanged && !moqChanged) continue;
@@ -364,23 +367,22 @@ export function BulkPriceUpdatePage() {
 
               {products.map((p) => {
                 const e = edits[p.id] ?? { basePrice: String(p.basePrice), moq: String(p.moq) };
-                const priceChanged = Number(e.basePrice) !== p.basePrice;
-                const moqChanged = Number(e.moq) !== p.moq;
+                const priceChanged = parseCatalogInput(e.basePrice) !== p.basePrice;
+                const moqChanged = parseCatalogInput(e.moq) !== p.moq;
                 const dirty = priceChanged || moqChanged;
                 return (
                   <div key={p.id} className="grid grid-cols-12 gap-2 px-4 py-3 border-b border-gray-100 dark:border-gray-800 last:border-0 items-center">
                     <div className="col-span-12 md:col-span-6 min-w-0">
                       <div className="font-medium text-sm text-gray-900 dark:text-gray-100 truncate">{p.name}</div>
                       <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 truncate">
-                        {p.sku || 'no SKU'} · {p.category?.name || 'Uncategorized'} · {p.unit}
+                        {p.sku || 'no SKU'} · {p.category?.name || 'Uncategorized'} · {purchasableUnitLabel(p.unit,p.bundleSize)}
                       </div>
                     </div>
                     <div className="col-span-6 md:col-span-2 flex items-center justify-end gap-2">
                       <input
-                        type="number"
+                        type="text"
                         inputMode="decimal"
-                        step="0.01"
-                        min="0"
+                        aria-label={`Base price for ${p.name} (BDT)`}
                         value={e.basePrice}
                         onChange={(ev) => updateEdit(p.id, 'basePrice', ev.target.value)}
                         className={`w-24 px-2 py-1.5 bg-gray-50 dark:bg-gray-950 border rounded text-sm text-right text-gray-900 dark:text-gray-100 focus:outline-none ${priceChanged ? 'border-primary' : 'border-gray-200 dark:border-gray-800 focus:border-primary'}`}
@@ -388,17 +390,16 @@ export function BulkPriceUpdatePage() {
                     </div>
                     <div className="col-span-6 md:col-span-2 flex items-center justify-end gap-2">
                       <input
-                        type="number"
-                        inputMode="numeric"
-                        step="1"
-                        min="1"
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={`MOQ for ${p.name}`}
                         value={e.moq}
                         onChange={(ev) => updateEdit(p.id, 'moq', ev.target.value)}
                         className={`w-20 px-2 py-1.5 bg-gray-50 dark:bg-gray-950 border rounded text-sm text-right text-gray-900 dark:text-gray-100 focus:outline-none ${moqChanged ? 'border-primary' : 'border-gray-200 dark:border-gray-800 focus:border-primary'}`}
                       />
                     </div>
                     <div className="col-span-12 md:col-span-2 text-right text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500">
-                      {money(p.stockQuantity)} {p.unit}
+                      {money(p.stockQuantity)} {purchasableUnitLabel(p.unit,p.bundleSize)}
                       {dirty && <span className="ml-1 text-xs text-primary">·edited</span>}
                     </div>
                   </div>

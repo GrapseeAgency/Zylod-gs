@@ -1,5 +1,8 @@
 'use client';
 
+import { parseCatalogInput } from '@/lib/catalog-precision';
+import { purchasableUnitLabel, formatSettlementBdt } from '@/lib/settlement-display';
+
 /**
  * Product pricing tiers (Task 175-a) — REAL hydration + REAL chart + REAL save.
  *
@@ -126,11 +129,11 @@ function buildFullReplacePayload(p: ApiProduct, tiers: TierRow[]) {
       ...(v.priceOverride != null ? { priceOverride: v.priceOverride } : { priceOverride: null }),
     })),
     priceTiers: tiers
-      .filter((t) => t.minQty.trim() !== '' || t.pricePerUnit.trim() !== '')
+      .filter((t) => t.minQty.trim() !== '' || t.maxQty.trim() !== '' || t.pricePerUnit.trim() !== '')
       .map((t) => ({
-        minQty: t.minQty.trim() === '' ? NaN : Number(t.minQty),
-        ...(t.maxQty.trim() !== '' ? { maxQty: Number(t.maxQty) } : { maxQty: null }),
-        pricePerUnit: t.pricePerUnit.trim() === '' ? NaN : Number(t.pricePerUnit),
+        minQty: t.minQty.trim() === '' ? NaN : parseCatalogInput(t.minQty),
+        ...(t.maxQty.trim() !== '' ? { maxQty: parseCatalogInput(t.maxQty) } : { maxQty: null }),
+        pricePerUnit: t.pricePerUnit.trim() === '' ? NaN : parseCatalogInput(t.pricePerUnit),
       })),
   };
 }
@@ -211,12 +214,12 @@ export function ProductPricingTiersPage() {
   const basePrice = product?.basePrice ?? 0;
   const chartData = tiers
     .map((t) => {
-      const qty = Number(t.minQty);
-      const price = Number(t.pricePerUnit);
+      const qty = parseCatalogInput(t.minQty);
+      const price = parseCatalogInput(t.pricePerUnit);
       return {
         qty: Number.isFinite(qty) ? qty : 0,
         price: Number.isFinite(price) ? price : 0,
-        maxQty: t.maxQty.trim() === '' ? null : Number(t.maxQty),
+        maxQty: t.maxQty.trim() === '' ? null : parseCatalogInput(t.maxQty),
         raw: t,
       };
     })
@@ -226,35 +229,35 @@ export function ProductPricingTiersPage() {
   const handleSave = async () => {
     if (saving || !product || !productId) return;
     // Validate before submit.
-    const filled = tiers.filter((t) => t.minQty.trim() !== '' || t.pricePerUnit.trim() !== '');
+    const filled = tiers.filter((t) => t.minQty.trim() !== '' || t.maxQty.trim() !== '' || t.pricePerUnit.trim() !== '');
     for (const t of filled) {
-      if (t.minQty.trim() === '' || !Number.isFinite(Number(t.minQty)) || Number(t.minQty) <= 0) {
-        toast.error('Every tier needs a minimum quantity greater than 0.');
+      if (t.minQty.trim() === '' || !Number.isFinite(parseCatalogInput(t.minQty)) || parseCatalogInput(t.minQty) <= 0) {
+        toast.error('Every tier needs a positive minimum quantity with up to two decimal places.');
         return;
       }
-      if (t.pricePerUnit.trim() === '' || !Number.isFinite(Number(t.pricePerUnit)) || Number(t.pricePerUnit) <= 0) {
-        toast.error('Every tier needs a price per unit greater than 0.');
+      if (t.pricePerUnit.trim() === '' || !Number.isFinite(parseCatalogInput(t.pricePerUnit)) || parseCatalogInput(t.pricePerUnit) <= 0) {
+        toast.error('Every tier needs a positive BDT price with up to two decimal places.');
         return;
       }
-      if (Number(t.pricePerUnit) > basePrice) {
+      if (parseCatalogInput(t.pricePerUnit) > basePrice) {
         toast.error(`Tier at ${t.minQty} units: tier price must be ≤ the base price (৳${basePrice}).`);
         return;
       }
-      if (t.maxQty.trim() !== '' && (!Number.isFinite(Number(t.maxQty)) || Number(t.maxQty) < Number(t.minQty))) {
+      if (t.maxQty.trim() !== '' && (!Number.isFinite(parseCatalogInput(t.maxQty)) || parseCatalogInput(t.maxQty) < parseCatalogInput(t.minQty))) {
         toast.error(`Tier at ${t.minQty} units: max quantity must be ≥ min quantity.`);
         return;
       }
     }
     // Sort + overlap check (mirror the server superRefine).
-    const sorted = [...filled].sort((a, b) => Number(a.minQty) - Number(b.minQty));
+    const sorted = [...filled].sort((a, b) => parseCatalogInput(a.minQty) - parseCatalogInput(b.minQty));
     for (let i = 1; i < sorted.length; i++) {
       const prev = sorted[i - 1];
       const cur = sorted[i];
-      if (Number(cur.minQty) <= Number(prev.minQty)) {
+      if (parseCatalogInput(cur.minQty) <= parseCatalogInput(prev.minQty)) {
         toast.error('Tier minimum quantities must strictly increase.');
         return;
       }
-      if (prev.maxQty.trim() !== '' && Number(cur.minQty) <= Number(prev.maxQty)) {
+      if (prev.maxQty.trim() !== '' && parseCatalogInput(cur.minQty) <= parseCatalogInput(prev.maxQty)) {
         toast.error(`Tier at ${cur.minQty} overlaps the tier ending at ${prev.maxQty}.`);
         return;
       }
@@ -344,7 +347,7 @@ export function ProductPricingTiersPage() {
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Pricing Tiers</h1>
           {product && (
             <span className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 truncate min-w-0">
-              {product.name} · base ৳{basePrice}/{product.unit}
+              {product.name} · base {formatSettlementBdt(basePrice)}/{purchasableUnitLabel(product.unit,product.bundleSize)}
             </span>
           )}
         </div>
@@ -365,7 +368,7 @@ export function ProductPricingTiersPage() {
                 <h2 className="font-semibold text-gray-900 dark:text-gray-100">Volume discount curve</h2>
                 <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">
                   Each bar shows the per-unit price buyers pay at that quantity break. The dashed line is
-                  the list price (৳{basePrice}/{product?.unit}) — discount tiers fall below it.
+                  the list price ({formatSettlementBdt(basePrice)}/{purchasableUnitLabel(product?.unit,product?.bundleSize)}) — discount tiers fall below it.
                 </p>
               </div>
 
@@ -448,7 +451,7 @@ export function ProductPricingTiersPage() {
                     <div className="col-span-1" />
                   </div>
                   {tiers.map((tier, i) => {
-                    const price = Number(tier.pricePerUnit);
+                    const price = parseCatalogInput(tier.pricePerUnit);
                     const discount =
                       basePrice > 0 && Number.isFinite(price) && price > 0
                         ? Math.round((1 - price / basePrice) * 100)
@@ -459,27 +462,29 @@ export function ProductPricingTiersPage() {
                         className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center"
                       >
                         <input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
                           value={tier.minQty}
                           onChange={(e) => updateTier(i, 'minQty', e.target.value)}
+                          aria-label={`Tier ${i+1} minimum quantity`}
                           placeholder="Min qty"
                           className="sm:col-span-3 px-3 py-2 border border-gray-200 dark:border-gray-800 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
                         />
                         <input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
                           value={tier.maxQty}
                           onChange={(e) => updateTier(i, 'maxQty', e.target.value)}
+                          aria-label={`Tier ${i+1} maximum quantity`}
                           placeholder="Max (blank=open)"
                           className="sm:col-span-3 px-3 py-2 border border-gray-200 dark:border-gray-800 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
                         />
                         <input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
-                          step="0.01"
                           value={tier.pricePerUnit}
                           onChange={(e) => updateTier(i, 'pricePerUnit', e.target.value)}
+                          aria-label={`Tier ${i+1} BDT price`}
                           placeholder="Price / unit"
                           className="sm:col-span-3 px-3 py-2 border border-gray-200 dark:border-gray-800 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
                         />

@@ -17,6 +17,7 @@
 import React, { useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
 import { ImagePlus, Link2, Loader2, Plus, Trash2, Video as VideoIcon, X } from 'lucide-react';
+import { parseCatalogInput } from '@/lib/catalog-precision';
 import { PRODUCT_UNITS, PRODUCT_UNIT_LABELS, type ProductUnit } from '@/lib/product-contract';
 
 /**
@@ -40,7 +41,7 @@ export interface ProductFormState {
   sku: string;
   description: string;
   unit: ProductUnit;
-  /** '' = plain single units (products.bundleSize null). Decimal, > 1. */
+  /** '' = plain single units (products.bundleSize null). Decimal >= 1; 1 = plain unit. */
   bundleSize: string;
   /** '' = no weight filed (products.weightKg null). Decimal kg > 0, per ONE purchasable unit. (Task 95) */
   weightKg: string;
@@ -133,21 +134,18 @@ export const EMPTY_PRODUCT_FORM: ProductFormState = {
   isActive: true,
 };
 
-/** Parse the bundle-size input: '' → null (plain units); garbage → NaN (surfaced by Zod). */
-export function parseBundleSize(value: string): number | null {
-  const t = value.trim();
-  if (t === '') return null;
-  const n = Number(t);
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : NaN;
-}
-
-/** Task 95: '' = no weight filed (null); otherwise a positive decimal in kg
- *  (per ONE purchasable unit) rounded to 3 dp. NaN = malformed input. */
-export function parseWeightKg(value: string): number | null {
-  const t = value.trim();
-  if (t === '') return null;
-  const n = Number(t);
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) / 1000 : NaN;
+/** Blank means no separate pack or no measured weight; no rounding. */
+export const parseBundleSize = (value:string) => parseCatalogInput(value,2,true);
+export const parseWeightKg = (value:string) => parseCatalogInput(value,3,true);
+export const variantDraftHasValue = (v:VariantRow) =>
+  Boolean(v.id || [v.variantName,v.variantValue,v.sku,v.stockQuantity,v.priceOverride].some(x=>x.trim()));
+export const tierDraftHasValue = (t:TierRow) =>
+  [t.minQty,t.maxQty,t.pricePerUnit].some(x=>x.trim());
+export function exactVariantTotal(rows:VariantRow[]):number {
+  const counts=rows.filter(variantDraftHasValue).map(v=>parseCatalogInput(v.stockQuantity) ?? NaN);
+  if(counts.some(n=>!Number.isFinite(n)))return NaN;
+  const ticks=counts.reduce((sum,n)=>sum+Math.round(n*100),0);
+  return Number.isSafeInteger(ticks)?ticks/100:NaN;
 }
 
 /** Real GET /api/categories row (root categories with nested children). */
@@ -185,20 +183,20 @@ export function computeTierErrors(tiers: TierRow[], basePrice: number): { rowErr
   let global = '';
 
   const parsed = tiers.map((t) => ({
-    minQty: t.minQty.trim() === '' ? null : Number(t.minQty),
-    maxQty: t.maxQty.trim() === '' ? null : Number(t.maxQty),
-    pricePerUnit: t.pricePerUnit.trim() === '' ? null : Number(t.pricePerUnit),
+    minQty: parseCatalogInput(t.minQty,2,true),
+    maxQty: parseCatalogInput(t.maxQty,2,true),
+    pricePerUnit: parseCatalogInput(t.pricePerUnit,2,true),
   }));
 
   parsed.forEach((t, i) => {
-    if (t.minQty !== null && (!Number.isInteger(t.minQty) || t.minQty < 1)) {
-      rowErrors[i].minQty = 'Min qty must be a whole number ≥ 1';
+    if (t.minQty !== null && (!Number.isFinite(t.minQty) || t.minQty <= 0)) {
+      rowErrors[i].minQty = 'Enter a positive minimum quantity with up to two decimal places';
     }
-    if (t.maxQty !== null && (!Number.isInteger(t.maxQty) || t.maxQty < 1)) {
-      rowErrors[i].maxQty = 'Max qty must be a whole number ≥ 1';
+    if (t.maxQty !== null && (!Number.isFinite(t.maxQty) || t.maxQty <= 0)) {
+      rowErrors[i].maxQty = 'Enter a positive maximum quantity with up to two decimal places';
     }
     if (t.pricePerUnit !== null && (!(t.pricePerUnit > 0) || !Number.isFinite(t.pricePerUnit))) {
-      rowErrors[i].pricePerUnit = 'Price must be greater than 0';
+      rowErrors[i].pricePerUnit = 'Price must be positive with up to two decimal places';
     } else if (t.pricePerUnit !== null && Number.isFinite(basePrice) && basePrice > 0 && t.pricePerUnit > basePrice) {
       rowErrors[i].pricePerUnit = 'Tier price must be ≤ the base price';
     }
@@ -341,34 +339,24 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
   // Task 67-b: the paste-a-link input's current value.
   const [videoLink, setVideoLink] = useState('');
 
-  const basePriceNumber = Number(form.basePrice);
+  const basePriceNumber = parseCatalogInput(form.basePrice) ?? NaN;
   const { rowErrors: tierErrors, global: tierGlobalError } = computeTierErrors(tiers, basePriceNumber);
-
-  // Task 55-c bundle semantics: the optional bundle-size input appears for
-  // every multi-unit type (anything but plain 'pcs'). Selecting 'bundle'
-  // prefills the wholesale default (50); switching back to 'pcs' clears it.
-  const showBundleSizeInput = form.unit !== 'pcs';
-  const bundleSizeNumber = Number(form.bundleSize);
-  const bundleSizeError =
-    form.bundleSize.trim() !== '' && (!Number.isFinite(bundleSizeNumber) || bundleSizeNumber <= 1)
-      ? 'Bundle size must be greater than 1 (units per bundle)'
-      : undefined;
-
-  // Task 95: optional per-unit weight feeding the checkout courier quotes.
-  const weightKgNumber = Number(form.weightKg);
-  const weightKgError =
-    form.weightKg.trim() !== '' && (!Number.isFinite(weightKgNumber) || weightKgNumber <= 0)
-      ? 'Weight must be a positive number of kg'
-      : undefined;
-
-  const handleUnitChange = (nextUnit: ProductUnit) => {
-    if (nextUnit === 'pcs') {
-      onFormChange({ unit: nextUnit, bundleSize: '' });
-    } else if (nextUnit === 'bundle' && form.bundleSize.trim() === '') {
-      onFormChange({ unit: nextUnit, bundleSize: '50' });
-    } else {
-      onFormChange({ unit: nextUnit });
-    }
+  const pack = parseBundleSize(form.bundleSize);
+  const bundleSizeError = pack!==null && (!Number.isFinite(pack)||pack<1)
+    ? 'Enter at least one base unit with up to two decimal places, or leave the pack blank.' : undefined;
+  const weight = parseWeightKg(form.weightKg);
+  const weightKgError = weight!==null && (!Number.isFinite(weight)||weight<=0)
+    ? 'Weight must be positive kg, with up to three decimal places.' : undefined;
+  const purchaseBasis = pack!==null && pack>1 ? `bundle (${pack} ${form.unit})` : form.unit==='pcs'?'piece':form.unit;
+  const handleUnitChange = (nextUnit:ProductUnit) => {
+    if(nextUnit!==form.unit)onFormChange({unit:nextUnit,bundleSize:'',weightKg:''});
+  };
+  const handlePackChange = (value:string) => {
+    const next=parseBundleSize(value);
+    // A measurement for a different pack is not a measured weight for this
+    // pack. Clear it when the physical basis changes; never guess a weight.
+    const sameBasis=(pack??1)===(next??1);
+    onFormChange({bundleSize:value,...(!sameBasis?{weightKg:''}:{})});
   };
 
   const handleImagesSelected = async (files: FileList | null) => {
@@ -601,12 +589,11 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
 
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-1">
-            <label htmlFor="pf-base-price" className="text-sm font-medium text-gray-700 dark:text-gray-300">Base price (BDT)</label>
+            <label htmlFor="pf-base-price" className="text-sm font-medium text-gray-700 dark:text-gray-300">Base price per {purchaseBasis} (BDT)</label>
             <input
               id="pf-base-price"
-              type="number"
-              min="0.01"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
               value={form.basePrice}
               onChange={(e) => onFormChange({ basePrice: e.target.value })}
               required
@@ -628,24 +615,23 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
               ))}
             </select>
           </div>
-          {showBundleSizeInput && (
+          {(
             <div className="space-y-1">
               <label htmlFor="pf-bundle-size" className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Bundle size{form.unit === 'kg' ? ' (kg)' : ''} <span className="text-gray-400 dark:text-gray-500">(units per bundle, optional)</span>
+                Bundle size ({form.unit}) <span className="text-gray-400 dark:text-gray-500">(units per bundle, optional)</span>
               </label>
               <input
                 id="pf-bundle-size"
-                type="number"
-                min="1.5"
-                step="0.5"
+                type="text"
+                inputMode="decimal"
                 value={form.bundleSize}
-                onChange={(e) => onFormChange({ bundleSize: e.target.value })}
+                onChange={(e) => handlePackChange(e.target.value)}
                 className={inputClass}
-                placeholder={form.unit === 'bundle' ? 'e.g., 50' : 'Leave empty to sell single units'}
+                placeholder="Leave blank for a single unit"
               />
               <FieldError message={bundleSizeError} />
               <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                Buyers pay per bundle — e.g. 50 pcs per bundle at ৳450 shows ≈ ৳9/pc on the product page.
+                Enter the actual base units in one purchased pack. Blank or 1 means one base unit. Price, order quantity and stock count use the purchased pack.
               </p>
             </div>
           )}
@@ -653,13 +639,12 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
               against the shipment weight. Empty = honest "settles with supplier". */}
           <div className="space-y-1">
             <label htmlFor="pf-weight-kg" className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Weight per {form.unit === 'bundle' ? 'bundle' : form.unit === 'pcs' ? 'piece' : form.unit} <span className="text-gray-400 dark:text-gray-500">(kg, optional)</span>
+              Weight per {purchaseBasis} <span className="text-gray-400 dark:text-gray-500">(kg, optional)</span>
             </label>
             <input
               id="pf-weight-kg"
-              type="number"
-              min="0.001"
-              step="any"
+              type="text"
+              inputMode="decimal"
               value={form.weightKg}
               onChange={(e) => onFormChange({ weightKg: e.target.value })}
               className={inputClass}
@@ -667,19 +652,17 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
             />
             <FieldError message={weightKgError} />
             <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">
-              Buyers see live courier prices for their district at checkout, quoted against this weight. Leave it
-              empty and shipping is settled directly with you.
+              Enter the measured total weight of one purchased {purchaseBasis}. Configured checkout delivery quotes use this weight. If unknown, leave blank; shipping may need a separate supplier agreement.
             </p>
           </div>
           <div className="space-y-1">
             <label htmlFor="pf-moq" className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              MOQ (minimum order){form.unit === 'kg' ? ' — kg' : ''}
+              MOQ (minimum order) — {purchaseBasis}
             </label>
             <input
               id="pf-moq"
-              type="number"
-              min={form.unit === 'kg' ? '0.1' : '1'}
-              step="any"
+              type="text"
+              inputMode="decimal"
               value={form.moq}
               onChange={(e) => onFormChange({ moq: e.target.value })}
               required
@@ -689,12 +672,11 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
             {serverIssues.moq?.[0] && <FieldError message={serverIssues.moq[0]} />}
           </div>
           <div className="space-y-1">
-            <label htmlFor="pf-max-order" className="text-sm font-medium text-gray-700 dark:text-gray-300">Max order qty{form.unit === 'kg' ? ' (kg)' : ''} <span className="text-gray-400 dark:text-gray-500">(optional)</span></label>
+            <label htmlFor="pf-max-order" className="text-sm font-medium text-gray-700 dark:text-gray-300">Max order qty — {purchaseBasis} <span className="text-gray-400 dark:text-gray-500">(optional)</span></label>
             <input
               id="pf-max-order"
-              type="number"
-              min={form.unit === 'kg' ? '0.1' : '1'}
-              step="any"
+              type="text"
+              inputMode="decimal"
               value={form.maxOrderQty}
               onChange={(e) => onFormChange({ maxOrderQty: e.target.value })}
               className={inputClass}
@@ -702,16 +684,15 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
             />
           </div>
           <div className="space-y-1 col-span-2">
-            <label htmlFor="pf-stock" className="text-sm font-medium text-gray-700 dark:text-gray-300">Stock quantity{form.unit === 'kg' ? ' (kg)' : ''}</label>
+            <label htmlFor="pf-stock" className="text-sm font-medium text-gray-700 dark:text-gray-300">Stock quantity — {purchaseBasis}</label>
             <input
               id="pf-stock"
-              type="number"
-              min="0"
-              step="any"
-              value={variants.some(v=>v.variantName.trim()&&v.variantValue.trim()) ? variants.filter(v=>v.variantName.trim()&&v.variantValue.trim()).reduce((sum,v)=>sum+(Number(v.stockQuantity)||0),0) : form.stockQuantity}
+              type="text"
+              inputMode="decimal"
+              value={variants.some(variantDraftHasValue) ? Number.isFinite(exactVariantTotal(variants)) ? exactVariantTotal(variants) : '' : form.stockQuantity}
               onChange={(e) => onFormChange({ stockQuantity: e.target.value })}
-              readOnly={variants.some(v=>v.variantName.trim()&&v.variantValue.trim())}
-              required={!variants.some(v=>v.variantName.trim()&&v.variantValue.trim())}
+              readOnly={variants.some(variantDraftHasValue)}
+              required={!variants.some(variantDraftHasValue)}
               className={inputClass}
               placeholder={form.unit === 'kg' ? 'e.g., 250.5' : 'e.g., 1200'}
             />
@@ -724,9 +705,8 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
             </label>
             <input
               id="pf-stock-alert"
-              type="number"
-              min="0"
-              step="any"
+              type="text"
+              inputMode="decimal"
               value={form.stockAlertThreshold}
               onChange={(e) => onFormChange({ stockAlertThreshold: e.target.value })}
               className={inputClass}
@@ -766,9 +746,8 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
                 <div key={index} className="space-y-1 sm:grid sm:grid-cols-[1fr_1fr_1fr_44px] sm:gap-2 sm:items-start sm:space-y-0">
                   <div>
                     <input
-                      type="number"
-                      min={form.unit === 'kg' ? '0.1' : '1'}
-                      step="any"
+                      type="text"
+                      inputMode="decimal"
                       aria-label={`Tier ${index + 1} minimum quantity`}
                       placeholder="Min"
                       value={tier.minQty}
@@ -783,9 +762,8 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
                   </div>
                   <div>
                     <input
-                      type="number"
-                      min={form.unit === 'kg' ? '0.1' : '1'}
-                      step="any"
+                      type="text"
+                      inputMode="decimal"
                       aria-label={`Tier ${index + 1} maximum quantity`}
                       placeholder="Max (empty = open)"
                       value={tier.maxQty}
@@ -800,9 +778,8 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
                   </div>
                   <div>
                     <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
+                      type="text"
+                      inputMode="decimal"
                       aria-label={`Tier ${index + 1} price per unit`}
                       placeholder="Price"
                       value={tier.pricePerUnit}
@@ -889,9 +866,8 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
                     className={`${inputClass} sm:min-h-0 sm:py-1.5`}
                   />
                   <input
-                    type="number"
-                    min="0"
-                    step="any"
+                    type="text"
+                    inputMode="decimal"
                     aria-label={`Variant ${index + 1} stock`}
                     placeholder="Stock"
                     value={variant.stockQuantity}
@@ -903,9 +879,8 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
                     className={`${inputClass} sm:min-h-0 sm:py-1.5`}
                   />
                   <input
-                    type="number"
-                    min="0.01"
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
                     aria-label={`Variant ${index + 1} price override`}
                     placeholder="Override"
                     value={variant.priceOverride}

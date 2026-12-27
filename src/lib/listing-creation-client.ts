@@ -2,7 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {useAuthStore} from '@/store/auth-store'
-import {productPayloadSchema,type ProductPayload} from '@/lib/product-contract'
+import {legacyProductPayloadSchema,type ProductPayload} from '@/lib/product-contract'
 
 type PendingListing={status:'pending';key:string;payload:ProductPayload}
 type ConfirmedListing={status:'confirmed';key:string;productId:string;productName:string}
@@ -18,7 +18,10 @@ function readRecord(owner:string):CreationRecord|null{
   if(!row||!/^[A-Za-z0-9_-]{16,100}$/.test(row.key))throw Error('Invalid saved creation intent')
   if(row.status==='confirmed'&&typeof row.productId==='string'&&row.productId&&typeof row.productName==='string')return row
   if(row.status==='pending'){
-    const parsed=productPayloadSchema.safeParse(row.payload)
+    // Reopen the original prior intent without silently changing its
+    // historical fingerprint. The server allows only a recorded legacy
+    // receipt or an exactly valid fresh listing.
+    const parsed=legacyProductPayloadSchema.safeParse(row.payload)
     if(parsed.success)return {status:'pending',key:row.key,payload:parsed.data}
   }
   throw Error('Invalid saved creation intent')
