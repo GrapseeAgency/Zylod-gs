@@ -9,6 +9,7 @@ import {
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
 import { useAuthStore } from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
 import { useRealtimeRoom, type RealtimeRoomMessage } from '@/hooks/use-realtime-room'
 import { toast } from 'sonner'
 import { InspectionCard } from '@/components/shared/inspection-card'
@@ -231,6 +232,7 @@ function ShipmentTimeline({ rows }: { rows: ApiTracking[] }) {
 }
 
 export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
+  const {t}=useWebLocale()
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
   const user = useAuthStore((s) => s.user)
@@ -746,6 +748,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
         </div>
 
         {!!order.procurement&&<div className="lg:col-span-2 min-w-0"><OrderProcurementDetails source={order.procurement}/></div>}
+        {isBuyerOwner&&<div className="lg:col-span-2"><Button variant="outline" className="w-full min-h-11" onClick={()=>navigate('reorder',{orderId:order.id})}>{t('Repeat items')}</Button></div>}
         {/* Items in Order Card — grouped by shipment (Task 58) */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3 lg:col-span-2">
           <h2 className="text-xs md:text-sm font-bold">

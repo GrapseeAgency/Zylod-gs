@@ -6,10 +6,11 @@ import { useDevicePrefs } from '@/hooks/use-device-prefs'
 import { bnMessages } from './web-locale-bn'
 import { bnRoleMessages } from './web-role-locale-bn'
 import { bnJourneyMessages } from './web-journey-locale-bn'
-const webMessages={...bnMessages,...bnRoleMessages,...bnJourneyMessages}
+import {bnProcurementFollowupMessages} from './web-procurement-followup-bn'
+const webMessages={...bnMessages,...bnRoleMessages,...bnJourneyMessages,...bnProcurementFollowupMessages}
 
 export type WebLanguage = 'en' | 'bn'
-export const LOCALIZED_SHOPPING_PAGES = new Set(['home', 'search-results', 'category-browser', 'category-products', 'product-detail', 'cart', 'checkout', 'language-settings', 'app-language-settings', 'profile','buyer-profile','seller-profile','supplier-profile','buyer-dashboard','seller-dashboard','supplier-dashboard','account-settings','buyer-settings','edit-profile','tax-information','delete-account','account-suspended','orders','buyer-orders','rfq-list','quote-request','customer-rfq-inbox','return-request','buyer-returns','return-management','returns-exchange','warranty-claims','return-page','return-claim-detail','help-center','help','support','admin-dashboard','admin-profile','seller-orders','supplier-orders','seller-order-management'])
+export const LOCALIZED_SHOPPING_PAGES = new Set(['home', 'search-results', 'category-browser', 'category-products', 'product-detail', 'cart', 'checkout', 'language-settings', 'app-language-settings', 'profile','buyer-profile','seller-profile','supplier-profile','buyer-dashboard','seller-dashboard','supplier-dashboard','account-settings','buyer-settings','edit-profile','tax-information','delete-account','account-suspended','orders','buyer-orders','rfq-list','quote-request','customer-rfq-inbox','return-request','buyer-returns','return-management','returns-exchange','warranty-claims','return-page','return-claim-detail','help-center','help','support','admin-dashboard','admin-profile','seller-orders','supplier-orders','seller-order-management','reorder','quick-order'])
 function languageOf(value: unknown): WebLanguage { return value === 'bn' ? 'bn' : 'en' }
 
 type LocaleContextValue = {

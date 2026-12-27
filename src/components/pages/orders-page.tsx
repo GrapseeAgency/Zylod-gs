@@ -317,6 +317,7 @@ export function OrdersPage() {
                   <div className="pt-2 border-t border-border flex flex-wrap items-center gap-2">
                     <Button variant="outline" className="min-h-11 flex-1" onClick={()=>navigate('order-detail',{orderId:order.id})}>{t('View Details')}</Button>
                     <Button variant="outline" className="min-h-11 flex-1" onClick={()=>navigate('order-invoice',{orderId:order.id})}>{t('Invoice')}</Button>
+                    <Button variant="outline" className="min-h-11 flex-1" onClick={()=>navigate('reorder',{orderId:order.id})}>{t('Repeat items')}</Button>
                     {isShipped&&<Button className="min-h-11 flex-1" onClick={()=>navigate('track-order',{orderId:order.id})}><Truck className="h-4 w-4 mr-1"/>{t('Track Order')}</Button>}
                   </div>
 
@@ -396,6 +397,7 @@ export function OrdersPage() {
                         <div className="flex flex-wrap items-center justify-end gap-2">
                             <Button variant="outline" className="min-h-11 px-3" onClick={()=>navigate('order-detail',{orderId:order.id})}>{t('View Details')}</Button>
                             <Button variant="outline" className="min-h-11 px-3" onClick={()=>navigate('order-invoice',{orderId:order.id})}>{t('Invoice')}</Button>
+                            <Button variant="outline" className="min-h-11 px-3" onClick={()=>navigate('reorder',{orderId:order.id})}>{t('Repeat items')}</Button>
                             {isShipped&&<Button className="min-h-11 px-3" onClick={()=>navigate('track-order',{orderId:order.id})}>{t('Track Order')}</Button>}
                           </div>
                       </td>

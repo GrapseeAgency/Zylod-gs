@@ -184,7 +184,7 @@ export async function loadChunkPage(pageId: string): Promise<PageLoadResult> {
     'product-quick-view': () => import('@/components/pages/product-detail-page'),
     'promotion-banners': () => import('@/components/pages/daily-deals-page'),
     'quick-view': () => import('@/components/pages/product-detail-page'),
-    'reorder': () => import('@/components/pages/orders-page'),
+    'reorder': () => import('@/components/pages/reorder-page'),
     'team-management': () => import('@/components/pages/staff-profile-page'),
     'wishlist-analytics': () => import('@/components/pages/wishlist-page'),
     'auction-page': () => import('@/components/pages/exclusive-deals-page'),
