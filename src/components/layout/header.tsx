@@ -51,7 +51,7 @@ import {
 } from 'lucide-react'
 import { HeaderInternalSearch } from './header-internal-search'
 import { cn } from '@/lib/utils'
-import {rfqOutcomeLink} from '@/lib/rfq-notification-route'
+import {typedNoticeDestination,hasTypedNoticeTarget,needsLegacyNoticeVerification,verifiedLegacyNoticeDestination} from '@/lib/notification-destination'
 
 /* ─── Lazy-loaded heavy sub-components ─── */
 const MobileMenu = lazy(() =>
@@ -233,13 +233,17 @@ export function Header() {
   const { t } = useWebLocale()
   const { currentPage, navigate } = useNavigationStore()
   const { currentCurrency, setCurrency, getCurrencyInfo, fetchLiveRates } = useCurrencyStore()
-  const { notifications, unreadCount, markAsRead, markAllAsRead, fetchNotifications } = useNotificationStore()
+  const {notifications:storedNotices,unreadCount:storedUnread,ownerId:noticeOwner,markAsRead,markAllAsRead,fetchNotifications,clearNotifications}=useNotificationStore()
   const { isAuthenticated, user, logout } = useAuthStore()
+  const notifications=noticeOwner===user?.id?storedNotices:[]
+  const unreadCount=noticeOwner===user?.id?storedUnread:0
   const { getItemCount } = useCartStore()
   const { theme, setTheme } = useTheme()
 
   const [scrolled, setScrolled] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const notificationClickSequence=useRef(0)
+  useEffect(()=>()=>{notificationClickSequence.current++},[user?.id])
   const [currencyOpen, setCurrencyOpen] = useState(false)
   const mounted = useSyncExternalStore(
     () => () => {},
@@ -256,10 +260,9 @@ export function Header() {
 
   /* Fetch notifications when authenticated */
   useEffect(() => {
-    if (isAuthenticated) {
-      fetchNotifications()
-    }
-  }, [isAuthenticated, fetchNotifications])
+    if(isAuthenticated&&user?.id)void fetchNotifications()
+    else clearNotifications()
+  },[isAuthenticated,user?.id,fetchNotifications,clearNotifications])
 
   /* Task 63: LIVE unread badge — the signed-in user's private room pushes
      'notification:new' into the store the instant any notification is
@@ -573,21 +576,29 @@ export function Header() {
                     'w-full text-left min-h-11 flex items-start gap-3 px-4 py-3 hover:bg-muted/50 transition-colors focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[-2px]',
                     !notif.isRead && 'bg-primary/5'
                   )}
-                  onClick={() => {
+                  onClick={async()=>{
+                    const actor=useAuthStore.getState().user,origin=useNavigationStore.getState().currentPage
+                    const seq=++notificationClickSequence.current
                     markAsRead(notif.id)
-                    const outcome=rfqOutcomeLink(notif.rfqOutcome,useAuthStore.getState().user?.userType)
-                    if(outcome){closeNotif();navigate(outcome.page,outcome.params);return}
-                    if(notif.rfqOutcome){closeNotif();navigate('notification-detail',{id:notif.id});return}
-                    if (notif.actionUrl) {
-                      closeNotif()
-                      if (notif.actionUrl.includes('/orders/')) navigate('order-detail', { orderId: notif.relatedId || '' })
-                      else if (notif.actionUrl.includes('/chat/')) navigate('chat-detail', { conversationId: notif.relatedId || '' })
-                      else if (notif.actionUrl.includes('/products/')) navigate('product-detail', { productId: notif.relatedId || '' })
-                      else if (notif.actionUrl.includes('/flash-sale')) navigate('flash-sale')
-                      else if (notif.actionUrl.includes('/daily-deals')) navigate('daily-deals')
-                      else if (notif.actionUrl.includes('/suppliers/')) navigate('suppliers')
+                    closeNotif()
+                    const typed=typedNoticeDestination(notif,actor?.userType)
+                    if(typed){navigate(typed.page,typed.params);return}
+                    if(hasTypedNoticeTarget(notif)){navigate('notification-detail',{id:notif.id});return}
+                    if(needsLegacyNoticeVerification(notif)){
+                      const verified=await verifiedLegacyNoticeDestination(notif,actor?.userType)
+                      if(seq!==notificationClickSequence.current||useAuthStore.getState().user?.id!==actor?.id||useNavigationStore.getState().currentPage!==origin)return
+                      if(verified)navigate(verified.page,verified.params)
+                      else navigate('notification-detail',{id:notif.id})
+                      return
+                    }
+                    if(notif.actionUrl){
+                      if(notif.actionUrl.includes('/chat/'))navigate('chat-detail',{conversationId:notif.relatedId||''})
+                      else if(notif.actionUrl.includes('/products/'))navigate('product-detail',{productId:notif.relatedId||''})
+                      else if(notif.actionUrl.includes('/flash-sale'))navigate('flash-sale')
+                      else if(notif.actionUrl.includes('/daily-deals'))navigate('daily-deals')
+                      else if(notif.actionUrl.includes('/suppliers/'))navigate('suppliers')
                       else navigate('notifications')
-                    }else{closeNotif();navigate('notification-detail',{id:notif.id})}
+                    }else navigate('notification-detail',{id:notif.id})
                   }}
                 >
                   {/* Icon */}

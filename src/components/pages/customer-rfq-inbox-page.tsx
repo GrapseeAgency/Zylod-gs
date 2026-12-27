@@ -173,14 +173,16 @@ const PAGE_SIZE = 20
 export function CustomerRfqInboxPage() {
   const pageParams=useNavigationStore(s=>s.pageParams)
   const role=useAuthStore(s=>s.user?.userType)
+  const actor=useAuthStore(s=>s.user?.id)
   if(pageParams?.view==='submitted-quotes'&&role==='supplier')return <SupplierQuoteArchive/>
-  return <RfqOpportunityInbox/>
+  return <RfqOpportunityInbox key={[actor,pageParams?.rfqId,pageParams?.quoteId,pageParams?.quoteRevision,pageParams?.revisionRequestId,pageParams?.revisionEvent].join(':')}/>
 }
 function RfqOpportunityInbox() {
   const {t,language}=useWebLocale()
   const { navigate,pageParams } = useNavigationStore()
   const directRfqId=pageParams?.rfqId??'',directQuoteId=pageParams?.quoteId??'',directQuoteRevision=pageParams?.quoteRevision??''
   const fromArchive=pageParams?.source==='archive'
+  const highlightRevision=directQuoteRevision&&/^[0-9]+$/.test(directQuoteRevision)&&Number.isSafeInteger(Number(directQuoteRevision))?Number(directQuoteRevision):undefined
   const { user } = useAuthStore()
   const isAdmin = user?.userType === 'admin'
 
@@ -562,7 +564,7 @@ function RfqOpportunityInbox() {
       </div>
 
       {/* Status tabs (REAL rfqRequests.status values) + title search */}
-      {directRfqId?<div className="rounded-xl border bg-card p-3 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{t(fromArchive?'Quote linked from your archive':'RFQ linked from your notification')}</p>{directQuoteRevision&&<p className="text-xs text-muted-foreground">{t(fromArchive?'Archived quote revision':'Notification quote revision')}: {directQuoteRevision}</p>}</div><Button variant="outline" className="min-h-11" onClick={()=>navigate('customer-rfq-inbox',fromArchive?{view:'submitted-quotes',archiveQ:pageParams?.archiveQ??'',archiveOutcome:pageParams?.archiveOutcome??'all'}:{})}>{t(fromArchive?'Back to submitted quotes':'View all RFQ opportunities')}</Button></div>:<>
+      {directRfqId?<div className="rounded-xl border bg-card p-3 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{t(fromArchive?'Quote linked from your archive':'RFQ linked from your notification')}</p>{directQuoteRevision&&<p className="text-xs text-muted-foreground">{t(fromArchive?'Archived quote revision':'Notification quote revision')}: {directQuoteRevision}</p>}{pageParams?.revisionEvent&&['requested','declined','revised'].includes(pageParams.revisionEvent)&&<p className="text-xs">{t('Recorded revision event')}: {t(pageParams.revisionEvent)}</p>}</div><Button variant="outline" className="min-h-11" onClick={()=>navigate('customer-rfq-inbox',fromArchive?{view:'submitted-quotes',archiveQ:pageParams?.archiveQ??'',archiveOutcome:pageParams?.archiveOutcome??'all'}:{})}>{t(fromArchive?'Back to submitted quotes':'View all RFQ opportunities')}</Button></div>:<>
       <p className="text-xs text-muted-foreground">{t("Accepting offers shows live opportunities for you, including sourcing requests with another supplier’s quote. Open and Quoted are stored request statuses.")}</p>
       <div className="flex flex-wrap items-center gap-2">
         {RFQ_STATUS_TABS.filter(tab=>!isAdmin||!['needs-revision','accepting'].includes(tab.key)).map((tab) => (
@@ -758,6 +760,7 @@ function RfqOpportunityInbox() {
                             </p>
                             <div className="flex flex-wrap items-center gap-2 text-[11px]">
                               <span className="text-xs text-muted-foreground">{t("Current submitted revision")}: {myQuote.revision}</span>
+                              {directQuoteId===myQuote.id&&highlightRevision!==undefined&&highlightRevision!==myQuote.revision&&<p className="text-xs text-muted-foreground">{t('The notification refers to an earlier or different revision. Review recorded history separately.')}</p>}
                               {isBasketRequest(shown.requestMode)?<span className="font-bold">{hasWholeBasket(myQuote,items)?t('Complete quote subtotal')+': '+bdt(myQuote.totalPrice):t('Exact basket terms unavailable')}</span>:<>
                               <span className="font-bold text-slate-800 dark:text-neutral-200">{myQuote.pricePerUnit===null?'—':formatPrice(myQuote.pricePerUnit)} / {shown.unit}</span>
                               <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400">·</span>
@@ -773,7 +776,7 @@ function RfqOpportunityInbox() {
                               </span>
                             </div>
                             {isBasketRequest(shown.requestMode)&&hasWholeBasket(myQuote,items)&&<BasketOfferDetails lines={myQuote.lines!} items={items} revision={myQuote.revision} total={myQuote.totalPrice}/>}
-                            {!isAdmin&&<SubmittedQuoteHistory rfqId={shown.id} quoteId={myQuote.id}/>}
+                            {!isAdmin&&<SubmittedQuoteHistory rfqId={shown.id} quoteId={myQuote.id} highlightRevision={directQuoteId===myQuote.id?highlightRevision:undefined}/>}
                             {!isAdmin&&isBasketRequest(shown.requestMode)&&myQuote.revisionRequest&&<SellerRevisionRequest key={myQuote.id+':'+myQuote.revision} quote={myQuote} rfqId={shown.id} onRefresh={async()=>{await Promise.all([loadRfqs(),refreshDetail(shown.id)])}}/>}
                             {myQuote.message && (
                               <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-words">{myQuote.message}</p>

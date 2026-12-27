@@ -1,6 +1,8 @@
 import { useCallback } from 'react'
+import {useAuthStore} from '@/store/auth-store'
 import { useNotificationStore, type Notification } from '@/store/notification-store'
 import { useRealtimeRoom, type RealtimeRoomMessage } from '@/hooks/use-realtime-room'
+import {typedNoticeFields} from '@/lib/notification-destination'
 
 /**
  * Task 63 — live notification ingestion for the header bell (and any other
@@ -16,7 +18,7 @@ export function useLiveNotifications(userId?: string | null) {
   useRealtimeRoom(userId ? [`user:${userId}`] : [], {
     onEvent: useCallback(
       (msg: RealtimeRoomMessage) => {
-        if (msg.event !== 'notification:new') return
+        if(msg.event!=='notification:new'||!userId||useAuthStore.getState().user?.id!==userId)return
         const data = msg.data as Partial<Notification> | null
         if (!data?.id) return
         ingestLive({
@@ -29,12 +31,13 @@ export function useLiveNotifications(userId?: string | null) {
           relatedId: data.relatedId ?? null,
           relatedShipmentId: data.relatedShipmentId ?? null,
           relatedPaymentId: (data as { relatedPaymentId?: string | null }).relatedPaymentId ?? null,
+          ...typedNoticeFields(data),
           actionUrl: data.actionUrl ?? null,
           actionLabel: data.actionLabel ?? null,
           priority: data.priority ?? 'medium',
         })
       },
-      [ingestLive]
+      [ingestLive,userId]
     ),
   })
 }

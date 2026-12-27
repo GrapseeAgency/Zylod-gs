@@ -1905,11 +1905,11 @@ function AddAddressPage() {
 // ========== NOTIFICATIONS PAGE ==========
 
 function NotificationsPage() {
-  const { notifications, unreadCount, loading, markAsRead, markAllAsRead, fetchNotifications } = useNotificationStore()
-  const { navigate } = useNavigationStore()
-
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
-  useEffect(() => { if (isAuthenticated) fetchNotifications() }, [isAuthenticated, fetchNotifications])
+  const {notifications:stored,unreadCount:storedUnread,ownerId,loading,markAsRead,markAllAsRead,fetchNotifications}=useNotificationStore()
+  const {navigate}=useNavigationStore()
+  const isAuthenticated=useAuthStore(s=>s.isAuthenticated),userId=useAuthStore(s=>s.user?.id)
+  const notifications=ownerId===userId?stored:[],unreadCount=ownerId===userId?storedUnread:0
+  useEffect(()=>{if(isAuthenticated&&userId)void fetchNotifications()},[isAuthenticated,userId,fetchNotifications])
 
   const formatTime = (iso: string) => {
     const d = new Date(iso)
@@ -1969,7 +1969,7 @@ function NotificationsPage() {
           <Card
             key={n.id}
             className={`border-0 backdrop-blur-sm shadow-sm cursor-pointer hover:shadow-md transition-all rounded-2xl ${n.isRead ? 'bg-white/50 dark:bg-gray-900/50' : 'bg-white/90 dark:bg-gray-900/90 border-l-4 border-l-primary'}`}
-            onClick={() => { if (!n.isRead) markAsRead(n.id) }}
+            onClick={()=>{if(!n.isRead)markAsRead(n.id);navigate('notification-detail',{id:n.id})}}
           >
             <CardContent className="p-3 flex items-start gap-3">
               <div className="h-10 w-10 rounded-full flex items-center justify-center shrink-0" style={{ background: n.isRead ? '#f5f5f5' : '#FEE2E2' }}>

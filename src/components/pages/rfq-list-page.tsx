@@ -126,8 +126,16 @@ function formatDate(iso: string | null | undefined): string {
 }
 
 export function RfqListPage() {
+  const actor=useAuthStore(s=>s.user?.id)
+  const params=useNavigationStore(s=>s.pageParams)
+  const key=[actor,params?.rfqId,params?.quoteId,params?.quoteRevision,params?.revisionEvent,params?.revisionRequestId].join(':')
+  return <BuyerRfqHistory key={key}/>
+}
+function BuyerRfqHistory() {
   const {t,language}=useWebLocale()
-  const { navigate, goBack } = useNavigationStore()
+  const { navigate, goBack,pageParams } = useNavigationStore()
+  const directRfqId=pageParams?.rfqId??'',directQuoteId=pageParams?.quoteId??'',directRevision=pageParams?.quoteRevision??''
+  const highlightRevision=directRevision&&/^[0-9]+$/.test(directRevision)&&Number.isSafeInteger(Number(directRevision))?Number(directRevision):undefined
   const { isAuthenticated,user } = useAuthStore()
   const accountId=user?.id
 
@@ -190,10 +198,16 @@ export function RfqListPage() {
     if(statusFilter!=='all')params.set('status',statusFilter)
     if(cursor)params.set('cursor',cursor)
     try{
-      const res=await fetch('/api/rfq?'+params.toString(),{credentials:'include',cache:'no-store'})
+      const res=await fetch(directRfqId?'/api/rfq/'+encodeURIComponent(directRfqId):'/api/rfq?'+params.toString(),{credentials:'include',cache:'no-store'})
       const data=await res.json().catch(()=>null)
       if(seq!==listSequence.current)return
-      if(!res.ok||!data?.success||!Array.isArray(data.data)){
+      if(directRfqId&&res.ok&&data?.success&&data.data?.id===directRfqId&&Array.isArray(data.data.quotes)){
+        const row=data.data as RfqDetail
+        setRfqs([{...row,quoteCount:row.quotes.length}]);setMatchingTotal(1);setNextCursor(null)
+        setExpandedId(row.id);setDetail(row);setDetailError(null);setDetailLoading(false);setArmed(null)
+        return
+      }
+      if(!res.ok||!data?.success||!Array.isArray(data.data)||directRfqId){
         if(res.status===401)setNeedsAuth(true)
         throw Error(data?.error||'Could not load your quote requests.')
       }
@@ -209,7 +223,7 @@ export function RfqListPage() {
     }finally{
       if(seq===listSequence.current){setIsLoading(false);setLoadingMore(false)}
     }
-  },[isAuthenticated,accountId,appliedQuery,statusFilter])
+  },[isAuthenticated,accountId,appliedQuery,statusFilter,directRfqId])
 
   const loadDetail=useCallback(async (rfqId:string)=>{
     const seq=++detailSequence.current
@@ -503,7 +517,14 @@ export function RfqListPage() {
           <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">{t("Track RFQs and supplier responses in one place.")}</p>
         </div>
 
-        <form className="rounded-xl border border-border bg-card p-3 space-y-3" onSubmit={e=>{e.preventDefault();setAppliedQuery(query.trim())}}>
+        {directRfqId?<section className="rounded-xl border bg-card p-3 space-y-2" aria-label={t('RFQ linked from your notification')}>
+          <p className="font-semibold text-sm">{t('RFQ linked from your notification')}</p>
+          {directQuoteId&&<p className="text-xs break-all">{t('Notification quote reference')}: {directQuoteId}</p>}
+          {highlightRevision!==undefined&&<p className="text-xs">{t('Notification quote revision')}: {highlightRevision}</p>}
+          {pageParams?.revisionEvent&&['requested','declined','revised'].includes(pageParams.revisionEvent)&&<p className="text-xs">{t('Recorded revision event')}: {t(pageParams.revisionEvent)}</p>}
+          {!detailLoading&&detail&&directQuoteId&&!detail.quotes.some(q=>q.id===directQuoteId)&&<p role="alert" className="text-xs text-destructive">{t('This recorded quote reference is no longer available.')}</p>}
+          <div className="flex flex-wrap items-center gap-2"><button type="button" className="min-h-11 rounded-lg border px-3 text-sm" onClick={()=>navigate('rfq-list',{})}>{t('View all RFQs')}</button><button type="button" className="min-h-11 rounded-lg border px-3 text-sm" onClick={()=>void loadList()}>{t('Refresh')}</button></div>
+        </section>:<form className="rounded-xl border border-border bg-card p-3 space-y-3" onSubmit={e=>{e.preventDefault();setAppliedQuery(query.trim())}}>
           <div className="flex flex-col sm:flex-row sm:items-end gap-2">
             <label className="flex-1 min-w-0 text-xs font-semibold">{t('Search request history')}
               <input value={query} onChange={e=>setQuery(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3 text-sm" placeholder={t('Title, RFQ ID or order reference')}/>
@@ -519,7 +540,7 @@ export function RfqListPage() {
             <button className="min-h-11 rounded-lg border px-3 text-sm ml-auto" type="button" onClick={()=>void loadList()}>{t('Refresh')}</button>
           </div>
           {!isLoading&&matchingTotal!==null&&<p className="text-xs text-muted-foreground" role="status">{t('Loaded requests')}: {rfqs.length} / {matchingTotal}</p>}
-        </form>
+        </form>}
 
         {/* ─── Loading / Error States ─── */}
         {isLoading && (
@@ -716,7 +737,7 @@ export function RfqListPage() {
 
                           {!detailLoading && !detailError && detail && detail.quotes.length > 0 && (
                             <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                              {detail.quotes.map((quote) => {
+                              {(directQuoteId?[...detail.quotes].sort((a,b)=>Number(b.id===directQuoteId)-Number(a.id===directQuoteId)):detail.quotes).map((quote) => {
                                 const qMeta = QUOTE_STATUS_META[quote.status] || QUOTE_STATUS_META.pending
                                 const blockReason = awardBlockReason(detail.status, quote.status)
                                 const isActing = actingQuoteId === quote.id
@@ -727,8 +748,10 @@ export function RfqListPage() {
                                 return (
                                   <div
                                     key={quote.id}
-                                    className="border border-[#E0E0E0] dark:border-gray-800 rounded-xl p-3 space-y-2"
+                                    data-notification-quote={directQuoteId===quote.id?'true':undefined}
+                                    className={`border rounded-xl p-3 space-y-2 ${directQuoteId===quote.id?'border-primary ring-1 ring-primary':'border-[#E0E0E0] dark:border-gray-800'}`}
                                   >
+                                    {directQuoteId===quote.id&&<div className="text-xs space-y-1"><p className="font-semibold text-primary">{t('Quote linked from your notification')}</p><p>{t('Current quote revision')}: {quote.revision}</p>{highlightRevision!==undefined&&highlightRevision!==quote.revision&&<p className="text-muted-foreground">{t('The notification refers to an earlier or different revision. Review recorded history separately.')}</p>}</div>}
                                     <div className="flex items-start justify-between gap-2">
                                       <p className="text-xs font-bold text-[#1A1A1A] dark:text-white truncate">
                                         {quote.supplier?.displayName || 'Supplier'}
@@ -770,7 +793,7 @@ export function RfqListPage() {
                                     )}
 
                                     {basketMode&&<BuyerRevisionRequest key={quote.id+':'+quote.revision} rfqId={rfq.id} quote={quote} canRequest={basketReady&&!blockReason&&(detail.submissionWindow?detail.submissionWindow==='open':!detail.deadline||Date.parse(detail.deadline)>=Date.now())} onRefresh={async()=>{await loadDetail(rfq.id)}}/>}
-                                    <SubmittedQuoteHistory rfqId={rfq.id} quoteId={quote.id}/>
+                                    <SubmittedQuoteHistory rfqId={rfq.id} quoteId={quote.id} highlightRevision={directQuoteId===quote.id?highlightRevision:undefined}/>
                                     {/* Award rail — Accept/Reject ONLY while pending AND rfq open|quoted */}
                                     {!blockReason ? (
                                       <div className="flex items-center gap-2 pt-1">

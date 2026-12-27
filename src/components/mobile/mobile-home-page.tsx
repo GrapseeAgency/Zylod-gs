@@ -13,14 +13,16 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Search, Bell, Menu } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useNotificationStore } from '@/store/notification-store'
+import {useAuthStore} from '@/store/auth-store'
 import { useProductStore } from '@/store/product-store'
 import { PageLoader } from '@/components/ui/page-loader'
 
 /* ─── Sticky search bar that appears on scroll ─── */
 function StickySearchBar() {
   const { navigate } = useNavigationStore()
-  const notifications = useNotificationStore((s) => s.notifications)
-  const unreadCount = notifications.filter((n) => !n.isRead).length
+  const owner=useNotificationStore(s=>s.ownerId),storedUnread=useNotificationStore(s=>s.unreadCount)
+  const userId=useAuthStore(s=>s.user?.id)
+  const unreadCount=owner===userId?storedUnread:0
 
   return (
     <header className="fixed top-0 left-0 w-full z-50 flex items-center gap-2 px-3 h-11 bg-background border-b border-border/50 shadow-[0_2px_8px_rgba(0,0,0,0.08)]">

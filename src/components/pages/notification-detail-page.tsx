@@ -1,9 +1,10 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
-import {rfqOutcomeLink,readRfqOutcome,type RfqOutcome} from '@/lib/rfq-notification-route'
+import {readRfqOutcome,type RfqOutcome} from '@/lib/rfq-notification-route'
+import {typedNoticeDestination,hasTypedNoticeTarget,typedNoticeActionLabel,needsLegacyNoticeVerification,verifiedLegacyNoticeDestination,readServiceTarget,readRfqRevisionTarget,type ServiceTarget,type RfqRevisionTarget} from '@/lib/notification-destination'
 import {useWebLocale} from '@/lib/web-locale'
 import { useAuthStore } from '@/store/auth-store'
 import { Button } from '@/components/ui/button'
@@ -27,9 +28,17 @@ interface NotificationDetail {
   /** Task 68-c: the exact payments row a payment notification is about. */
   relatedPaymentId?: string | null
   rfqOutcome?:RfqOutcome|null
+  serviceTarget?:ServiceTarget|null
+  rfqRevisionTarget?:RfqRevisionTarget|null
+  unavailableTypedTarget?:boolean
+  actionUrl?:string|null
 }
 
 export function NotificationDetailPage() {
+  const id=useNavigationStore(s=>s.pageParams?.id),actor=useAuthStore(s=>s.user?.id)
+  return <NotificationDetail key={actor+':'+id}/>
+}
+function NotificationDetail() {
   const { navigate, goBack, pageParams } = useNavigationStore()
   const {t}=useWebLocale()
   const { token, user } = useAuthStore()
@@ -39,6 +48,9 @@ export function NotificationDetailPage() {
   const [loading, setLoading] = useState(true)
   const [detailError,setDetailError]=useState('')
   const [deleting, setDeleting] = useState(false)
+  const [checking,setChecking]=useState(false),[targetError,setTargetError]=useState('')
+  const actionSeq=useRef(0)
+  useEffect(()=>{setChecking(false);setTargetError('');return()=>{actionSeq.current++}},[notificationId,user?.id])
 
   useEffect(() => {
     if (!notificationId) {
@@ -67,7 +79,7 @@ export function NotificationDetailPage() {
 
     fetchDetail()
     return()=>controller.abort()
-  }, [notificationId, token])
+  }, [notificationId, token,user?.id])
 
   const handleDelete = async () => {
     if (!notificationId) return
@@ -85,34 +97,26 @@ export function NotificationDetailPage() {
     }
   }
 
-  const handleAction = () => {
-    if (!notification) return
-    const target=rfqOutcomeLink(notification.rfqOutcome,user?.userType)
+  const handleAction=async()=>{
+    if(!notification||checking)return
+    const target=typedNoticeDestination(notification,user?.userType)
     if(target){navigate(target.page,target.params);return}
-    if(notification.rfqOutcome){navigate('notifications');return}
+    if(hasTypedNoticeTarget(notification)){navigate('notifications');return}
+    if(needsLegacyNoticeVerification(notification)){
+      const seq=++actionSeq.current,actor=user?.id
+      setChecking(true);setTargetError('')
+      const verified=await verifiedLegacyNoticeDestination(notification,user?.userType)
+      if(seq!==actionSeq.current||useAuthStore.getState().user?.id!==actor)return
+      setChecking(false)
+      if(verified)navigate(verified.page,verified.params)
+      else setTargetError(t('The related record could not be verified. Review this notification instead.'))
+      return
+    }
 
     switch (notification.type) {
       case 'order':
-        if (notification.relatedId) {
-          navigate('order-detail', { orderId: notification.relatedId })
-        } else {
-          navigate('orders')
-        }
-        break
       case 'payment':
-        // Task 68-c: payment notifications open the order view; when the row
-        // carries the exact payments id, the matching chip highlights there.
-        if (notification.relatedId) {
-          navigate(
-            'order-detail',
-            notification.relatedPaymentId
-              ? { orderId: notification.relatedId, payment: notification.relatedPaymentId }
-              : { orderId: notification.relatedId }
-          )
-        } else {
-          navigate('orders')
-        }
-        break
+        navigate('notifications');break
       case 'delivery':
         // Task 66: per-shipment delivery notifications land on the ORDER
         // view where that shipment's tracking lives; legacy rows (no
@@ -147,25 +151,14 @@ export function NotificationDetailPage() {
         }
         break
       case 'system':
-        // Task 75/76: a support reply carries the thread id — land on the
-        // filer's OWN registry (buyer page 404s for sellers, vice versa).
-        if (notification.relatedId) {
-          if (user?.userType === 'supplier') {
-            navigate('seller-ticket-detail', { id: notification.relatedId })
-          } else {
-            navigate('ticket-detail', { id: notification.relatedId })
-          }
-        } else {
-          navigate('notifications')
-        }
-        break
+        navigate('notifications');break
       default:
         navigate('notifications')
     }
   }
 
   const getActionLabel = () => {
-    if(rfqOutcomeLink(notification?.rfqOutcome,user?.userType))return t('View this RFQ quote')
+    if(notification){const label=typedNoticeActionLabel(notification,user?.userType);if(label)return t(label);if(needsLegacyNoticeVerification(notification))return t(checking?'Verifying related record…':'Open verified related record')}
     switch (notification?.type) {
       case 'order': return 'View Order Details →'
       case 'delivery': return 'Track Shipment →'
@@ -176,6 +169,8 @@ export function NotificationDetailPage() {
     }
   }
 
+  const serviceTarget=readServiceTarget(notification?.serviceTarget)
+  const revisionTarget=readRfqRevisionTarget(notification?.rfqRevisionTarget)
   const getTypeIcon = (type: string) => {
     switch (type) {
       case 'order': return <Package className="w-6 h-6 text-primary" />
@@ -203,10 +198,10 @@ export function NotificationDetailPage() {
       {/* Header */}
       <div className="sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-3.5 flex items-center justify-between shadow-sm md:hidden">
         <div className="flex items-center gap-3">
-          <button onClick={goBack} className="p-1.5 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
+          <button onClick={goBack} aria-label={t('Go back')} className="min-h-11 min-w-11 flex items-center justify-center rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
             <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
           </button>
-          <span className="font-bold text-gray-900 dark:text-gray-100 text-base">Notification Detail</span>
+          <span className="font-bold text-gray-900 dark:text-gray-100 text-base">{t('Notification Detail')}</span>
         </div>
 
         {notification && (
@@ -214,7 +209,7 @@ export function NotificationDetailPage() {
             onClick={handleDelete}
             disabled={deleting}
             className="p-2 text-gray-400 dark:text-gray-500 dark:text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition"
-            title="Delete notification"
+            title={t('Delete notification')} aria-label={t('Delete notification')}
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -232,9 +227,9 @@ export function NotificationDetailPage() {
         ) : !notification ? (
           <div className="text-center py-16 space-y-3">
             <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto" />
-            <h3 className="font-bold text-gray-900 dark:text-gray-100 text-base">Notification not found</h3>
+            <h3 className="font-bold text-gray-900 dark:text-gray-100 text-base">{t('Notification not found')}</h3>
             <p className="text-sm text-muted-foreground" role="alert">{detailError||t('Notification unavailable')}</p>
-            <Button onClick={goBack} variant="outline" size="sm">Go Back</Button>
+            <Button onClick={goBack} variant="outline" size="sm">{t('Go back')}</Button>
           </div>
         ) : (
           <>
@@ -252,42 +247,45 @@ export function NotificationDetailPage() {
                   })}
                 </span>
               </div>
-              <h1 className="text-lg sm:text-xl md:text-2xl font-bold leading-snug">{notification.title}</h1>
+              <h1 className="text-lg sm:text-xl md:text-2xl font-bold leading-snug break-words">{notification.title}</h1>
             </div>
 
             {/* Notification Full Content Card */}
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-100 dark:border-gray-800 shadow-sm space-y-4">
               <h2 className="text-xs font-bold text-gray-400 dark:text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                Full Message Body
+                {t('Full Message Body')}
               </h2>
-              <p className="text-sm text-gray-800 dark:text-gray-200 leading-relaxed whitespace-pre-wrap">
+              <p className="text-sm text-gray-800 dark:text-gray-200 leading-relaxed whitespace-pre-wrap break-words">
                 {notification.message}
               </p>
 
               {readRfqOutcome(notification.rfqOutcome)&&<div className="rounded-lg border p-3 space-y-1 text-sm" data-testid="rfq-notification-outcome"><p className="font-semibold">{t('RFQ quote revision')}: {notification.rfqOutcome!.revision}</p><p>{t(notification.rfqOutcome!.reason==='accepted'?'Quote accepted':notification.rfqOutcome!.reason==='declined'?'Quote declined':'Quote not selected')}</p></div>}
+              {serviceTarget&&<section className="rounded-lg border p-3 space-y-1 text-sm" data-testid="service-notification-target"><p className="font-semibold">{t(serviceTarget.kind==='sample'?'Sample reference':'Inspection reference')}</p><p className="font-mono break-all text-xs">{serviceTarget.id}</p>{serviceTarget.kind==='inspection'&&<p className="break-all">{t('Related order reference')}: {serviceTarget.orderId}</p>}<p className="text-xs text-muted-foreground">{t(serviceTarget.evidence==='recorded'?'Recorded service notification reference':'Earlier notice matched to an actual service record')}</p></section>}
+              {revisionTarget&&<section className="rounded-lg border p-3 space-y-1 text-sm" data-testid="rfq-revision-notification-target"><p className="font-semibold">{t('RFQ reference')}: <span className="font-mono break-all text-xs">{revisionTarget.rfqId}</span></p>{revisionTarget.evidence==='recorded'?<><p>{t(revisionTarget.event==='requested'?'Quote revision requested':revisionTarget.event==='declined'?'Quote revision declined':'Revised quote submitted')}</p><p>{t('RFQ quote revision')}: {revisionTarget.revision}</p><p className="font-mono break-all text-xs">{t('Quote reference')}: {revisionTarget.quoteId}</p></>:<p className="text-xs text-muted-foreground">{t('Earlier notice matched to an actual RFQ; exact historical quote revision not recorded.')}</p>}</section>}
               {/* Status Badge */}
               <div className="pt-3 border-t border-gray-100 dark:border-gray-800 flex items-center justify-between text-xs">
-                <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">Read Status</span>
+                <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">{t('Read Status')}</span>
                 <span className="flex items-center gap-1 font-bold text-muted-foreground">
                   {notification.isRead?<><CheckCircle2 className="w-4 h-4" aria-hidden/>{t('Read')}</>:t('Unread')}
                 </span>
               </div>
             </div>
 
+            {targetError&&<p role="alert" className="text-sm text-destructive">{targetError}</p>}
             {/* Action CTA */}
             <div className="flex flex-col md:flex-row gap-3 pt-2">
               <Button
-                onClick={handleAction}
-                className="w-full md:w-auto md:flex-1 py-3.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-2xl shadow-md transition text-xs sm:text-sm"
+                onClick={()=>void handleAction()} disabled={checking}
+                className="min-h-11 h-auto whitespace-normal w-full md:w-auto md:flex-1 py-3.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-2xl shadow-md transition text-xs sm:text-sm"
               >
                 {getActionLabel()}
               </Button>
               <Button
                 variant="outline"
                 onClick={() => navigate('notifications')}
-                className="w-full md:w-auto md:flex-1 py-3 rounded-2xl text-xs font-bold"
+                className="min-h-11 h-auto whitespace-normal w-full md:w-auto md:flex-1 py-3 rounded-2xl text-xs font-bold"
               >
-                Back to All Notifications
+                {t('Back to All Notifications')}
               </Button>
             </div>
           </>

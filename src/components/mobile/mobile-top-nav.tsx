@@ -36,16 +36,17 @@ const QUICK_ACCESS = [
 
 export function MobileTopNav() {
   const { navigate } = useNavigationStore()
-  const notifications = useNotificationStore((s) => s.notifications)
+  const ownerId=useNotificationStore(s=>s.ownerId)
+  const storedUnread=useNotificationStore(s=>s.unreadCount)
   const fetchNotifications = useNotificationStore((s) => s.fetchNotifications)
-  const unreadCount = notifications.filter((n) => !n.isRead).length
   const { isAuthenticated, user } = useAuthStore()
+  const unreadCount=ownerId===user?.id?storedUnread:0
   // Task 63: live unread badge — private user room pushes 'notification:new'
   // straight into the store; initial load happens once on sign-in.
   useLiveNotifications(user?.id)
   useEffect(() => {
-    if (isAuthenticated) void fetchNotifications()
-  }, [isAuthenticated, fetchNotifications])
+    if(isAuthenticated&&user?.id)void fetchNotifications()
+  },[isAuthenticated,user?.id,fetchNotifications])
   const [scrolled, setScrolled] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
 

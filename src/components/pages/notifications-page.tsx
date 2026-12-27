@@ -1,9 +1,11 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import {useWebLocale} from '@/lib/web-locale'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
-import {rfqOutcomeLink,type RfqOutcome} from '@/lib/rfq-notification-route'
+import type {RfqOutcome} from '@/lib/rfq-notification-route'
+import {typedNoticeDestination,hasTypedNoticeTarget,needsLegacyNoticeVerification,verifiedLegacyNoticeDestination,type ServiceTarget,type RfqRevisionTarget,type NoticeDestination} from '@/lib/notification-destination'
 import { useAuthStore } from '@/store/auth-store'
 import { useRealtimeRoom } from '@/hooks/use-realtime-room'
 import { Button } from '@/components/ui/button'
@@ -29,10 +31,19 @@ interface NotificationItem {
   /** Task 68-c: the exact payments row a payment notification is about. */
   relatedPaymentId?: string | null
   rfqOutcome?:RfqOutcome|null
+  serviceTarget?:ServiceTarget|null
+  rfqRevisionTarget?:RfqRevisionTarget|null
+  unavailableTypedTarget?:boolean
+  actionUrl?:string|null
 }
 
-export function NotificationsPage() {
+export function NotificationsPage(){
+  const owner=useAuthStore(s=>s.user?.id),params=useNavigationStore(s=>s.pageParams)
+  return <NotificationInbox key={[owner,params?.filter,params?.unreadOnly,params?.startDate,params?.endDate].join(':')}/>
+}
+function NotificationInbox(){
   const { navigate, goBack, pageParams } = useNavigationStore()
+  const {t}=useWebLocale()
 
   // Task 171: the notification-filter page's Apply lands here as pageParams —
   // a real server-side filter (the rail supports types/unreadOnly/dates now),
@@ -53,10 +64,13 @@ export function NotificationsPage() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [loadError,setLoadError]=useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
   const [sessionExpired, setSessionExpired] = useState(false)
+  const clickSeq=useRef(0),listSeq=useRef(0)
+  useEffect(()=>()=>{clickSeq.current++;listSeq.current++},[user?.id])
 
   // Honesty fix: the inbox is YOUR notifications — guests get a gate, never a
   // fabricated "empty inbox".
@@ -68,8 +82,11 @@ export function NotificationsPage() {
 
   const fetchNotifications = useCallback(async (pageNum = 1, append = false) => {
     if (!isAuthenticated) return
+    const request=++listSeq.current,actor=user?.id
+    const current=()=>request===listSeq.current&&useAuthStore.getState().user?.id===actor
     try {
       if (pageNum === 1 && !append) setLoading(true)
+      setLoadError('')
       const headers: Record<string, string> = {}
       if (token) headers['Authorization'] = `Bearer ${token}`
 
@@ -83,25 +100,27 @@ export function NotificationsPage() {
       } else if (activeTab === 'unread') {
         url += '&unreadOnly=true'
       } else if (activeTab !== 'all') {
-        url = `/api/notifications/by-type?type=${activeTab}&page=${pageNum}&limit=20`
+        url += `&types=${encodeURIComponent(activeTab)}`
       }
 
-      const res = await fetch(url, { headers })
+      const res = await fetch(url,{headers,credentials:'include'})
+      if(!current())return
       if (res.status === 401 || res.status === 403) { setSessionExpired(true); return }
       const data = await res.json()
-
+      if(!current())return
       if (res.ok && data.success) {
-        setNotifications(prev => append ? [...prev, ...(data.data || [])] : (data.data || []))
+        setNotifications(prev => append ? [...prev, ...(data.data || []).filter((n:NotificationItem)=>!prev.some(old=>old.id===n.id))] : (data.data || []))
         if (data.unreadCount !== undefined) setUnreadCount(data.unreadCount)
         setHasMore((data.pagination?.page || 1) < (data.pagination?.totalPages || 1))
-      }
+        setPage(data.pagination?.page||pageNum)
+      }else setLoadError(data.error||'Notifications unavailable')
     } catch (err) {
+      if(current())setLoadError('Notifications unavailable')
       console.error('Failed to fetch notifications:', err)
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if(current()){setLoading(false);setRefreshing(false)}
     }
-  }, [isAuthenticated, token, activeTab, filterActive, activeFilter])
+  },[isAuthenticated,user?.id,token,activeTab,filterActive,activeFilter])
 
   // Hooks MUST run on every render — kept above the gate early-returns below.
   useEffect(() => {
@@ -155,19 +174,16 @@ export function NotificationsPage() {
   // Task 64: deep-links — a notification that carries a real relatedId opens
   // its TARGET directly (order / product / shipment) instead of the generic
   // detail page; the row is marked read on the way (fire-and-forget).
-  const targetFor = (notif: NotificationItem): { page: string; params?: Record<string, string> } => {
-    const outcome=rfqOutcomeLink(notif.rfqOutcome,user?.userType)
-    if(outcome)return outcome
-    if(notif.rfqOutcome)return {page:'notification-detail',params:{id:notif.id}}
+  const targetFor=async(notif:NotificationItem):Promise<NoticeDestination>=>{
+    const fallback={page:'notification-detail',params:{id:notif.id}}
+    const target=typedNoticeDestination(notif,user?.userType)
+    if(target)return target
+    if(hasTypedNoticeTarget(notif))return fallback
+    if(needsLegacyNoticeVerification(notif))return await verifiedLegacyNoticeDestination(notif,user?.userType)??fallback
     if (!notif.relatedId) return { page: 'notification-detail', params: { id: notif.id } }
     switch (notif.type) {
       case 'order':
-      case 'payment':
-        // Task 68-c: a payment notification that carries the exact payments
-        // row lands on the order view AND highlights that payment chip.
-        return notif.type === 'payment' && notif.relatedPaymentId
-          ? { page: 'order-detail', params: { orderId: notif.relatedId!, payment: notif.relatedPaymentId } }
-          : { page: 'order-detail', params: { orderId: notif.relatedId } }
+      case 'payment': return fallback
       case 'delivery':
         // Task 66: a per-shipment delivery notification lands on the ORDER
         // view where that shipment's tracking lives — the generic delivery
@@ -179,21 +195,14 @@ export function NotificationsPage() {
       case 'back_in_stock':
       case 'promotion':
         return { page: 'product-detail', params: { productId: notif.relatedId } }
-      case 'system':
-        // Task 75/76: a support reply carries the thread id — land on the
-        // filer's OWN registry: buyers open the buyer ticket thread, sellers
-        // the seller thread (the buyer page 404s for sellers and vice versa).
-        return notif.relatedId
-          ? (user?.userType === 'supplier'
-            ? { page: 'seller-ticket-detail', params: { id: notif.relatedId } }
-            : { page: 'ticket-detail', params: { id: notif.relatedId } })
-          : { page: 'notification-detail', params: { id: notif.id } }
+      case 'system': return fallback
       default:
         return { page: 'notification-detail', params: { id: notif.id } }
     }
   }
 
-  const openNotification = (notif: NotificationItem) => {
+  const openNotification=async(notif:NotificationItem)=>{
+    const seq=++clickSeq.current,actor=user?.id,origin=useNavigationStore.getState().currentPage
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (token) headers['Authorization'] = `Bearer ${token}`
@@ -207,8 +216,9 @@ export function NotificationsPage() {
       setNotifications(prev => prev.map(n => (n.id === notif.id ? { ...n, isRead: true } : n)))
       setUnreadCount(c => Math.max(0, c - 1))
     }
-    const target = targetFor(notif)
-    navigate(target.page as never, target.params as never)
+    const target=await targetFor(notif)
+    if(seq!==clickSeq.current||useAuthStore.getState().user?.id!==actor||useNavigationStore.getState().currentPage!==origin)return
+    navigate(target.page as never,target.params as never)
   }
 
   const handleDelete = async (id: string, e: React.MouseEvent) => {
@@ -272,11 +282,11 @@ export function NotificationsPage() {
       {/* Sticky Header */}
       <div className="sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-3.5 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-3">
-          <button onClick={goBack} className="md:hidden p-1.5 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
+          <button onClick={goBack} aria-label={t('Go back')} className="md:hidden min-h-11 min-w-11 flex items-center justify-center rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
             <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
           </button>
           <div className="flex items-center gap-2">
-            <h1 className="font-bold text-gray-900 dark:text-gray-100 text-base md:text-xl">Notifications</h1>
+            <h1 className="font-bold text-gray-900 dark:text-gray-100 text-base md:text-xl">{t('Notifications')}</h1>
             {unreadCount > 0 && (
               <span className="px-2 py-0.5 text-xs font-bold text-white bg-red-600 rounded-full animate-pulse">
                 {unreadCount}
@@ -289,24 +299,24 @@ export function NotificationsPage() {
           <button
             onClick={() => navigate('notification-search')}
             className="p-2 rounded-xl text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition"
-            title="Search notifications"
+            title={t('Search notifications')} aria-label={t('Search notifications')}
           >
             <Search className="w-4 h-4" />
           </button>
           <button
             onClick={() => navigate('push-notification-settings')}
             className="p-2 rounded-xl text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition"
-            title="Notification Settings"
+            title={t('Notification Settings')} aria-label={t('Notification Settings')}
           >
             <SlidersHorizontal className="w-4 h-4" />
           </button>
           {unreadCount > 0 && (
             <button
               onClick={handleMarkAllRead}
-              className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-red-600 hover:bg-red-50 rounded-lg transition"
+              aria-label={t('Mark all read')} className="flex items-center gap-1 min-h-11 min-w-11 px-2.5 text-xs font-bold text-red-600 hover:bg-red-50 rounded-lg transition"
             >
               <CheckCheck className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Mark all read</span>
+              <span className="hidden sm:inline">{t('Mark all read')}</span>
             </button>
           )}
         </div>
@@ -325,13 +335,13 @@ export function NotificationsPage() {
           <button
             key={tab.key}
             onClick={() => setActiveTab(tab.key as any)}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+            aria-pressed={activeTab===tab.key} className={`min-h-11 px-3.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
               activeTab === tab.key
                 ? 'bg-red-600 text-white shadow-sm'
                 : 'bg-gray-100 dark:bg-gray-900 text-gray-600 dark:text-gray-400 hover:bg-gray-200'
             }`}
           >
-            {tab.label}
+            {t(tab.label)}
           </button>
         ))}
       </div>
@@ -362,12 +372,14 @@ export function NotificationsPage() {
       <div className="flex-1 px-4 py-4 md:px-6 md:py-6 max-w-3xl mx-auto lg:max-w-5xl w-full space-y-3 md:space-y-4 pb-24 md:pb-8">
         {loading ? (
           <PageLoader className="min-h-0 py-10" />
+        ) : loadError&&notifications.length===0 ? (
+          <div role="alert" className="space-y-3 rounded-xl border bg-card p-4 text-sm"><p>{t(loadError)}</p><Button variant="outline" className="min-h-11" onClick={()=>void fetchNotifications(1,false)}>{t('Retry')}</Button></div>
         ) : notifications.length === 0 ? (
           <div className="text-center py-16 space-y-3">
             <div className="w-16 h-16 bg-red-50 text-red-600 rounded-3xl flex items-center justify-center mx-auto shadow-inner">
               <Inbox className="w-8 h-8" />
             </div>
-            {!token ? (
+            {!isAuthenticated ? (
               <>
                 {/* Task 138: signed-out visitors are not "users with zero
                     notifications" — the API answers 401 for them. Saying
@@ -385,9 +397,9 @@ export function NotificationsPage() {
               </>
             ) : (
               <>
-                <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">No notifications found</h3>
+                <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">{t('No notifications found')}</h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 max-w-xs mx-auto">
-                  {activeTab === 'unread' ? 'You have caught up on all your alerts.' : 'You will be notified about orders, deliveries, price changes, and deals here.'}
+                  {t(activeTab === 'unread' ? 'You have caught up on all your alerts.' : 'Orders, deliveries and relevant account updates appear here.')}
                 </p>
                 <div className="pt-2">
                   <Button
@@ -397,7 +409,7 @@ export function NotificationsPage() {
                     className="text-xs font-bold gap-1.5"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    Refresh
+                    {t('Refresh')}
                   </Button>
                 </div>
               </>
@@ -413,19 +425,19 @@ export function NotificationsPage() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, x: -20 }}
                 transition={{ duration: 0.15, delay: Math.min(idx * 0.02, 0.2) }}
-                onClick={() => openNotification(notif)}
-                className={`group relative bg-white dark:bg-gray-900 rounded-2xl p-4 border transition cursor-pointer shadow-sm hover:shadow hover:border-gray-300 ${
+                data-notification-id={notif.id}
+                className={`group relative bg-white dark:bg-gray-900 rounded-2xl border transition shadow-sm hover:shadow hover:border-gray-300 ${
                   !notif.isRead ? 'border-red-200 bg-red-50/20' : 'border-gray-100 dark:border-gray-800'
                 }`}
               >
-                <div className="flex items-start gap-3">
+                <button type="button" onClick={()=>void openNotification(notif)} className="text-left w-full flex items-start gap-3 p-4 rounded-2xl focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[-2px]" aria-label={notif.title}>
                   <div className={`w-10 h-10 rounded-xl border flex items-center justify-center flex-shrink-0 ${getTypeBg(notif.type)}`}>
                     {getTypeIcon(notif.type)}
                   </div>
 
-                  <div className="flex-1 min-w-0 pr-6">
+                  <div className="flex-1 min-w-0 pr-8">
                     <div className="flex items-center gap-2 mb-0.5">
-                      <h4 className={`text-xs sm:text-sm truncate ${!notif.isRead ? 'font-bold text-gray-900 dark:text-gray-100' : 'font-medium text-gray-800 dark:text-gray-200'}`}>
+                      <h4 className={`text-xs sm:text-sm break-words min-w-0 ${!notif.isRead ? 'font-bold text-gray-900 dark:text-gray-100' : 'font-medium text-gray-800 dark:text-gray-200'}`}>
                         {notif.title}
                       </h4>
                       {!notif.isRead && (
@@ -438,17 +450,17 @@ export function NotificationsPage() {
                     <div className="flex items-center justify-between mt-2 pt-1 border-t border-gray-50 text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
                       <span>{formatTime(notif.timestamp)}</span>
                       <span className="capitalize font-semibold text-gray-500 dark:text-gray-400 dark:text-gray-500 flex items-center gap-1 group-hover:text-red-600 transition">
-                        View details <ChevronRight className="w-3 h-3" />
+                        {t('View details')} <ChevronRight className="w-3 h-3" />
                       </span>
                     </div>
                   </div>
-                </div>
+                </button>
 
                 {/* Delete Button */}
                 <button
                   onClick={(e) => handleDelete(notif.id, e)}
-                  className="absolute top-3 right-3 p-1.5 text-gray-400 dark:text-gray-500 dark:text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition opacity-0 group-hover:opacity-100 sm:opacity-70"
-                  title="Delete notification"
+                  className="absolute top-2 right-2 min-w-11 min-h-11 flex items-center justify-center text-gray-500 dark:text-gray-500 dark:text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition opacity-100 sm:opacity-70 hover:opacity-100 focus-visible:opacity-100"
+                  title={t('Delete notification')} aria-label={t('Delete notification')+': '+notif.title}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -458,6 +470,7 @@ export function NotificationsPage() {
           </div>
         )}
 
+        {loadError&&notifications.length>0&&<p role="alert" className="text-sm text-destructive">{t(loadError)}</p>}
         {/* Load More Button */}
         {hasMore && !loading && (
           <div className="text-center pt-4">
@@ -466,12 +479,11 @@ export function NotificationsPage() {
               size="sm"
               onClick={() => {
                 const next = page + 1
-                setPage(next)
                 fetchNotifications(next, true)
               }}
               className="text-xs font-bold px-6 py-2"
             >
-              Load Older Notifications
+              {t('Load Older Notifications')}
             </Button>
           </div>
         )}

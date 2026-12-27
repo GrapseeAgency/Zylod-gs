@@ -10,7 +10,7 @@ type Terms={id:string;rfqId:string;supplierId:string;revision:number;offerMode:s
 type Entry={revision:number;evidence:'submission'|'preceding_snapshot'|'not_recorded'|'inconsistent';submittedAt:string|null;capturedAt:string|null;terms:Terms|null}
 type History={rfqId:string;quoteId:string;supplierId:string;currentRevision:number;currentStatus:string;originRevision:number|null;history:Entry[];nextBeforeRevision:number|null}
 function date(value:string|null){return value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString():null}
-export function SubmittedQuoteHistory({rfqId,quoteId}:{rfqId:string;quoteId:string}){
+export function SubmittedQuoteHistory({rfqId,quoteId,highlightRevision}:{rfqId:string;quoteId:string;highlightRevision?:number}){
  const {t}=useWebLocale(),[open,setOpen]=useState(false),[data,setData]=useState<History|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
  const load=async(before?:number)=>{
   setLoading(true);setError('')
@@ -29,8 +29,10 @@ export function SubmittedQuoteHistory({rfqId,quoteId}:{rfqId:string;quoteId:stri
    {data&&<section className="space-y-3">
     <p className="text-xs text-muted-foreground">{t('Current quote revision')}: {data.currentRevision} · {t(data.currentStatus)}</p>
     {data.originRevision===null&&<p className="text-xs text-muted-foreground">{t('Original submitted revision not recorded')}</p>}
-    {data.history.map(h=><article className="rounded-xl border p-3 space-y-2 min-w-0" key={h.revision} data-testid="submitted-quote-revision">
+    {highlightRevision!==undefined&&!data.history.some(h=>h.revision===highlightRevision)&&<p className="text-xs text-muted-foreground">{t('Notification or archived revision not present in loaded history.')}{data.nextBeforeRevision!=null?' '+t('Load older submitted sheets'):''}</p>}
+    {data.history.map(h=><article className={`rounded-xl border p-3 space-y-2 min-w-0 ${h.revision===highlightRevision?'border-primary ring-1 ring-primary':''}`} key={h.revision} data-testid="submitted-quote-revision">
      <h3 className="font-semibold text-sm">{t('revision')} {h.revision}</h3>
+     {h.revision===highlightRevision&&<p className="text-xs font-semibold text-primary">{t('Referenced revision')}</p>}
      {h.evidence==='submission'?<p className="text-xs text-muted-foreground">{t('Recorded submission')}{date(h.submittedAt)?': '+date(h.submittedAt):''}</p>:h.evidence==='preceding_snapshot'?<p className="text-xs text-muted-foreground">{t('Prior sheet captured during a later revision; original submission time unknown.')}{date(h.capturedAt)?' '+t('Captured')+': '+date(h.capturedAt):''}</p>:<p className="text-sm text-muted-foreground">{t(h.evidence==='inconsistent'?'Conflicting historical evidence; terms not shown.':'No verified submission evidence remains.')}</p>}
      {h.terms&&(h.evidence==='submission'||h.evidence==='preceding_snapshot')&&<>
       {h.terms.lines?.length?h.terms.lines.map(l=><div key={l.requestItemId} className="rounded-lg bg-muted/40 p-2 space-y-1"><BasketSkuDetails sku={l}/><p className="text-xs">{l.quantity} {offerUnitLabel(l)} × {bdt(l.pricePerUnit)} / {offerUnitLabel(l)}</p><p className="font-semibold text-sm">{t('Line subtotal')}: {bdt(l.totalPrice)}</p></div>):h.terms.offer?<div className="rounded-lg bg-muted/40 p-2 space-y-1"><BasketSkuDetails sku={h.terms.offer}/><p className="text-xs">{h.terms.offer.quantity} {offerUnitLabel(h.terms.offer)} × {bdt(h.terms.offer.pricePerUnit)} / {offerUnitLabel(h.terms.offer)}</p></div>:<p className="text-xs text-muted-foreground">{t('Recorded inquiry or legacy scalar quote; no proven orderable SKU.')}{h.terms.pricePerUnit!=null?' '+t('Quoted unit price')+': '+bdt(h.terms.pricePerUnit):''}</p>}
