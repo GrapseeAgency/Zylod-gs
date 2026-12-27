@@ -79,7 +79,9 @@ jobs:
           ZYLOD_REQUIRE_CLEAN_WEB_BUILD: '1'
 
       - name: Source identity regression (disposable Git fixture)
-        run: node scripts/qa/provenance-guard-smoke.mjs
+        run: |
+          node scripts/qa/provenance-guard-smoke.mjs
+          node scripts/qa/candidate-probe-smoke.mjs
 
       - name: TypeScript type-check (tsc --noEmit)
         id: types

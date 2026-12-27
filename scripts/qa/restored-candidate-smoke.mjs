@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {realpathSync,readFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {recordSqlite,recordMedia} from './sqlite-restore-record.mjs'
+import {inspectCandidate} from '../ops/check-candidate.mjs'
 const root=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP?realpathSync(process.env.RUNNER_TEMP):'/tmp'
 const manifestFile=process.argv[2]?realpathSync(process.argv[2]):''
 const base=new URL(process.env.QA_BASE??'http://127.0.0.1:3147')
@@ -19,6 +20,8 @@ try{
  const check=await call('/api/health/ready');assert.equal(check.status,'ready');assert.equal(check.database.schema,'compatible');assert.equal(check.privateKycStorage,'accessible')
  if(process.env.ZYLOD_EXPECTED_WEB_COMMIT)assert.equal(check.release.status,'expected_match')
  const live=await call('/api/health/live');assert.equal(live.bundle.commit,check.release.bundle.commit)
+ const observed=await inspectCandidate(base.origin,process.env.ZYLOD_EXPECTED_WEB_COMMIT??live.bundle.commit)
+ assert(observed.ok,JSON.stringify(observed))
  const p=db.prepare('SELECT p.id,p.stockQuantity FROM products p JOIN supplierProfiles s ON p.supplierId=s.id JOIN users u ON u.id=s.userId WHERE p.isActive=1 AND p.isApproved=1 AND s.verificationStatus=\'approved\' AND u.accountStatus=\'active\' ORDER BY p.id LIMIT 1').get()
  assert(p,'Restored fixture should contain an actual approved synthetic product')
  const detail=await call('/api/products/'+encodeURIComponent(p.id));assert.equal(detail.success,true);assert.equal(detail.data.id,p.id);assert.equal(detail.data.stockQuantity,p.stockQuantity)

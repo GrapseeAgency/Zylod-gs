@@ -10,3 +10,7 @@ This is a web-CI guard, not a production deployment, Android/iOS build, signed r
 ## Verification
 
 `scripts/qa/provenance-guard-smoke.mjs` creates its own disposable Git source fixture. A clean exact SHA succeeds, a mismatched CI SHA/override, tracked modification or untracked source fails, and the evidence manifest is emitted only for the clean identity after the synthetic build ID exists. Source changed before evidence emission is refused. The test never commits changes to the real project or deploys anything. Final production-mode application/fixture verification remains under web-ci; the passing fixture validates only the clean-source/evidence contract.
+
+## Independent finite candidate check
+
+`node scripts/ops/check-candidate.mjs <explicit-origin> <full-approved-sha> [timeout-ms]` performs one bounded, read-only liveness/readiness check and compares the actually served build to the approved full commit. It accepts only HTTPS or loopback HTTP origins, follows no redirects, sends no credentials, bounds the response size and timeout, and exits nonzero on unavailable, malformed, wrong-identity or not-ready responses. It is a reusable operator check, not a configured monitor, scheduled task, external-provider probe or deployment action. The local regression deliberately exercised mismatched identity, readiness 503, redirect, malformed body and timeout without making external calls. The restored-candidate smoke also invokes this exact probe against the actual built application on its independent local fixture. No live origin has been contacted.
