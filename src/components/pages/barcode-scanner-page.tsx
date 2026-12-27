@@ -4,6 +4,8 @@ import { useState, useRef, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
+import { formatSettlementBdt, purchasableUnitLabel } from '@/lib/settlement-display'
+import type { CatalogQuantityTerms } from '@/lib/catalog-quantity-terms'
 import { isNativeAndroidApp, scanBarcodeWithNativeCamera } from '@/lib/native-bridge'
 import { BrowserMultiFormatReader } from '@zxing/browser'
 import { Card, CardContent } from '@/components/ui/card'
@@ -18,18 +20,34 @@ interface ScannedProduct {
   basePrice: number
   currency: string
   unit: string
+  bundleSize?:number|null
   moq: number
   thumbnailUrl?: string
   stockQuantity: number
-  supplier: { companyName: string }
+  supplier?: { companyName: string }|null
 }
 
 type ScanMode = 'barcode' | 'qr'
-type ScanState = 'idle' | 'scanning' | 'processing' | 'found' | 'not-found' | 'error'
+type ScanState = 'idle' | 'scanning' | 'processing' | 'found' | 'not-found' | 'ambiguous' | 'error'
+interface ExactBarcodeMatch {
+  matchedBy:'product_id'|'product_sku'|'variant_sku'
+  variantId:string|null;variantName:string|null;variantValue:string|null;variantSku:string|null
+  availableStock:number;orderUnit:string;terms:CatalogQuantityTerms
+}
+const issueMessages:Record<string,string>={
+ variant_required:'Choose the exact variant on the product page to see its purchase terms and stock.',
+ insufficient_stock:'There is not enough available stock for the current minimum order.',
+ below_current_moq:'The requested quantity is below the current minimum order.',
+ above_current_maximum:'The quantity is outside the current maximum.',
+ invalid_quantity:'The current quantity is not an exact supported purchase quantity.',
+ unsupported_currency:'Purchase currency is not supported for this listing.',
+ pricing_unavailable:'A current purchase price is not available.',
+}
+
 
 export function BarcodeScannerPage() {
   const { navigate, goBack } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
+  const { formatPrice,currentCurrency } = useCurrencyStore()
   const [scanState, setScanState] = useState<ScanState>('idle')
   // t229b: these three pairs are declared through tuple access instead of
   // array destructuring — an environment-level byte-mangler kept rewriting
@@ -48,6 +66,9 @@ export function BarcodeScannerPage() {
   const [scannedCode, setScannedCode] = useState('')
   const [resultMessage, setResultMessage] = useState('')
   const [product, setProduct] = useState<ScannedProduct | null>(null)
+  const [match,setMatch]=useState<ExactBarcodeMatch|null>(null)
+  const lookupSeq=useRef(0),cameraRun=useRef(0),mounted=useRef(true)
+  const [torchAvailable,setTorchAvailable]=useState(false)
   const [torchOn, setTorchOn] = useState(false)
   const [cameraError, setCameraError] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -63,37 +84,42 @@ export function BarcodeScannerPage() {
   const [nativeMode] = useState(() => isNativeAndroidApp())
 
   useEffect(() => {
-    if (nativeMode) {
-      launchNativeScan()
-      return
-    }
-    startCamera()
-    return () => stopCamera()
+    mounted.current=true
+    if (nativeMode) void launchNativeScan()
+    else void startCamera()
+    return () => {mounted.current=false;lookupSeq.current++;stopCamera()}
 
   }, [])
 
   async function launchNativeScan() {
+    const seq=++lookupSeq.current
     setScanState('scanning')
     try {
       const code = await scanBarcodeWithNativeCamera()
+      if(seq!==lookupSeq.current)return
       if (code) {
-        lookupCode(code)
+        void lookupCode(code)
       } else {
         // User closed the scanner without a result.
         setScanState('idle')
       }
     } catch {
+      if(seq!==lookupSeq.current)return
       setCameraError('Native scanner unavailable')
       setScanState('idle')
     }
   }
 
   async function startCamera() {
+    stopCamera();const run=++cameraRun.current;setCameraError('')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
       })
+      if(cameraRun.current!==run){stream.getTracks().forEach(t=>t.stop());return}
       streamRef.current = stream
+      const capabilities=stream.getVideoTracks()[0]?.getCapabilities?.() as (MediaTrackCapabilities&{torch?:boolean})|undefined
+      setTorchAvailable(Boolean(capabilities?.torch))
       if (videoRef.current) {
         videoRef.current.srcObject = stream
         await videoRef.current.play().catch(() => {
@@ -101,9 +127,11 @@ export function BarcodeScannerPage() {
           // play() still leaves the element ready for zxing's own pump.
         })
       }
+      if(cameraRun.current!==run)return
       setScanState('scanning')
       startBrowserDetection()
     } catch {
+      if(cameraRun.current!==run)return
       setCameraError('Camera access denied or unavailable')
       setScanState('idle')
     }
@@ -111,6 +139,7 @@ export function BarcodeScannerPage() {
 
   /** Live decoding via the platform BarcodeDetector API when available. */
   function startBrowserDetection() {
+    const run=cameraRun.current
     const video = videoRef.current
     const detectorCtor = (window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => { detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector
     if (detectorCtor && video) {
@@ -121,13 +150,13 @@ export function BarcodeScannerPage() {
         return startZxingFallback(video)
       }
       const step = (timestamp: number) => {
-        if (!streamRef.current || !videoRef.current) return
+        if (!streamRef.current || !videoRef.current||cameraRun.current!==run) return
         if (timestamp - lastDetectRef.current > 350) {
           lastDetectRef.current = timestamp
           detector.detect(videoRef.current)
             .then(codes => {
               const value = codes?.[0]?.rawValue
-              if (value) lookupCode(value)
+              if (value&&streamRef.current&&cameraRun.current===run) void lookupCode(value)
             })
             .catch(() => {
               // Transient per-frame decode failures are expected; keep scanning.
@@ -149,21 +178,24 @@ export function BarcodeScannerPage() {
    * on-device engine used for uploaded photos — so live scanning works on
    * every browser with a camera. */
   function startZxingFallback(video: HTMLVideoElement) {
+    const run=cameraRun.current
     try {
       const reader = new BrowserMultiFormatReader()
       const maybeControls = reader.decodeFromVideoElement(video, (result) => {
         if (result) {
           const text = typeof result.getText === 'function' ? result.getText() : String(result)
-          if (text) lookupCode(text)
+          if (text&&streamRef.current&&cameraRun.current===run) void lookupCode(text)
         }
         // Per-frame NotFoundException-style errors are expected while nothing
         // is in frame; zxing keeps pumping regardless.
       })
       Promise.resolve(maybeControls)
         .then((controls) => {
+          if(cameraRun.current!==run){controls?.stop();return}
           zxingControlsRef.current = controls ?? null
         })
         .catch(() => {
+          if(cameraRun.current!==run)return
           setCameraError('Live scanning is not supported in this browser — use "Scan from Photo" or type the code below.')
           setScanState('idle')
         })
@@ -174,6 +206,7 @@ export function BarcodeScannerPage() {
   }
 
   function stopCamera() {
+    cameraRun.current++;if(mounted.current){setTorchAvailable(false);setTorchOn(false)}
     if (detectRafRef.current !== null) {
       cancelAnimationFrame(detectRafRef.current)
       detectRafRef.current = null
@@ -188,39 +221,46 @@ export function BarcodeScannerPage() {
   }
 
   async function toggleTorch() {
-    const next = !torchOn
-    setTorchOn(next)
-    const track = streamRef.current?.getVideoTracks()[0]
-    if (!track) return
+    const track=streamRef.current?.getVideoTracks()[0]
+    if(!track||!torchAvailable)return
+    const next=!torchOn
     try {
-      await track.applyConstraints({ advanced: [{ torch: next }] } as unknown as MediaTrackConstraints)
-    } catch {
-      // Device has no controllable torch — the icon state is cosmetic only.
+      await track.applyConstraints({advanced:[{torch:next}]} as unknown as MediaTrackConstraints)
+      setTorchOn(next)
+    }catch{setTorchAvailable(false);setTorchOn(false)}
+  }
+
+  function applyResult(json:any,seq:number,photo=false){
+    if(seq!==lookupSeq.current)return
+    const found=photo?json?.data?.product:json?.data
+    if(photo&&typeof json?.code==='string')setScannedCode(json.code)
+    if(json?.state==='found'&&found?.id&&json.match&&json.match.terms){
+      setProduct(found);setMatch(json.match);setResultMessage('');setScanState('found')
+    }else if(json?.state==='ambiguous'){
+      setResultMessage(json.message||'More than one listed item matches this exact code. Choose the actual seller and option in catalog search.')
+      setScanState('ambiguous')
+    }else if(json?.state==='not_found'||json?.success&&json.data===null){
+      setResultMessage(json.message||'No listed product or variant matches this exact code.')
+      setScanState('not-found')
+    }else{
+      setResultMessage(json?.error||'Exact product purchase terms could not be verified. Try again.')
+      setScanState('error')
     }
   }
 
-  async function lookupCode(code: string) {
-    if (!code.trim()) return
-    const trimmed = code.trim()
-    setScannedCode(trimmed)
-    setResultMessage('')
-    setScanState('processing')
+  async function lookupCode(code:string){
+    if(!code.trim())return
+    const trimmed=code.trim(),seq=++lookupSeq.current
+    setScannedCode(trimmed);setResultMessage('');setProduct(null);setMatch(null);setScanState('processing')
     stopCamera()
-
-    try {
-      const res = await fetch(`/api/search/barcode?code=${encodeURIComponent(trimmed)}`)
-      if (!res.ok) throw new Error('Not found')
-      const json = await res.json()
-      if (json.data) {
-        setProduct(json.data)
-        setScanState('found')
-      } else {
-        setResultMessage(json.message || '')
-        setScanState('not-found')
-      }
-    } catch {
-      setResultMessage('')
-      setScanState('not-found')
+    try{
+      const res=await fetch(`/api/search/barcode?code=${encodeURIComponent(trimmed)}`,{cache:'no-store'})
+      const json=await res.json().catch(()=>null)
+      if(seq!==lookupSeq.current)return
+      if(!res.ok){setResultMessage(json?.error||'Barcode lookup could not be completed. Try again.');setScanState('error');return}
+      applyResult(json,seq)
+    }catch{
+      if(seq===lookupSeq.current){setResultMessage('Could not reach the barcode lookup. Check your connection and retry.');setScanState('error')}
     }
   }
 
@@ -232,7 +272,8 @@ export function BarcodeScannerPage() {
    *    product substitutions; a miss stays a miss.
    */
   async function handleFileUpload(file: File) {
-    setScanState('processing')
+    const seq=++lookupSeq.current
+    setScanState('processing');setScannedCode('');setResultMessage('');setProduct(null);setMatch(null)
     stopCamera()
 
     // Stage 1 — local zxing decode of the picked photo.
@@ -241,9 +282,9 @@ export function BarcodeScannerPage() {
       const reader = new BrowserMultiFormatReader()
       const result = await reader.decodeFromImageUrl(objectUrl)
       const text = result.getText?.() || ''
+      if(seq!==lookupSeq.current)return
       if (text.trim()) {
-        URL.revokeObjectURL(objectUrl)
-        lookupCode(text)
+        void lookupCode(text)
         return
       }
     } catch {
@@ -252,41 +293,27 @@ export function BarcodeScannerPage() {
       URL.revokeObjectURL(objectUrl)
     }
 
-    // Stage 2 — server-side vision read of the printed code.
-    const formData = new FormData()
-    formData.append('image', file)
-    try {
-      const res = await fetch('/api/search/barcode', { method: 'POST', body: formData })
-      const json = await res.json()
-      if (json.data?.product) {
-        setProduct(json.data.product)
-        setScannedCode(json.data.code || '')
-        setResultMessage('')
-        setScanState('found')
-      } else if (json.error) {
-        setResultMessage(json.error)
-        setScanState('not-found')
-      } else {
-        setScannedCode(json.code || '')
-        setResultMessage(json.message || '')
-        setScanState('not-found')
-      }
-    } catch {
-      setResultMessage('Could not process the image — try again or scan with the camera')
-      setScanState('not-found')
+    // Stage 2: use the existing opt-in photo decoder. Do not forward a
+    // stale photo if the user restarted/manual-searched while decoding.
+    if(seq!==lookupSeq.current)return
+    const formData=new FormData();formData.append('image',file)
+    try{
+      const res=await fetch('/api/search/barcode',{method:'POST',body:formData})
+      const json=await res.json().catch(()=>null)
+      if(seq!==lookupSeq.current)return
+      if(!res.ok){setResultMessage(json?.error||'Could not process the uploaded barcode image.');setScanState('error');return}
+      applyResult(json,seq,true)
+    }catch{
+      if(seq===lookupSeq.current){setResultMessage('Could not process the image. Try again or enter the exact code manually.');setScanState('error')}
     }
   }
 
-  function reset() {
-    setScanState('idle')
-    setProduct(null)
-    setScannedCode('')
-    setManualCode('')
-    if (nativeMode) {
-      launchNativeScan()
-    } else {
-      startCamera()
-    }
+  function reset(startScan=true){
+    lookupSeq.current++;stopCamera()
+    setScanState('idle');setProduct(null);setMatch(null);setScannedCode('');setManualCode('');setResultMessage('')
+    if(!startScan){setManualEntry(true);return}
+    if(nativeMode)void launchNativeScan()
+    else void startCamera()
   }
 
   const isActiveScanning = scanState === 'scanning'
@@ -297,15 +324,15 @@ export function BarcodeScannerPage() {
       <div className="absolute top-0 left-0 right-0 z-20 flex items-center justify-between px-4 pt-12 pb-3 md:pt-4 md:max-w-3xl md:mx-auto">
         <button
           onClick={() => { stopCamera(); goBack() }}
-          className="p-2 rounded-full bg-black/40 backdrop-blur-sm"
+          aria-label="Go back" className="size-11 flex items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"
         >
           <ArrowLeft className="w-5 h-5 text-white" />
         </button>
-        <span className="text-white font-semibold">{mode === 'qr' ? 'Scan QR Code' : 'Scan Barcode'}</span>
-        {!nativeMode ? (
-          <button
+        <h1 className="text-white font-semibold">{mode === 'qr' ? 'Scan QR Code' : 'Scan Barcode'}</h1>
+        {!nativeMode && torchAvailable ? (
+          <button aria-label={torchOn?"Turn flashlight off":"Turn flashlight on"} aria-pressed={torchOn}
             onClick={toggleTorch}
-            className="p-2 rounded-full bg-black/40 backdrop-blur-sm"
+            className="size-11 flex items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"
           >
             {torchOn ? <Zap className="w-5 h-5 text-yellow-400" /> : <ZapOff className="w-5 h-5 text-white" />}
           </button>
@@ -313,7 +340,7 @@ export function BarcodeScannerPage() {
       </div>
 
       {/* Camera viewfinder */}
-      <div className="relative flex-1 bg-gray-900 overflow-hidden">
+      <div className="relative flex-1 min-h-[280px] bg-gray-900 overflow-hidden">
         {cameraError ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6">
             <QrCode className="w-12 h-12 text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-3" />
@@ -385,8 +412,8 @@ export function BarcodeScannerPage() {
           {(['barcode', 'qr'] as ScanMode[]).map(m => (
             <button
               key={m}
-              onClick={() => setMode(m)}
-              className={`px-4 py-1.5 rounded-full text-sm font-medium transition ${
+              onClick={() => setMode(m)} aria-pressed={mode===m}
+              className={`min-h-11 px-4 py-1.5 rounded-full text-sm font-medium transition ${
                 mode === m ? 'bg-red-600 text-white' : 'bg-gray-200 dark:bg-white/10 text-gray-600 dark:text-gray-400'
               }`}
             >
@@ -396,7 +423,7 @@ export function BarcodeScannerPage() {
         </div>
 
         {/* Found product card */}
-        {scanState === 'found' && product && (
+        {scanState === 'found' && product && match && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -414,59 +441,68 @@ export function BarcodeScannerPage() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 line-clamp-2">{product.name}</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">SKU: {product.sku}</p>
-                  <p className="text-sm font-bold text-red-600 mt-1">{formatPrice(product.basePrice)}/{product.unit}</p>
-                  <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">Stock: {product.stockQuantity} units available</p>
+                  <p className="text-xs text-muted-foreground break-words">SKU: {match.variantSku??product.sku}</p>
+                  {match.variantId&&<p className="text-sm font-medium break-words">{match.variantName}: {match.variantValue}</p>}
+                  {product.supplier?.companyName&&<p className="text-xs text-muted-foreground break-words">{product.supplier.companyName}</p>}
+                  <p className="text-xs mt-1">Minimum order: {product.moq} {purchasableUnitLabel(product.unit,product.bundleSize)}</p>
+                  {match.terms.issue?<p role="status" className="text-sm text-muted-foreground mt-1">{issueMessages[match.terms.issue]??'Current purchase terms unavailable.'}</p>:<>
+                    {match.terms.unitPrice!==null&&<p className="text-sm font-semibold text-primary mt-1">{currentCurrency==='BDT'?formatSettlementBdt(match.terms.unitPrice):formatPrice(match.terms.unitPrice)} / {purchasableUnitLabel(product.unit,product.bundleSize)} at minimum order</p>}
+                    {currentCurrency!=='BDT'&&match.terms.unitPrice!==null&&<p className="text-xs text-muted-foreground">Recorded BDT unit price: {formatSettlementBdt(match.terms.unitPrice)}</p>}
+                    {match.terms.lineTotal!==null&&<p className="text-xs">Goods at minimum order: {formatSettlementBdt(match.terms.lineTotal)}</p>}
+                  </>}
+                  {match.terms.issue!=='variant_required'&&<p className="text-xs text-muted-foreground mt-1">Currently available: {match.availableStock} {purchasableUnitLabel(product.unit,product.bundleSize)}</p>}
+                  <p className="text-xs text-muted-foreground mt-1">Catalog preview, not a stock reservation or shipping quote.</p>
                 </div>
               </CardContent>
             </Card>
             <div className="flex gap-2 mt-2">
               <Button
-                className="flex-1 bg-red-600 hover:bg-red-700 text-sm"
-                onClick={() => navigate('product-detail', { productId: product.id })}
+                className="flex-1 min-h-11 bg-primary text-primary-foreground text-sm"
+                onClick={() => navigate('product-detail', { productId: product.id,...(match.variantId?{variantId:match.variantId}:{}) })}
               >
                 View Product
               </Button>
-              <Button variant="outline" size="icon" onClick={reset} className="border-gray-300 dark:border-white/20 text-gray-900 dark:text-white">
+              <Button variant="outline" size="icon" aria-label="Scan again" onClick={()=>reset()} className="size-11 border-gray-300 dark:border-white/20 text-gray-900 dark:text-white">
                 <RefreshCw className="w-4 h-4" />
               </Button>
             </div>
           </motion.div>
         )}
 
-        {scanState === 'not-found' && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center space-y-2">
-            <p className="text-gray-600 dark:text-gray-300 text-sm">
-              {scannedCode ? `No product found for code: ${scannedCode}` : (resultMessage || 'No legible barcode or QR code found in the photo')}
-            </p>
-            <Button onClick={reset} variant="outline" size="sm" className="border-gray-300 dark:border-white/20 text-gray-900 dark:text-white">
-              Scan Again
-            </Button>
-          </motion.div>
-        )}
+        {(scanState==='not-found'||scanState==='ambiguous'||scanState==='error')&&<div className="text-center space-y-2" role={scanState==='error'?'alert':'status'}>
+          <h2 className="text-sm font-semibold">{scanState==='ambiguous'?'Multiple exact matches':scanState==='error'?'Lookup unavailable':'No exact product match'}</h2>
+          <p className="text-sm text-muted-foreground break-words">{resultMessage}</p>
+          {scannedCode&&<p className="text-xs text-muted-foreground break-all">Code: {scannedCode}</p>}
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="outline" className="min-h-11" onClick={()=>reset()}>Scan again</Button>
+            {scanState==='ambiguous'&&<Button variant="outline" className="min-h-11" onClick={()=>navigate('search-results',{query:scannedCode})}>Search catalog manually</Button>}
+            <Button variant="outline" className="min-h-11" onClick={()=>reset(false)}>Enter another code</Button>
+          </div>
+        </div>}
+        {scanState==='found'&&<Button variant="outline" className="w-full min-h-11" onClick={()=>reset(false)}>Enter another code</Button>}
 
         {/* Manual entry */}
-        {(scanState === 'scanning' || scanState === 'idle' || scanState === 'not-found') && (
+        {(scanState === 'scanning' || scanState === 'idle' || scanState === 'not-found' || scanState==='ambiguous'||scanState==='error') && (
           <div className="space-y-2">
             {!manualEntry ? (
               <button
                 onClick={() => setManualEntry(true)}
-                className="w-full text-center text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 underline"
+                className="w-full min-h-11 text-center text-sm text-muted-foreground underline focus-visible:outline-2 focus-visible:outline-primary"
               >
                 Enter barcode manually
               </button>
             ) : (
               <div className="flex gap-2">
                 <Input
-                  placeholder="Enter barcode or SKU..."
+                  aria-label="Enter barcode or SKU" placeholder="Enter barcode or SKU..."
                   value={manualCode}
                   onChange={e => setManualCode(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && lookupCode(manualCode)}
-                  className="flex-1 bg-white dark:bg-gray-900/10 border-gray-300 dark:border-white/20 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 text-sm"
+                  className="flex-1 min-w-0 min-h-11 bg-white dark:bg-gray-900/10 border-gray-300 dark:border-white/20 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 text-sm"
                 />
                 <Button
                   onClick={() => lookupCode(manualCode)}
-                  className="bg-red-600 hover:bg-red-700 text-sm px-3"
+                  className="min-h-11 bg-primary text-primary-foreground text-sm px-3"
                 >
                   Search
                 </Button>
@@ -475,7 +511,7 @@ export function BarcodeScannerPage() {
 
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="w-full text-center text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 underline"
+              className="w-full min-h-11 text-center text-sm text-muted-foreground underline focus-visible:outline-2 focus-visible:outline-primary"
             >
               Upload barcode image
             </button>

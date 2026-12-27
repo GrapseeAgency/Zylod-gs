@@ -787,7 +787,7 @@ function DesktopProductDetailPage() {
             {product.weightKg != null && Number.isFinite(product.weightKg) && product.weightKg>0 && (
               <Badge variant="outline" className="text-xs border-slate-300 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
                 <Truck className="h-3 w-3 mr-1" />
-                {formatQty(product.weightKg)} kg per {isBundle ? 'bundle' : unit === 'pcs' ? 'pc' : unit}
+                {String(product.weightKg)} kg per {isBundle ? 'bundle' : unit === 'pcs' ? 'pc' : unit}
               </Badge>
             )}
             {/* t279 honesty: stars only when reviews exist — a rating cannot
