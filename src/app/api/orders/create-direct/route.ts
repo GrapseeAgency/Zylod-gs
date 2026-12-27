@@ -16,6 +16,8 @@ import { notifyOrderMilestone } from '@/lib/notifications'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { buildAddressSnapshot } from '@/lib/addresses'
+import { reviewedPurchaseBasisSchema } from '@/lib/purchase-basis-schema'
+import { normalizeReviewedPurchaseBasis, validReviewedPurchaseBasisDigits, assertReviewedPurchaseBasis, PurchaseBasisChangedError } from '@/lib/purchase-basis-precondition'
 import { assertReviewedOrdinaryUnitPrice, OrdinaryPriceChangedError, isReviewedOrdinaryUnitPrice, matchesReviewedOrdinaryPriceDigits } from '@/lib/ordinary-price-precondition'
 import { assertExpectedShippingQuote, ShippingQuoteChangedError, isExactExpectedShippingPrice, matchesExpectedShippingDigits } from '@/lib/shipping-quote-precondition'
 import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
@@ -50,6 +52,7 @@ const createDirectSchema = z.object({
     .positive('Quantity must be greater than 0')
     .max(10000, 'Quantity exceeds the per-line limit of 10000')),
   expectedUnitPrice: z.number().refine(isReviewedOrdinaryUnitPrice,'Reviewed ordinary unit price must be a positive exact recorded amount.').optional(),
+  expectedPurchaseBasis: reviewedPurchaseBasisSchema.optional(),
   variantId: z.string().min(1).optional().nullable(),
   // t190 SECURITY HARDENING: a wholesale order ships physical goods — an
   // order without a real shipping address can never be fulfilled, so the
@@ -110,7 +113,13 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping, expectedShippingPrice, expectedUnitPrice } = parsed.data
+    if(parsed.data.expectedPurchaseBasis){
+      if(!validReviewedPurchaseBasisDigits(submitted?.expectedPurchaseBasisBundleSize,parsed.data.expectedPurchaseBasis)){
+        return NextResponse.json({error:'Reviewed purchase pack count must preserve the recorded decimal amount.'},{status:400})
+      }
+      parsed.data.expectedPurchaseBasis=normalizeReviewedPurchaseBasis(parsed.data.expectedPurchaseBasis)
+    }
+    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping, expectedShippingPrice, expectedUnitPrice, expectedPurchaseBasis } = parsed.data
     if(expectedUnitPrice!==undefined&&!matchesReviewedOrdinaryPriceDigits(submitted?.expectedUnitPrice,expectedUnitPrice)){
       return NextResponse.json({error:'Reviewed ordinary unit price must preserve the recorded decimal amount.'},{status:400})
     }
@@ -201,6 +210,8 @@ export async function POST(request: NextRequest) {
         if (!product || !product.isActive || !product.isApproved) {
           throw new PricingError('PRODUCT_NOT_FOUND', 'Product not available')
         }
+
+        assertReviewedPurchaseBasis(productId,variantId??null,qty,expectedPurchaseBasis,product)
 
         if (!variantId && await tx.productVariants.count({where:{productId}})) {
           throw new PricingError('VARIANT_MISMATCH','Choose a specific product variant before ordering')
@@ -555,6 +566,9 @@ export async function POST(request: NextRequest) {
       if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
+      if(txError instanceof PurchaseBasisChangedError){
+        return NextResponse.json(txError.response(),{status:409})
       }
       if (txError instanceof OrdinaryPriceChangedError) {
         return NextResponse.json(txError.response(),{status:409})

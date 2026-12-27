@@ -5,10 +5,11 @@ import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-a
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
+import { formatSettlementBdt as formatPrice } from '@/lib/settlement-display'
 import { shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
 import { isReviewedOrdinaryUnitPrice } from '@/lib/ordinary-price-precondition'
+import { isUsableReviewedPurchaseBasis, reviewedPurchaseUnitLabel } from '@/lib/purchase-basis-precondition'
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import {
@@ -83,9 +84,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   const ids = useMemo(() => (params.cartItems || '').split(',').filter(Boolean), [params.cartItems])
   const items = useMemo(() => allItems.filter(item => ids.includes(item.id)), [allItems, ids])
   const selectionValid = ids.length > 0 && items.length === ids.length
+  const unavailableReviewedBasis = items.some(i=>!isUsableReviewedPurchaseBasis({unit:i.unit,bundleSize:i.bundleSize}))
   const attempt = params.attempt || ''
   const submittingRef = useRef(false)
   const [separateShippingAccepted, setSeparateShippingAccepted] = useState(false)
+  const [basisReviewRequired,setBasisReviewRequired]=useState(false)
+  const [basisReviewAccepted,setBasisReviewAccepted]=useState(false)
   const [pendingIntent, setPendingIntent] = useState<{ key: string; body: string } | null>(null)
 
   const [submitting, setSubmitting] = useState(false)
@@ -238,7 +242,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     }
     const groups = Array.from(map.values())
     for (const g of groups) {
-      g.weightKg = shipmentWeightKg(g.items)
+      g.weightKg = g.items.every(i=>isUsableReviewedPurchaseBasis({unit:i.unit,bundleSize:i.bundleSize})) ? shipmentWeightKg(g.items) : null
     }
     return groups
   }, [items])
@@ -416,6 +420,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     if(!pendingIntent&&items.some(item=>!isReviewedOrdinaryUnitPrice(item.unitPrice))){
       setError('A current ordinary product price is unavailable. Refresh the selected cart before placing an order.');return
     }
+    if(!pendingIntent&&unavailableReviewedBasis){
+      setError('The recorded purchasing unit or pack is unavailable. Ask the supplier to correct the listing before ordering.');return
+    }
+    if(!pendingIntent&&basisReviewRequired&&!basisReviewAccepted){
+      setError('Review and acknowledge the changed purchase basis and requested quantity.');return
+    }
     const reviewedChoices = Object.entries(shippingChoices)
       .filter(([sid])=>supplierGroups.some(g=>g.supplierId===sid))
       .map(([supplierId,methodId])=>({
@@ -434,7 +444,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         shippingChoices: reviewedChoices,
         acceptSeparateShipping: separateShippingAccepted,
         cartItemIds: items.map(i => i.id),
-        items: items.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity,expectedUnitPrice:i.unitPrice })),
+        items: items.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity,expectedUnitPrice:i.unitPrice,expectedPurchaseBasis:{unit:i.unit,bundleSize:i.bundleSize} })),
       })
     }
     // Retain the exact request across a network error/reload. A retry never
@@ -466,7 +476,8 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         setError(data?.error || 'Insufficient wallet balance.')
         return
       }
-      if(res.status===409&&data?.code==='PRODUCT_PRICE_CHANGED'){
+      if(res.status===409&&(data?.code==='PRODUCT_PRICE_CHANGED'||data?.code==='PURCHASE_BASIS_CHANGED')){
+        if(data.code==='PURCHASE_BASIS_CHANGED'){setBasisReviewRequired(true);setBasisReviewAccepted(false)}
         setShippingChoices({});setSeparateShippingAccepted(false)
         if(user?.id)await useCartStore.getState().syncWithApi(user.id)
         setQuoteTick(t=>t+1)
@@ -792,7 +803,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                 <div className="min-w-0">
                   <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100 line-clamp-1">{item.productName}</h3>
                   <p className="text-[10px] text-slate-600 dark:text-neutral-300 mt-0.5">
-                    {t("Qty:")}{" "}{item.quantity} {purchasableUnitLabel(item.unit,item.bundleSize)} · {item.supplierName}
+                    {t("Qty:")}{" "}{item.quantity} {reviewedPurchaseUnitLabel({unit:item.unit,bundleSize:item.bundleSize})} · {item.supplierName}
                     {item.variantName ? ` · ${item.variantName}: ${item.variantValue}` : ''}
                   </p>
                   <p className="text-[11px] text-slate-600 dark:text-neutral-300 break-words">
@@ -809,6 +820,19 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
             </div>
           ))}
         </div>
+
+        {unavailableReviewedBasis&&(
+          <p role="alert" className="rounded-xl border border-destructive/40 p-3 text-sm text-destructive">{t("The recorded purchasing unit or pack is unavailable. Ask the supplier to correct the listing before ordering.")}</p>
+        )}
+        {basisReviewRequired&&(
+          <section className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-4 space-y-2">
+            <p className="text-sm font-medium">{t("The purchasable unit or pack changed. Review the current purchased unit and requested quantity.")}</p>
+            <label className="flex items-start gap-3 text-sm">
+              <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={basisReviewAccepted} onChange={e=>setBasisReviewAccepted(e.target.checked)}/>
+              {t("I reviewed the updated purchase basis and quantity.")}
+            </label>
+          </section>
+        )}
 
         {/* Card 2.5: Shipping — quoted live per supplier shipment (Task 95) */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
@@ -1195,7 +1219,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         <div className="lg:col-span-2">
         <Button
           onClick={handlePlaceOrder}
-          disabled={submitting || addressesLoading || !selectedAddress || waitingForQuotes || (hasOpenShipping && !separateShippingAccepted) || items.some(i => i.pricingIssue)}
+          disabled={submitting || addressesLoading || !selectedAddress || waitingForQuotes || (hasOpenShipping && !separateShippingAccepted) || items.some(i => i.pricingIssue) || (basisReviewRequired&&!basisReviewAccepted) || unavailableReviewedBasis}
           className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md mt-2 lg:mt-0"
         >
           {submitting ? (

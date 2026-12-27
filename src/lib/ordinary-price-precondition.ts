@@ -11,19 +11,22 @@ export function isReviewedOrdinaryUnitPrice(value:unknown):value is number {
  * equivalent, hidden excess digits that Float drops are not. */
 function decimalIdentity(value:unknown):string|null {
   if(typeof value!=='number'&&typeof value!=='string')return null
-  const m=/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value))
+  const m=/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value))
   if(!m)return null
-  const fraction=m[2]??'',exponent=Number(m[3]??0)
-  let digits=(m[1]+fraction).replace(/^0+/,'')
-  if(!digits||!Number.isSafeInteger(exponent))return null
+  const fraction=m[3]??'',exponent=Number(m[4]??0)
+  let digits=(m[2]+fraction).replace(/^0+/,'')
+  if(!Number.isSafeInteger(exponent))return null
+  if(!digits)return '0'
   const stripped=digits.replace(/0+$/,'')
   const shift=exponent-fraction.length+(digits.length-stripped.length)
-  return Number.isSafeInteger(shift)?stripped+'e'+shift:null
+  return Number.isSafeInteger(shift)?m[1]+stripped+'e'+shift:null
 }
-export function matchesReviewedOrdinaryPriceDigits(original:unknown,value:number):boolean {
+export function matchesRecordedDecimalDigits(original:unknown,value:number):boolean {
   const raw=decimalIdentity(original)
   return raw!==null&&raw===decimalIdentity(value)
 }
+
+export const matchesReviewedOrdinaryPriceDigits=matchesRecordedDecimalDigits
 
 export class OrdinaryPriceChangedError extends Error {
   readonly code='PRODUCT_PRICE_CHANGED'

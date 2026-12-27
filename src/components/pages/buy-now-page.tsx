@@ -3,10 +3,11 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
+import { formatSettlementBdt as formatPrice } from '@/lib/settlement-display'
 import { shipmentWeightKg as calculateShipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
 import { isReviewedOrdinaryUnitPrice } from '@/lib/ordinary-price-precondition'
+import { isUsableReviewedPurchaseBasis, reviewedPurchaseUnitLabel } from '@/lib/purchase-basis-precondition'
 import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
 import { resolveClientUnitPrice } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -83,6 +84,8 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   const productId = pageParams.productId || pageParams.id || ''
   const [variantId,setVariantId] = useState(pageParams.variantId || '')
   const [acceptSeparateShipping,setAcceptSeparateShipping] = useState(false)
+  const [basisReviewRequired,setBasisReviewRequired]=useState(false)
+  const [basisReviewAccepted,setBasisReviewAccepted]=useState(false)
   const [pending,setPending] = useState<{key:string;body:string}|null>(null)
   const posting = useRef(false)
   const pendingKey = user?.id && productId ? 'zylod-direct-pending:'+user.id+':'+productId : ''
@@ -228,7 +231,9 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   const requiresVariant = Boolean(product?.variants?.length)
   const validVariant = !requiresVariant || Boolean(selectedVariant)
   const moq = product?.moq || 1
-  const orderUnit = purchasableUnitLabel(product?.unit,product?.bundleSize)
+  const reviewedBasis=product?{unit:product.unit,bundleSize:product.bundleSize}:null
+  const usableReviewedBasis=isUsableReviewedPurchaseBasis(reviewedBasis)
+  const orderUnit = reviewedPurchaseUnitLabel(reviewedBasis)
   const stock = Math.min(product?.stockQuantity ?? 0, selectedVariant?.stockQuantity ?? product?.stockQuantity ?? 0, product?.maxOrderQty ?? 10000, 10000)
   const unitPrice = resolveClientUnitPrice({basePrice:product?.basePrice,variantPriceOverride:selectedVariant?.priceOverride,priceTiers:product?.priceTiers || [],quantity:quantity || moq})
   const subtotal = useMemo(() => unitPrice * (quantity || 0), [unitPrice, quantity])
@@ -240,7 +245,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   useEffect(()=>{setAcceptSeparateShipping(false)},[variantId,stock,moq,selectedAddressId,quantity])
   // Task 95: this shipment's weight — null when the supplier never filed one.
   const shipmentWeightKg =
-    product && quantity != null ? calculateShipmentWeightKg([{quantity, weightKg:product.weightKg}]) : null
+    usableReviewedBasis && product && quantity != null ? calculateShipmentWeightKg([{quantity, weightKg:product.weightKg}]) : null
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId) || null
   const quotedOption = useMemo(
     () => quote?.options.find((o) => o.methodId === shippingMethodId) ?? null,
@@ -321,9 +326,15 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     if(!pending&&!isReviewedOrdinaryUnitPrice(unitPrice)){
       setSubmitError('A current ordinary product price is unavailable. Refresh the item before placing an order.');return
     }
+    if(!pending&&!usableReviewedBasis){
+      setSubmitError('The recorded purchasing unit or pack is unavailable. Ask the supplier to correct the listing before ordering.');return
+    }
+    if(!pending&&basisReviewRequired&&!basisReviewAccepted){
+      setSubmitError('Review and acknowledge the changed purchase basis and requested quantity.');return
+    }
     const intent = pending || {
       key:crypto.randomUUID(),
-      body:JSON.stringify({productId,quantity,variantId:selectedVariant?.id || null,expectedUnitPrice:unitPrice,shippingAddressId:selectedAddressId,paymentMethod,
+      body:JSON.stringify({productId,quantity,variantId:selectedVariant?.id || null,expectedUnitPrice:unitPrice,expectedPurchaseBasis:reviewedBasis,shippingAddressId:selectedAddressId,paymentMethod,
         ...(shippingMethodId ? {shippingMethodId,expectedShippingPrice:quotedOption?.price} : {}),acceptSeparateShipping})
     }
     setPending(intent)
@@ -342,7 +353,8 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
           // The server re-checked the REAL balance at write time — trust it.
           setPaymentMethod('')
           setSubmitError(data?.error || 'Insufficient wallet balance — pick another payment method.')
-        } else if(res.status===409&&data?.code==='PRODUCT_PRICE_CHANGED'){
+        } else if(res.status===409&&(data?.code==='PRODUCT_PRICE_CHANGED'||data?.code==='PURCHASE_BASIS_CHANGED')){
+          if(data.code==='PURCHASE_BASIS_CHANGED'){setBasisReviewRequired(true);setBasisReviewAccepted(false)}
           setShippingMethodId('');setAcceptSeparateShipping(false)
           // The definitive rejection created nothing. Preserve the same
           // requested qty/option while refreshing its actual current price.
@@ -640,6 +652,20 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             {!outOfStock && quantity!==null && !validQuantity && <p role="alert" className="text-sm text-destructive">The requested quantity is outside the current MOQ or available stock. Adjust the quantity explicitly before placing the order.</p>}
           </div>
 
+          {!usableReviewedBasis&&(
+            <p role="alert" className="rounded-xl border border-destructive/40 p-3 text-sm text-destructive">The recorded purchasing unit or pack is unavailable. Ask the supplier to correct the listing before ordering.</p>
+          )}
+          {basisReviewRequired&&(
+            <section className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-4 space-y-2">
+              <p className="text-sm font-medium">The purchasable unit or pack changed. Review the current purchased unit and requested quantity.</p>
+              <p className="text-sm font-semibold">{quantity??moq} × {orderUnit}</p>
+              <label className="flex items-start gap-3 text-sm">
+                <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={basisReviewAccepted} onChange={e=>setBasisReviewAccepted(e.target.checked)}/>
+                I reviewed the updated purchase basis and quantity.
+              </label>
+            </section>
+          )}
+
           {/* Shipping Details Card — real saved addresses only */}
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
             <div className="flex items-center gap-2">
@@ -914,7 +940,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
 
             <Button
               onClick={handlePlaceOrder}
-              disabled={submitting || outOfStock || !validQuantity || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping)}
+              disabled={submitting || outOfStock || !validQuantity || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping) || (basisReviewRequired&&!basisReviewAccepted) || !usableReviewedBasis}
               className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md disabled:opacity-50"
             >
               {submitting ? 'Placing Order…' : outOfStock ? 'Out of Stock' : 'Place Order'}
@@ -959,7 +985,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
 
           <Button
             onClick={handlePlaceOrder}
-            disabled={submitting || outOfStock || !validQuantity || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping)}
+            disabled={submitting || outOfStock || !validQuantity || !selectedAddressId || !validVariant || !paymentMethod || !!quote?.loading || (!shippingMethodId && !acceptSeparateShipping) || (basisReviewRequired&&!basisReviewAccepted) || !usableReviewedBasis}
             className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md disabled:opacity-50"
           >
             {submitting ? 'Placing Order…' : outOfStock ? 'Out of Stock' : 'Place Order'}

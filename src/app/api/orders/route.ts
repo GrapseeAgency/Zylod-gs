@@ -19,6 +19,8 @@ import { notifyPaymentVerified, notifySellerNewOrder, notifyAdminNewOrder } from
 import { holdEscrowInTx } from '@/lib/escrow'
 import { roundQty } from '@/lib/product-contract'
 import { buildAddressSnapshot } from '@/lib/addresses'
+import { reviewedPurchaseBasisSchema } from '@/lib/purchase-basis-schema'
+import { normalizeReviewedPurchaseBasis, validReviewedPurchaseBasisDigits, assertReviewedPurchaseBasis, PurchaseBasisChangedError } from '@/lib/purchase-basis-precondition'
 import { assertReviewedOrdinaryUnitPrice, OrdinaryPriceChangedError, isReviewedOrdinaryUnitPrice, matchesReviewedOrdinaryPriceDigits } from '@/lib/ordinary-price-precondition'
 import { assertExpectedShippingQuote, ShippingQuoteChangedError, isExactExpectedShippingPrice, matchesExpectedShippingDigits } from '@/lib/shipping-quote-precondition'
 import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal, type ShippingGoodsBasis } from '@/lib/shipping'
@@ -99,6 +101,7 @@ const orderItemSchema = z.object({
     .positive('Quantity must be greater than 0')
     .max(10000, 'Quantity exceeds the per-line limit of 10000')),
   expectedUnitPrice: z.number().refine(isReviewedOrdinaryUnitPrice,'Reviewed ordinary unit price must be a positive exact recorded amount.').optional(),
+  expectedPurchaseBasis: reviewedPurchaseBasisSchema.optional(),
 })
 
 const createOrderSchema = z.object({
@@ -205,6 +208,12 @@ export async function POST(request: NextRequest) {
     }
     const { shippingAddressId, couponCode, items, payWithWallet, paymentMethod, shippingChoices, cartItemIds, acceptSeparateShipping } = parsed.data
     for(const [index,item] of items.entries()){
+      if(item.expectedPurchaseBasis){
+        if(!validReviewedPurchaseBasisDigits(submitted?.itemExpectedPurchaseBasisBundleSizes[index],item.expectedPurchaseBasis)){
+          return NextResponse.json({error:'Reviewed purchase pack count must preserve the recorded decimal amount.'},{status:400})
+        }
+        item.expectedPurchaseBasis=normalizeReviewedPurchaseBasis(item.expectedPurchaseBasis)
+      }
       if(item.expectedUnitPrice!==undefined&&!matchesReviewedOrdinaryPriceDigits(submitted?.itemExpectedUnitPrices[index],item.expectedUnitPrice)){
         return NextResponse.json({error:'Reviewed ordinary unit price must preserve the recorded decimal amount.'},{status:400})
       }
@@ -346,6 +355,8 @@ export async function POST(request: NextRequest) {
           if (!product || !product.isActive || !product.isApproved) {
             throw new PricingError('PRODUCT_NOT_FOUND', `Product ${item.productId} not available`)
           }
+
+          assertReviewedPurchaseBasis(item.productId,item.variantId??null,item.quantity,item.expectedPurchaseBasis,product)
 
           if (!item.variantId && await tx.productVariants.count({where:{productId:item.productId}})) {
             throw new PricingError('VARIANT_MISMATCH','Choose a specific product variant before ordering')
@@ -1074,6 +1085,9 @@ export async function POST(request: NextRequest) {
       if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
+      if(txError instanceof PurchaseBasisChangedError){
+        return NextResponse.json(txError.response(),{status:409})
       }
       if (txError instanceof OrdinaryPriceChangedError) {
         return NextResponse.json(txError.response(),{status:409})
