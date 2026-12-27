@@ -42,6 +42,8 @@ try{
  const sorted=[actual.id,...history.map(r=>r.id).sort().reverse()]
  const second=await page({page:'2'})
  check('old numbered clients still get the complete stable second page, including equal-timestamp IDs in descending order',JSON.stringify([...first.d,...second.d].map(r=>r.id))===JSON.stringify(sorted)&&second.j.pagination.hasMore===false&&second.j.pagination.nextCursor===null)
+ const previousCursor=Buffer.from(JSON.stringify([1,first.d.at(-1).id,'',''])).toString('base64url'),previousContinuation=await page({cursor:previousCursor})
+ check('a buyer continuation issued by the previously published archive remains usable after sharing the paging implementation',previousContinuation.s===200&&JSON.stringify(previousContinuation.d.map(r=>r.id))===JSON.stringify(second.d.map(r=>r.id)))
  const exact=await page({q:history[0].id}),partial=await page({q:history[0].id.slice(0,-5)})
  check('an exact older RFQ ID is found beyond the first 30 without confusing partial IDs for references',exact.j.pagination.total===1&&exact.d[0]?.id===history[0].id&&partial.d.length===0)
  const literal=await page({q:'100%_খাঁটি'}),text=await page({q:'  coTTon '})
