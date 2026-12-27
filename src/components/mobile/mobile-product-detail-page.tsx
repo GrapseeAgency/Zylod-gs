@@ -25,6 +25,7 @@ import { recordProductView } from '@/hooks/use-recently-viewed'
 import { RecentlyViewedRail } from '@/components/home/recently-viewed-rail'
 import { SizeGuideButton } from '@/components/shared/size-guide-dialog'
 import { SampleRequestDialog } from '@/components/product/sample-request-dialog'
+import {InquiryRequestDialog} from '@/components/inquiry/inquiry-request-dialog'
 import { ProductCertifications } from '@/components/product/product-certifications'
 import { ProductQas } from '@/components/product/product-qas'
 import {
@@ -102,6 +103,7 @@ export function MobileProductDetailPage() {
   const [activeTab, setActiveTab] = useState<TabId>('details')
   const [justAdded, setJustAdded] = useState(false)
   const [sampleOpen, setSampleOpen] = useState(false)
+  const [inquiryOpen,setInquiryOpen]=useState(false)
   const [currentImageIndex, setCurrentImageIndex] = useState(0)
   const [heroImageLoaded, setHeroImageLoaded] = useState(false)
   const [quantityText,setQuantityText]=useState("")
@@ -736,6 +738,8 @@ export function MobileProductDetailPage() {
           <MessageCircle className="w-4 h-4 mr-1.5 text-primary" />{t("Request Quote")}
         </Button>
 
+        <Button variant="outline" className="w-full min-h-11 mt-2 text-sm" onClick={()=>setInquiryOpen(true)}>{t('Ask privately about this product')}</Button>
+
         {/* Tiered Pricing */}
         {product.priceTiers && product.priceTiers.length > 0 && (
           <div className="mt-4">
@@ -1092,6 +1096,7 @@ export function MobileProductDetailPage() {
 
       {/* Task 90: sample rail dialog (mounted at page tail like the
           desktop PDP; the CTA button above toggles it) */}
+      <InquiryRequestDialog open={inquiryOpen} onOpenChange={setInquiryOpen} supplierName={product.supplier?.companyName} product={{id:product.id,name:product.name,unit:product.unit,bundleSize:product.bundleSize}}/>
       <SampleRequestDialog
         open={sampleOpen}
         onOpenChange={setSampleOpen}

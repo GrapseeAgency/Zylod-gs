@@ -31,6 +31,7 @@ import { recordProductView } from '@/hooks/use-recently-viewed'
 import { RecentlyViewedRail } from '@/components/home/recently-viewed-rail'
 import { SizeGuideButton } from '@/components/shared/size-guide-dialog'
 import { SampleRequestDialog } from '@/components/product/sample-request-dialog'
+import {InquiryRequestDialog} from '@/components/inquiry/inquiry-request-dialog'
 import { ProductCertifications } from '@/components/product/product-certifications'
 import { ProductQas } from '@/components/product/product-qas'
 import {
@@ -249,6 +250,7 @@ function DesktopProductDetailPage() {
 
   // Task 90: sample rail dialog
   const [sampleOpen, setSampleOpen] = useState(false)
+  const [inquiryOpen,setInquiryOpen]=useState(false)
 
   // Sticky Buy Now bar visibility
   const [showStickyBar, setShowStickyBar] = useState(false)
@@ -1090,6 +1092,9 @@ function DesktopProductDetailPage() {
               </Button>
             </div>
           </div>
+
+          <Button variant="outline" className="w-full min-h-11" onClick={()=>setInquiryOpen(true)}>{t('Ask privately about this product')}</Button>
+          <InquiryRequestDialog open={inquiryOpen} onOpenChange={setInquiryOpen} supplierName={product.supplier?.companyName} product={{id:product.id,name:product.name,unit:product.unit,bundleSize:product.bundleSize}}/>
 
           {/* ─── Supplier Info Card ─── */}
           <Card className="border-0 shadow-sm">
