@@ -1,6 +1,5 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
-import crypto from 'crypto'
 import { verifyTOTPCode } from '@/lib/totp'
 import { db } from '@/lib/db'
 import { createSession, getClientIP } from '@/lib/auth'
@@ -50,33 +49,7 @@ export async function POST(request: NextRequest) {
         })
       }
     } else {
-      // SMS method
-      const codeHash = crypto.createHash('sha256').update(code).digest('hex')
-      const otp = await db.otpCodes.findFirst({
-        where: {
-          userId,
-          codeHash,
-          purpose: '2fa',
-          isUsed: false,
-          expiresAt: { gt: new Date() },
-        },
-      })
-
-      if (!otp) {
-        return NextResponse.json({ error: 'Invalid or expired verification code' }, { status: 400 })
-      }
-
-      await db.otpCodes.update({
-        where: { id: otp.id },
-        data: { isUsed: true },
-      })
-
-      if (!user.isTwoFactorEnabled) {
-        await db.users.update({
-          where: { id: userId },
-          data: { isTwoFactorEnabled: true },
-        })
-      }
+      return NextResponse.json({error:'SMS two-factor authentication is unavailable. Use an authenticator app.',code:'SMS_2FA_UNAVAILABLE'}, {status:503})
     }
 
     // Issue a real session so a 2FA login challenge can complete end-to-end

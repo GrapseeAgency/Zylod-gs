@@ -1,6 +1,5 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
-import crypto from 'crypto'
 import { generateTOTPSecret, buildOTPAuthURI } from '@/lib/totp'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -50,28 +49,9 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    // SMS method
-    const code = Math.floor(100000 + Math.random() * 900000).toString()
-    const codeHash = crypto.createHash('sha256').update(code).digest('hex')
-    await db.otpCodes.create({
-      data: {
-        userId,
-        phoneOrEmail: user.phone || user.email || '',
-        codeHash,
-        purpose: '2fa',
-        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
-      },
-    })
-
-    // SECURITY: the code is delivered by SMS in production — an unconditional
-    // debug echo would defeat the second factor it exists to prove.
-    const dev = process.env.NODE_ENV !== 'production' ? { debug: code } : {}
-    return NextResponse.json({
-      success: true,
-      method,
-      message: 'Verification code sent to your phone',
-      ...dev,
-    })
+    // The login challenge does not yet support an authenticated SMS second
+    // factor. Never claim a configured second factor that login can bypass.
+    return NextResponse.json({error:'SMS two-factor authentication is unavailable. Use an authenticator app.',code:'SMS_2FA_UNAVAILABLE'},{status:503})
   } catch (error) {
     console.error('2FA setup error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

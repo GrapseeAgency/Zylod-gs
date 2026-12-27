@@ -99,6 +99,7 @@ jobs:
           done
           node scripts/qa/registry-doctor.mjs
           node scripts/qa/launch-health-smoke.mjs || (tail -40 /tmp/zylod-launch-smoke.log; exit 1)
+          node scripts/qa/auth-delivery-smoke.mjs || (tail -40 /tmp/zylod-launch-smoke.log; exit 1)
 
       - name: Upload build artifact
         if: always()

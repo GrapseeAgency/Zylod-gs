@@ -155,8 +155,8 @@ export function ForgotPasswordPage() {
 
       // Success
       setIsSuccess(true)
-      toast.success('Reset link sent!', {
-        description: 'Check your email for the password reset link.',
+      toast.success('Reset instructions requested', {
+        description: 'If the account exists, check your inbox for the one-time token.',
       })
 
       // Continue the flow with the issued reset token (dev delivery) so

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import crypto from 'crypto'
+import { AuthDeliveryError, assertDeliveryAvailable, normalizeRecipient } from '@/lib/auth-delivery'
+import { issueAuthChallenge } from '@/lib/auth-challenge'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
 export async function POST(req: NextRequest) {
@@ -8,7 +10,9 @@ export async function POST(req: NextRequest) {
   const rl = checkRateLimit(req, 'forgot-password', 5, 60_000)
   if (!rl.ok) return rateLimitResponse(rl)
   try {
-    const { email } = await req.json()
+    const email = normalizeRecipient((await req.json()).email)
+    if (!email.includes('@')) return NextResponse.json({error:'Email is required'}, {status:400})
+    assertDeliveryAvailable('email', req.url)
 
     if (!email) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 })
@@ -23,39 +27,20 @@ export async function POST(req: NextRequest) {
       // Don't reveal whether user exists
       return NextResponse.json({ 
         success: true, 
-        message: 'If an account exists with this email, a reset link has been sent.' 
+        message: 'If an account exists, reset instructions have been requested.'
       })
     }
 
-    // Generate reset token and store as OTP code
     const resetToken = crypto.randomBytes(32).toString('hex')
-    const hashedToken = crypto.createHash('sha256').update(resetToken).digest('hex')
-
-    await db.otpCodes.create({
-      data: {
-        userId: user.id,
-        phoneOrEmail: email.toLowerCase(),
-        codeHash: hashedToken,
-        purpose: 'reset_password',
-        expiresAt: new Date(Date.now() + 3600000) // 1 hour
-      }
-    })
-
-    // In production, send email with reset link (the token never goes to logs)
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`Password reset token for ${email}: ${resetToken}`)
-    }
-
-    // SECURITY: devToken is the reset credential — never send it in a
-    // production response (the real delivery channel is the email link).
-    const dev = process.env.NODE_ENV !== 'production' ? { devToken: resetToken } : {}
+    const mode = await issueAuthChallenge({recipient:email, userId:user.id, purpose:'reset_password_token', credential:resetToken, expiresAt:new Date(Date.now()+3600000)},req.url)
     return NextResponse.json({
       success: true,
-      message: 'If an account exists with this email, a reset link has been sent.',
-      ...dev,
+      message: mode === 'fixture' ? 'Development fixture token generated; no message sent' : 'If an account exists, reset instructions have been requested.',
+      ...(mode === 'fixture' ? { devToken: resetToken } : {}),
     })
   } catch (error) {
-    console.error('Forgot password error:', error)
+    if (error instanceof AuthDeliveryError) return NextResponse.json({error:error.message, code:error.code}, {status:error.code === 'INVALID_RECIPIENT' ? 400 : 503})
+    console.error('Reset challenge creation failed')
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

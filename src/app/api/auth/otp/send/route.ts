@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import crypto from 'crypto'
+import { AuthDeliveryError, normalizeRecipient, generateCode } from '@/lib/auth-delivery'
+import { issueAuthChallenge } from '@/lib/auth-challenge'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { authenticateRequest } from '@/lib/auth'
 
@@ -10,7 +11,8 @@ export async function POST(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
   try {
     const body = await request.json()
-    const { phoneOrEmail, purpose } = body
+    const phoneOrEmail = normalizeRecipient(body.phoneOrEmail)
+    const purpose = body.purpose === 'phone_verify' ? 'phone_verify' : body.purpose
 
     if (!phoneOrEmail) {
       return NextResponse.json({ error: 'phoneOrEmail is required' }, { status: 400 })
@@ -35,12 +37,12 @@ export async function POST(request: NextRequest) {
           { status: 403 },
         )
       }
-    } else if (!purpose || !['register', 'login', 'reset_password'].includes(purpose)) {
+    } else if (!purpose || !['register', 'login', 'reset_password', 'phone_verify'].includes(purpose)) {
       return NextResponse.json({ error: 'purpose must be register, login, reset_password, verify_email or verify_phone' }, { status: 400 })
     }
 
     // Find or create user
-    let user = await db.users.findFirst({
+    const user = await db.users.findFirst({
       where: {
         OR: [
           { email: phoneOrEmail },
@@ -53,44 +55,29 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'User already exists' }, { status: 409 })
     }
 
-    if (purpose !== 'register' && !user) {
+    if (purpose !== 'register' && purpose !== 'phone_verify' && !user) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 })
     }
 
     // Pre-registration codes are stored without a user row (userId stays null)
     const userId = user?.id || null
 
-    // Generate 6-digit OTP code
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString()
-    const codeHash = crypto.createHash('sha256').update(otpCode).digest('hex')
-
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000) // 5 minutes
-
-    await db.otpCodes.create({
-      data: {
-        userId,
-        phoneOrEmail,
-        codeHash,
-        purpose,
-        expiresAt,
-        isUsed: false,
-      },
-    })
-
-    // In production, send OTP via SMS/email service
-    // For dev, return the OTP in response
-    // SECURITY: the code leaves the server ONLY outside production — an
-    // unconditional devCode would let anyone reset any account's password.
-    const dev =
-      process.env.NODE_ENV !== 'production' ? { otpCode, devCode: otpCode } : {}
+    if (purpose === 'phone_verify' && phoneOrEmail.includes('@')) {
+      return NextResponse.json({error:'A phone number is required'}, {status:400})
+    }
+    const otpCode = generateCode()
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000)
+    const mode = await issueAuthChallenge({recipient:phoneOrEmail, purpose, userId, credential:otpCode, expiresAt}, request.url)
+    const dev = mode === 'fixture' ? { otpCode, devCode: otpCode } : {}
     return NextResponse.json({
       success: true,
-      message: `OTP sent to ${phoneOrEmail}`,
+      message: mode === 'fixture' ? 'Development fixture code generated; no message sent' : 'Verification message accepted by the delivery service',
       ...dev,
       expiresAt,
     })
   } catch (error) {
-    console.error('OTP send error:', error)
+    if (error instanceof AuthDeliveryError) return NextResponse.json({error:error.message, code:error.code}, {status:error.code === 'INVALID_RECIPIENT' ? 400 : 503})
+    console.error('OTP challenge creation failed')
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

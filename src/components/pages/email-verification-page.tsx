@@ -122,6 +122,7 @@ export default function EmailVerificationPage() {
   // Dev-mode delivery token issued by the API for the current flow.
   const [flowToken, setFlowToken] = useState(pageParams.token || '')
 
+  const [sendError, setSendError] = useState('')
   const [isResending, setIsResending] = useState(false)
   const [isVerifying, setIsVerifying] = useState(false)
   const [isVerified, setIsVerified] = useState(false)
@@ -147,11 +148,12 @@ export default function EmailVerificationPage() {
 
         const data = await res.json()
 
+        if (!cancelled && !res.ok) setSendError(data.error || 'Verification delivery unavailable')
         if (!cancelled && res.ok && data.devToken) {
           setFlowToken(data.devToken)
         }
       } catch {
-        // Silently fail on initial send — user can hit Resend
+        if (!cancelled) setSendError('Network error while requesting verification delivery.')
       } finally {
         if (!cancelled) setIsSendingInitial(false)
       }
@@ -203,10 +205,10 @@ export default function EmailVerificationPage() {
         return
       }
 
+      setSendError('')
       if (data.devToken) setFlowToken(data.devToken)
       toast.success(
-        flow === 'forgot-password' ? 'New reset link sent!' : 'Verification email resent!',
-        { description: `A new link has been sent to ${email}` }
+        flow === 'forgot-password' ? 'Reset instructions requested' : 'Verification instructions requested'
       )
       resetCountdown()
     } catch {
@@ -303,19 +305,24 @@ export default function EmailVerificationPage() {
           </p>
         ) : flow === 'forgot-password' ? (
           <p className="text-[16px] text-[#6B7280] dark:text-gray-400 leading-relaxed">
-            We&apos;ve sent a password reset link to{' '}
-            <span className="font-bold text-[#1A1A1A] dark:text-white">{email || 'your email'}</span>. Open the
-            link to set a new password.
+            If your account exists, reset instructions were requested for{' '}
+            <span className="font-bold text-[#1A1A1A] dark:text-white">{email || 'your email'}</span>. Enter the one-time token from those instructions to continue.
           </p>
         ) : (
           <p className="text-[16px] text-[#6B7280] dark:text-gray-400 leading-relaxed">
-            We&apos;ve sent a verification link to{' '}
-            <span className="font-bold text-[#1A1A1A] dark:text-white">{email || 'your email'}</span>. Click the
-            link in the email to activate your account.
+            Verification instructions were requested for{' '}
+            <span className="font-bold text-[#1A1A1A] dark:text-white">{email || 'your email'}</span>. Enter the one-time token from your email to verify your account.
           </p>
         )}
       </motion.div>
 
+      {!isVerified && (
+        <div className="mb-4 space-y-2">
+          {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
+          <label htmlFor="email-token" className="text-sm font-semibold">One-time email token</label>
+          <input id="email-token" autoComplete="off" value={flowToken} onChange={event => setFlowToken(event.target.value.trim())} className="w-full rounded-md border bg-background px-3 py-2 text-sm" />
+        </div>
+      )}
       {/* Primary Button */}
       {isVerified ? (
         <motion.div variants={fadeSlideUp}>
@@ -361,7 +368,7 @@ export default function EmailVerificationPage() {
                 ) : (
                   <>
                     <CheckCircle2 className="w-5 h-5 mr-2" />
-                    I&apos;ve Clicked the Email Link — Verify Now
+                    Verify email token
                   </>
                 )}
               </Button>

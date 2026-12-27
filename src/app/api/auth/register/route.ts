@@ -1,3 +1,4 @@
+import { credentialHash } from '@/lib/auth-challenge'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -110,6 +111,20 @@ export async function POST(request: NextRequest) {
     // Hash password with bcrypt (12 rounds)
     const passwordHash = password ? await bcrypt.hash(password, 12) : null
 
+    // A client-declared authProvider or verified flag is not identity evidence.
+    // Legacy clients may still create an unverified account; the signed-in
+    // contact verification rail can complete them without trusting the flag.
+    let verifiedContact: string | null = null
+    if (typeof body.registrationProof === 'string' && /^[a-f0-9]{64}$/.test(body.registrationProof)) {
+      const proof = await db.otpCodes.findFirst({where:{
+        codeHash:credentialHash(body.registrationProof),purpose:'registration_proof',isUsed:false,expiresAt:{gt:new Date()},
+        phoneOrEmail:{in:[email?.toLowerCase(),phone].filter(Boolean)},
+      }})
+      if (!proof) return NextResponse.json({error:'Registration verification expired. Please verify the contact again.'}, {status:400})
+      const consumed = await db.otpCodes.updateMany({where:{id:proof.id,isUsed:false},data:{isUsed:true}})
+      if (consumed.count !== 1) return NextResponse.json({error:'Registration verification already used'}, {status:409})
+      verifiedContact = proof.phoneOrEmail
+    }
     const user = await db.users.create({
       data: {
         userType,
@@ -118,8 +133,8 @@ export async function POST(request: NextRequest) {
         passwordHash,
         authProvider,
         accountStatus: 'active',
-        isEmailVerified: authProvider === 'google',
-        isPhoneVerified: authProvider === 'phone_otp',
+        isEmailVerified: Boolean(verifiedContact && verifiedContact === email?.toLowerCase()),
+        isPhoneVerified: Boolean(verifiedContact && verifiedContact === phone),
       },
     })
 

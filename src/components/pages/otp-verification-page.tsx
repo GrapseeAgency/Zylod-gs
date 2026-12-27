@@ -118,6 +118,7 @@ export default function OtpVerificationPage() {
             body: JSON.stringify({
               ...pending,
               authProvider: 'phone_otp',
+              registrationProof: data.registrationProof,
               // Mark the channel that was just verified
               isPhoneVerified: !phoneOrEmail.includes('@'),
               isEmailVerified: phoneOrEmail.includes('@'),

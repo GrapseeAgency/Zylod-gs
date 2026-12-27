@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
   try {
     const { token, password, confirmPassword } = await req.json()
 
-    if (!token || !password || !confirmPassword) {
+    if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || !password || !confirmPassword) {
       return NextResponse.json({ error: 'All fields are required' }, { status: 400 })
     }
 
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     const otpRecord = await db.otpCodes.findFirst({
       where: {
         codeHash: hashedToken,
-        purpose: 'reset_password',
+        purpose: 'reset_password_token',
         isUsed: false,
         expiresAt: { gt: new Date() }
       }

@@ -140,6 +140,10 @@ export async function POST(request: NextRequest) {
       }, { status: 403 })
     }
 
+    if (user.isTwoFactorEnabled && !user.twoFactorSecret) {
+      return NextResponse.json({error:'Your account requires security recovery before signing in. Contact support.',code:'SECURITY_RECOVERY_REQUIRED'}, {status:503})
+    }
+
     // Two-factor challenge — do not create a session until the code is verified
     if (user.isTwoFactorEnabled && user.twoFactorSecret) {
       auditLog('LOGIN_2FA_CHALLENGE', user.id, ip, {})

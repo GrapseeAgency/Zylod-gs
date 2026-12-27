@@ -2,6 +2,8 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import crypto from 'crypto'
+import { AuthDeliveryError, assertDeliveryAvailable, normalizeRecipient } from '@/lib/auth-delivery'
+import { issueAuthChallenge } from '@/lib/auth-challenge'
 
 /**
  * GET /api/auth/verify-email?email=... — poll whether the address is verified.
@@ -40,7 +42,9 @@ export async function POST(req: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const { email } = await req.json()
+    const email = normalizeRecipient((await req.json()).email)
+    if (!email.includes('@')) return NextResponse.json({error:'Email is required'}, {status:400})
+    assertDeliveryAvailable('email', req.url)
 
     if (!email) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 })
@@ -61,32 +65,16 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    // Generate verification token
     const verifyToken = crypto.randomBytes(32).toString('hex')
-    const hashedToken = crypto.createHash('sha256').update(verifyToken).digest('hex')
-
-    await db.otpCodes.create({
-      data: {
-        userId: user.id,
-        phoneOrEmail: email.toLowerCase(),
-        codeHash: hashedToken,
-        purpose: 'email_verify',
-        expiresAt: new Date(Date.now() + 86400000) // 24 hours
-      }
-    })
-
-    // SECURITY: devToken is the verification credential — never send it in a
-    // production response. Matches the forgot-password / recover pattern; the
-    // client already degrades gracefully when it is absent.
-    const dev = process.env.NODE_ENV !== 'production' ? { devToken: verifyToken } : {}
-
+    const mode = await issueAuthChallenge({recipient:email, userId:user.id, purpose:'email_verify', credential:verifyToken, expiresAt:new Date(Date.now()+86400000)},req.url)
     return NextResponse.json({
       success: true,
-      message: 'Verification email sent',
-      ...dev
+      message: mode === 'fixture' ? 'Development fixture token generated; no message sent' : 'Verification instructions accepted by the delivery service.',
+      ...(mode === 'fixture' ? { devToken: verifyToken } : {}),
     })
   } catch (error) {
-    console.error('Email verification error:', error)
+    if (error instanceof AuthDeliveryError) return NextResponse.json({error:error.message, code:error.code}, {status:error.code === 'INVALID_RECIPIENT' ? 400 : 503})
+    console.error('Email verification challenge failed')
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
