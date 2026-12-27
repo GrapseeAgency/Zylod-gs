@@ -175,7 +175,7 @@ export async function PATCH(
     const itemSupplierRows = items.length
       ? await db.orderItems.findMany({
           where: { id: { in: items.map((i) => i.orderItemId) } },
-          select: { id: true, subOrder: { select: { supplierId: true } } },
+          select: { id: true, quantity: true, subOrder: { select: { supplierId: true } } },
         })
       : []
     const supplierCount = new Set(itemSupplierRows.map((i) => i.subOrder.supplierId)).size
@@ -184,6 +184,7 @@ export async function PATCH(
       select: {
         orderNumber: true,
         paymentStatus: true,
+        financialSnapshot: true,
         subOrders: { select: { status: true } },
       },
     })
@@ -206,7 +207,8 @@ export async function PATCH(
         // without losing the evidence section (same shape as the list GET).
         await listEvidence('return', updated.id),
         receiptRows,
-        supplierCount
+        supplierCount, undefined,
+        new Map(itemSupplierRows.map(i => [i.id, { supplierId: i.subOrder.supplierId, quantity: i.quantity }]))
       ),
       message:
         action === 'approve'

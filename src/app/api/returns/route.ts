@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { receiptMeasurementView } from '@/lib/return-receipt-measurements'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest) {
     const orders = orderIds.length
       ? await db.orders.findMany({
           where: { id: { in: orderIds }, buyerId: auth.user.id },
-          select: { id: true, orderNumber: true, paymentStatus: true },
+          select: { id: true, orderNumber: true, paymentStatus: true, financialSnapshot: true },
         })
       : []
     const orderById = new Map(orders.map(o => [o.id, o]))
@@ -89,9 +90,10 @@ export async function GET(request: NextRequest) {
     const itemSupplierRows = allItems.length
       ? await db.orderItems.findMany({
           where: { id: { in: [...new Set(allItems.map(i => i.orderItemId))] } },
-          select: { id: true, subOrder: { select: { supplierId: true } } },
+          select: { id: true, quantity: true, subOrder: { select: { supplierId: true } } },
         })
       : []
+    const receiptLines = new Map(itemSupplierRows.map(i => [i.id, { supplierId: i.subOrder.supplierId, quantity: i.quantity }]))
     const supplierByOrderItem = new Map(itemSupplierRows.map(i => [i.id, i.subOrder.supplierId]))
     const supplierSetsByReturn = new Map<string, Set<string>>()
     for (const item of allItems) {
@@ -134,6 +136,7 @@ export async function GET(request: NextRequest) {
         })),
         receipts: (receiptsByReturn.get(r.id) ?? []).map(rc => ({
           supplierId: rc.supplierId,
+          ...receiptMeasurementView(rc, itemsByReturn.get(r.id) ?? [], receiptLines, orderById.get(r.orderId)?.financialSnapshot ?? null),
           itemsRestored: rc.itemsRestored,
           restoredValue: rc.restoredValue,
           note: rc.note,

@@ -1,12 +1,12 @@
 import type { Prisma } from '@prisma/client'
 
 type OrderLine = { id: string; productId: string; quantity: number }
-type Basis = { unit: string; baseUnit: string; bundleSize: number | null; quantity: number }
+export type RecordedPurchaseBasis = { unit: string; baseUnit: string; bundleSize: number | null; quantity: number }
 function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
-function originalBases(raw: string | null) {
-  const result = new Map<string, Basis>(), seen = new Set<string>()
+export function recordedOrderPurchaseBases(raw: string | null) {
+  const result = new Map<string, RecordedPurchaseBasis>(), seen = new Set<string>()
   if (!raw) return result
   try {
     const saved = object(JSON.parse(raw))
@@ -28,7 +28,7 @@ function originalBases(raw: string | null) {
       }
     }
     return result
-  } catch { return new Map<string, Basis>() }
+  } catch { return new Map<string, RecordedPurchaseBasis>() }
 }
 
 function basisLabel(baseUnit: string, bundleSize: number | null) {
@@ -39,7 +39,7 @@ function basisLabel(baseUnit: string, bundleSize: number | null) {
  * unit/base/pack are not reconstructed from today's catalog. A proven
  * incompatible basis cannot be numerically credited to current inventory. */
 export async function restorationBasisConflict(tx: Prisma.TransactionClient, snapshot: string | null, items: OrderLine[]) {
-  const originals = originalBases(snapshot)
+  const originals = recordedOrderPurchaseBases(snapshot)
   const comparable = items.filter(item => originals.get(item.id)?.quantity === item.quantity)
   if (!comparable.length) return null
   const products = await tx.products.findMany({ where: { id: { in: [...new Set(comparable.map(i => i.productId))] } },

@@ -209,13 +209,14 @@ export async function POST(
       db.refundFundingAllocations.findMany({where:{refundId:{in:refunds.map(r=>r.id)}}}),
       db.returnReceipts.findMany({where:{returnRequestId:updated.id}}),
       listEvidence('return',updated.id),
-      db.orderItems.findMany({where:{id:{in:items.map(i=>i.orderItemId)}},select:{subOrder:{select:{supplierId:true}}}})
+      db.orderItems.findMany({where:{id:{in:items.map(i=>i.orderItemId)}},select:{id:true,quantity:true,subOrder:{select:{supplierId:true}}}})
     ])
     const order = await db.orders.findUnique({
       where: { id: updated.orderId },
       select: {
         orderNumber: true,
         paymentStatus: true,
+        financialSnapshot: true,
         subOrders: { select: { status: true } },
       },
     })
@@ -245,7 +246,8 @@ export async function POST(
         buyerUser
           ? { id: buyerUser.id, email: buyerUser.email, fullName: buyerUser.buyerProfile?.fullName ?? null }
           : null,
-        refunds,returnEvidence,receiptRows,new Set(supplierRows.map(r=>r.subOrder.supplierId)).size,{evidence:evidenceRows,allocations:allocationRows}
+        refunds,returnEvidence,receiptRows,new Set(supplierRows.map(r=>r.subOrder.supplierId)).size,{evidence:evidenceRows,allocations:allocationRows},
+        new Map(supplierRows.map(i => [i.id, { supplierId: i.subOrder.supplierId, quantity: i.quantity }]))
       ),
       message: updated.status === 'refunded' ? 'Refund recorded; approved amount is fully settled.' : 'Partial refund recorded; remaining amount stays open for settlement.',
     })

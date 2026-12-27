@@ -15,6 +15,7 @@
  */
 import type { returnRequests, returnRequestItems, refunds, returnReceipts, outboundTransferRecords, refundFundingAllocations } from '@prisma/client'
 import { shapeTransferEvidence } from '@/lib/outbound-transfers'
+import { receiptMeasurementView, type ReceiptMeasurementView, type ReceiptOrderLine } from './return-receipt-measurements'
 import type { EvidencePhotoMeta } from '@/lib/evidence'
 
 /** Legal return statuses (mirrors the schema comment). */
@@ -51,7 +52,7 @@ export interface SerializedRefund {
   allocations:{supplierId:string;source:string;amount:number}[]
 }
 
-export interface SerializedReceipt {
+export interface SerializedReceipt extends ReceiptMeasurementView {
   supplierId: string
   itemsRestored: number
   restoredValue: number
@@ -95,6 +96,7 @@ export interface SerializedAdminReturn {
 /** Raw joined order row shape passed to the serializer. */
 export interface AdminReturnOrderRow {
   orderNumber: string
+  financialSnapshot?: string | null
   paymentStatus: string
   subOrders: { status: string | null }[]
 }
@@ -134,7 +136,8 @@ export function serializeAdminReturn(
   evidenceRows: EvidencePhotoMeta[] = [],
   receiptRows: returnReceipts[] = [],
   supplierCount = 0,
-  reconciliation?:{evidence:outboundTransferRecords[],allocations:refundFundingAllocations[]}
+  reconciliation?:{evidence:outboundTransferRecords[],allocations:refundFundingAllocations[]},
+  receiptLines: ReadonlyMap<string, ReceiptOrderLine> = new Map()
 ): SerializedAdminReturn {
   const refundsSerialized: SerializedRefund[] = refundRows.map((f) => ({
     id: f.id,
@@ -173,6 +176,7 @@ export function serializeAdminReturn(
     refunds: refundsSerialized,
     receipts: receiptRows.map((rc) => ({
       supplierId: rc.supplierId,
+      ...receiptMeasurementView(rc, items, receiptLines, order?.financialSnapshot ?? null),
       itemsRestored: rc.itemsRestored,
       restoredValue: rc.restoredValue,
       note: rc.note,

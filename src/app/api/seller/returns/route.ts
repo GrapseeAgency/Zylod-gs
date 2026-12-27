@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { receiptMeasurementView } from '@/lib/return-receipt-measurements'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -138,12 +139,13 @@ export async function GET(request: NextRequest) {
       },
     })
     const orderItemById = new Map(joinedOrderItems.map((i) => [i.id, i]))
+    const receiptLines = new Map(joinedOrderItems.map(i => [i.id, { supplierId: profile.id, quantity: i.quantity }]))
 
     // 8) Order context (orderNumber only — the seller already sees their
     //    orders; no other buyer data rides along).
     const orders = await db.orders.findMany({
       where: { id: { in: [...new Set(returns.map((r) => r.orderId))] } },
-      select: { id: true, orderNumber: true, paymentStatus: true },
+      select: { id: true, orderNumber: true, paymentStatus: true, financialSnapshot: true },
     })
     const orderById = new Map(orders.map((o) => [o.id, o]))
 
@@ -195,6 +197,7 @@ export async function GET(request: NextRequest) {
         updatedAt: r.updatedAt.toISOString(),
         myReceipt: receiptByReturnId.has(r.id)
           ? {
+              ...receiptMeasurementView(receiptByReturnId.get(r.id)!, items, receiptLines, order?.financialSnapshot ?? null),
               itemsRestored: receiptByReturnId.get(r.id)!.itemsRestored,
               restoredValue: receiptByReturnId.get(r.id)!.restoredValue,
               note: receiptByReturnId.get(r.id)!.note,

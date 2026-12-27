@@ -138,9 +138,10 @@ export async function GET(request: NextRequest) {
     const itemSupplierRows = allItemOrderIds.length
       ? await db.orderItems.findMany({
           where: { id: { in: allItemOrderIds } },
-          select: { id: true, subOrder: { select: { supplierId: true } } },
+          select: { id: true, quantity: true, subOrder: { select: { supplierId: true } } },
         })
       : []
+    const receiptLines = new Map(itemSupplierRows.map(i => [i.id, { supplierId: i.subOrder.supplierId, quantity: i.quantity }]))
     const supplierByOrderItem = new Map(itemSupplierRows.map((i) => [i.id, i.subOrder.supplierId]))
     const supplierSetsByReturn = new Map<string, Set<string>>()
     for (const item of allItems) {
@@ -160,6 +161,7 @@ export async function GET(request: NextRequest) {
             id: true,
             orderNumber: true,
             paymentStatus: true,
+            financialSnapshot: true,
             subOrders: { select: { status: true } },
           },
         })
@@ -212,7 +214,8 @@ export async function GET(request: NextRequest) {
             evidenceByReturn.get(r.id) ?? [],
             receiptsByReturn.get(r.id) ?? [],
             supplierSetsByReturn.get(r.id)?.size ?? 0,
-            {evidence:refundEvidence,allocations:refundAllocations}
+            {evidence:refundEvidence,allocations:refundAllocations},
+            receiptLines
           )
         ),
         counts: { ...counts, total },

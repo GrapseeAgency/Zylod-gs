@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { receiptMeasurementView } from '@/lib/return-receipt-measurements'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -44,7 +45,8 @@ export async function GET(
       sellerScope=profile.id
     }
     const lines=await db.returnRequestItems.findMany({where:{returnRequestId:ret.id}})
-    const itemSupplierRows=await db.orderItems.findMany({where:{id:{in:lines.map(i=>i.orderItemId)},subOrder:{orderId:ret.orderId}},select:{id:true,subOrder:{select:{supplierId:true}}}})
+    const itemSupplierRows=await db.orderItems.findMany({where:{id:{in:lines.map(i=>i.orderItemId)},subOrder:{orderId:ret.orderId}},select:{id:true,quantity:true,subOrder:{select:{supplierId:true}}}})
+    const receiptLines = new Map(itemSupplierRows.map(i => [i.id, { supplierId: i.subOrder.supplierId, quantity: i.quantity }]))
     const scopedIds=new Set(itemSupplierRows.filter(i=>!sellerScope||i.subOrder.supplierId===sellerScope).map(i=>i.id))
     const retItems=lines.filter(i=>scopedIds.has(i.orderItemId))
     if(sellerScope&&!retItems.length) return NextResponse.json({error:'Return request not found'},{status:404})
@@ -54,7 +56,7 @@ export async function GET(
     const supplierCount=sellerScope?1:new Set(itemSupplierRows.map(i=>i.subOrder.supplierId)).size
     const order = await db.orders.findUnique({
       where: { id: ret.orderId },
-      select: { id: true, orderNumber: true, paymentStatus: true },
+      select: { id: true, orderNumber: true, paymentStatus: true, financialSnapshot: true },
     })
 
     return NextResponse.json({
@@ -93,6 +95,7 @@ export async function GET(
         evidencePhotos,
         receipts: receipts.map(rc => ({
           supplierId: rc.supplierId,
+          ...receiptMeasurementView(rc, retItems, receiptLines, order?.financialSnapshot ?? null),
           itemsRestored: rc.itemsRestored,
           restoredValue: rc.restoredValue,
           note: rc.note,
