@@ -5,7 +5,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { serializeComplaint, complaintCategoryLabel } from '@/lib/complaints'
-import { listEvidence } from '@/lib/evidence'
+import { commercialComplaintHistory, complaintArchiveReferences, complaintArchiveReferenceInput } from '@/lib/commercial-complaint-history'
 
 /**
  * GET /api/admin/complaints — admin review queue for buyer complaints.
@@ -28,6 +28,7 @@ import { listEvidence } from '@/lib/evidence'
 const QuerySchema = z.object({
   status: z.enum(['open', 'in_review', 'resolved', 'rejected', 'withdrawn', 'all']).default('all'),
   take: z.coerce.number().int().min(1).max(200).default(100),
+  ...complaintArchiveReferences,
 })
 
 export async function GET(request: NextRequest) {
@@ -44,6 +45,7 @@ export async function GET(request: NextRequest) {
     const parsed = QuerySchema.safeParse({
       status: searchParams.get('status') ?? undefined,
       take: searchParams.get('take') ?? undefined,
+      ...complaintArchiveReferenceInput(searchParams),
     })
     if (!parsed.success) {
       return NextResponse.json(
@@ -51,14 +53,17 @@ export async function GET(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { status, take } = parsed.data
-
-    const where = status === 'all' ? {} : { status }
-    const complaints = await db.complaints.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      take,
+    const window = await db.$transaction(async tx => {
+      const selection=await commercialComplaintHistory(tx,null,parsed.data,searchParams)
+      if (!selection) return null
+      // The registry's existing headline counts remain global, not a page
+      // aggregate or the count of a filtered complaint reference.
+      const statusRows=await tx.complaints.groupBy({by:['status'],_count:{_all:true}})
+      const total=await tx.complaints.count()
+      return {...selection,statusRows,total}
     })
+    if (!window) return NextResponse.json({error:'Complaint history position changed; start a new page.'},{status:400})
+    const {complaints,pagination,statusRows,total}=window
 
     // Buyer display names via buyerProfiles (users has no name column).
     const buyerIds = [...new Set(complaints.map((c) => c.buyerId))]
@@ -91,10 +96,6 @@ export async function GET(request: NextRequest) {
     }
 
     // Real per-status counts (groupBy) + total (count).
-    const [statusRows, total] = await Promise.all([
-      db.complaints.groupBy({ by: ['status'], _count: { _all: true } }),
-      db.complaints.count(),
-    ])
     const counts: Record<string, number> = {
       open: 0,
       in_review: 0,
@@ -107,6 +108,7 @@ export async function GET(request: NextRequest) {
     const remedies=await linkedComplaintRemedies(complaints.map(c=>c.id))
     return NextResponse.json({
       success: true,
+      pagination,
       data: {
         complaints: complaints.map((c) => ({
           ...serializeComplaint(c,remedies.get(c.id)??null),

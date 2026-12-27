@@ -8,6 +8,7 @@ import { serializeComplaint, notifyComplaintFiled } from '@/lib/complaints'
 import { fileCommercialComplaint, supportsCommercialComplaintRetry, ComplaintFilingError } from '@/lib/commercial-complaint-filing'
 import { validSupportRequestKey } from '@/lib/support-ticket-filing-receipt'
 import { isCheckoutBusy } from '@/lib/checkout-write'
+import { commercialComplaintHistory, complaintArchiveReferences, complaintArchiveReferenceInput } from '@/lib/commercial-complaint-history'
 
 /**
  * POST /api/complaints — the authenticated buyer files a complaint.
@@ -159,12 +160,14 @@ export async function POST(request: NextRequest) {
  * GET /api/complaints — the authenticated buyer's own complaints, newest first.
  * Optional ?status=<open|in_review|resolved|rejected|withdrawn|all>
  * (Zod-validated — anything else is a 400) and ?take (1..100, default 100).
+ * Exact complaintId/orderId/subOrderId filters and optional page/cursor.
  */
 const ListQuerySchema = z.object({
   status: z
     .enum(['open', 'in_review', 'resolved', 'rejected', 'withdrawn', 'all'])
     .default('all'),
   take: z.coerce.number().int().min(1).max(100).default(100),
+  ...complaintArchiveReferences,
 })
 
 export async function GET(request: NextRequest) {
@@ -181,6 +184,7 @@ export async function GET(request: NextRequest) {
     const parsed = ListQuerySchema.safeParse({
       status: searchParams.get('status') ?? undefined,
       take: searchParams.get('take') ?? undefined,
+      ...complaintArchiveReferenceInput(searchParams),
     })
     if (!parsed.success) {
       return NextResponse.json(
@@ -188,22 +192,16 @@ export async function GET(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { status, take } = parsed.data
-
-    // Buyer-scoped for real: only THIS buyer's rows can ever come back.
-    const complaints = await db.complaints.findMany({
-      where: {
-        buyerId: auth.user.id,
-        ...(status === 'all' ? {} : { status }),
-      },
-      orderBy: { createdAt: 'desc' },
-      take,
-    })
+    const buyerId = auth.user.id
+    const window = await db.$transaction(tx=>commercialComplaintHistory(tx,buyerId,parsed.data,searchParams))
+    if (!window) return NextResponse.json({ error:'Complaint history position changed; start a new page.' },{ status:400 })
+    const {complaints,pagination}=window
 
     const remedies=await linkedComplaintRemedies(complaints.map(c=>c.id))
     return NextResponse.json({
       success: true,
       data: complaints.map(c=>serializeComplaint(c,remedies.get(c.id)??null)),
+      pagination,
     })
   } catch (error) {
     console.error('Complaints list error:', error)

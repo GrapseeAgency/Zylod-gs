@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 
-type Filters = { search: string; status: string; kind: 'buyer' | 'supplier' | 'buyer_query' | 'supplier_query' | 'buyer_return' | 'supplier_return' | 'admin_return' | 'supplier_order' | 'buyer_order' | 'buyer_support' | 'seller_support' | 'buyer_support_message' | 'seller_support_message' | 'buyer_sample' | 'supplier_sample' | 'buyer_inspection' | 'admin_inspection' }
+type Filters = { search: string; status: string; kind: 'buyer' | 'supplier' | 'buyer_query' | 'supplier_query' | 'buyer_return' | 'supplier_return' | 'admin_return' | 'supplier_order' | 'buyer_order' | 'buyer_support' | 'seller_support' | 'buyer_support_message' | 'seller_support_message' | 'buyer_sample' | 'supplier_sample' | 'buyer_inspection' | 'admin_inspection' | 'buyer_complaint' | 'admin_complaint' }
 export type HistoryPaging = { page: number; limit: number; cursor: string | null }
 
 export function positivePageParam(raw: string | null, fallback: number, max: number) {
@@ -10,7 +10,7 @@ export function positivePageParam(raw: string | null, fallback: number, max: num
 }
 
 function cursorVersion(kind: Filters['kind']) {
-  return kind === 'buyer' ? 1 : kind === 'supplier' ? 'supplier_quote_v1' : kind === 'buyer_query' ? 'buyer_query_v1' : kind === 'supplier_query' ? 'supplier_query_v1' : kind === 'buyer_return' ? 'buyer_return_v1' : kind === 'supplier_return' ? 'supplier_return_v1' : kind === 'admin_return' ? 'admin_return_v1' : kind === 'supplier_order' ? 'supplier_order_v1' : kind === 'buyer_support' ? 'buyer_support_v1' : kind === 'seller_support' ? 'seller_support_v1' : kind === 'buyer_support_message' ? 'buyer_support_message_v1' : kind === 'seller_support_message' ? 'seller_support_message_v1' : kind === 'buyer_sample' ? 'buyer_sample_v1' : kind === 'supplier_sample' ? 'supplier_sample_v1' : kind === 'buyer_inspection' ? 'buyer_inspection_v1' : kind === 'admin_inspection' ? 'admin_inspection_v1' : 'buyer_order_v1'
+  return kind === 'buyer' ? 1 : kind === 'supplier' ? 'supplier_quote_v1' : kind === 'buyer_query' ? 'buyer_query_v1' : kind === 'supplier_query' ? 'supplier_query_v1' : kind === 'buyer_return' ? 'buyer_return_v1' : kind === 'supplier_return' ? 'supplier_return_v1' : kind === 'admin_return' ? 'admin_return_v1' : kind === 'supplier_order' ? 'supplier_order_v1' : kind === 'buyer_support' ? 'buyer_support_v1' : kind === 'seller_support' ? 'seller_support_v1' : kind === 'buyer_support_message' ? 'buyer_support_message_v1' : kind === 'seller_support_message' ? 'seller_support_message_v1' : kind === 'buyer_sample' ? 'buyer_sample_v1' : kind === 'supplier_sample' ? 'supplier_sample_v1' : kind === 'buyer_inspection' ? 'buyer_inspection_v1' : kind === 'admin_inspection' ? 'admin_inspection_v1' : kind === 'buyer_complaint' ? 'buyer_complaint_v1' : kind === 'admin_complaint' ? 'admin_complaint_v1' : 'buyer_order_v1'
 }
 
 function encodeCursor(id: string, { search, status, kind }: Filters) {
