@@ -7,6 +7,7 @@ import {formatSettlementBdt} from '@/lib/settlement-display'
 import {isUsableReviewedPurchaseBasis,reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
 import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
+import {RecordedReviewReply,recordedAuthorName,type PublicReviewAuthor,type RecordedReply} from '@/components/reviews/recorded-review-reply'
 import {reviewMediaKind} from '@/components/reviews/review-draft'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import Image from 'next/image'
@@ -73,9 +74,9 @@ interface ApiProduct {
   variants: { id: string; variantName: string; variantValue: string; sku?:string|null; stockQuantity: number; priceOverride: number | null }[]
   videos: { id: string; videoUrl: string; thumbnailUrl: string | null; title: string | null; sortOrder: number }[]
   reviews: {
-    id: string; rating: number; comment: string | null; images: string[]; verifiedPurchase: boolean; createdAt: string
+    id: string; author?:PublicReviewAuthor|null; rating: number; comment: string | null; images: string[]; verifiedPurchase: boolean; createdAt: string
     buyer: { id: string; buyerProfile: { fullName: string | null } | null }
-    replies: { id: string; rating: number; comment: string | null; createdAt: string; buyer: { id: string; buyerProfile: { fullName: string | null } | null } }[]
+    replies: RecordedReply[]
   }[]
 }
 
@@ -1015,7 +1016,7 @@ export function MobileProductDetailPage() {
                             {(review.buyer?.buyerProfile?.fullName || 'A').charAt(0).toUpperCase()}
                           </div>
                           <div className="flex-1">
-                            <p className="text-xs font-medium text-foreground">{review.buyer?.buyerProfile?.fullName || 'Anonymous'}</p>
+                            <p className="text-xs font-medium text-foreground">{recordedAuthorName(review.author,review.buyer)||t('Buyer')}</p>
                             <div className="flex items-center gap-1">
                               {Array.from({ length: 5 }).map((_, i) => (
                                 <Star key={i} className={`w-2.5 h-2.5 ${i < review.rating ? 'fill-amber-400 text-amber-400' : 'text-gray-300'}`} />
@@ -1034,12 +1035,10 @@ export function MobileProductDetailPage() {
                         )}
                         {review.comment && <p className="text-xs text-muted-foreground mt-2 leading-relaxed">{review.comment}</p>}
                         {review.verifiedPurchase && <p className="text-[10px] text-green-800 dark:text-green-300 mt-1">✓ Verified purchase</p>}
-                        {review.replies?.length > 0 && review.replies.map(reply => (
-                          <div key={reply.id} className="ml-6 mt-2 p-2 bg-white dark:bg-gray-900 rounded-lg border border-gray-100 dark:border-gray-800">
-                            <p className="text-[10px] font-medium text-foreground">{reply.buyer?.buyerProfile?.fullName || 'Seller'} replied:</p>
-                            <p className="text-[10px] text-muted-foreground mt-0.5">{reply.comment}</p>
-                          </div>
-                        ))}
+                        {review.replies?.length > 0&&<div className="rounded-xl border border-border bg-muted/40 p-3 mt-3 space-y-2">
+                          <p className="text-xs font-semibold">{t('Recorded replies')}</p>
+                          {review.replies.map(reply=><RecordedReviewReply key={reply.id} reply={reply}/>)}
+                        </div>}
                       </div>
                     ))
                   ) : (

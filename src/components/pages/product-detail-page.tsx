@@ -7,6 +7,7 @@ import {formatSettlementBdt} from '@/lib/settlement-display'
 import {isUsableReviewedPurchaseBasis,reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 import {PdpDeliveryInformation} from '@/components/product/pdp-delivery-information'
 import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
+import {RecordedReviewReply,recordedAuthorName,type PublicReviewAuthor,type RecordedReply} from '@/components/reviews/recorded-review-reply'
 import {reviewMediaKind} from '@/components/reviews/review-draft'
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
@@ -135,6 +136,8 @@ function VideoPlayer({ video, productName }: { video: ProductVideo; productName:
 }
 
 interface ReviewData {
+  author?:PublicReviewAuthor|null
+  replies?:RecordedReply[]
   images?: string[]
   verifiedPurchase?: boolean
   id: string
@@ -1367,13 +1370,17 @@ function DesktopProductDetailPage() {
                             <Star key={i} className={`h-3 w-3 ${i < review.rating ? 'fill-[primary] text-primary' : 'text-gray-200'}`} />
                           ))}
                         </div>
-                        <span className="font-medium text-sm">{review.buyer?.buyerProfile?.fullName || 'Anonymous'}</span>
+                        <span className="font-medium text-sm">{recordedAuthorName(review.author,review.buyer)||t('Buyer')}</span>
                         <span className="text-xs text-muted-foreground">{new Date(review.createdAt).toLocaleDateString()}</span>
                       </div>
                       <p className="text-sm text-muted-foreground">{review.comment}</p>
                       {review.verifiedPurchase&&<p className="text-xs text-green-800 dark:text-green-300 mt-1">{t('Verified purchase')}</p>}
                       {!!review.images?.length&&<div className="flex gap-2 mt-2 overflow-x-auto">
                         {review.images.map((url,i)=><ReviewMediaPreview key={i} url={url} className={'rounded-lg shrink-0 '+(reviewMediaKind(url)==='video'?'h-28 w-40':'h-24 w-24')}/>)}
+                      </div>}
+                      {!!review.replies?.length&&<div className="rounded-xl border border-border bg-muted/40 p-3 mt-3 space-y-2">
+                        <p className="text-xs font-semibold">{t('Recorded replies')}</p>
+                        {review.replies.map(reply=><RecordedReviewReply key={reply.id} reply={reply}/>)}
                       </div>}
 
                     </div>

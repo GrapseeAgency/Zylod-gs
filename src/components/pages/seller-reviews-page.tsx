@@ -1,165 +1,97 @@
-'use client';
-import React, { useEffect, useState } from 'react';
-import { useNavigationStore } from '@/store/navigation-store';
-import { motion } from 'framer-motion';
-import { Star, AlertCircle, MessageSquare, RefreshCw } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { useRealtimeRoom } from '@/hooks/use-realtime-room';
+'use client'
 
-interface SellerReview {
-  id: string;
-  kind?: 'product' | 'store';
-  supplierId?: string;
-  rating: number;
-  comment: string | null;
-  verifiedPurchase: boolean;
-  createdAt: string;
-  productName: string | null;
-  buyerName: string;
-}
+import React,{useCallback,useEffect,useRef,useState} from 'react'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {AccountGate} from '@/components/shared/account-gate'
+import {Button} from '@/components/ui/button'
+import {PageLoader} from '@/components/ui/page-loader'
+import {useRealtimeRoom} from '@/hooks/use-realtime-room'
+import {ArrowLeft,MessageSquare,RefreshCw,Star} from 'lucide-react'
+import type {SellerReviewRow,SellerReviewSummary,SellerReviewPagination} from '@/components/reviews/seller-review-view'
 
-export function SellerReviewsPage() {
-  const { navigate, goBack } = useNavigationStore();
-  const [reviews, setReviews] = useState<SellerReview[]>([]);
-  const [averageRating, setAverageRating] = useState(0);
-  const [totalReviews, setTotalReviews] = useState(0);
-  const [storeAverageRating, setStoreAverageRating] = useState(0);
-  const [storeTotalReviews, setStoreTotalReviews] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+type Kind='all'|'product'|'store'
+type View={owner:string|null;kind:Kind;rows:SellerReviewRow[];summary:SellerReviewSummary|null;pagination:SellerReviewPagination|null;loading:boolean;loadingMore:boolean;error:string}
+const initial=(kind:Kind,owner:string|null=null):View=>({owner,kind,rows:[],summary:null,pagination:null,loading:true,loadingMore:false,error:''})
+const card='rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-3'
+const action='min-h-11 whitespace-normal text-sm font-semibold rounded-xl'
 
-  const load = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await fetch('/api/supplier/reviews');
-      const json = await res.json();
-      if (res.ok && json.success && json.data) {
-        setReviews(json.data.reviews || []);
-        setAverageRating(json.data.averageRating ?? 0);
-        setTotalReviews(json.data.totalReviews ?? 0);
-        setStoreAverageRating(json.data.storeAverageRating ?? 0);
-        setStoreTotalReviews(json.data.storeTotalReviews ?? 0);
-      } else {
-        setError(json.error || 'Could not load reviews');
-      }
-    } catch {
-      setError('Could not reach the reviews service');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, []);
-
-  // ─── Real-time review tap (cohesion): a buyer's new store review is
-  // broadcast to the token-gated seller room (POST /api/suppliers/[id]/reviews).
-  // The room id is the real supplierProfiles.id the server returned with the
-  // rows; the room-token endpoint re-verifies ownership, and a denial degrades
-  // honestly to the manual refresh — never a faked live state.
-  const reviewRoom = reviews[0]?.supplierId ? `seller:${reviews[0].supplierId}` : null;
-  useRealtimeRoom(reviewRoom ? [reviewRoom] : [], {
-    // optionsRef keeps this fresh every render, so calling `load` inline is safe.
-    onEvent: (message) => {
-      if (message.event === 'supplier:reviewed') void load();
-    },
-  });
-
-  return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col">
-      <header className="md:hidden bg-primary text-white p-4 flex items-center">
-        <button onClick={goBack} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none active:scale-95 transition-transform" aria-label="Go back">←</button>
-        <h1 className="text-xl font-bold">Seller Reviews</h1>
-      </header>
-      <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100">Seller Reviews</h1>
-      <main className="flex-1 p-4">
-        {loading ? (
-          <div className="animate-pulse space-y-4">
-            <div className="h-20 bg-gray-200 rounded"></div>
-            <div className="h-32 bg-gray-200 rounded"></div>
-          </div>
-        ) : error ? (
-          <div className="bg-white dark:bg-gray-900 p-6 rounded shadow text-center">
-            <AlertCircle className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-            <p className="text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500 mb-3">{error}</p>
-            <Button variant="outline" size="sm" onClick={load}>
-              <RefreshCw className="w-4 h-4 mr-1" /> Retry
-            </Button>
-          </div>
-        ) : (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-            <div className="bg-white dark:bg-gray-900 p-4 rounded shadow">
-              <h2 className="text-lg font-bold">Rating Overview</h2>
-              <div className="flex items-center space-x-2 mt-2">
-                <Star className="text-yellow-500" />
-                {/* Real average from the supplier's own product reviews — no
-                    fabricated default when there are none. */}
-                <span className="text-2xl font-bold">
-                  {totalReviews > 0 ? averageRating.toFixed(1) : '—'}
-                </span>
-                <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500">({totalReviews} product review{totalReviews !== 1 ? 's' : ''})</span>
-              </div>
-              {storeTotalReviews > 0 && (
-                <div className="flex items-center space-x-2 mt-1">
-                  <Star className="w-4 h-4 text-yellow-500" />
-                  <span className="text-sm font-semibold">{storeAverageRating.toFixed(1)}</span>
-                  <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">({storeTotalReviews} store review{storeTotalReviews !== 1 ? 's' : ''})</span>
-                </div>
-              )}
-            </div>
-            <div className="space-y-4">
-              {reviews.length === 0 ? (
-                <div className="bg-white dark:bg-gray-900 p-8 rounded shadow text-center">
-                  <Star className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                  <h3 className="text-sm font-bold text-gray-700 dark:text-gray-300">No reviews yet</h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">
-                    Buyer reviews for your products will appear here once buyers start reviewing.
-                  </p>
-                </div>
-              ) : (
-                reviews.map((review) => (
-                  <div key={review.id} className="bg-white dark:bg-gray-900 p-4 rounded shadow">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <span className="font-bold">{review.buyerName}</span>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                          {review.productName ?? 'Store review'}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {review.kind === 'store' && (
-                          <span className="text-[10px] font-bold text-slate-700 dark:text-neutral-300 bg-slate-100 dark:bg-card px-2 py-0.5 rounded">Store</span>
-                        )}
-                        <span className="flex items-center gap-0.5">
-                          {Array.from({ length: 5 }).map((_, i) => (
-                            <Star key={i} className={`w-3.5 h-3.5 ${i < review.rating ? 'text-yellow-500 fill-yellow-500' : 'text-gray-200'}`} />
-                          ))}
-                        </span>
-                        <span className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500">{new Date(review.createdAt).toLocaleDateString()}</span>
-                      </div>
-                    </div>
-                    {review.comment && <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{review.comment}</p>}
-                    {review.verifiedPurchase && (
-                      <span className="inline-block mt-2 text-[10px] font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded">
-                        Verified purchase
-                      </span>
-                    )}
-                    <div className="mt-4 flex space-x-2">
-                      <button onClick={() => navigate('seller-review-reply', { id: review.id })} className="flex items-center text-primary text-sm font-semibold">
-                        <MessageSquare className="w-4 h-4 mr-1" /> Reply
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </motion.div>
-        )}
-      </main>
+export function SellerReviewsPage(){
+  const {navigate,goBack}=useNavigationStore(),{t,language}=useWebLocale()
+  const {isAuthenticated,user}=useAuthStore()
+  const allowed=Boolean(isAuthenticated&&(user?.userType==='supplier'||user?.userType==='admin'))
+  const [kind,setKind]=useState<Kind>('all'),[view,setView]=useState<View>(()=>initial('all'))
+  const [notice,setNotice]=useState(false)
+  const seq=useRef(0),busy=useRef(false)
+  const current=useRef({kind,owner:user?.id});current.current={kind,owner:user?.id}
+  const load=useCallback(async(append=false,pagination?:SellerReviewPagination|null)=>{
+    if(!allowed||!user?.id||(append&&busy.current))return
+    const id=++seq.current,target=user.id
+    busy.current=true
+    if(append)setView(old=>({...old,loadingMore:true,error:''}))
+    else{setView(initial(kind,target));setNotice(false)}
+    try{
+      const query=new URLSearchParams({kind,limit:'30'})
+      if(append&&pagination?.nextCursor)query.set('cursor',pagination.nextCursor)
+      else query.set('page',String(append?(pagination?.page??1)+1:1))
+      const r=await fetch('/api/supplier/reviews?'+query,{credentials:'include'})
+      const j=await r.json().catch(()=>null)
+      if(id!==seq.current||current.current.owner!==target||current.current.kind!==kind)return
+      if(!r.ok||!j?.success||!Array.isArray(j.data?.reviews))throw Error(j?.error||'Could not load seller reviews.')
+      const next:SellerReviewRow[]=j.data.reviews
+      // Before the additive filtered API, the bounded fallback is explicitly
+      // recent only, never a claim to have searched the entire combined feed.
+      const rows=j.pagination?next:kind==='all'?next:next.filter(row=>row.kind===kind)
+      setView(old=>{
+        const previous=append&&old.kind===kind&&old.owner===target?old.rows:[]
+        const seen=new Set(previous.map(row=>row.kind+':'+row.id))
+        const added=rows.filter(row=>{const k=row.kind+':'+row.id;if(seen.has(k))return false;seen.add(k);return true})
+        return {owner:target,kind,rows:[...previous,...added],summary:j.data,pagination:j.pagination??null,loading:false,loadingMore:false,error:''}
+      })
+    }catch(e){if(id===seq.current&&current.current.owner===target&&current.current.kind===kind)setView(old=>({...old,owner:target,kind,loading:false,loadingMore:false,error:e instanceof Error?e.message:'Could not load seller reviews.'}))}
+    finally{if(id===seq.current&&current.current.owner===target&&current.current.kind===kind)busy.current=false}
+  },[allowed,user?.id,kind])
+  useEffect(()=>{busy.current=false;setView(initial(kind,user?.id??null));void load();return()=>{seq.current++}},[load,kind])
+  const state=view.kind===kind&&view.owner===(user?.id??null)?view:initial(kind,user?.id??null)
+  // Preserve the existing actual seller review room; no fabricated live
+  // state. A new event offers a refresh rather than replacing an older page.
+  const room=allowed&&state.rows[0]?.supplierId?'seller:'+state.rows[0].supplierId:null
+  useRealtimeRoom(room?[room]:[],{onEvent:message=>{if(message.event==='supplier:reviewed')setNotice(true)}})
+  const hasMore=Boolean(state.pagination&&(state.pagination.hasMore??state.pagination.page<state.pagination.totalPages))
+  const date=(value:string)=>Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat(language==='bn'?'bn-BD':'en-GB',{day:'numeric',month:'short',year:'numeric'}).format(new Date(value)):t('Date not recorded')
+  if(!allowed)return <AccountGate title="Supplier account required" message="Seller reviews are linked to the supplier profile that received them."/>
+  return <main className="w-full max-w-3xl mx-auto px-4 py-5 pb-24 sm:px-6 md:py-8 space-y-4 text-foreground">
+    <div className="flex gap-3 items-start">
+      <Button variant="outline" size="icon" onClick={goBack} aria-label={t('Back')} className="min-w-11 min-h-11 rounded-xl shrink-0"><ArrowLeft aria-hidden="true" className="w-5 h-5"/></Button>
+      <div><h1 className="text-xl sm:text-2xl font-black">{t('Seller reviews')}</h1><p className="text-sm text-muted-foreground">{t('Actual product and store reviews of your supplier profile.')}</p></div>
     </div>
-  );
+    {state.summary&&<section className="grid gap-3 sm:grid-cols-2" aria-label={t('All recorded review summaries')}>
+      <div className={card}><h2 className="text-sm font-semibold text-muted-foreground">{t('Product review summary')}</h2><p className="text-2xl font-black text-primary">{state.summary.totalReviews?state.summary.averageRating.toFixed(1):'—'}<span className="text-sm text-muted-foreground"> /5</span></p><p className="text-sm">{t('Recorded product reviews')}: {state.summary.totalReviews}</p></div>
+      <div className={card}><h2 className="text-sm font-semibold text-muted-foreground">{t('Store review summary')}</h2><p className="text-2xl font-black text-primary">{state.summary.storeTotalReviews?state.summary.storeAverageRating.toFixed(1):'—'}<span className="text-sm text-muted-foreground"> /5</span></p><p className="text-sm">{t('Recorded store reviews')}: {state.summary.storeTotalReviews}</p></div>
+    </section>}
+    <section className={card}>
+      <div className="flex flex-wrap items-center gap-2 justify-between"><h2 className="font-bold">{t('Review history')}</h2><Button variant="outline" onClick={()=>void load()} className={action}><RefreshCw aria-hidden="true" className="w-4 h-4 mr-1"/>{t('Refresh reviews')}</Button></div>
+      {notice&&<p role="status" className="text-sm text-primary font-medium">{t('A new supplier review event was received. Refresh to check the latest records.')}</p>}
+      <div className="grid grid-cols-3 gap-2">
+        {(['all','product','store'] as const).map(k=><Button key={k} variant={kind===k?'default':'outline'} onClick={()=>setKind(k)} aria-pressed={kind===k} className={action}>{t(k==='all'?'All reviews':k==='product'?'Product reviews':'Store reviews')}</Button>)}
+      </div>
+      {state.pagination?<p role="status" className="text-sm text-muted-foreground">{t('Loaded matching reviews')}: {state.rows.length} / {state.pagination.total}</p>:!state.loading&&<p className="text-sm text-muted-foreground">{t('Showing recorded recent reviews (up to 50).')}</p>}
+    </section>
+    {state.loading&&<PageLoader className="min-h-[20vh]"/>}
+    {state.error&&<div role="alert" className="rounded-2xl p-4 bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-200 space-y-2 text-sm"><p>{t(state.error)}</p><Button variant="outline" className={action} onClick={()=>void load(state.rows.length>0,state.pagination)}>{t('Retry')}</Button></div>}
+    {!state.loading&&!state.error&&!state.rows.length&&<section className={card}><p className="font-semibold">{t('No matching seller reviews recorded.')}</p></section>}
+    {state.rows.map(row=><article key={row.kind+':'+row.id} data-seller-review-id={row.id} className={card+' break-words'}>
+      <div className="flex flex-wrap justify-between items-start gap-2"><div className="min-w-0"><h2 className="font-bold">{row.buyerName||t('Buyer')}</h2><p className="text-sm text-muted-foreground">{row.kind==='store'?t('Store review'):row.productName||t('Recorded product')}</p><p className="text-xs text-muted-foreground">{date(row.createdAt)}</p></div>
+        <div className="space-y-1"><p className="text-sm font-semibold flex items-center gap-1"><Star aria-hidden="true" className="w-4 h-4 text-primary fill-primary"/>{row.rating}/5</p><p className={row.verifiedPurchase?'text-xs text-green-800 dark:text-green-300 font-semibold':'text-xs text-muted-foreground'}>{t(row.verifiedPurchase?'Verified purchase':'Purchase not verified')}</p></div>
+      </div>
+      {row.comment&&<p className="text-sm leading-relaxed whitespace-pre-wrap">{row.comment}</p>}
+      {row.kind==='product'&&row.productId?<div className="border-t pt-3 flex flex-wrap gap-2 justify-between items-center">
+        <span className="text-xs text-muted-foreground">{typeof row.replyCount==='number'?t('Recorded replies')+': '+row.replyCount:t('Reply count not recorded')}</span>
+        <Button variant="outline" className={action} aria-label={t('Reply to product review')+' '+row.id} onClick={()=>navigate('seller-review-reply',{reviewId:row.id,productId:row.productId!,kind:'product'})}><MessageSquare aria-hidden="true" className="w-4 h-4 mr-1"/>{t('Reply to product review')}</Button>
+      </div>:<p className="border-t pt-3 text-xs text-muted-foreground">{t(row.kind==='store'?'Replies are unavailable for store reviews.':'The exact product reference is unavailable.')}</p>}
+    </article>)}
+    {hasMore&&<Button variant="outline" className={'w-full '+action} disabled={state.loadingMore} onClick={()=>void load(true,state.pagination)}>{t(state.loadingMore?'Loading more…':'Load more reviews')}</Button>}
+  </main>
 }
-
-export default SellerReviewsPage;
+export default SellerReviewsPage

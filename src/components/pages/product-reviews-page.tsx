@@ -7,10 +7,11 @@ import {useNavigationStore} from '@/store/navigation-store'
 import {useWebLocale} from '@/lib/web-locale'
 import {useReviewListing} from '@/components/reviews/use-review-listing'
 import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
+import {RecordedReviewReply,recordedAuthorName,type PublicReviewAuthor} from '@/components/reviews/recorded-review-reply'
 import {reviewMediaKind} from '@/components/reviews/review-draft'
 import {ArrowLeft,Flag,Package,Star} from 'lucide-react'
 
-type Review={id:string;rating:number;comment:string|null;images?:string[];verifiedPurchase:boolean;createdAt:string;buyer?:{name?:string|null;businessName?:string|null;businessType?:string|null};replies?:Review[]}
+type Review={id:string;author?:PublicReviewAuthor|null;rating:number;comment:string|null;images?:string[];verifiedPurchase:boolean;createdAt:string;buyer?:{name?:string|null;businessName?:string|null;businessType?:string|null};replies?:Review[]}
 type Summary={avgRating:number;totalReviews:number;ratingDistribution?:{rating:number;count:number;percentage:number}[]}
 type Pagination={page:number;limit:number;total:number;totalPages:number;hasMore?:boolean;nextCursor?:string|null}
 type Archive={key:string;rows:Review[];summary:Summary|null;pagination:Pagination|null;loading:boolean;loadingMore:boolean;error:string}
@@ -121,7 +122,7 @@ export function ProductReviewsPage({pageParams:props}:{pageParams?:Record<string
         const media=Array.isArray(row.images)?row.images.filter((url):url is string=>typeof url==='string'&&!!url.trim()):[]
         return <article key={row.id} data-public-review-id={row.id} className={card+' break-words'}>
           <div className="flex flex-wrap justify-between items-start gap-2">
-            <div className="min-w-0"><p className="font-bold">{row.buyer?.name||t('Buyer')}</p>{row.buyer?.businessName&&<p className="text-sm text-muted-foreground">{row.buyer.businessName}</p>}
+            <div className="min-w-0"><p className="font-bold">{recordedAuthorName(row.author,row.buyer)||t('Buyer')}</p>{(row.author?.companyName||row.buyer?.businessName)&&(row.author?.companyName||row.buyer?.businessName)!==recordedAuthorName(row.author,row.buyer)&&<p className="text-sm text-muted-foreground">{row.author?.companyName||row.buyer?.businessName}</p>}
               <p className="text-xs text-muted-foreground">{dateLabel(row.createdAt,language)||t('Date not recorded')}</p>
             </div>
             <div className="space-y-1 flex flex-col items-start sm:items-end text-sm"><span className="font-semibold flex items-center gap-1"><Star aria-hidden="true" className="w-4 h-4 text-primary fill-primary"/>{row.rating}/5</span>
@@ -134,7 +135,7 @@ export function ProductReviewsPage({pageParams:props}:{pageParams?:Record<string
           </div>}
           {Array.isArray(row.replies)&&row.replies.length>0&&<div className="rounded-xl border border-border bg-muted/40 p-3 space-y-3">
             <h3 className="text-sm font-semibold">{t('Recorded replies')}</h3>
-            {row.replies.map(reply=><div key={reply.id} className="space-y-1 border-t border-border pt-2"><p className="text-xs font-semibold">{reply.buyer?.name||t('Reply')} · {dateLabel(reply.createdAt,language)||t('Date not recorded')}</p><p className="text-sm whitespace-pre-wrap break-words">{reply.comment}</p></div>)}
+            {row.replies.map(reply=><RecordedReviewReply key={reply.id} reply={reply}/>)}
           </div>}
           <div className="pt-2 border-t border-border flex flex-wrap items-center gap-2">
             <Button variant="outline" className={action} aria-label={t('Report issue to support for review')+' '+row.id} onClick={()=>navigate('submit-ticket',{reviewId:row.id,productId})}><Flag aria-hidden="true" className="w-4 h-4 mr-1"/>{t('Report issue to support')}</Button>
