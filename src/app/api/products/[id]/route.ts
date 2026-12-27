@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { storedReviewMediaReferences } from '@/lib/review-media-references'
+import { publicReviewActorSelect, reviewPublicAuthor, type PublicReviewActor } from '@/lib/review-public-author'
 
 function mapReview(review: {
   id: string
@@ -10,7 +11,8 @@ function mapReview(review: {
   images: string | null
   verifiedPurchase: boolean
   createdAt: Date
-  buyer: { id: string; buyerProfile: { fullName: string | null; businessName: string | null } | null }
+  replyToId: string | null
+  buyer: PublicReviewActor
 }) {
   return {
     id: review.id,
@@ -18,6 +20,8 @@ function mapReview(review: {
     comment: review.comment,
     images: storedReviewMediaReferences(review.images),
     verifiedPurchase: review.verifiedPurchase,
+    replyToId: review.replyToId,
+    author: reviewPublicAuthor(review.buyer),
     createdAt: review.createdAt,
     buyer: {
       id: review.buyer.id,
@@ -81,22 +85,12 @@ export async function GET(
         take: 10,
         orderBy: { createdAt: 'desc' },
         include: {
-          buyer: {
-            select: {
-              id: true,
-              buyerProfile: { select: { fullName: true, businessName: true } },
-            },
-          },
+          buyer: { select: publicReviewActorSelect },
           replies: {
             take: 5,
             orderBy: { createdAt: 'asc' },
             include: {
-              buyer: {
-                select: {
-                  id: true,
-                  buyerProfile: { select: { fullName: true, businessName: true } },
-                },
-              },
+              buyer: { select: publicReviewActorSelect },
             },
           },
         },
