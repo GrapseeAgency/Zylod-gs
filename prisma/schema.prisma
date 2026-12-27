@@ -1950,6 +1950,9 @@ model sellerCustomerQueries {
   supplierId   String
   buyerId      String
   productId    String?
+  requestSnapshot String? // original listing context, not quoted commercial terms
+  requestKey     String?
+  requestHash    String?
   // queryType: product_question | pre_order | custom_request | complaint
   queryType    String
   subject      String
@@ -1961,12 +1964,25 @@ model sellerCustomerQueries {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  replies sellerQueryReplies[]
   supplier supplierProfiles @relation(fields: [supplierId], references: [id], onDelete: Cascade)
 
   @@index([supplierId])
   @@index([buyerId])
   @@index([status])
   @@index([queryType])
+  @@unique([buyerId, requestKey])
+}
+
+model sellerQueryReplies {
+  id           String   @id @default(cuid())
+  queryId      String
+  sequence     Int      // ordinal in recorded history, never a reconstructed legacy ordinal
+  replyMessage String
+  sentAt       DateTime?
+  source       String   @default("recorded") // recorded | legacy_saved_reply
+  query sellerCustomerQueries @relation(fields: [queryId], references: [id], onDelete: Cascade)
+  @@unique([queryId, sequence])
 }
 
 // ============================================================

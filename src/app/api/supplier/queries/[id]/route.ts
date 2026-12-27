@@ -4,7 +4,10 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
-import { sendNotification } from '@/lib/notifications'
+import { checkoutTransaction } from '@/lib/checkout-write'
+import { appendQueryReply, queryReplyHistory, replyHistoryInclude, replyWindow, publicPrivateQuery } from '@/lib/private-query-history'
+import { positivePageParam } from '@/lib/procurement-history-page'
+import { PrivateQueryError, privateQueryError, recordQueryNotice, publishQueryNotice } from '@/lib/private-query-write'
 
 /* Ownership scoping (Task 50-b): every method resolves the session's
  * supplierProfile and only touches rows where supplierId matches. A foreign
@@ -34,8 +37,10 @@ export async function GET(
     const { id } = await params
     // NOTE: sellerCustomerQueries has NO Prisma relation to users/products
     // (only plain FK strings) — buyer + product names resolved explicitly.
+    const replyPage = positivePageParam(request.nextUrl.searchParams.get('replyPage'), 1, 40_000_000)
     const query = await db.sellerCustomerQueries.findFirst({
       where: { id, supplierId: profile.id },
+      include: { replies: { ...replyHistoryInclude, skip: (replyPage - 1) * replyWindow }, _count: { select: { replies: true } } },
     })
     if (!query) {
       return NextResponse.json({ error: 'Query not found' }, { status: 404 })
@@ -54,12 +59,13 @@ export async function GET(
     return NextResponse.json({
       success: true,
       data: {
-        ...query,
+        ...publicPrivateQuery(query),
+        ...queryReplyHistory(query, replyPage),
         buyerName:
           buyer?.buyerProfile?.businessName ||
           buyer?.buyerProfile?.fullName ||
           'Anonymous buyer',
-        productName: product?.name || null,
+        productName: publicPrivateQuery(query).filedProduct?.productName ?? product?.name ?? null,
       },
     })
   } catch (error) {
@@ -104,49 +110,37 @@ export async function PATCH(
     }
 
     const { id } = await params
-    const existing = await db.sellerCustomerQueries.findFirst({
-      where: { id, supplierId: profile.id },
+    const actorId = auth.user.id
+    const result = await checkoutTransaction(true, async tx => {
+      const existing = await tx.sellerCustomerQueries.findFirst({ where: { id, supplierId: profile.id } })
+      if (!existing) throw new PrivateQueryError('Query not found', 404)
+      const nextStatus = body.status ?? (body.replyMessage !== undefined ? 'replied' : existing.status)
+      const newMessage = body.replyMessage ?? existing.replyMessage
+      if (nextStatus === 'replied' && !newMessage?.trim()) throw new PrivateQueryError('Record an actual reply before marking the query replied.', 400)
+      const changedReply = body.replyMessage !== undefined && body.replyMessage !== existing.replyMessage
+      const changedStatus = nextStatus !== existing.status
+      if (!changedReply && !changedStatus) return { updated: existing, notice: null }
+      const sentAt = changedReply ? new Date() : null
+      const changed = await tx.sellerCustomerQueries.updateMany({ where: { id, supplierId: profile.id, updatedAt: existing.updatedAt,
+        status: existing.status, replyMessage: existing.replyMessage, repliedAt: existing.repliedAt }, data: {
+        status: nextStatus, ...(changedReply ? { replyMessage: body.replyMessage, repliedAt: sentAt } : {}),
+      } })
+      if (changed.count !== 1) throw new PrivateQueryError('This inquiry just changed. Reload and try again.')
+      const sequence = changedReply ? await appendQueryReply(tx, existing, body.replyMessage!, sentAt!) : null
+      const updated = await tx.sellerCustomerQueries.findUniqueOrThrow({ where: { id } })
+      await tx.auditLogs.create({ data: { actorId, action: 'seller_query_updated', entityType: 'sellerCustomerQueries', entityId: id,
+        metadata: JSON.stringify({ supplierId: profile.id, beforeStatus: existing.status, status: updated.status,
+          replied: changedReply, replySequence: sequence }) } })
+      const notice = changedReply ? await recordQueryNotice(tx, { userId: existing.buyerId,
+        title: 'The seller replied to your question', body: `"${existing.subject}" — ${body.replyMessage!.slice(0, 140)}${body.replyMessage!.length > 140 ? '…' : ''}`,
+        relatedEntityId: id }) : null
+      return { updated, notice }
     })
-    if (!existing) {
-      return NextResponse.json({ error: 'Query not found' }, { status: 404 })
-    }
-
-    const updated = await db.sellerCustomerQueries.update({
-      where: { id },
-      data: {
-        // A reply is real content — replying stamps repliedAt and flips the
-        // status to 'replied' unless the seller explicitly chose another one.
-        ...(body.replyMessage !== undefined && { replyMessage: body.replyMessage, repliedAt: new Date() }),
-        ...(body.status && { status: body.status }),
-        ...(body.replyMessage !== undefined && !body.status && { status: 'replied' }),
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'seller_query_updated',
-        entityType: 'sellerCustomerQueries',
-        entityId: id,
-        metadata: JSON.stringify({ supplierId: profile.id, status: updated.status, replied: body.replyMessage !== undefined }),
-      },
-    })
-
-    // Task 146: a reply the buyer never hears about is a half-circuit — the
-    // asker is TOLD (durable notification; the full thread is on their
-    // queries page).
-    if (body.replyMessage !== undefined) {
-      await sendNotification({
-        userId: existing.buyerId,
-        type: 'system',
-        title: 'The seller replied to your question',
-        body: `"${existing.subject}" — ${body.replyMessage.slice(0, 140)}${body.replyMessage.length > 140 ? '…' : ''}`,
-        relatedEntityId: id,
-      }).catch(() => { /* telling is best-effort; the row is the truth */ })
-    }
-
-    return NextResponse.json({ success: true, data: updated, message: 'Query updated' })
+    if (result.notice) publishQueryNotice(result.notice)
+    return NextResponse.json({ success: true, data: publicPrivateQuery(result.updated), message: 'Query updated' })
   } catch (error) {
+    const known = privateQueryError(error)
+    if (known) return known
     console.error('Customer query PATCH error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { parseFiledQueryContext } from '@/lib/private-query-history'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
     // two explicit lookups instead of an include.
     const queries = await db.sellerCustomerQueries.findMany({
       where: { supplierId: profile.id, ...(status ? { status } : {}) },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 100,
     })
 
@@ -61,6 +62,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: queries.map((q) => {
+        const filed = parseFiledQueryContext(q.requestSnapshot)
         const buyerProfile = buyerById.get(q.buyerId)?.buyerProfile
         return {
           id: q.id,
@@ -70,7 +72,9 @@ export async function GET(request: NextRequest) {
             buyerProfile?.fullName ||
             'Anonymous buyer',
           productId: q.productId,
-          productName: q.productId ? productById.get(q.productId)?.name || null : null,
+          productName: filed?.product?.productName ?? (q.productId ? productById.get(q.productId)?.name || null : null),
+          filedProduct: filed?.product ?? null,
+          productEvidence: filed ? filed.product ? 'filing_snapshot' : 'store_only' : q.productId ? 'legacy_live_unverified' : 'legacy_unknown',
           queryType: q.queryType,
           subject: q.subject,
           lastMessage: q.message,

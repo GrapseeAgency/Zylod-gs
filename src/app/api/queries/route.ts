@@ -3,7 +3,12 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
-import { sendNotification } from '@/lib/notifications'
+import { createHash } from 'node:crypto'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { rfqSku, type RfqSku } from '@/lib/rfq-offer'
+import { parseFiledQueryContext, queryReplyHistory, replyHistoryInclude, replyWindow } from '@/lib/private-query-history'
+import { positivePageParam } from '@/lib/procurement-history-page'
+import { PrivateQueryError, privateQueryError, recordQueryNotice, publishQueryNotice } from '@/lib/private-query-write'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 
 /**
@@ -54,79 +59,72 @@ export async function POST(request: NextRequest) {
     }
     const { productId, supplierId, queryType, subject, message } = parsed.data
 
-    let targetSupplierId: string | null = null
-
-    if (productId) {
-      // The product's OWN store receives the question — a query can never be
-      // steered to a store that does not own the goods.
-      const product = await db.products.findUnique({
-        where: { id: productId },
-        select: { supplierId: true, isActive: true, isApproved: true, name: true },
-      })
-      if (!product || !product.isActive || !product.isApproved) {
-        return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-      }
-      if (supplierId && supplierId !== product.supplierId) {
-        return NextResponse.json(
-          { error: 'That store does not own this product — the question goes to the product\'s own seller' },
-          { status: 400 }
-        )
-      }
-      targetSupplierId = product.supplierId
-    } else if (supplierId) {
-      const supplier = await db.supplierProfiles.findUnique({
-        where: { id: supplierId },
-        select: { id: true },
-      })
-      if (!supplier) {
-        return NextResponse.json({ error: 'Store not found' }, { status: 404 })
-      }
-      targetSupplierId = supplier.id
+    const buyerId = auth.user.id
+    const requestKey = request.headers.get('Idempotency-Key') || null
+    if (requestKey && !/^[A-Za-z0-9_-]{16,100}$/.test(requestKey)) return NextResponse.json({ error: 'Invalid inquiry retry key.' }, { status: 400 })
+    const requestHash = requestKey ? createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex') : null
+    const known = async () => requestKey ? db.sellerCustomerQueries.findUnique({
+      where: { buyerId_requestKey: { buyerId, requestKey } }, select: { id: true, status: true, requestHash: true },
+    }) : null
+    const response = (row: { id: string; status: string }, replayed: boolean) =>
+      NextResponse.json({ success: true, data: { id: row.id, status: row.status }, message: replayed ? 'Existing query retrieved.' : 'Query filed — the seller has been notified.' },
+        { status: replayed ? 200 : 201 })
+    const earlier = await known()
+    if (earlier) {
+      if (earlier.requestHash !== requestHash) throw new PrivateQueryError('This inquiry retry key belongs to a different question.')
+      return response(earlier, true)
     }
-
-    if (!targetSupplierId) {
-      return NextResponse.json({ error: 'A store or a product is required' }, { status: 400 })
-    }
-
-    const row = await db.sellerCustomerQueries.create({
-      data: {
-        supplierId: targetSupplierId,
-        buyerId: auth.user.id,
-        productId: productId ?? null,
-        queryType,
-        subject,
-        message,
-        status: 'open',
-      },
-    })
-
-    // The supplier is TOLD — durable notification + a live tap on their room.
-    await sendNotification({
-      userId: (await db.supplierProfiles.findUnique({ where: { id: targetSupplierId }, select: { userId: true } }))?.userId ?? auth.user.id,
-      type: 'system',
-      title: `New ${queryType.replace('_', ' ')} from a buyer`,
-      body: `"${subject}" — open your Queries inbox to reply.`,
-      relatedEntityId: row.id,
-    }).catch(() => { /* telling is best-effort; the row is the truth */ })
-    void broadcastToRoom(`seller:${targetSupplierId}`, 'query:new', { queryId: row.id, queryType })
-
-    await db.auditLogs
-      .create({
-        data: {
-          actorId: auth.user.id,
-          action: 'buyer_query_created',
-          entityType: 'sellerCustomerQueries',
-          entityId: row.id,
-          metadata: JSON.stringify({ supplierId: targetSupplierId, queryType, subject, productId: productId ?? null }),
-        },
+    try {
+      const result = await checkoutTransaction(true, async tx => {
+        const existing = requestKey ? await tx.sellerCustomerQueries.findUnique({
+          where: { buyerId_requestKey: { buyerId, requestKey } }, select: { id: true, status: true, requestHash: true },
+        }) : null
+        if (existing) {
+          if (existing.requestHash !== requestHash) throw new PrivateQueryError('This inquiry retry key belongs to a different question.')
+          return { row: existing, notice: null, targetSupplierId: null, replayed: true }
+        }
+        let targetSupplierId = supplierId, filedProduct: RfqSku | null = null
+        if (productId) {
+          const product = await tx.products.findUnique({ where: { id: productId },
+            select: { id: true, supplierId: true, isActive: true, isApproved: true, name: true, sku: true, unit: true, bundleSize: true } })
+          if (!product || !product.isActive || !product.isApproved) throw new PrivateQueryError('Product not found', 404)
+          if (supplierId && supplierId !== product.supplierId) throw new PrivateQueryError("That store does not own this product — the question goes to the product's own seller", 400)
+          targetSupplierId = product.supplierId
+          filedProduct = rfqSku(product)
+          if (!filedProduct) throw new PrivateQueryError('The product purchase basis must be clarified before linking this inquiry.')
+        }
+        if (!targetSupplierId) throw new PrivateQueryError('A store or a product is required', 400)
+        const supplier = await tx.supplierProfiles.findUnique({ where: { id: targetSupplierId }, select: { id: true, companyName: true, userId: true } })
+        if (!supplier) throw new PrivateQueryError('Store not found', 404)
+        const requestSnapshot = JSON.stringify({ version: 1, product: filedProduct, supplierName: supplier.companyName })
+        const row = await tx.sellerCustomerQueries.create({ data: {
+          supplierId: targetSupplierId, buyerId, productId: productId ?? null, queryType, subject, message, status: 'open',
+          requestKey, requestHash, requestSnapshot,
+        } })
+        await tx.auditLogs.create({ data: { actorId: buyerId, action: 'buyer_query_created', entityType: 'sellerCustomerQueries', entityId: row.id,
+          metadata: JSON.stringify({ supplierId: targetSupplierId, queryType, subject, productId: productId ?? null, filedProduct }) } })
+        const notice = await recordQueryNotice(tx, { userId: supplier.userId, title: `New ${queryType.replace('_', ' ')} from a buyer`,
+          body: `"${subject}" — open your Queries inbox to reply.`, relatedEntityId: row.id })
+        return { row, notice, targetSupplierId, replayed: false }
       })
-      .catch(() => { /* evidence, not a gate */ })
-
-    return NextResponse.json(
-      { success: true, data: { id: row.id, status: row.status }, message: 'Query filed — the seller has been notified.' },
-      { status: 201 }
-    )
+      if (result.notice && result.targetSupplierId) {
+        publishQueryNotice(result.notice)
+        void broadcastToRoom(`seller:${result.targetSupplierId}`, 'query:new', { queryId: result.row.id, queryType })
+      }
+      return response(result.row, result.replayed)
+    } catch (error) {
+      if (requestKey && (isCheckoutBusy(error) || (typeof error === 'object' && error && 'code' in error && error.code === 'P2002'))) {
+        const committed = await known()
+        if (committed) {
+          if (committed.requestHash !== requestHash) throw new PrivateQueryError('This inquiry retry key belongs to a different question.')
+          return response(committed, true)
+        }
+      }
+      throw error
+    }
   } catch (error) {
+    const known = privateQueryError(error)
+    if (known) return known
     console.error('Buyer query POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
@@ -142,12 +140,16 @@ export async function GET(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
+    const queryId = request.nextUrl.searchParams.get('queryId')
+    const replyPage = queryId ? positivePageParam(request.nextUrl.searchParams.get('replyPage'), 1, 40_000_000) : 1
     const rows = await db.sellerCustomerQueries.findMany({
-      where: { buyerId: auth.user.id },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
+      where: { buyerId: auth.user.id, ...(queryId ? { id: queryId } : {}) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: queryId ? 1 : 100,
       include: {
         supplier: { select: { companyName: true } },
+        replies: { ...replyHistoryInclude, skip: (replyPage - 1) * replyWindow },
+        _count: { select: { replies: true } },
         // NOTE: sellerCustomerQueries carries productId but has NO product
         // relation in the schema — names resolve in a second query below.
       },
@@ -162,7 +164,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        queries: rows.map((r) => ({
+        queries: rows.map((r) => {
+          const filed = parseFiledQueryContext(r.requestSnapshot)
+          return {
           id: r.id,
           queryType: r.queryType,
           subject: r.subject,
@@ -171,9 +175,12 @@ export async function GET(request: NextRequest) {
           replyMessage: r.replyMessage,
           repliedAt: r.repliedAt,
           createdAt: r.createdAt,
-          supplierName: r.supplier?.companyName ?? null,
-          product: r.productId ? productMap.get(r.productId) ?? null : null,
-        })),
+          supplierName: filed?.supplierName ?? r.supplier?.companyName ?? null,
+          product: filed?.product ? { id: filed.product.productId, name: filed.product.productName } : r.productId ? productMap.get(r.productId) ?? null : null,
+          filedProduct: filed?.product ?? null,
+          productEvidence: filed ? filed.product ? 'filing_snapshot' : 'store_only' : r.productId ? 'legacy_live_unverified' : 'legacy_unknown',
+          ...queryReplyHistory(r, replyPage),
+        } }),
       },
     })
   } catch (error) {
