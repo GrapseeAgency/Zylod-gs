@@ -32,7 +32,9 @@ on:
 
 concurrency:
   group: web-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep the current exact main verification running; GitHub's default
+  # single pending slot coalesces newer main candidates. PRs still supersede.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint-typecheck-build:

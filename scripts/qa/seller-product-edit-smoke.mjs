@@ -76,7 +76,14 @@ try{
  assert.equal((await call(seller.token,editPath,'PATCH',remove,409)).code,'PRODUCT_VARIANT_IN_USE')
  assert.equal((await call(seller.token,editPath,'PATCH',build(afterCancel,{unit:'box'}),409)).code,'PRODUCT_PACK_IN_USE')
  const offgrid=build(afterCancel);offgrid.variants[0].stockQuantity=1.234
- assert.equal((await call(seller.token,editPath,'PATCH',offgrid,422)).code,'PRODUCT_INVENTORY_OFF_GRID')
+ const exactInventory=()=>db.products.findUniqueOrThrow({where:{id:p.id},select:{stockQuantity:true,inventoryRevision:true,updatedAt:true,variants:{orderBy:{id:'asc'},select:{id:true,stockQuantity:true}}}})
+ const beforeOffgrid=await exactInventory(),beforeOffgridAudits=await db.auditLogs.count({where:{entityId:p.id,action:'product_updated'}})
+ // New exact seller-terms validation rejects the submitted off-grid field
+ // before the earlier inventory transaction validator can run.
+ const precision=await call(seller.token,editPath,'PATCH',offgrid,400)
+ assert.equal(precision.code,'PRODUCT_TERMS_PRECISION');assert(precision.issues['variants.0.stockQuantity']?.length)
+ assert.deepEqual(await exactInventory(),beforeOffgrid)
+ assert.equal(await db.auditLogs.count({where:{entityId:p.id,action:'product_updated'}}),beforeOffgridAudits)
  // Explicit new variant and removal of a zero, unreferenced option remain
  // possible. They are never inferred from an old positional payload.
  const add=build(afterCancel);add.variants.push({variantName:'Size',variantValue:'C',sku:'local-'+tag+'-c',stockQuantity:0},{variantName:'Size',variantValue:'D',sku:'local-'+tag+'-d',stockQuantity:1.25})
