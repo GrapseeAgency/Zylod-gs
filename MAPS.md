@@ -123,3 +123,7 @@ for both services).
 - [ ] Mobile: replace PanelUI's CARTO default source (commercial licence!) and rebuild the
       dev client (`expo prebuild --clean`).
 - [ ] Verify attribution is visible on both platforms.
+
+### Browser module worker
+
+MapLibre's installed ES module worker imports its shared runtime relative to its own location. The Next bundler does not guarantee that original module layout. The web map therefore sets a version-bound same-origin worker URL; the runtime route serves only the two fixed installed public MapLibre modules, preserving the package's exact relative import and MIME. It rejects mismatched package versions. No external script service or tile/router provider is implied by this worker delivery. A map background/worker failure is visibly degraded without inventing a location or travel ETA.

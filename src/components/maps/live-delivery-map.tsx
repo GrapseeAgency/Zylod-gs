@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Map as MapLibreMap, Marker, NavigationControl, AttributionControl, ScaleControl,
-  type GeoJSONSource, type StyleSpecification,
+  type GeoJSONSource, type StyleSpecification, getVersion, setWorkerUrl,
 } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { buildMapStyle, readThemeTokens } from '@/lib/map-style'
@@ -35,6 +35,7 @@ export default function LiveDeliveryMap({ data, lastKnown = false, className }: 
   const lastFittedPoints = useRef('')
   const [styleRevision, setStyleRevision] = useState(0)
   const [mapUnavailable, setMapUnavailable] = useState(false)
+  const [mapWarning,setMapWarning]=useState(false)
   const position = data.legs.find(leg => leg.subOrderId === data.positionSubOrderId)
   const ping = position?.latestPing ?? null
   const dest = data.destination
@@ -52,6 +53,10 @@ export default function LiveDeliveryMap({ data, lastKnown = false, className }: 
     if (!container || !first) return
     let map: MapLibreMap
     try {
+      // Keep the library's versioned native worker and its relative import
+      // together on same-origin HTTP. Bundling import.meta.url as a file:
+      // URL otherwise leaves the browser worker unavailable.
+      setWorkerUrl(new URL(`/map-runtime/${encodeURIComponent(getVersion())}/maplibre-gl-worker.mjs`,window.location.origin).href)
       map = new MapLibreMap({
         container, style: buildMapStyle(readThemeTokens()) as StyleSpecification,
         center: [first.lng, first.lat], zoom: 13, attributionControl: false, interactive: true,
@@ -67,6 +72,8 @@ export default function LiveDeliveryMap({ data, lastKnown = false, className }: 
     let ready=false
     const loaded = () => {ready=true;setStyleRevision(revision => revision + 1)}
     map.on('style.load', loaded)
+    const workerOrStyleError=()=>setMapWarning(true)
+    map.on('error',workerOrStyleError)
     const loadTimeout=setTimeout(()=>{if(!ready){disposeMap();setMapUnavailable(true)}},15000)
     let theme = document.documentElement.className + document.documentElement.getAttribute('data-theme')
     const observer = new MutationObserver(() => {
@@ -87,6 +94,7 @@ export default function LiveDeliveryMap({ data, lastKnown = false, className }: 
       destinationMarker.current?.remove()
       destinationMarker.current = null
       map.off('style.load', loaded)
+      map.off('error',workerOrStyleError)
       map.remove()
       mapRef.current = null
       lastFittedPoints.current = ''
@@ -167,6 +175,7 @@ export default function LiveDeliveryMap({ data, lastKnown = false, className }: 
         {eta ? <p>Estimated travel time: {eta}</p> : <p>No current travel ETA available.</p>}
         {straight && <p>Dashed line is straight-line distance, not a road route.</p>}
       </div>
+      {!mapUnavailable && mapWarning && <p role="status" className="p-3 text-xs text-slate-700 dark:text-neutral-300">Some map data could not load. The recorded shipment status and times remain available.</p>}
       {mapUnavailable ? <p role="status" className="p-3 text-xs text-slate-700 dark:text-neutral-300">Map could not load. Recorded shipment positions and times remain available above.</p>
         : <div ref={containerRef} className="h-[300px] md:h-[420px] w-full" aria-label="Map of recorded shipment positions" />}
       <div className="p-3 flex items-center gap-2 flex-wrap text-xs text-slate-700 dark:text-neutral-300">
