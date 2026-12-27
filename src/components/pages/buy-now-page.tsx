@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
-import { shipmentWeightKg as calculateShipmentWeightKg } from '@/lib/shipping'
+import { shipmentWeightKg as calculateShipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
 import { resolveClientUnitPrice } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -230,6 +230,8 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   const stock = Math.min(product?.stockQuantity ?? 0, selectedVariant?.stockQuantity ?? product?.stockQuantity ?? 0, product?.maxOrderQty ?? 10000, 10000)
   const unitPrice = resolveClientUnitPrice({basePrice:product?.basePrice,variantPriceOverride:selectedVariant?.priceOverride,priceTiers:product?.priceTiers || [],quantity:quantity || moq})
   const subtotal = useMemo(() => unitPrice * (quantity || 0), [unitPrice, quantity])
+  const exactQuoteGoods = quantity===null ? null : exactShippingGoodsSubtotal([{unitPrice,quantity}])
+  const quoteSubtotal = exactQuoteGoods ?? subtotal
   const validQuantity=quantity!==null&&quantity>=moq&&quantity<=stock
   // Do not mutate requested quantity when a product/variant/address resolves.
   // Initial default stock is zero and would clamp a real handoff to MOQ.
@@ -262,7 +264,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     const run = async () => {
       try {
         const res = await fetch(
-          `/api/shipping/quote?district=${encodeURIComponent(selectedAddress.district || '')}&weightKg=${encodeURIComponent(String(shipmentWeightKg))}&subtotal=${encodeURIComponent(String(subtotal))}`,
+          `/api/shipping/quote?district=${encodeURIComponent(selectedAddress.district || '')}&weightKg=${encodeURIComponent(String(shipmentWeightKg))}&subtotal=${encodeURIComponent(String(quoteSubtotal))}`,
           { credentials: 'include' }
         )
         const data = await res.json().catch(() => null)
@@ -282,7 +284,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     return () => {
       cancelled = true
     }
-  }, [selectedAddress, shipmentWeightKg, subtotal, quoteTick, validQuantity, validVariant])
+  }, [selectedAddress, shipmentWeightKg, quoteSubtotal, quoteTick, validQuantity, validVariant])
 
   const handleQtyChange = (delta: number) => {
     setQuantity((prev) => {
@@ -734,6 +736,11 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
                           {opt.estimatedDays ? `Est. ${opt.estimatedDays}` : 'Est. delivery not stated'} · {shipmentWeightKg} kg
                           {opt.freeShipping && opt.basePrice > 0 && <s className="ml-1">{formatPrice(opt.basePrice)}</s>}
                         </span>
+                        {opt.freeAbove!==null && exactQuoteGoods!==null && Number(exactQuoteGoods.toFixed(2))!==exactQuoteGoods && (
+                          <span className="block text-[11px] text-slate-600 dark:text-neutral-300 break-words">
+                            Free shipping threshold: {formatPrice(opt.freeAbove)}. Exact goods value used for this estimate: ৳{exactQuoteGoods.toLocaleString('en-BD',{minimumFractionDigits:2,maximumFractionDigits:4})}.
+                          </span>
+                        )}
                       </span>
                       <span className={`text-xs font-black shrink-0 ${opt.freeShipping ? 'text-emerald-600' : 'text-slate-900 dark:text-neutral-100'}`}>
                         {opt.freeShipping ? 'Free' : formatPrice(opt.price)}

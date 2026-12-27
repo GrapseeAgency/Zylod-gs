@@ -1,6 +1,6 @@
 import { isExactBdtAmount } from './shipping-admin-input'
 import { exactCatalogWeight } from './catalog-precision'
-import { exactPurchaseQuantity } from './purchase-quantity'
+import { exactPurchaseQuantity, exactNonNegativePurchaseQuantity } from './purchase-quantity'
 
 /**
  * THE SHIPPING CONFIG RAIL (Task 94) — shared server helpers for the
@@ -186,6 +186,38 @@ export function shipmentWeightKg(
     ticks += lineTicks
   }
   return ticks / 100_000
+}
+
+/**
+ * Exact goods basis for the configured free-above shipping threshold.
+ * Existing two-place purchase counts × two-place unit BDT prices produce
+ * four-place BDT amounts before settlement display. Previously recorded
+ * historical pool savings are already minor-unit amounts under the existing
+ * order policy; subtract them exactly once. Do not round goods to cents for
+ * this comparison, change order/suborder prices, or infer an unrecorded
+ * discount. For legacy off-grid/unrepresentable amounts return null so the
+ * caller preserves the old calculation rather than inventing a price.
+ */
+export type ShippingGoodsBasis = { unitPrice: number; quantity: number; recordedSavings?: number }
+export function exactShippingGoodsSubtotal(lines:ReadonlyArray<ShippingGoodsBasis>):number|null {
+  if(!lines.length)return null
+  let ticks=0
+  for(const line of lines){
+    const qty=exactPurchaseQuantity(line.quantity)
+    const price=exactNonNegativePurchaseQuantity(line.unitPrice)
+    const savings=exactNonNegativePurchaseQuantity(line.recordedSavings??0)
+    if(qty===null||price===null||savings===null)return null
+    const q=Number(qty.toFixed(2).replace('.',''))
+    const p=Number(price.toFixed(2).replace('.',''))
+    const saved=Number(savings.toFixed(2).replace('.',''))*100
+    const gross=q*p
+    if(!Number.isSafeInteger(gross)||!Number.isSafeInteger(saved)||saved>gross)return null
+    const net=gross-saved
+    if(!Number.isSafeInteger(ticks+net))return null
+    ticks+=net
+  }
+  const total=ticks/10_000
+  return Number(total.toFixed(4).replace('.',''))===ticks?total:null
 }
 
 /**

@@ -19,7 +19,7 @@ import { notifyPaymentVerified, notifySellerNewOrder, notifyAdminNewOrder } from
 import { holdEscrowInTx } from '@/lib/escrow'
 import { roundQty } from '@/lib/product-contract'
 import { buildAddressSnapshot } from '@/lib/addresses'
-import { computeQuote, shipmentWeightKg } from '@/lib/shipping'
+import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal, type ShippingGoodsBasis } from '@/lib/shipping'
 import { activePromotionFilter, resolveBestPromotionApplication, claimPromotionUsage } from '@/lib/promotions'
 import { PromotionUsageError } from '@/lib/promotions-errors'
 
@@ -319,7 +319,7 @@ export async function POST(request: NextRequest) {
         // with the canonical wholesale pricing rule.
         const supplierGroups: Record<
           string,
-          { items: Array<{ productId: string; variantId: string | null; quantity: number; unitPrice: number; totalPrice: number; unit: string; bundleSize: number | null; weightKg: number | null; productName: string }>; subtotal: number }
+          { items: Array<{ productId: string; variantId: string | null; quantity: number; unitPrice: number; totalPrice: number; unit: string; bundleSize: number | null; weightKg: number | null; productName: string }>; subtotal: number; shippingBasis: ShippingGoodsBasis[] }
         > = {}
         let totalAmount = 0
         // Task 100: the priced lines (server truth) feed the promotion engine.
@@ -368,7 +368,7 @@ export async function POST(request: NextRequest) {
 
           const supplierId = product.supplierId
           if (!supplierGroups[supplierId]) {
-            supplierGroups[supplierId] = { items: [], subtotal: 0 }
+            supplierGroups[supplierId] = { items: [], subtotal: 0, shippingBasis: [] }
           }
           supplierGroups[supplierId].items.push({
             productId: item.productId,
@@ -383,6 +383,7 @@ export async function POST(request: NextRequest) {
             weightKg: product.weightKg,
             productName: product.name,
           })
+          supplierGroups[supplierId].shippingBasis.push({unitPrice:resolved.unitPrice,quantity:item.quantity,recordedSavings:poolSavings})
           supplierGroups[supplierId].subtotal += totalPrice
           totalAmount += totalPrice
           pricedLines.push({ productId: item.productId, totalPrice })
@@ -616,7 +617,8 @@ export async function POST(request: NextRequest) {
               tx.shippingMethods.findMany(),
               tx.shippingRates.findMany(),
             ])
-            const options = computeQuote(zones, methods, rates, shippingDistrict, weightKg, group.subtotal)
+            const quoteSubtotal = exactShippingGoodsSubtotal(group.shippingBasis) ?? group.subtotal
+            const options = computeQuote(zones, methods, rates, shippingDistrict, weightKg, quoteSubtotal)
             const picked = options.find((o) => o.methodId === choice.methodId)
             if (!picked) {
               throw new ShippingChoiceError(

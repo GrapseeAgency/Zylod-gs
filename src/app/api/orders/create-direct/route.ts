@@ -16,7 +16,7 @@ import { notifyOrderMilestone } from '@/lib/notifications'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { buildAddressSnapshot } from '@/lib/addresses'
-import { computeQuote, shipmentWeightKg } from '@/lib/shipping'
+import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { activePromotionFilter, resolveBestPromotionApplication, claimPromotionUsage } from '@/lib/promotions'
 import { PromotionUsageError } from '@/lib/promotions-errors'
 
@@ -313,7 +313,8 @@ export async function POST(request: NextRequest) {
             tx.shippingMethods.findMany(),
             tx.shippingRates.findMany(),
           ])
-          const options = computeQuote(zones, methods, rates, shippingDistrict, weightKg, totalPrice)
+          const quoteSubtotal = exactShippingGoodsSubtotal([{unitPrice:resolved.unitPrice,quantity:qty,recordedSavings:pool.savings}]) ?? totalPrice
+          const options = computeQuote(zones, methods, rates, shippingDistrict, weightKg, quoteSubtotal)
           const picked = options.find((o) => o.methodId === shippingMethodId)
           if (!picked) {
             throw new ShippingChoiceError(

@@ -6,7 +6,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice, purchasableUnitLabel } from '@/lib/settlement-display'
-import { shipmentWeightKg } from '@/lib/shipping'
+import { shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import {
@@ -267,7 +267,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           }
           try {
             const res = await fetch(
-              `/api/shipping/quote?district=${encodeURIComponent(district)}&weightKg=${encodeURIComponent(String(g.weightKg))}&subtotal=${encodeURIComponent(String(g.subtotal))}`,
+              `/api/shipping/quote?district=${encodeURIComponent(district)}&weightKg=${encodeURIComponent(String(g.weightKg))}&subtotal=${encodeURIComponent(String(exactShippingGoodsSubtotal(g.items) ?? g.subtotal))}`,
               { credentials: 'include' }
             )
             const data = await res.json().catch(() => null)
@@ -784,6 +784,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
           {supplierGroups.map((g) => {
             const q = quotes[g.supplierId]
             const picked = shippingChoices[g.supplierId]
+            const exactQuoteGoods = exactShippingGoodsSubtotal(g.items)
             return (
               <div key={g.supplierId} className="border-t border-slate-100 dark:border-neutral-800 first:border-t-0 first:pt-0 pt-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -857,6 +858,11 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
                                 <s className="ml-1">{formatPrice(opt.basePrice)}</s>
                               )}
                             </span>
+                            {opt.freeAbove!==null && exactQuoteGoods!==null && Number(exactQuoteGoods.toFixed(2))!==exactQuoteGoods && (
+                              <span className="block text-[11px] text-slate-600 dark:text-neutral-300 break-words">
+                                {t("Free shipping threshold:")} {formatPrice(opt.freeAbove)}. {t("Exact goods value used for this estimate:")} ৳{exactQuoteGoods.toLocaleString('en-BD',{minimumFractionDigits:2,maximumFractionDigits:4})}.
+                              </span>
+                            )}
                           </span>
                           <span className={`text-xs font-black shrink-0 ${opt.freeShipping ? 'text-emerald-600' : 'text-slate-900 dark:text-neutral-100'}`}>
                             {opt.freeShipping ? 'Free' : formatPrice(opt.price)}
