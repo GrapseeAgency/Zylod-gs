@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { historicallyCompleted } from '@/lib/group-pool-pricing'
+import { newGroupPoolsAvailable, GROUP_BUY_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { z } from 'zod'
@@ -26,16 +28,17 @@ export async function GET(
       return NextResponse.json({ error: 'Group buy campaign not found' }, { status: 404 })
     }
 
-    const [product, participants] = await Promise.all([
+    const [product, participants,totalParticipants] = await Promise.all([
       db.products.findUnique({
         where: { id: campaign.productId },
-        select: { id: true, name: true, thumbnailUrl: true, basePrice: true, description: true },
+        select: { id: true, name: true, thumbnailUrl: true, basePrice: true, description: true, stockQuantity:true,isActive:true,isApproved:true,currency:true,_count:{select:{variants:true}} },
       }),
       db.groupBuyParticipants.findMany({
         where: { campaignId: id },
         orderBy: { createdAt: 'desc' },
         take: 50,
       }),
+      db.groupBuyParticipants.count({where:{campaignId:id}}),
     ])
 
     const userIds = participants.map(p => p.userId)
@@ -56,14 +59,22 @@ export async function GET(
       joinedAt: p.createdAt.toISOString(),
     }))
 
+    const auth = await authenticateRequest(request)
+    const mine = auth.authenticated && auth.user?.userType==='buyer' ? await db.groupBuyParticipants.findUnique({where:{campaignId_userId:{campaignId:id,userId:auth.user.id}}}) : null
     return NextResponse.json({
       success: true,
+      program:unavailableProgram(GROUP_BUY_REASON),
       data: {
         ...campaign,
-        product,
+        product: product?.isActive&&product.isApproved?product:null,
         participants: formattedParticipants,
-        totalParticipants: participants.length,
-        progressPercent: Math.min(100, Math.round((campaign.currentQty / campaign.targetQty) * 100)),
+        totalParticipants,
+        progressPercent:campaign.targetQty>0?Math.min(100, Math.round((campaign.currentQty / campaign.targetQty) * 100)):0,
+        canJoin:newGroupPoolsAvailable(),
+        inventoryReserved:false,
+        recordedParticipation:mine?{quantity:mine.quantity,redeemedQty:mine.redeemedQty,recordedRemainingQuantity:historicallyCompleted(campaign)&&['joined','paid'].includes(mine.status)?Math.max(0,mine.quantity-mine.redeemedQty):0,pricingEligibleQuantity:product?.isActive&&product.isApproved&&product.currency==='BDT'&&product._count.variants===0&&historicallyCompleted(campaign)&&['joined','paid'].includes(mine.status)?Math.max(0,mine.quantity-mine.redeemedQty):0}:null,
+        pricingReviewReason:!product?.isActive||!product.isApproved?'The original listing is unavailable. Review the historical commitment with support.':product.currency!=='BDT'||product._count.variants>0?'Historical pool terms do not identify this exact currency/SKU. Ordinary variant pricing is not a group-price allocation. Review with support.':null,
+        currentSellableStock:product?.isActive&&product.isApproved?product.stockQuantity:null,
       },
     })
   } catch (error) {
@@ -87,6 +98,7 @@ export async function POST(
 
   const rl = checkRateLimit(request, 'group-buy-join', 10, 60 * 1000)
   if (!rl.ok) return rateLimitResponse(rl)
+  if (!newGroupPoolsAvailable()) return NextResponse.json({error:GROUP_BUY_REASON,...unavailableProgram(GROUP_BUY_REASON)},{status:409})
 
   try {
     const { id } = await params

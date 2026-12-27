@@ -1,4 +1,5 @@
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import { pendingBuyerHold } from '@/lib/payouts'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
@@ -353,49 +354,8 @@ export async function POST(request: NextRequest) {
           // MOQ and maxOrderQty are enforced here too (PricingError 422).
           const resolved = await resolveUnitPrice(tx, item.productId, item.quantity, variantRef)
 
-          // Task 141: a COMPLETED pool's promise is real money. If this buyer
-          // holds unredeemed reservations on a completed pool for THIS
-          // product, up to min(lineQty, remaining) units price at the pool
-          // rate; the rest price by the canonical rule (a blended unitPrice
-          // when the line straddles the reservation). Plain lines only —
-          // pools are product-level commitments, variants keep rule pricing.
-          // The redemption counter increments in the SAME transaction, so a
-          // reservation can never be double-spent or survive a failed order.
-          let poolUnits = 0
-          let poolSavings = 0
-          if (!item.variantId) {
-            // Plain-FK world: find the product's completed pool, then this
-            // buyer's reservation on it (compound-unique per buyer).
-            const completedPool = await tx.groupBuyCampaigns.findFirst({
-              where: { productId: item.productId, status: 'completed' },
-              orderBy: { updatedAt: 'desc' },
-              select: { id: true, discountedPrice: true },
-            })
-            const participation = completedPool
-              ? await tx.groupBuyParticipants.findUnique({
-                  where: { campaignId_userId: { campaignId: completedPool.id, userId: buyerId } },
-                  select: { id: true, quantity: true, redeemedQty: true },
-                })
-              : null
-            const poolRate = completedPool?.discountedPrice ?? null
-            if (participation) {
-              const remaining = participation.quantity - participation.redeemedQty
-              if (remaining > 0) {
-                const units = Math.min(item.quantity, remaining)
-                // Only ever a DISCOUNT — if the pool rate somehow sits above
-                // the rule price (seller raised basePrice after the pool),
-                // the buyer pays the rule price and the pool is left intact.
-                if (poolRate != null && poolRate < resolved.unitPrice) {
-                  poolUnits = units
-                  poolSavings = units * (resolved.unitPrice - poolRate)
-                  await tx.groupBuyParticipants.update({
-                    where: { id: participation.id },
-                    data: { redeemedQty: { increment: poolUnits } },
-                  })
-                }
-              }
-            }
-          }
+          const pool = await applyHistoricalPoolPrice(tx,{buyerId,productId:item.productId,variantId:item.variantId,quantity:item.quantity,unitPrice:resolved.unitPrice,currency:resolved.currency,orderNumber})
+          const poolSavings=pool.savings
 
           const totalPrice = resolved.unitPrice * item.quantity - poolSavings
           poolSavingsTotal += poolSavings
@@ -1128,6 +1088,7 @@ export async function POST(request: NextRequest) {
       if (txError instanceof CouponError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
       }
+      if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
       }

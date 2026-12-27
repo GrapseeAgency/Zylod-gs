@@ -91,6 +91,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   const [placedOrder, setPlacedOrder] = useState<{ orderNumber: string; paymentStatus: string; paymentMethod?: string } | null>(null)
   const [placedCoupon, setPlacedCoupon] = useState<{ code: string; discount: number } | null>(null)
   // Task 100: the platform campaign the server applied (automatic, before the coupon).
+  const [placedPoolSavings,setPlacedPoolSavings]=useState<number|null>(null)
   const [placedPromotion, setPlacedPromotion] = useState<{ name: string; discount: number } | null>(null)
   const [placedReceipt, setPlacedReceipt] = useState<{ totalAmount: number; shippingFee: number } | null>(null)
   const [error, setError] = useState<string>('')
@@ -486,6 +487,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       })
       setPlacedCoupon(data.data.couponApplied ?? null)
       setPlacedPromotion(data.data.promotionApplied ?? null)
+      setPlacedPoolSavings(typeof data.data.groupPoolDiscount?.amount==='number'?data.data.groupPoolDiscount.amount:null)
       setPlacedReceipt({
         totalAmount: typeof data.data.totalAmount === 'number' ? data.data.totalAmount : 0,
         shippingFee: typeof data.data.shippingFee === 'number' ? data.data.shippingFee : 0,
@@ -513,6 +515,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
               Promotion “{placedPromotion.name}” saved you {formatPrice(placedPromotion.discount)}.
             </span>
           )}
+          {placedPoolSavings!=null&&placedPoolSavings>0&&<span className="block text-emerald-600 font-bold mb-1">Historical group price savings: {formatPrice(placedPoolSavings)}.</span>}
           {placedCoupon && (
             <span className="block text-emerald-600 font-bold mb-1">
               {t("Coupon")}{" "}{placedCoupon.code} saved you {formatPrice(placedCoupon.discount)}.

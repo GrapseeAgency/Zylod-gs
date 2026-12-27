@@ -49,6 +49,7 @@ interface PlacedOrder {
   paymentMethod?: string
   walletPaymentId?: string | null
   manualPaymentId?: string | null
+  groupPoolDiscount?: {amount:number} | null
 }
 
 /** t194: the explicit payment methods the buyer must pick between. */
@@ -383,6 +384,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
             <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Order total</span>
             <span className="font-black text-slate-900 dark:text-neutral-100">{formatPrice(placedOrder.totalAmount)}</span>
           </div>
+          {placedOrder.groupPoolDiscount&&placedOrder.groupPoolDiscount.amount>0&&<div className="flex justify-between gap-2 text-emerald-700 dark:text-emerald-300"><span>Historical group price savings</span><span className="font-bold">{formatPrice(placedOrder.groupPoolDiscount.amount)}</span></div>}
           {typeof placedOrder.shippingFee === 'number' && placedOrder.shippingFee > 0 && (
             <div className="flex justify-between">
               <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Incl. shipping</span>

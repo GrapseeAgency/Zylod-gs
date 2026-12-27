@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { newGroupPoolsAvailable, GROUP_BUY_REASON } from '@/lib/merchandising-availability'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { useCurrencyStore } from '@/store/currency-store'
@@ -41,6 +42,7 @@ export function GroupBuyDetailPage() {
   }, [campaignId])
 
   const handleJoin = async () => {
+    if (!newGroupPoolsAvailable()) { toast.error(GROUP_BUY_REASON);return }
     if (!campaignId) return
     const qtyNum = Number(quantity)
     if (!qtyNum || qtyNum <= 0) {
@@ -99,7 +101,7 @@ export function GroupBuyDetailPage() {
             <div className="lg:col-span-2 space-y-5">
             <div className="space-y-1">
               <Badge className="bg-red-50 text-red-700 font-bold uppercase text-[10px]">
-                Active Wholesale Pool
+                Recorded Wholesale Pool
               </Badge>
               <h2 className="text-base sm:text-lg md:text-2xl font-black text-gray-900 dark:text-gray-100">{campaign.title}</h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
@@ -122,7 +124,7 @@ export function GroupBuyDetailPage() {
             {/* Progress */}
             <div className="space-y-1.5">
               <div className="flex justify-between text-xs font-bold text-gray-700 dark:text-gray-300">
-                <span>Total Reserved: {campaign.currentQty} / {campaign.targetQty} Units</span>
+                <span>Recorded joined quantity: {campaign.currentQty} / {campaign.targetQty} Units</span>
                 <span className="text-red-600">{campaign.progressPercent}% Target Achieved</span>
               </div>
               <div className="w-full bg-gray-100 dark:bg-gray-900 h-3 rounded-full overflow-hidden">
@@ -133,7 +135,7 @@ export function GroupBuyDetailPage() {
             {/* Join Form — Task 141 honesty: a filled/expired pool offers no
                 reservation control; it states the truth instead of a form the
                 API would refuse with 409. */}
-            {campaign.status === 'active' && new Date(campaign.expiresAt) > new Date() ? (
+            {campaign.canJoin && newGroupPoolsAvailable() && campaign.status === 'active' && new Date(campaign.expiresAt) > new Date() ? (
               <div className="space-y-3 pt-2 border-t border-gray-100 dark:border-gray-800">
                 <label className="text-xs font-bold text-gray-700 dark:text-gray-300">How many units to reserve in this pool?</label>
                 <div className="flex gap-2">
@@ -156,10 +158,13 @@ export function GroupBuyDetailPage() {
             ) : (
               <div className="pt-2 border-t border-gray-100 dark:border-gray-800" data-testid="pool-closed-state">
                 <p className="text-sm font-black text-gray-900 dark:text-gray-100">
-                  {campaign.status === 'completed' ? 'This pool is filled — participants can now order their reserved units at the pool rate.' : 'This pool has ended.'}
+                  {campaign.status === 'completed' ? 'Historical completed price commitment' : 'Historical incomplete or ended pool'}
                 </p>
+                {campaign.recordedParticipation&&<p className="text-xs text-muted-foreground">Your recorded quantity: {campaign.recordedParticipation.quantity}; previously used: {campaign.recordedParticipation.redeemedQty}; remaining price eligibility: {campaign.recordedParticipation.pricingEligibleQuantity}. Current sellable stock: {campaign.currentSellableStock??'unavailable'}.</p>}
+                {campaign.pricingReviewReason&&<p role="status" className="text-xs text-amber-700 dark:text-amber-300">{campaign.pricingReviewReason}</p>}
+                {campaign.product&&campaign.recordedParticipation?.pricingEligibleQuantity>0&&<Button className="mt-2 min-h-11" onClick={()=>navigate('product-detail',{productId:campaign.product.id})}>View actual product listing</Button>}
                 <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">
-                  Reserved units are honored automatically at checkout, up to each participant's reservation.
+                  {GROUP_BUY_REASON} Physical inventory was not reserved. Existing eligible price units can apply at actual ordinary checkout only while stock is available.
                 </p>
               </div>
             )}
@@ -175,7 +180,7 @@ export function GroupBuyDetailPage() {
                 {campaign.participants?.map((p: any) => (
                   <div key={p.id} className="p-2.5 bg-slate-50 dark:bg-background rounded-xl flex items-center justify-between text-xs">
                     <span className="font-medium text-gray-800 dark:text-gray-200">{p.userEmailMasked}</span>
-                    <span className="font-bold text-red-600">Reserved {p.quantity} units</span>
+                    <span className="font-bold text-red-600">Recorded {p.quantity} units</span>
                   </div>
                 ))}
               </div>

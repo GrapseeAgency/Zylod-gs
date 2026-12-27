@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { historicallyCompleted } from '@/lib/group-pool-pricing'
+import { newGroupPoolsAvailable, GROUP_BUY_REASON, unavailableProgram } from '@/lib/merchandising-availability'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -40,6 +42,14 @@ export async function GET(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
+    if (!newGroupPoolsAvailable()) {
+      const auth = await authenticateRequest(request)
+      const mine = auth.authenticated && auth.user?.userType==='buyer' ? await db.groupBuyParticipants.findMany({where:{userId:auth.user.id},orderBy:{createdAt:'desc'},take:50}) : []
+      const campaigns=mine.length?await db.groupBuyCampaigns.findMany({where:{id:{in:mine.map(p=>p.campaignId)}},orderBy:{createdAt:'desc'}}):[]
+      const products=campaigns.length?await db.products.findMany({where:{id:{in:campaigns.map(c=>c.productId)},isActive:true,isApproved:true},select:{id:true,name:true,thumbnailUrl:true,stockQuantity:true,currency:true,_count:{select:{variants:true}}}}):[]
+      const data=campaigns.map(c=>{const p=mine.find(p=>p.campaignId===c.id)!, product=products.find(p=>p.id===c.productId);return {id:c.id,productId:c.productId,title:c.title,productName:product?.name??null,productImage:product?.thumbnailUrl??null,targetQty:c.targetQty,currentQty:c.currentQty,progressPercent:c.targetQty>0?Math.min(100,Math.round(c.currentQty/c.targetQty*100)):0,discountedPrice:c.discountedPrice,originalPrice:c.originalPrice,savingsPercent:c.originalPrice>0?Math.max(0,Math.round((c.originalPrice-c.discountedPrice)/c.originalPrice*100)):0,status:c.status,expiresAt:c.expiresAt,createdAt:c.createdAt,recordedJoinedQuantity:p.quantity,recordedRedeemedQuantity:p.redeemedQty,recordedRemainingQuantity:historicallyCompleted(c)&&['joined','paid'].includes(p.status)?Math.max(0,p.quantity-p.redeemedQty):0,pricingEligibleQuantity:product?.currency==='BDT'&&product._count.variants===0&&historicallyCompleted(c)&&['joined','paid'].includes(p.status)?Math.max(0,p.quantity-p.redeemedQty):0,pricingReviewReason:!product?'The original listing is unavailable. Review the historical commitment with support.':product.currency!=='BDT'||product._count.variants>0?'The historical pool has no exact currency/SKU mapping for this listing. Ordinary variant pricing is not a group-price allocation. Review with support.':null,currentSellableStock:product?.stockQuantity??null,inventoryReserved:false,canJoin:false,historyOnly:true}})
+      return NextResponse.json({success:true,data,program:unavailableProgram(GROUP_BUY_REASON)})
+    }
     const campaigns = await db.groupBuyCampaigns.findMany({
       where: { status: 'active', expiresAt: { gte: new Date() } },
       orderBy: { createdAt: 'desc' },
@@ -91,6 +101,7 @@ export async function POST(request: NextRequest) {
 
   const rl = checkRateLimit(request, 'group-buy-create', 5, 60 * 1000)
   if (!rl.ok) return rateLimitResponse(rl)
+  if (!newGroupPoolsAvailable()) return NextResponse.json({error:GROUP_BUY_REASON,...unavailableProgram(GROUP_BUY_REASON)},{status:409})
 
   try {
     const profile = await resolveSupplierProfile(auth.user)

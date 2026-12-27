@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useCallback } from 'react'
+import { newGroupPoolsAvailable, GROUP_BUY_REASON } from '@/lib/merchandising-availability'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
@@ -25,7 +26,7 @@ export function GroupBuyPage() {
   const fetchCampaigns = useCallback(async () => {
     try {
       setLoading(true)
-      const res = await fetch('/api/group-buy')
+      const res = await fetch('/api/group-buy',{credentials:'include',...(token?{headers:{Authorization:'Bearer '+token}}:{})})
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.success) {
         setLoadError(data?.error || `Could not load group buy pools (HTTP ${res.status}) — please try again later.`)
@@ -39,7 +40,7 @@ export function GroupBuyPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [token])
 
   useEffect(() => {
     fetchCampaigns()
@@ -66,11 +67,11 @@ export function GroupBuyPage() {
         <div className="bg-gradient-to-r from-red-600 via-rose-600 to-orange-600 rounded-3xl p-5 text-white shadow-md space-y-1.5">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-100">
             <Sparkles className="w-4 h-4 text-amber-200" />
-            Volume Order Pooling
+            Historical Pool Records
           </div>
-          <h2 className="text-base sm:text-lg md:text-xl font-bold">Combine Quantities with Other Merchants to Unlock Container Rates</h2>
+          <h2 className="text-base sm:text-lg md:text-xl font-bold">Group price commitments</h2>
           <p className="text-xs text-red-100">
-            Reserve units in live volume pools. Once target batch quantity is reached, the factory ships at up to 35% discount.
+            {GROUP_BUY_REASON} A previously completed price commitment can apply only to eligible quantities on a real in-stock ordinary purchase; it does not reserve physical stock.
           </p>
         </div>
 
@@ -90,7 +91,7 @@ export function GroupBuyPage() {
             </div>
           ) : campaigns.length === 0 ? (
             <div className="text-center py-16 text-gray-500 dark:text-gray-400 dark:text-gray-500">
-              No active group buy pools at this moment.
+              No historical group records were returned for this account.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -135,13 +136,13 @@ export function GroupBuyPage() {
 
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium">
-                    Live pool progress — updates as merchants join
+                    {camp.pricingReviewReason??(camp.status==='completed'?`${camp.pricingEligibleQuantity??0} units of recorded price eligibility; stock not reserved`:'Historical participation — no new joins')}
                   </span>
                   <Button
                     size="sm"
                     className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl px-4"
                   >
-                    Join Pool →
+                    View recorded terms →
                   </Button>
                 </div>
               </div>

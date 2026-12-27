@@ -1,4 +1,5 @@
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { pendingBuyerHold } from '@/lib/payouts'
 import { holdEscrowInTx } from '@/lib/escrow'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
@@ -225,7 +226,9 @@ export async function POST(request: NextRequest) {
           throw new PricingError('PRODUCT_NOT_FOUND', 'Product has no supplier assigned')
         }
 
-        const totalPrice = resolved.unitPrice * qty
+        const pool = await applyHistoricalPoolPrice(tx,{buyerId,productId,variantId,quantity:qty,unitPrice:resolved.unitPrice,currency:resolved.currency,orderNumber})
+        const totalPrice = resolved.unitPrice * qty - pool.savings
+        const lineUnitPrice = totalPrice / qty
 
         // Task 100: PLATFORM PROMOTION — the same engine the cart path uses,
         // applied BEFORE the order total (goods → promotion → + shipping).
@@ -468,7 +471,7 @@ export async function POST(request: NextRequest) {
             productId,
             variantId: variantId || null,
             quantity: qty,
-            unitPrice: resolved.unitPrice,
+            unitPrice: lineUnitPrice,
             totalPrice,
           },
         })
@@ -525,6 +528,7 @@ export async function POST(request: NextRequest) {
           manualPaymentId: manualPaymentId,
           // Task 100: the honest buy-now receipt — the campaign that applied.
           promotionApplied: appliedPromotion,
+          groupPoolDiscount: pool.savings > 0 ? { amount:pool.savings } : null,
         },
       }
         if (checkoutKey) await tx.orders.update({where:{id:newOrder.id},data:{checkoutReceipt:JSON.stringify(receipt)}})
@@ -565,6 +569,7 @@ export async function POST(request: NextRequest) {
           { status: 402 }
         )
       }
+      if (txError instanceof GroupPoolConflict) return NextResponse.json({ error: txError.message, code:txError.code }, { status:409 })
       if (txError instanceof PromotionUsageError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
       }
