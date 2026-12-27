@@ -1,3 +1,4 @@
+import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { pendingBuyerHold } from '@/lib/payouts'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
@@ -283,10 +284,13 @@ export async function POST(request: NextRequest) {
     // Generate order number
     const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase()
 
+    const releaseCheckout = await acquireCheckoutKey(buyerId, checkoutKey)
     try {
+      const queuedReplay = await replay()
+      if (queuedReplay) return queuedReplay
       // Atomic creation — pricing, stock and the order itself all resolve
       // inside ONE transaction, so nothing is ever half-written.
-      const order = await db.$transaction(async (tx) => {
+      const order = await checkoutTransaction(Boolean(checkoutKey), async (tx) => {
         // Verify the exact selection against the authenticated buyer's
         // current cart inside the order transaction; a stale line or change
         // on another device cannot silently substitute another quantity.
@@ -988,6 +992,7 @@ export async function POST(request: NextRequest) {
         }
         return { order: newOrder, sellerFeed, stockFeed, walletPaymentId, manualPaymentId, paymentMethod: effectiveMethod, appliedCoupon, appliedPromotion, shippingLegs, shippingFee, poolSavingsTotal, shippingDiscount, receipt }
       })
+      releaseCheckout()
 
       // Real-time (Task 51-a): every seller with a slice of this order gets a
       // live order:new push on their seller:<supplierId> room — real persisted
@@ -1134,8 +1139,11 @@ export async function POST(request: NextRequest) {
         )
       }
       throw txError
+    } finally {
+      releaseCheckout()
     }
   } catch (error) {
+    if (isCheckoutBusy(error)) return NextResponse.json({ error: 'Checkout is temporarily busy. Check recent orders, then retry with the same checkout key where available.', code:'CHECKOUT_BUSY' }, { status:503, headers:{ 'Retry-After':'2' } })
     console.error('Order POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

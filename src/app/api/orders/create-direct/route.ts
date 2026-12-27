@@ -1,3 +1,4 @@
+import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { pendingBuyerHold } from '@/lib/payouts'
 import { holdEscrowInTx } from '@/lib/escrow'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
@@ -181,10 +182,13 @@ export async function POST(request: NextRequest) {
 
     const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase()
 
+    const releaseCheckout = await acquireCheckoutKey(buyerId, checkoutKey)
     try {
+      const queuedReplay = await replay()
+      if (queuedReplay) return queuedReplay
       // Atomic creation — order + sub-order + item + tracking + pricing +
       // stock decrement all resolve inside ONE transaction.
-      const order = await db.$transaction(async (tx) => {
+      const order = await checkoutTransaction(Boolean(checkoutKey), async (tx) => {
         // Load the real product — the only source of truth for price & supplier
         const product = await tx.products.findUnique({ where: { id: productId } })
         if (!product || !product.isActive || !product.isApproved) {
@@ -526,6 +530,7 @@ export async function POST(request: NextRequest) {
         if (checkoutKey) await tx.orders.update({where:{id:newOrder.id},data:{checkoutReceipt:JSON.stringify(receipt)}})
         return { order: newOrder, subOrder, supplierId, appliedPromotion, walletPaymentId, manualPaymentId, receipt }
       })
+      releaseCheckout()
 
       await notifyOrderMilestone(buyerId, order.order.orderNumber, 'confirmed', order.order.id)
 
@@ -573,8 +578,11 @@ export async function POST(request: NextRequest) {
         )
       }
       throw txError
+    } finally {
+      releaseCheckout()
     }
   } catch (error) {
+    if (isCheckoutBusy(error)) return NextResponse.json({ error: 'Checkout is temporarily busy. Check recent orders, then retry with the same checkout key where available.', code:'CHECKOUT_BUSY' }, { status:503, headers:{ 'Retry-After':'2' } })
     console.error('Direct order creation error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
