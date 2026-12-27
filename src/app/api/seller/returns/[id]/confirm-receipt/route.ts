@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client'
+import { restorationBasisConflict } from '@/lib/order-restoration-basis'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -185,8 +186,12 @@ export async function POST(
     // 10) ONE transaction: receipt + stock restore + subOrder flips + audit.
     const now = new Date()
     const receipt = await db.$transaction(async (tx) => {
-      const liveReturn=await tx.returnRequests.findUnique({where:{id},select:{status:true}})
+      const liveReturn=await tx.returnRequests.findUnique({where:{id},select:{status:true,orderId:true}})
       if(!liveReturn||!['approved','refunded'].includes(liveReturn.status)) throw new ReceiptReconcileError('Return approval changed; reload.')
+      const originalOrder = await tx.orders.findUnique({ where: { id: liveReturn.orderId }, select: { financialSnapshot: true } })
+      const returningLines = myReturnItems.flatMap(ri => { const line = orderItemById.get(ri.orderItemId); return line ? [line] : [] })
+      const basisConflict = await restorationBasisConflict(tx, originalOrder?.financialSnapshot ?? null, returningLines)
+      if (basisConflict) throw new ReceiptReconcileError(basisConflict)
       const created = await tx.returnReceipts.create({
         data: {
           returnRequestId: id,

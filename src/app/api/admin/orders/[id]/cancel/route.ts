@@ -1,4 +1,5 @@
 import { transferEvidenceSchema, validateExternalTransfer, recordExternalTransfer, assertUnusedTransferReference, TransferEvidenceConflict } from '@/lib/outbound-transfers'
+import { restorationBasisConflict } from '@/lib/order-restoration-basis'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -99,6 +100,8 @@ export async function POST(
       const current = await tx.orders.findUniqueOrThrow({where:{id:order.id},include:{payments:true,subOrders:{select:{id:true,status:true}}}})
       const currentActive=current.subOrders.filter(so=>so.status!=='cancelled')
       if(currentActive.length!==active.length || currentActive.some(so=>!CANCELLABLE.includes(so.status)||!active.some(a=>a.id===so.id))) throw new ConcurrentCancelError()
+      const basisConflict = await restorationBasisConflict(tx, current.financialSnapshot, active.flatMap(so => so.items))
+      if (basisConflict) throw new CancelReconcileError(basisConflict)
       if(current.payments.some(p=>p.status==='pending'&&p.transactionId)) throw new CancelReconcileError('An external payment claim is awaiting verification; reconcile it before cancellation.')
       if(await tx.returnRequests.findFirst({where:{orderId:current.id,status:{not:'rejected'}},select:{id:true}}) ||
          await tx.refunds.findFirst({where:{orderId:current.id,status:'processed'},select:{id:true}})) throw new CancelReconcileError('Existing return/refund remedies must be reconciled before cancellation.')

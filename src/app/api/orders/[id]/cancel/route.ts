@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
+import { restorationBasisConflict } from '@/lib/order-restoration-basis'
 import { inventoryChange, InventoryGridError } from '@/lib/inventory-quantity-grid'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -162,6 +163,8 @@ export async function POST(
       const isFullCancel=remainingActive===0
       const currentCharge=currentActive.reduce((n,so)=>n+cents(so.subtotal)+cents(so.shippingCost??0),0)
       if(!isFullCancel&&cents(current.totalAmount)!==currentCharge) throw new CancelGuardError('This order has unallocated order-level charges or discounts; contact finance to reconcile a partial cancellation.')
+      const basisConflict = await restorationBasisConflict(tx, current.financialSnapshot, items)
+      if (basisConflict) throw new CancelGuardError(basisConflict)
       // RACE GUARD: only rows still pending|confirmed flip; fewer rows than
       // selected means a concurrent request won — roll back so stock is
       // never restored twice.
