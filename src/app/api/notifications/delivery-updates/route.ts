@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
       db.notifications.count({ where }),
     ])
 
-    const relatedIds = notifications.map(n => n.relatedEntityId).filter((id): id is string => !!id)
+    const relatedIds = notifications.map(n => n.relatedShipmentId ?? n.relatedEntityId).filter((id): id is string => !!id)
 
     const subOrders = relatedIds.length > 0
       ? await db.subOrders.findMany({
@@ -41,7 +41,8 @@ export async function GET(request: NextRequest) {
     const subOrderMap = new Map(subOrders.map(s => [s.id, s]))
 
     const data = notifications.map(n => {
-      const sub = n.relatedEntityId ? subOrderMap.get(n.relatedEntityId) : null
+      const shipmentId = n.relatedShipmentId ?? n.relatedEntityId
+      const sub = shipmentId ? subOrderMap.get(shipmentId) : null
       return {
         id: n.id,
         type: n.type,
@@ -56,7 +57,9 @@ export async function GET(request: NextRequest) {
           orderNumber: sub.order?.orderNumber ?? null,
           status: sub.status,
           trackingNumber: sub.trackingNumber,
-          carrier: 'Steadfast Courier',
+          // A selected shipping method is not proof of an actual carrier.
+          carrier: null,
+          shippingMethodName: sub.shippingMethodName,
           estimatedDelivery: sub.estimatedDelivery?.toISOString() ?? null,
         } : null,
       }

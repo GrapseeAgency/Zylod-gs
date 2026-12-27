@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { Button } from '@/components/ui/button'
 import { ArrowLeft, ChevronDown } from 'lucide-react'
+import { ShippingAvailabilityNotice } from '@/components/shared/shipping-information-layout'
 
 export function ShippingFaqPage() {
   const { navigate, goBack } = useNavigationStore()
@@ -34,12 +35,13 @@ export function ShippingFaqPage() {
         </button>
         <div>
           <h1 className="font-bold text-gray-900 dark:text-gray-100 text-base">Shipping & Logistics FAQ</h1>
-          <p className="text-xs text-gray-400 dark:text-gray-500">Timelines, Courier Partners, Freight Slabs & Tracking</p>
+          <p className="text-xs text-gray-400 dark:text-gray-500">Published operator questions and answers</p>
         </div>
       </div>
       <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100">Shipping & Logistics FAQ</h1>
 
       <div className="flex-1 max-w-2xl mx-auto w-full px-4 py-5 space-y-4 pb-24">
+        <ShippingAvailabilityNotice />
         {loading ? (
           <div className="space-y-3 animate-pulse">
             {[1, 2, 3].map(i => <div key={i} className="h-16 bg-gray-200 rounded-2xl" />)}
@@ -48,13 +50,16 @@ export function ShippingFaqPage() {
           <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-2xl p-4 text-center text-xs font-bold text-red-600 dark:text-red-400">
             {loadError}
           </div>
+        ) : faqs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No shipping FAQ entries are published.</p>
         ) : (
           <div className="bg-white dark:bg-gray-900 rounded-3xl border border-gray-100 dark:border-gray-800 shadow-sm overflow-hidden divide-y divide-gray-50">
             {faqs.map(faq => (
               <div key={faq.id} className="p-4 space-y-2">
                 <button
                   onClick={() => setOpenId(openId === faq.id ? null : faq.id)}
-                  className="w-full flex items-center justify-between text-left"
+                  aria-expanded={openId === faq.id}
+                  className="w-full min-h-11 flex gap-2 items-center justify-between text-left"
                 >
                   <span className="text-xs font-bold text-gray-900 dark:text-gray-100 pr-2">{faq.questionEn}</span>
                   <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${openId === faq.id ? 'rotate-180' : ''}`} />

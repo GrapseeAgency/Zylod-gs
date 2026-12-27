@@ -33,11 +33,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'district query parameter is required' }, { status: 400 })
     }
     const weightKg = Number(weightRaw)
-    if (weightRaw === null || !Number.isFinite(weightKg) || weightKg < 0 || weightKg > 100_000) {
+    if (weightRaw === null || weightRaw.trim() === '' || !Number.isFinite(weightKg) || weightKg < 0 || weightKg > 100_000) {
       return NextResponse.json({ error: 'weightKg must be a number between 0 and 100000' }, { status: 400 })
     }
     const subtotal = subtotalRaw === null ? 0 : Number(subtotalRaw)
-    if (!Number.isFinite(subtotal) || subtotal < 0) {
+    if (subtotalRaw?.trim() === '' || !Number.isFinite(subtotal) || subtotal < 0) {
       return NextResponse.json({ error: 'subtotal must be a non-negative number' }, { status: 400 })
     }
 

@@ -16,7 +16,9 @@ export function DeliveryTrackingAlertsPage() {
   const { navigate, goBack } = useNavigationStore()
   const { token, isAuthenticated } = useAuthStore()
 
-  const [pushDelivery, setPushDelivery] = useState(true)
+  const [pushDelivery, setPushDelivery] = useState<boolean | null>(null)
+  const [savingPreference, setSavingPreference] = useState(false)
+  const [preferenceError, setPreferenceError] = useState('')
   const [deliveries, setDeliveries] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -31,14 +33,14 @@ export function DeliveryTrackingAlertsPage() {
   }, [isAuthenticated])
 
   const fetchActiveDeliveries = useCallback(async () => {
-    if (!token) return
+    if (!isAuthenticated) return
     try {
       setLoading(true)
-      const headers: Record<string, string> = { 'Authorization': `Bearer ${token}` }
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
 
       const [prefRes, delRes] = await Promise.all([
-        fetch('/api/notifications/preferences', { headers }),
-        fetch('/api/notifications/delivery-updates?limit=20', { headers }),
+        fetch('/api/notifications/preferences', { headers, credentials: 'include' }),
+        fetch('/api/notifications/delivery-updates?limit=20', { headers, credentials: 'include' }),
       ])
 
       if (prefRes.status === 401 || prefRes.status === 403 || delRes.status === 401 || delRes.status === 403) {
@@ -52,7 +54,7 @@ export function DeliveryTrackingAlertsPage() {
       ])
 
       if (prefJson?.success && prefJson.data) {
-        setPushDelivery(prefJson.data.pushDelivery ?? true)
+        setPushDelivery(typeof prefJson.data.pushDelivery === 'boolean' ? prefJson.data.pushDelivery : null)
       }
       if (delJson?.success && delJson.data) {
         setDeliveries(delJson.data)
@@ -68,7 +70,7 @@ export function DeliveryTrackingAlertsPage() {
     } finally {
       setLoading(false)
     }
-  }, [token])
+  }, [token, isAuthenticated])
 
   useEffect(() => {
     fetchActiveDeliveries()
@@ -87,18 +89,20 @@ export function DeliveryTrackingAlertsPage() {
   }
 
   const handleToggle = async (val: boolean) => {
-    setPushDelivery(val)
+    if (pushDelivery === null || savingPreference) return
+    setSavingPreference(true); setPreferenceError('')
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (token) headers['Authorization'] = `Bearer ${token}`
-      await fetch('/api/notifications/preferences', {
-        method: 'PATCH',
-        headers,
+      const res = await fetch('/api/notifications/preferences', {
+        method: 'PATCH', headers, credentials: 'include',
         body: JSON.stringify({ pushDelivery: val }),
       })
-    } catch (e) {
-      console.error(e)
-    }
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json?.success || json.data?.pushDelivery !== val) throw Error('Could not confirm your saved delivery alert preference. Retry.')
+      setPushDelivery(json.data.pushDelivery)
+    } catch { setPreferenceError('Could not confirm your saved delivery alert preference. Retry or refresh.') }
+    finally { setSavingPreference(false) }
   }
 
   const copyTracking = (tracking: string, id: string) => {
@@ -126,17 +130,18 @@ export function DeliveryTrackingAlertsPage() {
               <Truck className="w-5 h-5" />
             </div>
             <div>
-              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Live Courier Push Alerts</p>
-              <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">Receive step-by-step courier dispatch pings</p>
+              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Delivery alert preference</p>
+              <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">Save your preference for recorded shipment alerts; external delivery is not guaranteed.</p>
             </div>
           </div>
-          <Switch checked={pushDelivery} onCheckedChange={handleToggle} />
+          <Switch checked={pushDelivery ?? false} disabled={pushDelivery === null || savingPreference || loading} aria-label="Delivery alert preference" onCheckedChange={handleToggle} />
         </div>
 
-        {/* Active Shipments Section */}
+        {preferenceError && <p role="alert" className="text-sm text-destructive">{preferenceError}</p>}
+        {/* Recorded shipment notifications */}
         <div className="space-y-3">
           <h2 className="text-xs font-bold text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase tracking-wider px-1">
-            Active Consignments ({deliveries.length})
+            Recorded shipment updates ({deliveries.length})
           </h2>
 
           {loadError && (
@@ -146,11 +151,11 @@ export function DeliveryTrackingAlertsPage() {
             </div>
           )}
 
-          {deliveries.length === 0 ? (
+          {loading ? <p role="status" className="text-sm text-muted-foreground">Loading recorded shipment updates…</p> : loadError ? null : deliveries.length === 0 ? (
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-gray-100 dark:border-gray-800 text-center text-gray-500 dark:text-gray-400 dark:text-gray-500 space-y-2">
               <Truck className="w-10 h-10 text-gray-300 mx-auto" />
-              <p className="font-bold text-xs">No active shipments in transit</p>
-              <p className="text-[11px]">When suppliers dispatch your orders, live tracking will appear here.</p>
+              <p className="font-bold text-xs">No recorded shipment updates</p>
+              <p className="text-[11px]">Recorded shipment updates and tracking references will appear here when available.</p>
             </div>
           ) : (
             <>
@@ -165,7 +170,7 @@ export function DeliveryTrackingAlertsPage() {
                     {del.order?.orderNumber || del.title}
                   </span>
                   <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
-                    {del.order?.status || 'In Transit'}
+                    {del.order?.status || 'Not recorded'}
                   </span>
                 </div>
 
@@ -173,7 +178,7 @@ export function DeliveryTrackingAlertsPage() {
 
                 {del.order?.trackingNumber && (
                   <div className="bg-slate-50 dark:bg-background rounded-xl p-2 flex items-center justify-between text-xs border border-gray-100 dark:border-gray-800">
-                    <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Waybill: <strong>{del.order.trackingNumber}</strong></span>
+                    <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Recorded reference: <strong>{del.order.trackingNumber}</strong></span>
                     <button
                       onClick={() => copyTracking(del.order.trackingNumber, del.id)}
                       className="text-emerald-600 font-bold text-[11px] flex items-center gap-1"
@@ -195,7 +200,7 @@ export function DeliveryTrackingAlertsPage() {
                     <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Order</th>
                     <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Latest Update</th>
                     <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Status</th>
-                    <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Waybill</th>
+                    <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Recorded reference</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -205,7 +210,7 @@ export function DeliveryTrackingAlertsPage() {
                       <td className="p-3 text-gray-600 dark:text-gray-400 dark:text-gray-500">{del.message}</td>
                       <td className="p-3">
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md whitespace-nowrap">
-                          {del.order?.status || 'In Transit'}
+                          {del.order?.status || 'Not recorded'}
                         </span>
                       </td>
                       <td className="p-3">

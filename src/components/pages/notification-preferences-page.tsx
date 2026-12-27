@@ -204,7 +204,7 @@ export function NotificationPreferencesPage() {
     {
       id: 'shipping_logistics',
       label: 'Freight & Shipment Tracking',
-      description: 'Live GPS updates, ETA changes, customs clearance, and delivery confirmation.',
+      description: 'Recorded shipment milestones, tracking references and delivery confirmations when available.',
       icon: Truck,
       iconColor: 'text-sky-600',
       iconBg: 'bg-sky-50 border-sky-100',

@@ -29,6 +29,7 @@ interface DeliveryUpdate {
     status: string | null
     trackingNumber: string | null
     carrier: string | null
+    shippingMethodName?: string | null
     estimatedDelivery: string | null
   } | null
 }
@@ -52,11 +53,11 @@ export function DeliveryUpdatesPage() {
   }, [isAuthenticated])
 
   const fetchDeliveries = useCallback(async () => {
-    if (!isAuthenticated || !token) return
+    if (!isAuthenticated) return
     try {
       setLoading(true)
       const res = await fetch('/api/notifications/delivery-updates?limit=30', {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
       const data = await res.json().catch(() => null)
       if (res.status === 401 || res.status === 403) {
@@ -67,6 +68,7 @@ export function DeliveryUpdatesPage() {
         setLoadError(data?.error || `Could not load delivery updates (HTTP ${res.status}).`)
         return
       }
+      setSessionExpired(false)
       setLoadError('')
       setUpdates(data.data || [])
     } catch (err) {
@@ -85,7 +87,7 @@ export function DeliveryUpdatesPage() {
     if (activeFilter === 'all') return true
     const st = u.order?.status?.toLowerCase() || ''
     if (activeFilter === 'delivered') return st === 'delivered'
-    if (activeFilter === 'in_transit') return st === 'shipped' || st === 'packed' || st === 'confirmed'
+    if (activeFilter === 'in_transit') return st === 'shipped' || st === 'out_for_delivery'
     return true
   })
 
@@ -116,7 +118,7 @@ export function DeliveryUpdatesPage() {
     return (
       <AccountGate
         title="Sign in to view delivery updates"
-        message="Delivery Updates shows your real orders, courier waybills and arrival estimates. Sign in to continue."
+        message="Delivery Updates displays recorded order milestones and tracking references when available. Sign in to continue."
       />
     )
   }
@@ -135,17 +137,17 @@ export function DeliveryUpdatesPage() {
         </div>
 
         <button
-          onClick={() => navigate('delivery-tracking-alerts')}
+          onClick={() => navigate('orders')}
           className="text-xs font-bold text-emerald-600 hover:underline"
         >
-          Live Tracking →
+          My orders →
         </button>
       </div>
 
       {/* Filter Tabs */}
       <div className="bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-2 flex items-center gap-2">
         {[
-          { key: 'all', label: 'All Dispatches' },
+          { key: 'all', label: 'All updates' },
           { key: 'in_transit', label: 'In Transit' },
           { key: 'delivered', label: 'Delivered' },
         ].map(tab => (
@@ -181,14 +183,14 @@ export function DeliveryUpdatesPage() {
               </div>
             ))}
           </div>
-        ) : filteredUpdates.length === 0 ? (
+        ) : loadError ? null : filteredUpdates.length === 0 ? (
           <div className="text-center py-16 space-y-3">
             <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-3xl flex items-center justify-center mx-auto shadow-inner">
               <Truck className="w-8 h-8" />
             </div>
-            <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">No delivery alerts right now</h3>
+            <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">No recorded updates match this filter</h3>
             <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 max-w-xs mx-auto">
-              Real-time courier GPS tracking, Steadfast/Pathao/RedX waybills, and arrival time estimates will appear here.
+              Recorded shipment milestones and tracking references will appear here when available. Automatic carrier GPS tracking and arrival estimates are not guaranteed.
             </p>
             <div className="pt-2">
               <Button
@@ -220,9 +222,9 @@ export function DeliveryUpdatesPage() {
                     <span className="text-xs font-bold text-gray-900 dark:text-gray-100 block">
                       {item.order?.orderNumber || item.title}
                     </span>
-                    {item.order?.carrier && (
+                    {item.order?.shippingMethodName && (
                       <span className="text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-md inline-block mt-1">
-                        Carrier: {item.order.carrier}
+                        Recorded method: {item.order.shippingMethodName}
                       </span>
                     )}
                   </div>
@@ -281,7 +283,7 @@ export function DeliveryUpdatesPage() {
                 <div className="flex items-center justify-between pt-2 border-t border-gray-50 text-xs">
                   {item.order?.estimatedDelivery && (
                     <span className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
-                      Est. Arrival: <strong>{new Date(item.order.estimatedDelivery).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</strong>
+                      Recorded estimate: <strong>{new Date(item.order.estimatedDelivery).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</strong>
                     </span>
                   )}
 
@@ -310,7 +312,7 @@ export function DeliveryUpdatesPage() {
                   <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Latest Update</th>
                   <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Status</th>
                   <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Consignment</th>
-                  <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Est. Arrival</th>
+                  <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300">Recorded estimate</th>
                   <th className="p-3 text-xs font-semibold text-gray-700 dark:text-gray-300"></th>
                 </tr>
               </thead>
@@ -321,7 +323,7 @@ export function DeliveryUpdatesPage() {
                     <td className="p-3 text-gray-600 dark:text-gray-400 dark:text-gray-500">{item.message}</td>
                     <td className="p-3">
                       <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md whitespace-nowrap">
-                        {item.order?.status || 'In Transit'}
+                        {item.order?.status || 'Not recorded'}
                       </span>
                     </td>
                     <td className="p-3">

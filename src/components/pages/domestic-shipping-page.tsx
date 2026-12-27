@@ -2,91 +2,27 @@
 
 import React from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { ArrowLeft, Truck, MapPin, CheckCircle2, Clock } from 'lucide-react'
+import { ShippingInformationLayout, ShippingAvailabilityNotice } from '@/components/shared/shipping-information-layout'
 
 export function DomesticShippingPage() {
-  const { navigate, goBack } = useNavigationStore()
-
-  const tiers = [
-    {
-      title: 'Dhaka Metropolitan Express',
-      time: '24–48 Hours',
-      couriers: 'Pathao, Steadfast, Dedicated Van Fleets',
-      rates: '৳60–100 / parcel (< 5kg) · Discounted bulk freight slabs for 50kg+',
-    },
-    {
-      title: 'District Headquarters (Chittagong, Sylhet, Rajshahi)',
-      time: '2–3 Business Days',
-      couriers: 'Steadfast Courier, RedX, eCourier Hubs',
-      rates: '৳100–160 / parcel (< 5kg) · LTL pallet quotes available',
-    },
-    {
-      title: 'Rural Upazilas & Outer Unions (64 Districts)',
-      time: '3–6 Business Days',
-      couriers: 'Steadfast Union Hubs, Paperfly Rural Hubs',
-      rates: '৳150–250 / parcel (< 5kg) · Doorstep covered van dispatch',
-    },
-    {
-      title: 'Dedicated Mill Full Truck Load (FTL)',
-      time: 'Direct Factory Dispatch',
-      couriers: '3 Ton / 5 Ton / 10 Ton Covered Trucks',
-      rates: 'Flat chartered freight quoted on checkout by weight & distance',
-    },
-  ]
-
-  return (
-    <div className="flex flex-col min-h-screen bg-background">
-      <div className="sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-3.5 flex items-center gap-3 shadow-sm md:hidden">
-        <button onClick={goBack} className="p-1.5 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 dark:bg-gray-900 transition">
-          <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-        </button>
-        <div>
-          <h1 className="font-bold text-gray-900 dark:text-gray-100 text-base">Domestic Wholesale Logistics</h1>
-          <p className="text-xs text-gray-400 dark:text-gray-500">Coverage Across All 64 Districts in Bangladesh</p>
-        </div>
-      </div>
-
-      <div className="flex-1 max-w-2xl mx-auto w-full px-4 py-5 md:px-6 md:py-8 space-y-4 md:space-y-6 lg:max-w-4xl pb-24 md:pb-8">
-        <div className="hidden md:block">
-          <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-gray-100">Domestic Wholesale Logistics</h1>
-          <p className="text-sm text-gray-400 dark:text-gray-500 mt-1">Coverage Across All 64 Districts in Bangladesh</p>
-        </div>
-
-        <div className="bg-primary rounded-3xl p-5 text-white space-y-2">
-          <div className="flex items-center gap-2">
-            <Truck className="w-5 h-5" />
-            <h2 className="font-bold text-sm">Nationwide Freight Coordination</h2>
-          </div>
-          <p className="text-xs text-primary/20 leading-relaxed">
-            Every shipment on Zylod is tracked via API telemetry with carrier integration and SMS delivery milestone updates.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
-          {tiers.map(t => (
-            <div key={t.title} className="bg-white dark:bg-gray-900 rounded-3xl p-4.5 border border-gray-100 dark:border-gray-800 shadow-sm space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <h3 className="text-xs font-bold text-gray-900 dark:text-gray-100">{t.title}</h3>
-                <Badge className="bg-primary/5 text-primary border-primary/30 text-[10px] font-bold">
-                  {t.time}
-                </Badge>
-              </div>
-              <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500"><strong>Partners:</strong> {t.couriers}</p>
-              <div className="p-2.5 bg-slate-50 dark:bg-background rounded-2xl">
-                <p className="text-xs text-primary font-semibold">{t.rates}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <Button onClick={() => navigate('shipping-calculator')} className="w-full md:w-auto md:px-8 bg-primary hover:bg-primary/90 text-white rounded-xl text-xs font-bold py-3">
-          Calculate Shipping Rate
-        </Button>
-      </div>
-    </div>
-  )
+  const navigate = useNavigationStore(s => s.navigate)
+  return <ShippingInformationLayout title="Domestic wholesale delivery">
+    <ShippingAvailabilityNotice />
+    <section className="bg-card border border-border rounded-xl p-4 space-y-3">
+      <h2 className="font-semibold">Configured delivery quote</h2>
+      <p className="text-sm text-muted-foreground">Enter the actual destination district, chargeable weight and optionally the goods subtotal. Available configured rates and transit estimates depend on the matching zone, weight band and method. Checkout recalculates shipping for each supplier shipment using the recorded product weight.</p>
+      <button onClick={() => navigate('shipping-calculator')} className="bg-primary text-primary-foreground min-h-11 rounded-lg px-4 font-semibold text-sm">Check configured rates</button>
+    </section>
+    <section className="bg-card border border-border rounded-xl p-4 space-y-3">
+      <h2 className="font-semibold">Separate delivery arrangement</h2>
+      <p className="text-sm text-muted-foreground">If no quote is available, checkout explicitly discloses separately arranged shipping. The supplier can propose an exact BDT fee and written delivery terms for the specific shipment. The buyer can accept that exact revision. The separate agreement does not add a marketplace order charge, settle payment, reserve a warehouse pickup or book a carrier.</p>
+      <button onClick={() => navigate('orders')} className="min-h-11 rounded-lg px-4 font-semibold text-sm border border-border">Review my orders</button>
+    </section>
+    <section className="bg-card border border-border rounded-xl p-4 space-y-2">
+      <h2 className="font-semibold">Shipment updates</h2>
+      <p className="text-sm text-muted-foreground">Open the actual order for recorded fulfillment milestones and any tracking reference recorded by the operator. Automatic live carrier tracking and SMS delivery are not guaranteed.</p>
+      <button onClick={() => navigate('shipping-policy')} className="min-h-11 rounded-lg px-4 font-semibold text-sm border border-border">Published shipping policy</button>
+    </section>
+  </ShippingInformationLayout>
 }
-
 export default DomesticShippingPage

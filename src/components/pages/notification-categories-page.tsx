@@ -23,10 +23,10 @@ export function NotificationCategoriesPage() {
     {
       id: 'delivery-updates',
       title: 'Courier & Freight Delivery',
-      desc: 'Steadfast/Pathao/RedX tracking numbers and delivery receipts',
+      desc: 'Recorded shipment milestones and tracking references',
       icon: Truck,
       color: 'bg-emerald-50 text-emerald-600',
-      badge: 'Live Tracking',
+      badge: 'Recorded updates',
     },
     {
       id: 'price-drop-alerts',
@@ -47,7 +47,7 @@ export function NotificationCategoriesPage() {
     {
       id: 'promo-notifications',
       title: 'Promotions & Volume Deals',
-      desc: 'Seasonal campaigns, flash discounts, and manufacturer promos',
+      desc: 'Recorded eligibility and seller-funded offers',
       icon: Tag,
       color: 'bg-amber-50 text-amber-600',
       badge: 'Deals',
@@ -65,36 +65,36 @@ export function NotificationCategoriesPage() {
 
       <div className="flex-1 px-4 py-6 md:px-6 md:py-8 max-w-2xl mx-auto lg:max-w-5xl w-full space-y-4 md:space-y-6 pb-24 md:pb-8">
         <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 px-1">
-          Explore individual notification centers to view history, manage subscriptions, and set real-time triggers.
+          Explore individual notification centers to view history, manage subscriptions, and view recorded notification settings.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {categories.map((cat, idx) => (
-            <motion.div
+            <motion.button type="button"
               key={cat.id}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: idx * 0.04 }}
               onClick={() => navigate(cat.id as any)}
-              className="bg-white dark:bg-gray-900 rounded-2xl p-4 border border-gray-100 dark:border-gray-800 shadow-sm flex items-center justify-between gap-3 cursor-pointer hover:border-red-200 hover:shadow transition"
+              className="bg-white dark:bg-gray-900 rounded-2xl p-4 text-left border border-gray-100 dark:border-gray-800 shadow-sm flex items-center justify-between gap-3 cursor-pointer hover:border-red-200 hover:shadow transition"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${cat.color}`}>
                   <cat.icon className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100 truncate">{cat.title}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100 break-words">{cat.title}</h3>
                     <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-900 px-2 py-0.5 rounded-md">
                       {cat.badge}
                     </span>
                   </div>
-                  <p className="text-[11px] text-gray-400 dark:text-gray-500 line-clamp-1">{cat.desc}</p>
+                  <p className="text-[11px] text-gray-400 dark:text-gray-500 break-words">{cat.desc}</p>
                 </div>
               </div>
 
               <ChevronRight className="w-4 h-4 text-gray-400 dark:text-gray-500 flex-shrink-0" />
-            </motion.div>
+            </motion.button>
           ))}
         </div>
       </div>

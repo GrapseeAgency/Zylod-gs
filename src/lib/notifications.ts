@@ -105,23 +105,23 @@ export async function notifyOrderMilestone(
   const statusMessages: Record<string, { title: string; body: string }> = {
     confirmed: {
       title: `Order ${orderNumber} Confirmed`,
-      body: `Supplier has acknowledged your wholesale order ${orderNumber} and started manufacturing/packaging.`,
+      body: `Supplier confirmation was recorded for wholesale order ${orderNumber}.`,
     },
     packed: {
-      title: `Order ${orderNumber} Packed & QC Passed`,
-      body: `Your wholesale consignment ${orderNumber} has passed factory quality control and is prepared for carrier pickup.`,
+      title: `Order ${orderNumber} Packing Recorded`,
+      body: `The shipment for order ${orderNumber} was marked packed. Review the order for its recorded details.`,
     },
     shipped: {
       title: `Order ${orderNumber} Dispatched`,
-      body: `Your wholesale order ${orderNumber} has been handed to the courier and is in transit.`,
+      body: `Dispatch status was recorded for order ${orderNumber}. Check the order for any recorded tracking reference.`,
     },
     delivered: {
       title: `Order ${orderNumber} Delivered`,
-      body: `Order ${orderNumber} has arrived at your warehouse. You have 48 hours to inspect carton counts before SafePay Escrow is released.`,
+      body: `Delivery status was recorded for order ${orderNumber}. Review the individual shipment and recorded acceptance details.`,
     },
     cancelled: {
       title: `Order ${orderNumber} Cancelled`,
-      body: `Wholesale order ${orderNumber} was cancelled. 100% of escrow funds have been refunded to your Zylod Wallet.`,
+      body: `Cancellation was recorded for order ${orderNumber}. Review the order and its payment or refund records for the actual financial disposition.`,
     },
   }
 
@@ -144,7 +144,7 @@ export async function notifyOrderMilestone(
 export async function notifyDeliveryDispatch(
   userId: string,
   orderNumber: string,
-  carrier: string,
+  _carrier: string,
   trackingNumber: string,
   orderId: string,
   /** Task 66: the shipment this consignment belongs to. */
@@ -153,8 +153,8 @@ export async function notifyDeliveryDispatch(
   return sendNotification({
     userId,
     type: 'delivery',
-    title: `Courier In Transit: ${orderNumber}`,
-    body: `Your consignment has been dispatched via ${carrier}. Consignment Waybill: ${trackingNumber}. Real-time tracking is now active.`,
+    title: `Shipment dispatch recorded: ${orderNumber}`,
+    body: `The shipment for order ${orderNumber} was marked dispatched. Recorded tracking reference: ${trackingNumber}. Open the order for its recorded milestones.`,
     relatedEntityId: orderId,
     relatedShipmentId: shipmentId ?? null,
   })

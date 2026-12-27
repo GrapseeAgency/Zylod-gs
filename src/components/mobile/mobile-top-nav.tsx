@@ -23,7 +23,7 @@ const B2B_SERVICES = [
   { icon: Shield, label: 'Trade Assurance', desc: 'Secure transactions', color: '#616161', page: 'suppliers' as const },
   { icon: CreditCard, label: 'Flexible Payments', desc: 'bKash, Nagad, Bank', color: '#388E3C', page: 'payment-method' as const },
   { icon: Banknote, label: 'Credit Lines', desc: 'Net-30/60 terms', color: '#F57C00', page: 'buyer-dashboard' as const },
-  { icon: Truck, label: 'Shipping & Logistics', desc: 'Door-to-door delivery', color: '#6A1B9A', page: 'shipping-calculator' as const },
+  { icon: Truck, label: 'Shipping & Logistics', desc: 'Configured freight estimates', color: '#6A1B9A', page: 'shipping-calculator' as const },
   { icon: Award, label: 'Quality Inspection', desc: 'Pre-shipment QC', color: '#00695C', page: 'quality-guarantee' as const },
 ]
 

@@ -50,7 +50,7 @@ const INTERNAL_DIRECTORY: InternalDestination[] = [
   {
     id: 'dest-order-tracking',
     title: 'Order Tracking',
-    subtitle: 'Track live consignment & shipment delivery status',
+    subtitle: 'View recorded order and shipment milestones',
     page: 'order-tracking',
     category: 'tool',
     badge: 'Logistics',
@@ -62,7 +62,7 @@ const INTERNAL_DIRECTORY: InternalDestination[] = [
   {
     id: 'dest-logistics-hub',
     title: 'Wholesale Logistics & Freight',
-    subtitle: 'Nationwide freight rates, shipping zones & warehousing',
+    subtitle: 'Configured rate estimates and listed warehouse locations',
     page: 'logistics',
     category: 'page',
     badge: 'Freight',
