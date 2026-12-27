@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
+import { supplierReviewArchivePage } from '@/lib/supplier-review-archive'
 
 /**
  * GET /api/supplier/reviews — the seller's reviews console. REAL buyer
@@ -14,8 +15,8 @@ import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplie
  *                    verified-purchase-gated store rail, Task 105 writer).
  * Audit unit 18 found the store rail was a one-sided circuit: buyers could
  * write store reviews but NO seller surface ever read them. Both lists are
- * merged newest-first (50 each, capped at 50 combined), with actual per-kind
- * whole-history aggregates and exact product/root reference lookup. A supplier with no reviews gets an honest empty list — never
+ * merged newest-first (default recent 50), with actual per-kind whole-history
+ * aggregates, exact root/store reference lookup and stable continuation. A supplier with no reviews gets an honest empty list — never
  * fabricated praise.
  */
 export async function GET(request: NextRequest) {
@@ -37,9 +38,12 @@ export async function GET(request: NextRequest) {
     const productId = query.get('productId') || undefined, reviewId = query.get('reviewId') || undefined
     const rootScope: Prisma.reviewsWhereInput = { product: { supplierId: profile.id }, replyToId: null }
     return await db.$transaction(async tx => {
+      const window = await supplierReviewArchivePage(tx, profile.id, query)
+      if (!window) return NextResponse.json({ error: 'Review history position changed; start a new page.' }, { status: 400 })
+      const productIds = window.positions.filter(p=>p.kind==='product').map(p=>p.id), storeIds = window.positions.filter(p=>p.kind==='store').map(p=>p.id)
       const [reviews, storeReviews, productAggregate, storeAggregate] = await Promise.all([
         tx.reviews.findMany({
-          where: { ...rootScope, ...(productId ? { productId } : {}), ...(reviewId ? { id: reviewId } : {}) },
+          where: { ...rootScope, id: { in: productIds } },
           select: {
             id: true,
             rating: true,
@@ -55,11 +59,9 @@ export async function GET(request: NextRequest) {
               },
             },
           },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          take: 50,
         }),
-        productId ? Promise.resolve([]) : tx.supplierReviews.findMany({
-          where: { supplierId: profile.id, ...(reviewId ? { id: reviewId } : {}) },
+        tx.supplierReviews.findMany({
+          where: { supplierId: profile.id, id: { in: storeIds } },
           select: {
             id: true,
             rating: true,
@@ -72,8 +74,6 @@ export async function GET(request: NextRequest) {
               },
             },
           },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          take: 50,
         }),
         tx.reviews.aggregate({ where: rootScope, _avg: { rating: true }, _count: { id: true } }),
         tx.supplierReviews.aggregate({ where: { supplierId: profile.id }, _avg: { rating: true }, _count: { id: true } }),
@@ -118,13 +118,16 @@ export async function GET(request: NextRequest) {
           'Anonymous buyer',
       }))
 
-      // Newest first across both rails, capped at 50 combined.
-      const merged = [...productRows, ...storeRows]
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
-        .slice(0, 50)
+      // Hydrate exactly the previously selected combined root/store
+      // positions, preserving their stable cross-rail order.
+      const byKey = new Map([...productRows,...storeRows].map(row => [row.kind+':'+row.id,row]))
+      const merged = window.positions.flatMap(position => {
+        const row=byKey.get(position.kind+':'+position.id); return row ? [row] : []
+      })
 
       return NextResponse.json({
         success: true,
+        pagination: window.pagination,
         data: {
           // Headline aggregates stay the PRODUCT rating (the marketplace-facing
           // number); the store rail carries its own honest pair below.
