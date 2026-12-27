@@ -1,5 +1,7 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
+import {overallOrderStatus} from '@/lib/order-overall-status'
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { PageLoader } from '@/components/ui/page-loader'
@@ -25,7 +27,7 @@ interface OrderCardItem {
   date: string
   subOrderCount: number
   totalAmount: number
-  status: 'processing' | 'shipped' | 'delivered' | 'cancelled'
+  status: 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'partial' | 'returned'
   paymentStatus?: string
   supplierName: string
 }
@@ -47,21 +49,16 @@ interface ApiOrder {
 
 /** Mirror of the backend's overall-status logic (my-orders route). */
 function deriveStatus(subOrders: ApiSubOrder[]): OrderCardItem['status'] {
-  const statuses = subOrders.map((s) => (s.status || 'pending').toLowerCase())
-  if (statuses.length === 0) return 'processing'
-  if (statuses.every((s) => s === 'delivered')) return 'delivered'
-  if (statuses.some((s) => s === 'cancelled')) return 'cancelled'
-  if (statuses.some((s) => s === 'shipped')) return 'shipped'
-  // pending / confirmed / packed → still being processed
-  return 'processing'
+ const status=overallOrderStatus(subOrders.map(s=>s.status||'pending'))
+ return status==='pending'||status==='confirmed'||status==='packed'?'processing':status
 }
-
 export function OrdersPage() {
+  const {t,language}=useWebLocale()
   const { navigate } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
 
   const [searchQuery, setSearchQuery] = useState('')
-  const [activeTab, setActiveTab] = useState<'all' | 'processing' | 'shipped' | 'delivered'>('all')
+  const [activeTab, setActiveTab] = useState<'all' | OrderCardItem['status']>('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [needsAuth, setNeedsAuth] = useState(false)
@@ -143,16 +140,15 @@ export function OrdersPage() {
       <div className="w-16 h-16 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center mb-4">
         <Package className="h-8 w-8 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
       </div>
-      <h2 className="text-base font-black text-slate-900 dark:text-neutral-100">No orders yet</h2>
+      <h2 className="text-base font-black text-slate-900 dark:text-neutral-100">{t("No orders yet")}</h2>
       <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1.5 max-w-xs leading-relaxed">
-        You haven&apos;t placed any wholesale orders yet. Once you order, your purchases
-        and tracking will appear here.
+        {t("You haven't placed any wholesale orders yet. Once you order, your purchases and tracking will appear here.")}
       </p>
       <Button
         onClick={() => navigate('home')}
         className="mt-5 bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 px-6 rounded-2xl shadow-xs"
       >
-        Browse Products
+        {t("Browse Products")}
       </Button>
     </div>
   )
@@ -165,17 +161,17 @@ export function OrdersPage() {
         <div className="mt-2.5 flex items-center gap-2">
           <Button
             onClick={loadOrders}
-            className="h-9 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl"
+            className="min-h-11 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl"
           >
-            Retry
+            {t("Retry")}
           </Button>
           {needsAuth && (
             <Button
               onClick={() => navigate('login')}
               variant="outline"
-              className="h-9 px-4 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 text-xs font-bold rounded-xl"
+              className="min-h-11 px-4 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 text-xs font-bold rounded-xl"
             >
-              Sign In
+              {t("Sign In")}
             </Button>
           )}
         </div>
@@ -188,11 +184,11 @@ export function OrdersPage() {
       {/* Top Header */}
       <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs md:hidden">
         <div className="flex items-center justify-between">
-          <button onClick={() => navigate("home")} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Menu" aria-label="Menu">
+          <button onClick={() => navigate("home")} className="min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-primary text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Menu" aria-label="Menu">
             <Menu className="h-6 w-6" />
           </button>
           <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
-          <button onClick={() => navigate("search-home")} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Search" aria-label="Search">
+          <button onClick={() => navigate("search-home")} className="min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-primary text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title={t("Search")} aria-label={t("Search")}>
             <Search className="h-6 w-6" />
           </button>
         </div>
@@ -201,9 +197,9 @@ export function OrdersPage() {
       <main className="px-4 py-4 md:px-6 md:py-6 space-y-4 md:space-y-5 max-w-lg mx-auto lg:max-w-5xl">
         {/* Title */}
         <div>
-          <h1 className="text-lg md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">My Orders</h1>
+          <h1 className="text-lg md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">{t("My Orders")}</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-            Manage and track your wholesale purchases.
+            {t("Manage and track your wholesale purchases.")}
           </p>
         </div>
 
@@ -215,7 +211,7 @@ export function OrdersPage() {
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search PO# or Supplier..."
+            aria-label={t('Search PO# or Supplier...')} placeholder={t("Search PO# or Supplier...")}
             className="h-11 pl-10 pr-10 rounded-2xl bg-white dark:bg-gray-900 border-slate-200 dark:border-neutral-800 text-xs font-semibold text-slate-800 dark:text-neutral-200 placeholder:text-slate-400 dark:text-neutral-500"
           />
           <QrCode className="absolute right-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
@@ -228,17 +224,21 @@ export function OrdersPage() {
             { key: 'processing', label: 'Processing' },
             { key: 'shipped', label: 'Shipped' },
             { key: 'delivered', label: 'Delivered' },
+            { key: 'partial', label: 'Partial' },
+            { key: 'cancelled', label: 'Cancelled' },
+            { key: 'returned', label: 'Returned' },
           ].map((tab) => (
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key as any)}
-              className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
+              aria-pressed={activeTab===tab.key}
+              className={`min-h-11 focus-visible:outline-2 focus-visible:outline-primary px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
                 activeTab === tab.key
                   ? 'bg-primary text-white shadow-xs'
                   : 'bg-slate-200/80 text-slate-700 dark:text-neutral-300 hover:bg-slate-300/80'
               }`}
             >
-              {tab.label}
+              {t(tab.label)}
             </button>
           ))}
         </div>
@@ -256,7 +256,7 @@ export function OrdersPage() {
             )}
             {showNoMatches && (
               <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs p-6 text-center text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                No orders match your search or filter.
+                {t("No orders match your search or filter.")}
               </div>
             )}
             {filteredOrders.map((order) => {
@@ -270,20 +270,20 @@ export function OrdersPage() {
                   className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3"
                 >
                   {/* Header Row */}
-                  <div className="flex items-start justify-between">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <span className="text-xs font-black text-slate-900 dark:text-neutral-100 block">
                         {order.poNumber}
                       </span>
                       <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 block">
-                        {order.date} • {order.subOrderCount} shipment{order.subOrderCount === 1 ? '' : 's'}
+                        {order.date} • {order.subOrderCount} {t(order.subOrderCount===1?'shipment':'shipments')}
                       </span>
                     </div>
 
                     <div className="text-right">
-                      <div className="flex items-center gap-1.5 justify-end">
+                      <div className="flex flex-wrap items-center gap-1.5 justify-end">
                         <span className="bg-slate-100 dark:bg-card text-slate-600 dark:text-neutral-400 dark:text-neutral-500 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md">
-                          {order.status.toUpperCase()}
+                          {t(order.status)}
                         </span>
                         <span className="text-sm font-black text-primary">
                           {formatPrice(order.totalAmount)}
@@ -291,7 +291,7 @@ export function OrdersPage() {
                       </div>
                       {order.paymentStatus && order.paymentStatus !== 'paid' && (
                         <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase mt-0.5 block">
-                          {order.paymentStatus}
+                          {t(order.paymentStatus||'')}
                         </span>
                       )}
                     </div>
@@ -308,66 +308,18 @@ export function OrdersPage() {
                         {order.supplierName}
                       </h3>
                       <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                        Supplier{order.subOrderCount > 1 ? 's' : ''} on this order
+                        {t(order.subOrderCount>1?'Suppliers':'Supplier')} {t('on this order')}
                       </p>
                     </div>
                   </div>
 
-                  {/* Card Action Buttons */}
-                  <div className="pt-2 border-t border-slate-50 flex items-center gap-2.5">
-                    {isShipped && (
-                      <>
-                        <Button
-                          variant="outline"
-                          onClick={() => navigate('order-invoice', { orderId: order.id })}
-                          className="flex-1 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold h-10 rounded-2xl text-xs flex items-center justify-center gap-1.5"
-                        >
-                          <FileText className="h-3.5 w-3.5" />
-                          Invoice
-                        </Button>
-                        <Button
-                          onClick={() => navigate('track-order', { orderId: order.id })}
-                          className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-10 rounded-2xl text-xs flex items-center justify-center gap-1.5 shadow-xs"
-                        >
-                          <Truck className="h-3.5 w-3.5" />
-                          Track Order
-                        </Button>
-                      </>
-                    )}
-
-                    {isProcessing && (
-                      <>
-                        <Button
-                          variant="outline"
-                          onClick={() => navigate('order-detail', { orderId: order.id })}
-                          className="flex-1 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold h-10 rounded-2xl text-xs"
-                        >
-                          View Details
-                        </Button>
-                        <Button
-                          variant="outline"
-                          onClick={() => navigate('live-chat')}
-                          className="flex-1 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold h-10 rounded-2xl text-xs flex items-center justify-center gap-1.5"
-                        >
-                          <MessageSquare className="h-3.5 w-3.5" />
-                          Contact Supplier
-                        </Button>
-                      </>
-                    )}
-
-                    {isDelivered && (
-                      <div className="w-full flex justify-end">
-                        <Button
-                          variant="outline"
-                          onClick={() => navigate('home')}
-                          className="bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold h-10 px-5 rounded-2xl text-xs flex items-center gap-1.5"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5 text-primary" />
-                          Browse Again
-                        </Button>
-                      </div>
-                    )}
+                  {/* Every recorded order has a usable detail route, irrespective of combined shipment status. */}
+                  <div className="pt-2 border-t border-border flex flex-wrap items-center gap-2">
+                    <Button variant="outline" className="min-h-11 flex-1" onClick={()=>navigate('order-detail',{orderId:order.id})}>{t('View Details')}</Button>
+                    <Button variant="outline" className="min-h-11 flex-1" onClick={()=>navigate('order-invoice',{orderId:order.id})}>{t('Invoice')}</Button>
+                    {isShipped&&<Button className="min-h-11 flex-1" onClick={()=>navigate('track-order',{orderId:order.id})}><Truck className="h-4 w-4 mr-1"/>{t('Track Order')}</Button>}
                   </div>
+
                 </div>
               )
             })}
@@ -375,16 +327,16 @@ export function OrdersPage() {
         )}
 
         {/* Orders Table (desktop) */}
-        <div className="hidden md:block bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="hidden md:block bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 overflow-x-auto focus-visible:outline-2 focus-visible:outline-primary" role="region" aria-label={t("Scrollable orders table")} tabIndex={0}>
+          <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="bg-red-50/50 text-left">
-                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">PO Number</th>
-                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Date</th>
-                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Supplier</th>
-                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Status</th>
-                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500 text-right">Total</th>
-                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500 text-right">Actions</th>
+                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("PO Number")}</th>
+                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Date")}</th>
+                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Supplier")}</th>
+                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Status")}</th>
+                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500 text-right">{t("Total")}</th>
+                <th className="px-4 py-3 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-neutral-400 dark:text-neutral-500 text-right">{t("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-neutral-800">
@@ -407,7 +359,7 @@ export function OrdersPage() {
               {!loading && showNoMatches && (
                 <tr>
                   <td colSpan={6} className="p-6 text-center text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                    No orders match your search or filter.
+                    {t("No orders match your search or filter.")}
                   </td>
                 </tr>
               )}
@@ -422,7 +374,7 @@ export function OrdersPage() {
                     <tr key={order.id} className="hover:bg-red-50/30">
                       <td className="px-4 py-3 font-black text-slate-900 dark:text-neutral-100 whitespace-nowrap">{order.poNumber}</td>
                       <td className="px-4 py-3 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 whitespace-nowrap">
-                        {order.date} • {order.subOrderCount} shipment{order.subOrderCount === 1 ? '' : 's'}
+                        {order.date} • {order.subOrderCount} {t(order.subOrderCount===1?'shipment':'shipments')}
                       </td>
                       <td className="px-4 py-3 min-w-0">
                         <div className="flex items-center gap-3">
@@ -436,57 +388,16 @@ export function OrdersPage() {
                       </td>
                       <td className="px-4 py-3">
                         <span className="bg-slate-100 dark:bg-card text-slate-600 dark:text-neutral-400 dark:text-neutral-500 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md">
-                          {order.status.toUpperCase()}
+                          {t(order.status)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right font-black text-primary whitespace-nowrap">{formatPrice(order.totalAmount)}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-2">
-                          {isShipped && (
-                            <>
-                              <Button
-                                variant="outline"
-                                onClick={() => navigate('order-invoice', { orderId: order.id })}
-                                className="bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold h-8 px-3 rounded-lg text-xs"
-                              >
-                                Invoice
-                              </Button>
-                              <Button
-                                onClick={() => navigate('track-order', { orderId: order.id })}
-                                className="bg-primary hover:bg-primary/90 text-white font-bold h-8 px-3 rounded-lg text-xs shadow-xs"
-                              >
-                                Track
-                              </Button>
-                            </>
-                          )}
-                          {isProcessing && (
-                            <>
-                              <Button
-                                variant="outline"
-                                onClick={() => navigate('order-detail', { orderId: order.id })}
-                                className="bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold h-8 px-3 rounded-lg text-xs"
-                              >
-                                View Details
-                              </Button>
-                              <Button
-                                variant="outline"
-                                onClick={() => navigate('live-chat')}
-                                className="bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold h-8 px-3 rounded-lg text-xs"
-                              >
-                                Contact Supplier
-                              </Button>
-                            </>
-                          )}
-                          {isDelivered && (
-                            <Button
-                              variant="outline"
-                              onClick={() => navigate('home')}
-                              className="bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold h-8 px-3 rounded-lg text-xs"
-                            >
-                              Browse Again
-                            </Button>
-                          )}
-                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                            <Button variant="outline" className="min-h-11 px-3" onClick={()=>navigate('order-detail',{orderId:order.id})}>{t('View Details')}</Button>
+                            <Button variant="outline" className="min-h-11 px-3" onClick={()=>navigate('order-invoice',{orderId:order.id})}>{t('Invoice')}</Button>
+                            {isShipped&&<Button className="min-h-11 px-3" onClick={()=>navigate('track-order',{orderId:order.id})}>{t('Track Order')}</Button>}
+                          </div>
                       </td>
                     </tr>
                   )

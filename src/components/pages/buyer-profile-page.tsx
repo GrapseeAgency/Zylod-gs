@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { overallOrderStatus } from '@/lib/order-overall-status'
 import { useWebLocale } from '@/lib/web-locale'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -107,6 +108,9 @@ function OrderStatusBadge({ status }: { status: string }) {
   const map: Record<string, { label: string; className: string }> = {
     delivered: { label: 'Delivered', className: 'bg-emerald-50 text-emerald-700 border-emerald-100' },
     shipped: { label: 'In Transit', className: 'bg-sky-50 text-sky-700 border-sky-100' },
+    partial: { label: 'Partial', className: 'bg-amber-50 text-amber-700 border-amber-100' },
+    confirmed: { label: 'Confirmed', className: 'bg-sky-50 text-sky-700 border-sky-100' },
+    packed: { label: 'packed', className: 'bg-sky-50 text-sky-700 border-sky-100' },
     processing: { label: 'Processing', className: 'bg-amber-50 text-amber-700 border-amber-100' },
     pending: { label: 'Pending', className: 'bg-slate-100 dark:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800' },
     cancelled: { label: 'Cancelled', className: 'bg-rose-50 text-rose-700 border-rose-100' },
@@ -115,7 +119,7 @@ function OrderStatusBadge({ status }: { status: string }) {
   const s = map[status.toLowerCase()] || map.pending
   return (
     <span className={`text-[10px] font-black px-2.5 py-1 rounded-full border ${s.className}`}>
-      {s.label}
+      {t(s.label)}
     </span>
   )
 }
@@ -223,7 +227,7 @@ export function BuyerProfilePage() {
         setOrders(json.data.filter((o:any)=>o.id&&typeof o.total_amount==='number'&&o.placed_at).map((o:any)=>{
           const shipments=Array.isArray(o.sub_orders)?o.sub_orders:[]
           const statuses=shipments.map((x:any)=>x.status)
-          const status=statuses.length&&statuses.every((s:string)=>s==='delivered')?'delivered':statuses.includes('cancelled')?'cancelled':statuses.includes('shipped')?'shipped':statuses.includes('confirmed')?'confirmed':'pending'
+          const status=overallOrderStatus(statuses)
           const suppliers=Array.from(new Set(shipments.map((x:any)=>x.supplier?.company_name).filter(Boolean))).join(', ')
           return {id:o.id,orderNumber:o.order_number,placedAt:o.placed_at,totalAmount:o.total_amount,status,shipmentCount:shipments.length,supplierName:suppliers}
         }))
@@ -634,11 +638,12 @@ export function BuyerProfilePage() {
                     </div>
 
                     <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-                      {['all', 'pending', 'confirmed', 'shipped', 'delivered', 'cancelled'].map((s) => (
+                      {['all', 'pending', 'confirmed', 'packed', 'shipped', 'delivered', 'partial', 'cancelled', 'returned'].map((s) => (
                         <button
                           key={s}
                           onClick={() => setOrderStatus(s)}
-                          className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap capitalize transition-colors ${
+                          aria-pressed={orderStatus===s}
+                          className={`min-h-11 focus-visible:outline-2 focus-visible:outline-primary px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap capitalize transition-colors ${
                             orderStatus === s
                               ? 'bg-primary text-white shadow-xs'
                               : 'bg-white dark:bg-gray-900 text-slate-600 dark:text-neutral-400 border border-slate-200 dark:border-neutral-800 hover:bg-slate-50 dark:hover:bg-card'

@@ -34,6 +34,7 @@
  * 403 (no supplier profile) → access gate with the verbatim server message.
  */
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { offerUnitLabel, orderableRequestQuantity, type RfqOffer, type RfqSku } from '@/lib/rfq-offer'
 import { Button } from '@/components/ui/button'
@@ -156,6 +157,7 @@ function fmtDate(iso: string | Date): string {
 const PAGE_SIZE = 20
 
 export function CustomerRfqInboxPage() {
+  const {t,language}=useWebLocale()
   const { navigate } = useNavigationStore()
   const { user } = useAuthStore()
   const { formatPrice } = useCurrencyStore()
@@ -475,9 +477,9 @@ export function CustomerRfqInboxPage() {
     return (
       <div className="max-w-[1280px] mx-auto px-4 py-16 text-center space-y-3">
         <LogIn className="h-10 w-10 text-amber-500 mx-auto" />
-        <h1 className="text-base font-black">Seller sign-in required</h1>
+        <h1 className="text-base font-black">{t("Seller sign-in required")}</h1>
         <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">Sign in with a seller account to see buyers&apos; quote requests and respond with quotes. Admin accounts can review all requests too.</p>
-        <Button onClick={() => navigate('login')} className="min-h-11 px-5 rounded-xl text-xs font-bold">Sign In</Button>
+        <Button onClick={() => navigate('login')} className="min-h-11 px-5 rounded-xl text-xs font-bold">{t("Sign In")}</Button>
       </div>
     )
   }
@@ -488,7 +490,7 @@ export function CustomerRfqInboxPage() {
         <Lock className="h-10 w-10 text-amber-500 mx-auto" />
         <h1 className="text-base font-black">Seller access required</h1>
         <p className="text-xs text-red-600 dark:text-red-400 max-w-md mx-auto break-words">{accessDenied}</p>
-        <Button onClick={() => navigate('login')} variant="outline" className="min-h-11 px-5 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-800 dark:border-neutral-700">Switch Account</Button>
+        <Button onClick={() => navigate('login')} variant="outline" className="min-h-11 px-5 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-800 dark:border-neutral-700">{t("Switch Account")}</Button>
       </div>
     )
   }
@@ -502,36 +504,36 @@ export function CustomerRfqInboxPage() {
             <Inbox className="h-5 w-5 text-primary" />
           </div>
           <div>
-            <h1 className="text-lg md:text-xl font-black tracking-tight">Quote Requests — RFQ Inbox</h1>
-            <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Buyer sourcing requests are marketplace-open: every seller sees the same open requests. Respond with your per-unit price — buyers see quotes in real time.</p>
+            <h1 className="text-lg md:text-xl font-black tracking-tight">{t("Quote Requests — RFQ Inbox")}</h1>
+            <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Buyer sourcing requests are marketplace-open: every seller sees the same open requests. Respond with your per-unit price — buyers see quotes in real time.")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           {sellerRoom && connected && (
             <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-900 rounded-lg px-2 py-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />{" "}{t("Live")}
             </span>
           )}
           {sellerRoom && denied && (
             <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-900 rounded-lg px-2 py-1.5">
-              Live updates unavailable
+              {t("Live updates unavailable")}
             </span>
           )}
           <Button variant="outline" onClick={() => loadRfqs()} className="min-h-11 px-3 rounded-xl text-xs font-bold gap-1.5 border-slate-200 dark:border-neutral-800 dark:border-neutral-700">
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            <RefreshCw className="h-3.5 w-3.5" />{" "}{t("Refresh")}
           </Button>
         </div>
       </div>
 
       {/* Status tabs (REAL rfqRequests.status values) + title search */}
       <div className="flex flex-wrap items-center gap-2">
-        {RFQ_STATUS_TABS.map((t) => (
+        {RFQ_STATUS_TABS.map((tab) => (
           <button
-            key={t.key}
-            onClick={() => switchTab(t.key)}
-            className={`min-h-11 px-4 rounded-xl text-xs font-bold transition ${statusTab === t.key ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300'}`}
+            key={tab.key}
+            onClick={() => switchTab(tab.key)}
+            className={`min-h-11 px-4 rounded-xl text-xs font-bold transition ${statusTab === tab.key ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300'}`}
           >
-            {t.label}
+            {t(tab.label)}
           </button>
         ))}
         <div className="relative flex-1 min-w-[200px] max-w-sm ml-auto">
@@ -540,15 +542,15 @@ export function CustomerRfqInboxPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') submitSearch() }}
-            placeholder="Search by title…"
+            placeholder={t("Search by title…")}
             className="h-11 pl-9 pr-8 rounded-xl text-xs"
-            aria-label="Search quote requests by title"
+            aria-label={t("Search quote requests by title")}
           />
           {q && (
             <button
               onClick={clearSearch}
               className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-slate-100 dark:bg-card dark:hover:bg-card"
-              aria-label="Clear search"
+              aria-label={t("Clear search")}
             >
               <X className="h-3.5 w-3.5 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
             </button>
@@ -562,10 +564,10 @@ export function CustomerRfqInboxPage() {
       ) : error ? (
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
           <AlertTriangle className="h-8 w-8 text-red-500 mx-auto" />
-          <h2 className="text-sm font-black">Could not load quote requests</h2>
+          <h2 className="text-sm font-black">{t("Could not load quote requests")}</h2>
           <p className="text-xs text-red-600 dark:text-red-400 break-words">{error}</p>
           <Button onClick={() => loadRfqs()} variant="outline" className="min-h-11 px-5 rounded-xl text-xs font-bold gap-2">
-            <RefreshCw className="h-3.5 w-3.5" /> Retry
+            <RefreshCw className="h-3.5 w-3.5" />{" "}{t("Retry")}
           </Button>
         </div>
       ) : rfqs.length === 0 ? (
@@ -574,7 +576,7 @@ export function CustomerRfqInboxPage() {
             <>
               <Search className="h-10 w-10 text-slate-300 mx-auto" />
               <h2 className="text-sm font-black">No requests match &quot;{appliedQ}&quot;</h2>
-              <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">Search matches the request title. Try a different term or clear the search.</p>
+              <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">{t("Search matches the request title. Try a different term or clear the search.")}</p>
             </>
           ) : statusTab !== 'all' ? (
             <>
@@ -589,8 +591,8 @@ export function CustomerRfqInboxPage() {
           ) : (
             <>
               <FileText className="h-10 w-10 text-slate-300 mx-auto" />
-              <h2 className="text-sm font-black">No quote requests yet</h2>
-              <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">Buyers have not posted any RFQs platform-wide yet. Requests appear here the moment they are submitted via Request a Quote.</p>
+              <h2 className="text-sm font-black">{t("No quote requests yet")}</h2>
+              <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">{t("Buyers have not posted any RFQs platform-wide yet. Requests appear here the moment they are submitted via Request a Quote.")}</p>
             </>
           )}
         </div>
@@ -612,7 +614,7 @@ export function CustomerRfqInboxPage() {
                   <div className="flex-1 min-w-[200px]">
                     <div className="flex items-start gap-2">
                       <span className="text-xs font-black leading-snug line-clamp-2 flex-1">{shown.title}</span>
-                      <StatusChip status={shown.status} />
+                      <StatusChip status={t(shown.status)} />
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1">
                       {shown.buyer?.displayName || 'Buyer name unavailable'}
@@ -622,14 +624,14 @@ export function CustomerRfqInboxPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 min-w-[150px]">
                     <span className="text-[10px] font-bold bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-lg px-2 py-1 text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                      {shown.itemCount} item{shown.itemCount === 1 ? '' : 's'}
+                      {shown.itemCount}{" "}{t("item")}{shown.itemCount === 1 ? '' : 's'}
                     </span>
                     <span className="text-[10px] font-bold bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 rounded-lg px-2 py-1 text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
                       {qtyLabel || `${totalUnitsFromItems(items).toLocaleString()} ${shown.unit} in items`}
                     </span>
                     {typeof shown.targetPrice === 'number' && (
                       <span className="text-[10px] font-bold bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-900 rounded-lg px-2 py-1 text-amber-700 dark:text-amber-400">
-                        target {formatPrice(shown.targetPrice)}
+                        {t("target")}{" "}{formatPrice(shown.targetPrice)}
                       </span>
                     )}
                     {deadline && (
@@ -645,7 +647,7 @@ export function CustomerRfqInboxPage() {
                     className="min-h-11 px-4 rounded-xl text-xs font-bold gap-1.5 border-slate-200 dark:border-neutral-800 dark:border-neutral-700"
                     aria-expanded={isExpanded}
                   >
-                    {isExpanded ? <><ChevronUp className="h-3.5 w-3.5" /> Hide</> : <><ChevronDown className="h-3.5 w-3.5" /> Details</>}
+                    {isExpanded ? <><ChevronUp className="h-3.5 w-3.5" />{" "}{t("Hide")}</> : <><ChevronDown className="h-3.5 w-3.5" />{" "}{t("Details")}</>}
                   </Button>
                 </div>
 
@@ -653,7 +655,7 @@ export function CustomerRfqInboxPage() {
                 {isExpanded && (
                   <div className="border-t border-slate-100 dark:border-neutral-800 bg-slate-50/60 dark:bg-background/40 p-4 space-y-3">
                     {detailLoadingId === rfq.id ? (
-                      <div className="space-y-2" role="status" aria-label="Loading details">
+                      <div className="space-y-2" role="status" aria-label={t("Loading details")}>
                         <div className="h-4 w-2/3 bg-slate-200 dark:bg-card rounded animate-pulse" />
                         <div className="h-4 w-1/2 bg-slate-200 dark:bg-card rounded animate-pulse" />
                         <div className="h-4 w-1/3 bg-slate-200 dark:bg-card rounded animate-pulse" />
@@ -662,16 +664,16 @@ export function CustomerRfqInboxPage() {
                       <div className="text-xs text-red-600 dark:text-red-400 space-y-2">
                         <p className="break-words">{detailError.message}</p>
                         <Button variant="outline" onClick={() => toggleExpand(rfq)} className="min-h-11 px-4 rounded-xl text-xs font-bold gap-2">
-                          <RefreshCw className="h-3.5 w-3.5" /> Retry
+                          <RefreshCw className="h-3.5 w-3.5" />{" "}{t("Retry")}
                         </Button>
                       </div>
                     ) : (
                       <>
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                          <span>Buyer: <span className="font-bold text-slate-700 dark:text-neutral-300">{shown.buyer?.displayName || 'Buyer name unavailable'}</span></span>
-                          {shown.deliveryCity && <span>Delivery city: <span className="font-bold text-slate-700 dark:text-neutral-300">{shown.deliveryCity}</span></span>}
-                          {shown.categorySlug && <span>Category: <span className="font-bold text-slate-700 dark:text-neutral-300">{shown.categorySlug}</span></span>}
-                          <span>Quotes so far: <span className="font-bold text-slate-700 dark:text-neutral-300">{shown.quoteCount}</span></span>
+                          <span>{t("Buyer:")}{" "}<span className="font-bold text-slate-700 dark:text-neutral-300">{shown.buyer?.displayName || 'Buyer name unavailable'}</span></span>
+                          {shown.deliveryCity && <span>{t("Delivery city:")}{" "}<span className="font-bold text-slate-700 dark:text-neutral-300">{shown.deliveryCity}</span></span>}
+                          {shown.categorySlug && <span>{t("Category:")}{" "}<span className="font-bold text-slate-700 dark:text-neutral-300">{shown.categorySlug}</span></span>}
+                          <span>{t("Quotes so far:")}{" "}<span className="font-bold text-slate-700 dark:text-neutral-300">{shown.quoteCount}</span></span>
                         </div>
                         {shown.description && (
                           <p className="text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300 whitespace-pre-line break-words">{shown.description}</p>
@@ -682,7 +684,7 @@ export function CustomerRfqInboxPage() {
                             <Layers className="h-3 w-3" /> Requested items ({items.length})
                           </p>
                           {items.length === 0 ? (
-                            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">No line items on this request — the buyer described the need in the summary only.</p>
+                            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("No line items on this request — the buyer described the need in the summary only.")}</p>
                           ) : (
                             <div className="space-y-1.5">
                               {items.map((it) => (
@@ -694,7 +696,7 @@ export function CustomerRfqInboxPage() {
                                   </span>
                                   {typeof it.targetPrice === 'number' && (
                                     <span className="text-[10px] font-bold bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-900 rounded-lg px-2 py-1 text-amber-700 dark:text-amber-400">
-                                      target {formatPrice(it.targetPrice)}
+                                      {t("target")}{" "}{formatPrice(it.targetPrice)}
                                     </span>
                                   )}
                                 </div>
@@ -707,20 +709,20 @@ export function CustomerRfqInboxPage() {
                         {myQuote && (
                           <div className="bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 rounded-xl p-3 space-y-1.5">
                             <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-center gap-1.5">
-                              <Quote className="h-3 w-3" /> Your quote
+                              <Quote className="h-3 w-3" />{" "}{t("Your quote")}
                             </p>
                             <div className="flex flex-wrap items-center gap-2 text-[11px]">
                               <span className="font-bold text-slate-800 dark:text-neutral-200">{formatPrice(myQuote.pricePerUnit)} / {shown.unit}</span>
                               <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400">·</span>
-                              <span className="font-bold text-slate-800 dark:text-neutral-200">total {formatPrice(myQuote.totalPrice)}</span>
+                              <span className="font-bold text-slate-800 dark:text-neutral-200">{myQuote.offer?<>{t("Goods subtotal (excludes delivery)")}{" "}{formatPrice(myQuote.offer.totalPrice)}</>:t("Inquiry-only price; no orderable total")}</span>
                               {myQuote.deliveryDays != null && (
                                 <>
                                   <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400">·</span>
-                                  <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{myQuote.deliveryDays} day{myQuote.deliveryDays === 1 ? '' : 's'} delivery</span>
+                                  <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{myQuote.deliveryDays} day{myQuote.deliveryDays === 1 ? '' : 's'}{" "}{t("delivery")}</span>
                                 </>
                               )}
                               <span className={`text-[10px] font-bold border rounded-lg px-2 py-0.5 uppercase ${myQuote.status === 'accepted' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-400 dark:border-emerald-900' : myQuote.status === 'rejected' ? 'bg-red-50 text-red-600 border-red-200 dark:bg-red-950 dark:text-red-400 dark:border-red-900' : 'bg-slate-50 text-slate-500 border-slate-200 dark:bg-background dark:text-neutral-400 dark:border-neutral-800'}`}>
-                                {myQuote.status}
+                                {t(myQuote.status)}
                               </span>
                             </div>
                             {myQuote.message && (
@@ -741,22 +743,22 @@ export function CustomerRfqInboxPage() {
                         ) : isAdmin ? (
                           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-start gap-1.5">
                             <Quote className="h-3 w-3 mt-0.5 shrink-0" />
-                            Admins review quote activity but do not submit quotes — responding is the seller&apos;s action.
+                            {t("Admins review quote activity but do not submit quotes — responding is the seller's action.")}
                           </p>
                         ) : myQuote && myQuote.status === 'accepted' ? (
                           <p className="text-[10px] text-emerald-600 dark:text-emerald-400 flex items-start gap-1.5">
                             <Quote className="h-3 w-3 mt-0.5 shrink-0" />
-                            The buyer accepted your quote — this RFQ is awarded.
+                            {t("The buyer accepted your quote — this RFQ is awarded.")}
                           </p>
                         ) : myQuote && myQuote.status === 'rejected' ? (
                           <p className="text-[10px] text-red-500 dark:text-red-400 flex items-start gap-1.5">
                             <Quote className="h-3 w-3 mt-0.5 shrink-0" />
-                            The buyer rejected your quote. Quoting is closed for this request.
+                            {t("The buyer rejected your quote. Quoting is closed for this request.")}
                           </p>
                         ) : (
                           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-start gap-1.5">
                             <Quote className="h-3 w-3 mt-0.5 shrink-0" />
-                            Quoting is closed for this request (status: {shown.status}).
+                            {t("Quoting is closed for this request (status:")}{" "}{t(shown.status)}).
                           </p>
                         )}
                       </>
@@ -770,10 +772,10 @@ export function CustomerRfqInboxPage() {
           {/* Pagination */}
           {totalPages > 1 && (
             <div className="flex items-center justify-between pt-2">
-              <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{total} request{total === 1 ? '' : 's'} · page {page}/{totalPages}</span>
+              <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{total}{" "}{t("request")}{total === 1 ? '' : 's'}{" "}{t("· page")}{" "}{page}/{totalPages}</span>
               <div className="flex gap-2">
-                <Button variant="outline" disabled={page <= 1} onClick={() => { const np = page - 1; setPage(np); loadRfqs({ page: np }) }} className="min-h-11 px-4 rounded-xl text-xs font-bold">Previous</Button>
-                <Button variant="outline" disabled={page >= totalPages} onClick={() => { const np = page + 1; setPage(np); loadRfqs({ page: np }) }} className="min-h-11 px-4 rounded-xl text-xs font-bold">Next</Button>
+                <Button variant="outline" disabled={page <= 1} onClick={() => { const np = page - 1; setPage(np); loadRfqs({ page: np }) }} className="min-h-11 px-4 rounded-xl text-xs font-bold">{t("Previous")}</Button>
+                <Button variant="outline" disabled={page >= totalPages} onClick={() => { const np = page + 1; setPage(np); loadRfqs({ page: np }) }} className="min-h-11 px-4 rounded-xl text-xs font-bold">{t("Next")}</Button>
               </div>
             </div>
           )}
@@ -795,23 +797,23 @@ export function CustomerRfqInboxPage() {
 
           <div className="space-y-3.5">
             <div className="rounded-xl border p-3 space-y-2">
-              <Label htmlFor="quote-offer-product" className="text-xs font-bold">Specific marketplace SKU (optional)</Label>
-              {offerQuantity===null ? <p className="text-xs text-muted-foreground">This request has no one unambiguous quantity and unit. You can send an inquiry-only quote; it cannot be converted to a marketplace order.</p> : <>
-                {!respondRfq?.productId && <Input value={offerQuery} onChange={e=>setOfferQuery(e.target.value)} placeholder="Search your approved listings" className="h-11 text-xs" aria-label="Search your approved listings" />}
+              <Label htmlFor="quote-offer-product" className="text-xs font-bold">{t("Specific marketplace SKU (optional)")}</Label>
+              {offerQuantity===null ? <p className="text-xs text-muted-foreground">{t("This request has no one unambiguous quantity and unit. You can send an inquiry-only quote; it cannot be converted to a marketplace order.")}</p> : <>
+                {!respondRfq?.productId && <Input value={offerQuery} onChange={e=>setOfferQuery(e.target.value)} placeholder={t("Search your approved listings")} className="h-11 text-xs" aria-label={t("Search your approved listings")} />}
                 <select id="quote-offer-product" value={offerProductId} onChange={e=>{setOfferProductId(e.target.value);setOfferVariantId(respondRfq?.requestedVariantId??'')}} disabled={submitting} className="w-full min-h-11 rounded-lg border bg-background p-2 text-xs">
-                  <option value="">Inquiry only — no orderable SKU</option>
+                  <option value="">{t("Inquiry only — no orderable SKU")}</option>
                   {offerProducts.filter(p=>!respondRfq?.productId||p.id===respondRfq.productId).filter(p=>effectiveUnit(p)===respondRfq?.unit || p.id===offerProductId).map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?` · ${p.sku}`:''} · {p.bundleSize&&p.bundleSize>1?`bundle of ${p.bundleSize} ${p.unit}`:p.unit}</option>)}
                 </select>
-                {offerLoading&&<p className="text-xs text-muted-foreground">Loading your approved listings…</p>}
+                {offerLoading&&<p className="text-xs text-muted-foreground">{t("Loading your approved listings…")}</p>}
                 {offerError&&<p className="text-xs text-destructive" role="alert">{offerError}</p>}
                 {!!offerProduct?.variants.length&&<>
-                  <Label htmlFor="quote-offer-variant" className="text-xs font-bold">Exact offered variant *</Label>
+                  <Label htmlFor="quote-offer-variant" className="text-xs font-bold">{t("Exact offered variant *")}</Label>
                   <select id="quote-offer-variant" value={offerVariantId} onChange={e=>setOfferVariantId(e.target.value)} className="w-full min-h-11 rounded-lg border bg-background p-2 text-xs" disabled={submitting}>
-                    <option value="">Choose the exact SKU</option>
+                    <option value="">{t("Choose the exact SKU")}</option>
                     {offerProduct.variants.filter(v=>!respondRfq?.requestedVariantId||v.id===respondRfq.requestedVariantId).map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?` · ${v.sku}`:''} ({v.stockQuantity} available)</option>)}
                   </select>
                 </>}
-                {offerProductId ? <p className="text-xs text-muted-foreground">Offer {offerQuantity} {offerProduct?.bundleSize&&offerProduct.bundleSize>1?`bundles (${offerProduct.bundleSize} ${offerProduct.unit} each)`:respondRfq?.unit} at your negotiated unit price. The buyer reviews this exact product and variant before accepting. Stock is checked again at order placement.</p> : <p className="text-xs text-muted-foreground">An inquiry-only quote can be accepted, but it does not authorize an order for an unspecified SKU.</p>}
+                {offerProductId ? <p className="text-xs text-muted-foreground">{t("Offer")}{" "}{offerQuantity} {offerProduct?.bundleSize&&offerProduct.bundleSize>1?`bundles (${offerProduct.bundleSize} ${offerProduct.unit} each)`:respondRfq?.unit}{" "}{t("at your negotiated unit price. The buyer reviews this exact product and variant before accepting. Stock is checked again at order placement.")}</p> : <p className="text-xs text-muted-foreground">{t("An inquiry-only quote can be accepted, but it does not authorize an order for an unspecified SKU.")}</p>}
               </>}
             </div>
             <div className="space-y-1.5">
@@ -831,7 +833,7 @@ export function CustomerRfqInboxPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="quote-days" className="text-[11px] font-bold">Delivery days (optional)</Label>
+              <Label htmlFor="quote-days" className="text-[11px] font-bold">{t("Delivery days (optional)")}</Label>
               <Input
                 id="quote-days"
                 type="number"
@@ -847,12 +849,12 @@ export function CustomerRfqInboxPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="quote-message" className="text-[11px] font-bold">Message to the buyer (optional)</Label>
+              <Label htmlFor="quote-message" className="text-[11px] font-bold">{t("Message to the buyer (optional)")}</Label>
               <Textarea
                 id="quote-message"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Payment terms, packaging, lead time details…"
+                placeholder={t("Payment terms, packaging, lead time details…")}
                 className="min-h-20 rounded-xl text-xs"
                 maxLength={2000}
                 disabled={submitting}
@@ -862,7 +864,7 @@ export function CustomerRfqInboxPage() {
 
             {respondRfq?.myQuote && (
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                Current quote: {formatPrice(respondRfq.myQuote.pricePerUnit)} / {respondRfq.unit} · total {formatPrice(respondRfq.myQuote.totalPrice)}. Submitting replaces it.
+                {t("Current quote:")}{" "}{formatPrice(respondRfq.myQuote.pricePerUnit)} / {respondRfq.unit}{" "}{respondRfq.myQuote.offer?<>{t("· total")}{" "}{formatPrice(respondRfq.myQuote.offer.totalPrice)}</>:t("Inquiry-only price; no orderable total")}{t(". Submitting replaces it.")}
               </p>
             )}
 
@@ -873,10 +875,10 @@ export function CustomerRfqInboxPage() {
 
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={closeRespond} disabled={submitting} className="min-h-11 px-5 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-800 dark:border-neutral-700">
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button onClick={() => void submitQuote()} disabled={submitting || offerBlocked} className="min-h-11 px-5 rounded-xl text-xs font-bold gap-1.5">
-              {submitting ? 'Submitting…' : <><SendHorizonal className="h-3.5 w-3.5" /> {respondRfq?.myQuote ? 'Update quote' : 'Send quote'}</>}
+              {submitting ? t('Submitting…') : <><SendHorizonal className="h-3.5 w-3.5" /> {t(respondRfq?.myQuote ? 'Update quote' : 'Send quote')}</>}
             </Button>
           </DialogFooter>
         </DialogContent>

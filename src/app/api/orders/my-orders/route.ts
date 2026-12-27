@@ -2,14 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 
-function getOverallOrderStatus(subOrderStatuses: string[]): string {
-  if (subOrderStatuses.length === 0) return 'pending'
-  if (subOrderStatuses.every(s => s === 'delivered')) return 'delivered'
-  if (subOrderStatuses.some(s => s === 'cancelled')) return 'cancelled'
-  if (subOrderStatuses.some(s => s === 'shipped')) return 'shipped'
-  if (subOrderStatuses.some(s => s === 'confirmed')) return 'confirmed'
-  return 'pending'
-}
+import { overallOrderStatus } from '@/lib/order-overall-status'
 
 // GET /api/orders/my-orders — List the authenticated buyer's orders
 export async function GET(request: NextRequest) {
@@ -50,6 +43,7 @@ export async function GET(request: NextRequest) {
       order_number: order.orderNumber,
       total_amount: order.totalAmount,
       payment_status: order.paymentStatus,
+      status: overallOrderStatus(order.subOrders.map(so=>so.status)),
       placed_at: order.placedAt.toISOString(),
       updated_at: order.createdAt.toISOString(),
       shipping_address: order.shippingAddress
@@ -69,7 +63,7 @@ export async function GET(request: NextRequest) {
     }))
 
     if (status && status !== 'all') {
-      data = data.filter(o => getOverallOrderStatus(o.sub_orders.map(s => s.status)) === status)
+      data = data.filter(o => o.status === status || (status==='processing' && ['pending','confirmed','packed'].includes(o.status)))
     }
 
     if (search) {

@@ -20,6 +20,7 @@
  * orders ACTUALLY loaded in this view — client-side, no fake totals.
  */
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigationStore } from '@/store/navigation-store';
 import { motion } from 'framer-motion';
@@ -125,6 +126,7 @@ interface SellerPaymentRow {
 }
 
 export function SellerOrderManagementPage() {
+  const {t,language}=useWebLocale()
   const { navigate } = useNavigationStore();
   const [orders, setOrders] = useState<SupplierOrderRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -467,8 +469,8 @@ export function SellerOrderManagementPage() {
       <div className="min-h-screen bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-4">
         <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 p-8 max-w-sm w-full text-center">
           <Package className="w-12 h-12 mx-auto text-gray-300 mb-3" />
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">Supplier sign-in required</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-4">Sign in with a seller account to view your orders.</p>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">{t("Supplier sign-in required")}</h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-4">{t("Sign in with a seller account to view your orders.")}</p>
           <button
             onClick={() => navigate('login')}
             className="min-h-11 px-6 bg-primary text-white rounded-lg font-medium w-full"
@@ -484,7 +486,7 @@ export function SellerOrderManagementPage() {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950 pb-20 md:pb-8">
       <header className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-4 py-3 sticky top-0 z-10 flex items-center justify-between">
         <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-          Order Management
+          {t("Order Management")}
           <span
             className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${
               connected ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 dark:bg-gray-900 text-gray-500 dark:text-gray-400'
@@ -498,7 +500,7 @@ export function SellerOrderManagementPage() {
           onClick={exportCsv}
           className="min-h-11 text-primary font-medium text-sm flex items-center gap-1"
         >
-          <Download className="w-4 h-4" /> Export CSV
+          <Download className="w-4 h-4" />{" "}{t("Export CSV")}
         </button>
       </header>
 
@@ -514,7 +516,7 @@ export function SellerOrderManagementPage() {
                   : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700'
               }`}
             >
-              {tab.label}
+              {t(tab.label)}
             </button>
           ))}
         </div>
@@ -529,9 +531,9 @@ export function SellerOrderManagementPage() {
           >
             <span className="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
               <Wallet className="w-4 h-4 text-primary" />
-              Payment requests
+              {t("Payment requests")}
               {payments.length > 0 && (
-                <span className="text-xs bg-primary text-white px-2 py-0.5 rounded-full font-medium">{payments.length} pending</span>
+                <span className="text-xs bg-primary text-white px-2 py-0.5 rounded-full font-medium">{payments.length}{" "}{t("pending")}</span>
               )}
             </span>
             {paymentsOpen ? <ChevronUp className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" /> : <ChevronDown className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" />}
@@ -545,7 +547,7 @@ export function SellerOrderManagementPage() {
               {paymentsLoading ? (
                 <div className="h-16 bg-gray-100 dark:bg-gray-900 rounded-lg animate-pulse" />
               ) : payments.length === 0 && !paymentsError ? (
-                <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 py-2">No pending payment submissions right now.</p>
+                <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 py-2">{t("No pending payment submissions right now.")}</p>
               ) : (
                 payments.map((p) => (
                   <div key={p.id} className="border border-gray-100 dark:border-gray-800 rounded-lg p-3 space-y-2">
@@ -578,7 +580,7 @@ export function SellerOrderManagementPage() {
                         type="text"
                         value={verifyNotes[p.id] || ''}
                         onChange={(e) => setVerifyNotes((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                        placeholder="Verification note (optional)"
+                        placeholder={t("Verification note (optional)")}
                         className="flex-1 min-h-11 px-3 bg-white dark:bg-gray-900 border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#C8102E] focus:border-transparent"
                         maxLength={500}
                       />
@@ -588,7 +590,7 @@ export function SellerOrderManagementPage() {
                           onClick={() => void verifyPayment(p.id, 'reject')}
                           className="min-h-11 py-2 px-3 bg-white dark:bg-gray-900 border border-red-300 text-red-700 text-xs font-medium rounded-lg disabled:opacity-50 flex items-center justify-center gap-1"
                         >
-                          <X className="w-3.5 h-3.5" /> Reject
+                          <X className="w-3.5 h-3.5" />{" "}{t("Reject")}
                         </button>
                         <button
                           disabled={verifyingId === p.id}
@@ -614,7 +616,7 @@ export function SellerOrderManagementPage() {
           >
             <span className="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
               <Undo2 className="w-4 h-4 text-primary" />
-              Returns queue
+              {t("Returns queue")}
               {returns.length > 0 && (
                 <span className="text-xs bg-primary text-white px-2 py-0.5 rounded-full font-medium">{returns.length}</span>
               )}
@@ -630,7 +632,7 @@ export function SellerOrderManagementPage() {
               {returnsLoading ? (
                 <div className="h-16 bg-gray-100 dark:bg-gray-900 rounded-lg animate-pulse" />
               ) : returns.length === 0 && !returnsError ? (
-                <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 py-2">No return requests touching your goods right now.</p>
+                <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 py-2">{t("No return requests touching your goods right now.")}</p>
               ) : (
                 <>
                   <p className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
@@ -645,9 +647,9 @@ export function SellerOrderManagementPage() {
                         </div>
                         <div className="text-right shrink-0">
                           <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium capitalize ${RETURN_STATUS_CHIP[r.status] || 'bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-300'}`}>
-                            {r.status}
+                            {t(r.status)}
                           </span>
-                          <p className="text-xs font-bold text-primary mt-1">৳{r.sellerShare?.toLocaleString()} <span className="font-normal text-gray-400 dark:text-gray-500 dark:text-gray-400">your share</span></p>
+                          <p className="text-xs font-bold text-primary mt-1">৳{r.sellerShare?.toLocaleString()} <span className="font-normal text-gray-400 dark:text-gray-500 dark:text-gray-400">{t("your share")}</span></p>
                         </div>
                       </div>
                       <div className="space-y-1.5">
@@ -661,7 +663,7 @@ export function SellerOrderManagementPage() {
                                 {it.quantity}/{it.orderedQuantity ?? '?'} {it.unit ?? ''} · ৳{it.estimatedItemValue?.toLocaleString()}
                               </span>
                             </div>
-                            <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">Reason: {it.reason}{it.comments ? ` — “${it.comments}”` : ''}</p>
+                            <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">{t("Reason:")}{" "}{it.reason}{it.comments ? ` — “${it.comments}”` : ''}</p>
                           </div>
                         ))}
                       </div>
@@ -677,10 +679,10 @@ export function SellerOrderManagementPage() {
                           <PackageCheck className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
                           <div className="min-w-0">
                             <p className="text-[11px] font-semibold text-emerald-800">
-                              Goods received · {r.myReceipt.itemsRestored} item line(s) back in stock · ৳{r.myReceipt.restoredValue?.toLocaleString()} restored
+                              {t("Goods received ·")}{" "}{r.myReceipt.itemsRestored} item line(s) back in stock · ৳{r.myReceipt.restoredValue?.toLocaleString()} restored
                             </p>
                             <p className="text-[10px] text-emerald-700 mt-0.5">
-                              Confirmed {format(new Date(r.myReceipt.createdAt), 'MMM dd, HH:mm')}{r.myReceipt.note ? ` — “${r.myReceipt.note}”` : ''}
+                              {t("Confirmed")}{" "}{format(new Date(r.myReceipt.createdAt), 'MMM dd, HH:mm')}{r.myReceipt.note ? ` — “${r.myReceipt.note}”` : ''}
                             </p>
                           </div>
                         </div>
@@ -690,7 +692,7 @@ export function SellerOrderManagementPage() {
                             onClick={() => setReceiptConfirmFor(receiptConfirmFor === r.id ? null : r.id)}
                             className="min-h-11 w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-md transition-colors"
                           >
-                            Confirm receipt of returned goods
+                            {t("Confirm receipt of returned goods")}
                           </button>
                           {receiptConfirmFor === r.id && (
                             <div className="border border-emerald-200 bg-emerald-50/60 rounded-md p-2.5 space-y-2">
@@ -705,7 +707,7 @@ export function SellerOrderManagementPage() {
                                 type="text"
                                 value={receiptNotes[r.id] || ''}
                                 onChange={(e) => setReceiptNotes((prev) => ({ ...prev, [r.id]: e.target.value }))}
-                                placeholder="Inspection note (required for unsellable goods)"
+                                placeholder={t("Inspection note (required for unsellable goods)")}
                                 maxLength={500}
                                 className="w-full min-h-10 bg-white dark:bg-gray-900 border border-gray-300 rounded-md px-3 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               />
@@ -721,7 +723,7 @@ export function SellerOrderManagementPage() {
                                   onClick={() => setReceiptConfirmFor(null)}
                                   className="min-h-10 px-3 bg-white dark:bg-gray-900 border border-gray-300 text-gray-700 dark:text-gray-300 text-xs font-medium rounded-md hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 transition-colors"
                                 >
-                                  Not yet
+                                  {t("Not yet")}
                                 </button>
                               </div>
                             </div>
@@ -740,7 +742,7 @@ export function SellerOrderManagementPage() {
           <Search className="w-5 h-5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
           <input
             type="text"
-            placeholder="Search loaded orders by number or buyer"
+            placeholder={t("Search loaded orders by number or buyer")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-10 pr-4 min-h-11 bg-white dark:bg-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C8102E] focus:border-transparent text-sm"
@@ -784,7 +786,7 @@ export function SellerOrderManagementPage() {
                           STATUS_CHIP[order.status] || 'bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-300'
                         }`}
                       >
-                        {order.status}
+                        {t(order.status)}
                       </span>
                     </div>
                     <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 flex items-center gap-1">
@@ -793,7 +795,7 @@ export function SellerOrderManagementPage() {
                   </div>
                 </div>
 
-                <div className="p-4 cursor-pointer" onClick={() => navigate('seller-order-detail', { orderId: order.orderId })}>
+                <button type="button" className="w-full text-left p-4 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[-2px]" onClick={() => navigate('seller-order-detail', { orderId: order.orderId })}>
                   <div className="flex items-start gap-3 mb-3">
                     <div className="w-16 h-16 bg-gray-100 dark:bg-gray-900 rounded-md flex-shrink-0 overflow-hidden">
                       {order.items?.[0]?.imageUrl && (
@@ -805,7 +807,7 @@ export function SellerOrderManagementPage() {
                         {order.buyerCompanyName || order.buyerName}
                       </p>
                       <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1 line-clamp-1">
-                        {order.items?.length} line(s) • {order.moqPackCount} units
+                        {order.items?.length} line(s) • {order.moqPackCount}{" "}{t("units")}
                         {order.items?.[0]?.unit ? ` • per ${order.items[0].unit}` : ''}
                       </p>
                       <p className="text-primary font-semibold text-sm mt-1">
@@ -822,10 +824,10 @@ export function SellerOrderManagementPage() {
                           : 'border-orange-200 text-orange-700'
                       }`}
                     >
-                      Payment: {order.paymentStatus}
+                      {t("Payment:")}{" "}{t(order.paymentStatus)}
                     </span>
                   </div>
-                </div>
+                </button>
 
                 <div className="p-3 bg-gray-50 dark:bg-gray-950 border-t border-gray-100 dark:border-gray-800 grid grid-cols-2 gap-2">
                   {order.status === 'pending' && (
@@ -834,13 +836,13 @@ export function SellerOrderManagementPage() {
                         className="min-h-11 py-2 px-4 bg-white dark:bg-gray-900 border border-primary text-primary text-sm font-medium rounded-lg"
                         onClick={() => navigate('seller-order-cancellation', { orderId: order.orderId })}
                       >
-                        Reject
+                        {t("Reject")}
                       </button>
                       <button
                         className="min-h-11 py-2 px-4 bg-primary text-white text-sm font-medium rounded-lg"
                         onClick={() => void acceptOrder(order.orderId)}
                       >
-                        Accept Order
+                        {t("Accept Order")}
                       </button>
                     </>
                   )}
@@ -849,7 +851,7 @@ export function SellerOrderManagementPage() {
                       className="col-span-2 min-h-11 py-2 px-4 bg-primary text-white text-sm font-medium rounded-lg"
                       onClick={() => navigate('seller-order-fulfillment', { orderId: order.orderId })}
                     >
-                      Book Courier
+                      {t("Book Courier")}
                     </button>
                   )}
                   {order.status !== 'pending' && order.status !== 'confirmed' && order.status !== 'packed' && (
@@ -857,7 +859,7 @@ export function SellerOrderManagementPage() {
                       className="col-span-2 min-h-11 py-2 px-4 bg-white dark:bg-gray-900 border border-gray-300 text-gray-700 dark:text-gray-300 text-sm font-medium rounded-lg"
                       onClick={() => navigate('seller-order-detail', { orderId: order.orderId })}
                     >
-                      View Details
+                      {t("View Details")}
                     </button>
                   )}
                 </div>

@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -116,6 +117,7 @@ function formatDate(iso: string | null | undefined): string {
 }
 
 export function RfqListPage() {
+  const {t,language}=useWebLocale()
   const { navigate, goBack } = useNavigationStore()
   const { isAuthenticated } = useAuthStore()
 
@@ -385,15 +387,15 @@ export function RfqListPage() {
       <div className="min-h-screen bg-[#F8F9FA] dark:bg-gray-950 flex items-center justify-center p-4">
         <div className="bg-white dark:bg-gray-900 rounded-2xl border border-[#E0E0E0] dark:border-gray-800 p-8 flex flex-col items-center gap-3 text-center shadow-sm max-w-sm w-full">
           <LogIn className="w-8 h-8 text-primary" />
-          <p className="text-sm font-semibold text-[#1A1A1A] dark:text-white">Sign in to view your quote requests</p>
+          <p className="text-sm font-semibold text-[#1A1A1A] dark:text-white">{t("Sign in to view your quote requests")}</p>
           <p className="text-xs text-[#6B7280] dark:text-gray-400 max-w-[260px]">
-            Your RFQ history and supplier quotes are tied to your account.
+            {t("Your RFQ history and supplier quotes are tied to your account.")}
           </p>
           <button
             onClick={() => navigate('login')}
             className="mt-1 px-6 min-h-11 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-lg"
           >
-            Sign In
+            {t("Sign In")}
           </button>
         </div>
       </div>
@@ -417,7 +419,7 @@ export function RfqListPage() {
         <button
           onClick={goBack}
           className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-          aria-label="Go back"
+          aria-label={t("Go back")}
         >
           <ArrowLeft className="h-5 w-5 text-primary" />
         </button>
@@ -426,14 +428,14 @@ export function RfqListPage() {
           <button
             onClick={() => navigate('help-center')}
             className="p-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-            aria-label="Help"
+            aria-label={t("Help")}
           >
             <HelpCircle className="h-5 w-5 text-[#6B7280] dark:text-gray-400" />
           </button>
           <button
             onClick={() => navigate('quote-request')}
             className="p-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-            aria-label="New quote request"
+            aria-label={t("New quote request")}
           >
             <Plus className="h-5 w-5 text-primary" />
           </button>
@@ -443,8 +445,8 @@ export function RfqListPage() {
       <div className="max-w-md mx-auto px-4 pt-4 space-y-4 md:max-w-4xl md:px-6 md:py-6">
         <div className="hidden md:flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-black text-[#1A1A1A] dark:text-white tracking-tight">My Quote Requests</h1>
-            <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">Track RFQs and supplier responses in one place.</p>
+            <h1 className="text-2xl font-black text-[#1A1A1A] dark:text-white tracking-tight">{t("My Quote Requests")}</h1>
+            <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">{t("Track RFQs and supplier responses in one place.")}</p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -452,25 +454,25 @@ export function RfqListPage() {
               className="inline-flex items-center gap-1.5 min-h-11 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-lg"
             >
               <Plus className="h-4 w-4" />
-              New RFQ
+              {t("New RFQ")}
             </button>
             <button
               onClick={() => navigate('help-center')}
               className="p-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-              aria-label="Help"
+              aria-label={t("Help")}
             >
               <HelpCircle className="h-5 w-5 text-[#6B7280] dark:text-gray-400" />
             </button>
           </div>
         </div>
         <div className="text-center">
-          <h1 className="text-xl font-black text-[#1A1A1A] dark:text-white tracking-tight">My Quote Requests</h1>
-          <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">Track RFQs and supplier responses in one place.</p>
+          <h1 className="text-xl font-black text-[#1A1A1A] dark:text-white tracking-tight">{t("My Quote Requests")}</h1>
+          <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">{t("Track RFQs and supplier responses in one place.")}</p>
         </div>
 
         {/* ─── Loading / Error States ─── */}
         {isLoading && (
-          <PageLoader label="Loading requests…" />
+          <PageLoader label={t("Loading requests…")} />
         )}
         {!isLoading && loadError && (
           <div className="flex flex-col items-center gap-3 py-8">
@@ -480,23 +482,23 @@ export function RfqListPage() {
               onClick={() => { setIsLoading(true); setLoadError(null); void loadList() }}
               className="mt-1 px-6 min-h-11 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-lg"
             >
-              Retry
+              {t("Retry")}
             </button>
           </div>
         )}
         {!isLoading && !loadError && rfqs.length === 0 && (
           <div className="bg-white dark:bg-gray-900 rounded-2xl border border-[#E0E0E0] dark:border-gray-800 p-8 flex flex-col items-center gap-3 text-center shadow-sm">
             <FileText className="w-8 h-8 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-            <p className="text-sm font-semibold text-[#1A1A1A] dark:text-white">No quote requests yet</p>
+            <p className="text-sm font-semibold text-[#1A1A1A] dark:text-white">{t("No quote requests yet")}</p>
             <p className="text-xs text-[#6B7280] dark:text-gray-400 max-w-[260px]">
-              Start a new RFQ, or open any product and tap &ldquo;Request Quote&rdquo;.
+              {t("Start a new RFQ, or open any product and tap “Request Quote”.")}
             </p>
             <button
               onClick={() => navigate('quote-request')}
               className="mt-1 inline-flex items-center gap-1.5 px-6 min-h-11 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-lg"
             >
               <Plus className="h-4 w-4" />
-              New RFQ
+              {t("New RFQ")}
             </button>
           </div>
         )}
@@ -538,7 +540,7 @@ export function RfqListPage() {
                       style={{ color: meta.color, backgroundColor: meta.bg, borderColor: meta.border }}
                     >
                       <StatusIcon className="h-3 w-3" />
-                      {rfq.status}
+                      {t(rfq.status)}
                     </span>
                     <ChevronDown
                       className={`h-4 w-4 shrink-0 text-[#9CA3AF] dark:text-gray-500 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
@@ -561,7 +563,7 @@ export function RfqListPage() {
                     <div className="mt-2">
                       <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
                         <PackageCheck className="h-3 w-3" />
-                        Order placed · {rfq.convertedOrderNumber}
+                        {t("Order placed ·")}{" "}{rfq.convertedOrderNumber}
                       </span>
                     </div>
                   )}
@@ -587,15 +589,15 @@ export function RfqListPage() {
 
                         {/* Meta */}
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#6B7280] dark:text-gray-400">
-                          {rfq.deliveryCity && <span>Deliver to: {rfq.deliveryCity}</span>}
-                          {rfq.deadline && <span>Deadline: {formatDate(rfq.deadline)}</span>}
-                          {rfq.categorySlug && <span>Category: {rfq.categorySlug}</span>}
+                          {rfq.deliveryCity && <span>{t("Deliver to:")}{" "}{rfq.deliveryCity}</span>}
+                          {rfq.deadline && <span>{t("Deadline:")}{" "}{formatDate(rfq.deadline)}</span>}
+                          {rfq.categorySlug && <span>{t("Category:")}{" "}{rfq.categorySlug}</span>}
                         </div>
 
                         {/* Items */}
                         {rfq.items && rfq.items.length > 0 && (
                           <div className="space-y-1.5">
-                            <p className="text-[10px] font-bold uppercase tracking-wide text-[#9CA3AF] dark:text-gray-500">Items</p>
+                            <p className="text-[10px] font-bold uppercase tracking-wide text-[#9CA3AF] dark:text-gray-500">{t("Items")}</p>
                             {rfq.items.map((item) => (
                               <div
                                 key={item.id}
@@ -610,7 +612,7 @@ export function RfqListPage() {
                                 <div className="shrink-0 text-right text-[#4B5563] dark:text-gray-300">
                                   <p>{item.quantity.toLocaleString()} {item.unit}</p>
                                   {typeof item.targetPrice === 'number' && (
-                                    <p className="text-[11px] text-[#6B7280] dark:text-gray-400">target {formatBDT(item.targetPrice)}</p>
+                                    <p className="text-[11px] text-[#6B7280] dark:text-gray-400">{t("target")}{" "}{formatBDT(item.targetPrice)}</p>
                                   )}
                                 </div>
                               </div>
@@ -622,7 +624,7 @@ export function RfqListPage() {
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
                             <p className="text-[10px] font-bold uppercase tracking-wide text-[#9CA3AF] dark:text-gray-500">
-                              Quotes{typeof detail?.quoteCount === 'number' ? ` (${detail.quoteCount})` : ''}
+                              {t("Quotes")}{typeof detail?.quoteCount === 'number' ? ` (${detail.quoteCount})` : ''}
                             </p>
                             {/* Live indicator — only claims a live connection that actually exists */}
                             {isExpanded && (connected || denied) && (
@@ -636,7 +638,7 @@ export function RfqListPage() {
                           {detailLoading && (
                             <div className="flex items-center gap-2 py-6 justify-center">
                               <Loader2 className="w-4 h-4 text-primary animate-spin" />
-                              <p className="text-xs text-[#6B7280] dark:text-gray-400">Loading quotes...</p>
+                              <p className="text-xs text-[#6B7280] dark:text-gray-400">{t("Loading quotes...")}</p>
                             </div>
                           )}
 
@@ -649,7 +651,7 @@ export function RfqListPage() {
 
                           {!detailLoading && !detailError && detail && detail.quotes.length === 0 && (
                             <div className="bg-[#F8F9FA] dark:bg-gray-950 rounded-lg px-3 py-4 text-center">
-                              <p className="text-xs font-semibold text-[#1A1A1A] dark:text-white">No quotes yet — sellers see this RFQ in their inbox.</p>
+                              <p className="text-xs font-semibold text-[#1A1A1A] dark:text-white">{t("No quotes yet — sellers see this RFQ in their inbox.")}</p>
                             </div>
                           )}
 
@@ -674,7 +676,7 @@ export function RfqListPage() {
                                         className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full"
                                         style={{ color: qMeta.color, backgroundColor: qMeta.bg }}
                                       >
-                                        {quote.status}
+                                        {t(quote.status)}
                                       </span>
                                     </div>
 
@@ -682,9 +684,7 @@ export function RfqListPage() {
                                       <span className="font-semibold text-[#1A1A1A] dark:text-white">
                                         {formatBDT(quote.pricePerUnit)} <span className="font-normal text-[#6B7280] dark:text-gray-400">/ {skuOffer?offerUnitLabel(skuOffer):rfq.unit||'unit'}</span>
                                       </span>
-                                      <span>
-                                        {formatBDT(quote.totalPrice)} <span className="text-[#6B7280] dark:text-gray-400">total</span>
-                                      </span>
+                                      {skuOffer?<span>{formatBDT(skuOffer.totalPrice)} <span className="text-[#6B7280] dark:text-gray-400">{t("Goods subtotal (excludes delivery)")}</span></span>:<span>{t("Inquiry-only price; no orderable total")}</span>}
                                       <span className="inline-flex items-center gap-1">
                                         <Truck className="h-3 w-3 text-[#9CA3AF] dark:text-gray-500" />
                                         {typeof quote.deliveryDays === 'number' ? `${quote.deliveryDays} day${quote.deliveryDays === 1 ? '' : 's'}` : 'Delivery time not given'}
@@ -693,12 +693,12 @@ export function RfqListPage() {
                                     </div>
 
                                     {skuOffer ? <div className="space-y-1 rounded-lg border bg-muted/40 p-2.5 text-xs" data-testid="rfq-agreed-sku">
-                                      <p className="font-bold">{quote.offer?'Specific marketplace SKU offer':'Linked listing quote'} · revision {quote.revision}</p>
+                                      <p className="font-bold">{t(quote.offer?'Specific marketplace SKU offer':'Linked listing quote')}{" "}{t("· revision")}{" "}{quote.revision}</p>
                                       <p className="break-words font-semibold">{skuOffer.productName}{skuOffer.productSku?` · ${skuOffer.productSku}`:''}</p>
                                       {skuOffer.variantId&&<p>{skuOffer.variantName}: {skuOffer.variantValue}{skuOffer.variantSku?` · ${skuOffer.variantSku}`:''}</p>}
-                                      <p>{skuOffer.quantity} {offerUnitLabel(skuOffer)} · {formatBDT(skuOffer.pricePerUnit)} per {offerUnitLabel(skuOffer)} · goods {formatBDT(skuOffer.totalPrice)}</p>
-                                      <p className="text-muted-foreground">Delivery is arranged separately. Accept only these exact product and price terms.</p>
-                                    </div> : <p className="rounded-lg bg-muted p-2 text-xs text-muted-foreground">Inquiry only · This quote does not include an agreed orderable marketplace SKU. Acceptance cannot create a marketplace order.</p>}
+                                      <p>{skuOffer.quantity} {offerUnitLabel(skuOffer)} · {formatBDT(skuOffer.pricePerUnit)}{" "}{t("per")}{" "}{offerUnitLabel(skuOffer)}{" "}{t("· goods")}{" "}{formatBDT(skuOffer.totalPrice)}</p>
+                                      <p className="text-muted-foreground">{t("Delivery is arranged separately. Accept only these exact product and price terms.")}</p>
+                                    </div> : <p className="rounded-lg bg-muted p-2 text-xs text-muted-foreground">{t("Inquiry only · This quote does not include an agreed orderable marketplace SKU. Acceptance cannot create a marketplace order.")}</p>}
 
                                     {quote.message && (
                                       <div className="flex gap-1.5 text-[11px] text-[#4B5563] dark:text-gray-300 bg-[#F8F9FA] dark:bg-gray-950 rounded-lg px-2.5 py-1.5">
@@ -722,7 +722,7 @@ export function RfqListPage() {
                                               ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
                                               : 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                           }`}
-                                          aria-label={isArmed && armed?.action === 'accept' ? 'Confirm accept quote' : 'Accept quote'}
+                                          aria-label={t(isArmed && armed?.action === 'accept' ? 'Confirm accept quote' : 'Accept quote')}
                                         >
                                           {isActing ? (
                                             <Loader2 className="h-4 w-4 animate-spin mx-auto" />
@@ -769,10 +769,10 @@ export function RfqListPage() {
                               <PackageCheck className="h-4 w-4 text-emerald-700 mt-0.5 shrink-0" />
                               <div className="text-xs">
                                 <p className="font-bold text-emerald-800">
-                                  Order placed{rfq.convertedOrderNumber ? ` · ${rfq.convertedOrderNumber}` : ''}
+                                  {t("Order placed")}{rfq.convertedOrderNumber ? ` · ${rfq.convertedOrderNumber}` : ''}
                                 </p>
                                 <p className="text-[11px] text-emerald-700 mt-0.5">
-                                  The accepted quote became a real order — track it in your orders.
+                                  {t("The accepted quote became a real order — track it in your orders.")}
                                 </p>
                               </div>
                             </div>
@@ -780,10 +780,10 @@ export function RfqListPage() {
                             <button
                               onClick={() => openConvertDialog(rfq.id, acceptedQuote)}
                               className="w-full inline-flex items-center justify-center gap-1.5 min-h-11 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-bold rounded-lg transition-colors"
-                              aria-label="Convert accepted quote to order"
+                              aria-label={t("Convert accepted quote to order")}
                             >
                               <ShoppingBag className="h-4 w-4" />
-                              Convert to order
+                              {t("Convert to order")}
                             </button>
                           ) : acceptedQuote ? (
                             <p className="text-[11px] text-[#6B7280] dark:text-gray-400 bg-[#F8F9FA] dark:bg-gray-950 rounded-lg px-3 py-2">
@@ -794,7 +794,7 @@ export function RfqListPage() {
 
                         {/* Row data fallback while detail loads keeps meta honest */}
                         {!detailLoading && !detailError && !detail && (
-                          <p className="text-[11px] text-[#6B7280] dark:text-gray-400">Quotes will load here.</p>
+                          <p className="text-[11px] text-[#6B7280] dark:text-gray-400">{t("Quotes will load here.")}</p>
                         )}
                       </div>
                     </motion.div>
@@ -817,10 +817,10 @@ export function RfqListPage() {
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-sm font-black text-[#1A1A1A] dark:text-white">
                 <ShoppingBag className="h-4 w-4 text-primary" />
-                Convert to order
+                {t("Convert to order")}
               </DialogTitle>
               <DialogDescription className="text-xs text-[#6B7280] dark:text-gray-400">
-                This places a real order from the accepted quote.
+                {t("This places a real order from the accepted quote.")}
               </DialogDescription>
             </DialogHeader>
 
@@ -830,22 +830,22 @@ export function RfqListPage() {
                   <div className="space-y-1 border-b pb-2">
                     <p className="font-bold break-words">{convertTarget.offer.productName}{convertTarget.offer.productSku?` · ${convertTarget.offer.productSku}`:''}</p>
                     {convertTarget.offer.variantId&&<p>{convertTarget.offer.variantName}: {convertTarget.offer.variantValue}{convertTarget.offer.variantSku?` · ${convertTarget.offer.variantSku}`:''}</p>}
-                    <p className="text-muted-foreground">Accepted quote revision {convertTarget.quote.revision}</p>
+                    <p className="text-muted-foreground">{t("Accepted quote revision")}{" "}{convertTarget.quote.revision}</p>
                   </div>
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[#6B7280] dark:text-gray-400">Quantity</span>
+                    <span className="text-[#6B7280] dark:text-gray-400">{t("Quantity")}</span>
                     <span className="font-bold text-[#1A1A1A] dark:text-white">
                       {convertTarget.quantity.toLocaleString()} {convertTarget.unit}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[#6B7280] dark:text-gray-400">Negotiated price</span>
+                    <span className="text-[#6B7280] dark:text-gray-400">{t("Negotiated price")}</span>
                     <span className="font-bold text-[#1A1A1A] dark:text-white">
                       {formatBDT(convertTarget.quote.pricePerUnit)} / {convertTarget.unit}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-3 border-t border-gray-200 dark:border-gray-800 pt-1.5">
-                    <span className="text-[#6B7280] dark:text-gray-400">Goods subtotal (excludes delivery)</span>
+                    <span className="text-[#6B7280] dark:text-gray-400">{t("Goods subtotal (excludes delivery)")}</span>
                     <span className="font-black text-primary">
                       {formatBDT(convertTarget.offer.totalPrice)}
                     </span>
@@ -860,29 +860,28 @@ export function RfqListPage() {
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[#6B7280] dark:text-gray-400">Supplier</span>
+                    <span className="text-[#6B7280] dark:text-gray-400">{t("Supplier")}</span>
                     <span className="max-w-[60%] truncate text-right font-semibold text-[#1A1A1A] dark:text-white">
                       {convertTarget.quote.supplier?.displayName || 'Quoted supplier'}
                     </span>
                   </div>
                 </div>
                 <p className="text-[11px] leading-relaxed text-[#6B7280] dark:text-gray-400">
-                  The order uses the negotiated quote price, not the list price. Stock is reserved
-                  immediately and this request is marked converted — this cannot be undone.
+                  {t("The order uses the negotiated quote price, not the list price. Stock is reserved immediately and this request is marked converted — this cannot be undone.")}
                 </p>
                 <label className="block font-semibold" htmlFor="rfq-address">Delivery address</label>
                 <select id="rfq-address" className="w-full rounded-lg border bg-background p-2 min-h-11" value={deliveryAddressId} onChange={e=>setDeliveryAddressId(e.target.value)}>
                   <option value="">{addressLoading?'Loading addresses…':'Choose a saved address'}</option>
                   {addresses.map(a=><option key={a.id} value={a.id}>{a.label} · {a.addressLine1 || a.address_line1} · {a.city}</option>)}
                 </select>
-                {!addressLoading && addresses.length===0 && <p>No saved address. Add one from your account before placing the order.</p>}
-                <label className="flex items-start gap-2 leading-relaxed"><input type="checkbox" className="mt-1 h-4 w-4" checked={shippingConsent} onChange={e=>setShippingConsent(e.target.checked)} />I understand delivery costs are not included and will agree the amount with the supplier separately.</label>
+                {!addressLoading && addresses.length===0 && <p>{t("No saved address. Add one from your account before placing the order.")}</p>}
+                <label className="flex items-start gap-2 leading-relaxed"><input type="checkbox" className="mt-1 h-4 w-4" checked={shippingConsent} onChange={e=>setShippingConsent(e.target.checked)} />{t("I understand delivery costs are not included and will agree the amount with the supplier separately.")}</label>
                 {convertError && (
                   <div className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] dark:bg-rose-950/30 px-3 py-2 space-y-0.5">
                     <p className="text-[11px] font-semibold text-primary">{convertError}</p>
                     {convertAvailable != null && (
                       <p className="text-[11px] text-primary">
-                        Only {convertAvailable.toLocaleString()} {convertTarget.unit} available right now.
+                        {t("Only")}{" "}{convertAvailable.toLocaleString()} {convertTarget.unit}{" "}{t("available right now.")}
                       </p>
                     )}
                   </div>
@@ -896,7 +895,7 @@ export function RfqListPage() {
                 disabled={converting}
                 className="min-h-11 px-4 rounded-lg border border-[#E0E0E0] dark:border-gray-800 bg-white dark:bg-gray-900 text-xs font-bold text-[#4B5563] dark:text-gray-300 hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                Cancel
+                {t("Cancel")}
               </button>
               <button
                 onClick={() => void executeConvert()}

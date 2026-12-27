@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -107,6 +108,7 @@ const QUICK_ADMIN_ACTIONS = [
 
 // ─── Component ────────────────────────────────────────────────
 export function AdminDashboardPage() {
+  const {t,language}=useWebLocale()
   const { navigate } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
   const { user, isAuthenticated } = useAuthStore()
@@ -168,7 +170,7 @@ export function AdminDashboardPage() {
   if (!authChecking && !isAuthenticated) {
     return (
       <AccountGate
-        title="Sign in to view the admin dashboard"
+        title={t("Sign in to view the admin dashboard")}
         message="Platform metrics, order receipts, and approval queues belong to administrator accounts. Sign in to continue."
       />
     )
@@ -176,7 +178,7 @@ export function AdminDashboardPage() {
   if (!authChecking && isAuthenticated && user && !isAdmin) {
     return (
       <AccountGate
-        title="Admin accounts only"
+        title={t("Admin accounts only")}
         message={`The admin dashboard belongs to administrator accounts — you are signed in as a ${user.userType}.`}
       />
     )
@@ -184,7 +186,7 @@ export function AdminDashboardPage() {
   if (sessionExpired) {
     return (
       <AccountGate
-        title="Session expired"
+        title={t("Session expired")}
         message="Your admin session has ended. Sign in again with an administrator account to view platform metrics."
       />
     )
@@ -195,7 +197,7 @@ export function AdminDashboardPage() {
         <div className="text-center space-y-3 max-w-md">
           <AlertTriangle className="h-10 w-10 mx-auto text-primary" />
           <p className="text-sm font-bold">{loadError}</p>
-          <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)}>Retry</Button>
+          <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)}>{t("Retry")}</Button>
         </div>
       </div>
     )
@@ -207,14 +209,14 @@ export function AdminDashboardPage() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="sm" onClick={() => navigate('home')} className="text-muted-foreground hover:text-primary">
-            <ArrowRight className="h-4 w-4 mr-1 rotate-180" /> Home
+            <ArrowRight className="h-4 w-4 mr-1 rotate-180" />{" "}{t("Home")}
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Admin Dashboard</h1>
-            <p className="text-muted-foreground text-sm">Platform overview & management</p>
+            <h1 className="text-2xl font-bold tracking-tight">{t("Admin Dashboard")}</h1>
+            <p className="text-muted-foreground text-sm">{t("Platform overview & management")}</p>
           </div>
         </div>
-        <Badge className="bg-primary hover:bg-[#C62828] dark:hover:bg-primary/90 text-white">Admin Panel</Badge>
+        <Badge className="bg-primary hover:bg-[#C62828] dark:hover:bg-primary/90 text-white">{t("Admin Panel")}</Badge>
       </div>
 
       {/* KPI Cards */}
@@ -261,22 +263,22 @@ export function AdminDashboardPage() {
           const badgeVal = action.badgeKey ? data?.pendingApprovals[action.badgeKey as keyof typeof data.pendingApprovals] : null
           return (
             <motion.div key={action.title} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.3 + index * 0.05 }}>
-              <Card className="hover:shadow-lg transition-all cursor-pointer group overflow-hidden" onClick={() => navigate(action.page)}>
+              <button type="button" className="w-full text-left bg-card border border-border rounded-xl hover:shadow-lg transition-all focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 group overflow-hidden" onClick={() => navigate(action.page)}>
                 <CardContent className="p-5 relative">
                   <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-[#E53935] to-[#C62828] opacity-10 rounded-bl-[80px]" />
                   <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-[#E53935] to-[#C62828] flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
                     <action.icon className="h-6 w-6 text-white" />
                   </div>
-                  <h3 className="font-semibold text-sm">{action.title}</h3>
-                  <p className="text-xs text-muted-foreground mt-1">{action.description}</p>
+                  <h3 className="font-semibold text-sm">{t(action.title)}</h3>
+                  <p className="text-xs text-muted-foreground mt-1">{t(action.description)}</p>
                   {badgeVal != null && badgeVal > 0 && (
-                    <Badge className="mt-2 text-xs bg-primary text-white">{badgeVal} pending</Badge>
+                    <Badge className="mt-2 text-xs bg-primary text-white">{badgeVal} {t("pending")}</Badge>
                   )}
                   <div className="flex items-center gap-1 mt-3 text-primary text-xs font-medium group-hover:gap-2 transition-all">
-                    <span>Go</span> <ChevronRight className="h-3 w-3" />
+                    <span>{t("Go")}</span> <ChevronRight className="h-3 w-3" />
                   </div>
                 </CardContent>
-              </Card>
+              </button>
             </motion.div>
           )
         })}
@@ -286,8 +288,8 @@ export function AdminDashboardPage() {
       <Card className="border-red-100">
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2"><TrendingUp className="h-5 w-5 text-primary" /> Growth Metrics — Last 6 Months</CardTitle>
-            <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-red-50" onClick={() => navigate('admin-analytics')}>View Full Analytics</Button>
+            <CardTitle className="flex items-center gap-2"><TrendingUp className="h-5 w-5 text-primary" />{" "}{t("Growth Metrics — Last 6 Months")}</CardTitle>
+            <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-red-50" onClick={() => navigate('admin-analytics')}>{t("View Full Analytics")}</Button>
           </div>
         </CardHeader>
         <CardContent>
@@ -298,7 +300,7 @@ export function AdminDashboardPage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <p className="text-xs font-semibold text-muted-foreground mb-2">Monthly Registrations</p>
+                <p className="text-xs font-semibold text-muted-foreground mb-2">{t("Monthly Registrations")}</p>
                 <div className="h-[160px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={data?.growthData ?? []}>
@@ -312,7 +314,7 @@ export function AdminDashboardPage() {
                 </div>
               </div>
               <div>
-                <p className="text-xs font-semibold text-muted-foreground mb-2">Order Volume</p>
+                <p className="text-xs font-semibold text-muted-foreground mb-2">{t("Order Volume")}</p>
                 <div className="h-[160px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data?.growthData ?? []}>
@@ -349,14 +351,14 @@ export function AdminDashboardPage() {
         {/* Recent Activity */}
         <Card className="lg:col-span-2 border-red-100">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2"><Clock className="h-5 w-5 text-primary" /> Recent Activity</CardTitle>
-            <CardDescription>Latest platform events</CardDescription>
+            <CardTitle className="flex items-center gap-2"><Clock className="h-5 w-5 text-primary" />{" "}{t("Recent Activity")}</CardTitle>
+            <CardDescription>{t("Latest platform events")}</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
               <div className="space-y-3">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-14 rounded-lg" />)}</div>
             ) : data?.recentActivity.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">No recent activity</p>
+              <p className="text-sm text-muted-foreground text-center py-8">{t("No recent activity")}</p>
             ) : (
               <div className="space-y-3 max-h-[400px] overflow-y-auto">
                 {data?.recentActivity.map((activity, i) => {
@@ -379,7 +381,7 @@ export function AdminDashboardPage() {
         {/* Pending Approvals */}
         <Card className="border-red-100">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2"><AlertCircle className="h-5 w-5 text-primary" /> Pending Approvals</CardTitle>
+            <CardTitle className="flex items-center gap-2"><AlertCircle className="h-5 w-5 text-primary" />{" "}{t("Pending Approvals")}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {loading ? (
@@ -388,21 +390,21 @@ export function AdminDashboardPage() {
               <>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <p className="text-sm font-semibold">Supplier Verification</p>
-                    <Badge className="bg-primary text-white text-xs">{data?.pendingApprovals.supplierVerification || 0} pending</Badge>
+                    <p className="text-sm font-semibold">{t("Supplier Verification")}</p>
+                    <Badge className="bg-primary text-white text-xs">{data?.pendingApprovals.supplierVerification || 0}{" "}{t("pending")}</Badge>
                   </div>
                   <Button variant="outline" size="sm" className="w-full border-primary text-primary hover:bg-red-50 text-xs" onClick={() => navigate('admin-suppliers')}>
-                    Review All
+                    {t("Review All")}
                   </Button>
                 </div>
                 <Separator />
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <p className="text-sm font-semibold">Product Approval</p>
-                    <Badge className="bg-primary text-white text-xs">{data?.pendingApprovals.productApproval || 0} pending</Badge>
+                    <p className="text-sm font-semibold">{t("Product Approval")}</p>
+                    <Badge className="bg-primary text-white text-xs">{data?.pendingApprovals.productApproval || 0}{" "}{t("pending")}</Badge>
                   </div>
                   <Button variant="outline" size="sm" className="w-full border-primary text-primary hover:bg-red-50 text-xs" onClick={() => navigate('admin-products')}>
-                    Review All
+                    {t("Review All")}
                   </Button>
                 </div>
               </>
@@ -416,13 +418,13 @@ export function AdminDashboardPage() {
         {/* Top Regions */}
         <Card className="border-red-100">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" /> Active Regions</CardTitle>
+            <CardTitle className="flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" />{" "}{t("Active Regions")}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             {loading ? (
               <div className="space-y-3">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-8" />)}</div>
             ) : data?.topRegions.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">No region data yet</p>
+              <p className="text-sm text-muted-foreground text-center py-8">{t("No region data yet")}</p>
             ) : (
               data?.topRegions.map((region) => (
                 <div key={region.region} className="flex items-center gap-3">
@@ -442,24 +444,24 @@ export function AdminDashboardPage() {
         <Card className="border-red-100">
           <CardHeader>
             <div className="flex items-center justify-between">
-              <CardTitle className="flex items-center gap-2"><LayoutDashboard className="h-5 w-5 text-primary" /> Category Breakdown</CardTitle>
-              <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-red-50" onClick={() => navigate('admin-categories')}>Manage</Button>
+              <CardTitle className="flex items-center gap-2"><LayoutDashboard className="h-5 w-5 text-primary" />{" "}{t("Category Breakdown")}</CardTitle>
+              <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-red-50" onClick={() => navigate('admin-categories')}>{t("Manage")}</Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-3">
             {loading ? (
               <div className="space-y-3">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-14 rounded-lg" />)}</div>
             ) : data?.categoryBreakdown.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">No category data yet</p>
+              <p className="text-sm text-muted-foreground text-center py-8">{t("No category data yet")}</p>
             ) : (
               data?.categoryBreakdown.map((cat) => (
-                <div key={cat.category} className="flex items-center gap-3 p-3 rounded-lg border hover:bg-red-50/20 transition-colors cursor-pointer" onClick={() => navigate('admin-categories')}>
+                <button type="button" key={cat.category} className="w-full text-left flex items-center gap-3 p-3 min-h-11 rounded-lg border hover:bg-red-50/20 transition-colors focus-visible:outline-2 focus-visible:outline-primary" onClick={() => navigate('admin-categories')}>
                   <div className="h-8 w-8 rounded-lg bg-red-50 flex items-center justify-center shrink-0"><Package className="h-4 w-4 text-primary" /></div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium">{cat.category}</p>
-                    <p className="text-xs text-muted-foreground">{cat.products} products</p>
+                    <p className="text-xs text-muted-foreground">{cat.products} {t('products')}</p>
                   </div>
-                </div>
+                </button>
               ))
             )}
           </CardContent>

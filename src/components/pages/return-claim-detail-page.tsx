@@ -47,6 +47,7 @@
  *     rail) and the Upload Inspection Photos button (no seller-side photo
  *     rail exists) with the real reason — no theater success.
  */
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -138,6 +139,7 @@ function formatBytes(n: number): string {
 }
 
 export function ReturnClaimDetailPage() {
+  const {t,language}=useWebLocale()
   const { goBack, navigate, pageParams } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
   const returnId = pageParams?.returnId || pageParams?.id || '';
@@ -283,12 +285,12 @@ export function ReturnClaimDetailPage() {
         <div className="md:hidden sticky top-0 z-10 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-4 py-3 flex items-center gap-3">
           <button
             onClick={goBack}
-            aria-label="Go back"
+            aria-label={t("Go back")}
             className="min-h-11 min-w-11 p-2 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 rounded-full flex items-center justify-center"
           >
             <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
           </button>
-          <h1 className="text-lg font-bold text-gray-900 dark:text-gray-100">Return Inspection</h1>
+          <h1 className="text-lg font-bold text-gray-900 dark:text-gray-100">{t("Return Inspection")}</h1>
         </div>
         <div className="p-4 md:max-w-3xl md:mx-auto md:pt-8">
           <div className="bg-white dark:bg-gray-900 p-6 rounded-xl border border-gray-100 dark:border-gray-800 shadow-sm text-center space-y-4">
@@ -315,7 +317,7 @@ export function ReturnClaimDetailPage() {
                 onClick={load}
                 className="min-h-11 px-4 border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 rounded-lg text-sm font-medium hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 inline-flex items-center justify-center gap-2"
               >
-                <RefreshCw className="w-4 h-4" /> Retry
+                <RefreshCw className="w-4 h-4" />{" "}{t("Retry")}
               </button>
             </div>
           </div>
@@ -348,15 +350,15 @@ export function ReturnClaimDetailPage() {
       <header className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-4 py-3 sticky top-0 z-10 flex items-center md:px-6 md:max-w-3xl md:mx-auto">
         <button
           onClick={goBack}
-          aria-label="Go back"
+          aria-label={t("Go back")}
           className="md:hidden p-1 -ml-1 min-h-11 min-w-11 flex items-center justify-center text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 rounded-full"
         >
           <ArrowLeft className="w-6 h-6" />
         </button>
         <div className="min-w-0">
-          <h1 className="text-lg font-bold text-gray-900 dark:text-gray-100 truncate">Return Inspection</h1>
+          <h1 className="text-lg font-bold text-gray-900 dark:text-gray-100 truncate">{t("Return Inspection")}</h1>
           <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 truncate">
-            Claim <span className="font-mono">{ret.returnNumber}</span>
+            {t("Claim")}{" "}<span className="font-mono">{ret.returnNumber}</span>
           </p>
         </div>
       </header>
@@ -369,24 +371,24 @@ export function ReturnClaimDetailPage() {
               <span
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${statusMeta.tone}`}
               >
-                <StatusIcon className="w-3.5 h-3.5" /> {statusMeta.label}
+                <StatusIcon className="w-3.5 h-3.5" /> {t(statusMeta.label)}
               </span>
             </div>
             {ret.orderNumber && (
               <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                Order <span className="font-mono text-gray-700 dark:text-gray-300">{ret.orderNumber}</span>
+                {t("Order")}{" "}<span className="font-mono text-gray-700 dark:text-gray-300">{ret.orderNumber}</span>
               </p>
             )}
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-2">
-            Filed {new Date(ret.createdAt).toLocaleString()}
+            {t("Filed")}{" "}{new Date(ret.createdAt).toLocaleString()}
             {ret.resolvedAt && (
-              <> · Resolved {new Date(ret.resolvedAt).toLocaleString()}</>
+              <>{" "}{t("· Resolved")}{" "}{new Date(ret.resolvedAt).toLocaleString()}</>
             )}
           </p>
           {ret.resolutionNote && (
             <div className="mt-3 p-3 bg-gray-50 dark:bg-gray-950 border border-gray-100 dark:border-gray-800 rounded-lg">
-              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Resolution note</p>
+              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">{t("Resolution note")}</p>
               <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed">{ret.resolutionNote}</p>
             </div>
           )}
@@ -395,10 +397,10 @@ export function ReturnClaimDetailPage() {
         {/* Returned items */}
         <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800">
           <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-3 flex items-center gap-2">
-            <Box className="w-4 h-4 text-primary" /> Returned Items
+            <Box className="w-4 h-4 text-primary" />{" "}{t("Returned Items")}
           </h2>
           {ret.items.length === 0 ? (
-            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">No items on this return.</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{t("No items on this return.")}</p>
           ) : (
             <ul className="space-y-2">
               {ret.items.map((it) => (
@@ -408,10 +410,10 @@ export function ReturnClaimDetailPage() {
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="text-xs font-mono text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                      Line {it.orderItemId.slice(-8)}
+                      {t("Line")}{" "}{it.orderItemId.slice(-8)}
                     </span>
                     <span className="text-xs font-bold text-gray-900 dark:text-gray-100">
-                      Qty {it.quantity}
+                      {t("Qty")}{" "}{it.quantity}
                     </span>
                   </div>
                   <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{it.reason}</p>
@@ -424,7 +426,7 @@ export function ReturnClaimDetailPage() {
           )}
           {ret.estimatedRefund != null && (
             <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
-              Estimated refund: <span className="font-bold text-primary">৳{ret.estimatedRefund}</span>
+              {t("Estimated refund:")}{" "}<span className="font-bold text-primary">৳{ret.estimatedRefund}</span>
             </p>
           )}
         </div>
@@ -432,11 +434,11 @@ export function ReturnClaimDetailPage() {
         {/* Buyer's evidence photos (read-only for the seller) */}
         <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800">
           <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-3 flex items-center gap-2">
-            <Camera className="w-4 h-4 text-primary" /> Buyer Evidence
+            <Camera className="w-4 h-4 text-primary" />{" "}{t("Buyer Evidence")}
           </h2>
           {ret.evidencePhotos.length === 0 ? (
             <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-              The buyer attached no evidence photos to this return.
+              {t("The buyer attached no evidence photos to this return.")}
             </p>
           ) : (
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -464,7 +466,7 @@ export function ReturnClaimDetailPage() {
         {ret.refunds.length > 0 && (
           <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800">
             <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-3 flex items-center gap-2">
-              <Banknote className="w-4 h-4 text-primary" /> Recorded Refunds
+              <Banknote className="w-4 h-4 text-primary" />{" "}{t("Recorded Refunds")}
             </h2>
             <ul className="space-y-2">
               {ret.refunds.map((r) => (
@@ -480,7 +482,7 @@ export function ReturnClaimDetailPage() {
                     <p className="text-gray-600 dark:text-gray-400 dark:text-gray-500 dark:text-gray-300 font-mono">{r.reference}</p>
                   )}
                   <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                    {r.status} · {new Date(r.processedAt).toLocaleString()}
+                    {t(r.status)} · {new Date(r.processedAt).toLocaleString()}
                   </p>
                   {r.note && <p className="text-gray-600 dark:text-gray-400 dark:text-gray-500 italic">{r.note}</p>}
                 </li>
@@ -493,7 +495,7 @@ export function ReturnClaimDetailPage() {
         {alreadyReceived && (
           <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800">
             <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-3 flex items-center gap-2">
-              <Package className="w-4 h-4 text-primary" /> Receipt Confirmed
+              <Package className="w-4 h-4 text-primary" />{" "}{t("Receipt Confirmed")}
             </h2>
             <ul className="space-y-2">
               {ret.receipts.map((rc, i) => (
@@ -503,12 +505,12 @@ export function ReturnClaimDetailPage() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-emerald-800 dark:text-emerald-300">
-                      {rc.itemsRestored} item line(s) restored
+                      {rc.itemsRestored}{" "}{t("item line(s) restored")}
                     </span>
                     <span className="text-emerald-700 dark:text-emerald-400 font-bold">৳{rc.restoredValue}</span>
                   </div>
                   <p className="text-emerald-700 dark:text-emerald-400">
-                    Received {new Date(rc.receivedAt).toLocaleString()}
+                    {t("Received")}{" "}{new Date(rc.receivedAt).toLocaleString()}
                   </p>
                   {rc.note && <p className="text-emerald-800 dark:text-emerald-300 italic">{rc.note}</p>}
                 </li>
@@ -520,12 +522,12 @@ export function ReturnClaimDetailPage() {
         {/* Inspection note + Confirm Receipt action */}
         <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-3">
           <h3 className="font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-            <RotateCcw className="w-4 h-4 text-primary" /> Confirm Receipt of Returned Goods
+            <RotateCcw className="w-4 h-4 text-primary" />{" "}{t("Confirm Receipt of Returned Goods")}
           </h3>
           <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 leading-relaxed">
             Confirming receipt is what restores stock for your items on this return — the API is the source of truth.
-            The action is only allowed when the return status is <span className="font-medium">approved</span> or{' '}
-            <span className="font-medium">refunded</span> (goods only travel back after approval).
+            The action is only allowed when the return status is <span className="font-medium">{t("approved")}</span> or{' '}
+            <span className="font-medium">{t("refunded")}</span> (goods only travel back after approval).
           </p>
           <textarea
             value={note}
@@ -556,14 +558,14 @@ export function ReturnClaimDetailPage() {
 
         {/* Honestly disabled actions — admin-only rails / no seller-side photo rail */}
         <div className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-3">
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100">Review Actions</h3>
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100">{t("Review Actions")}</h3>
 
           <button
             disabled
             aria-label="Approve refund is admin-only — seller console cannot move money"
             className="w-full min-h-12 py-3 bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 text-gray-400 dark:text-gray-500 dark:text-gray-400 rounded-xl font-medium flex justify-center items-center gap-2 cursor-not-allowed"
           >
-            <Check className="w-5 h-5" /> Approve Refund
+            <Check className="w-5 h-5" />{" "}{t("Approve Refund")}
           </button>
           <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed -mt-2">
             Refund approval is an admin-only action (PATCH /api/admin/returns/[id]). The seller console cannot move
@@ -575,7 +577,7 @@ export function ReturnClaimDetailPage() {
             aria-label="Reject claim is admin-only — seller console cannot reject a buyer return"
             className="w-full min-h-12 py-3 bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 text-gray-400 dark:text-gray-500 dark:text-gray-400 rounded-xl font-medium flex justify-center items-center gap-2 cursor-not-allowed"
           >
-            <X className="w-5 h-5" /> Reject Claim
+            <X className="w-5 h-5" />{" "}{t("Reject Claim")}
           </button>
           <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed -mt-2">
             Rejecting a return is an admin-only action (PATCH /api/admin/returns/[id] with action=reject). The seller
@@ -584,10 +586,10 @@ export function ReturnClaimDetailPage() {
 
           <button
             disabled
-            aria-label="Seller-side inspection photo upload is not yet shipped — only buyer evidence is supported"
+            aria-label={t("Seller-side inspection photo upload is not yet shipped — only buyer evidence is supported")}
             className="w-full min-h-12 py-3 bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 text-gray-400 dark:text-gray-500 dark:text-gray-400 rounded-xl font-medium flex justify-center items-center gap-2 cursor-not-allowed"
           >
-            <Camera className="w-5 h-5" /> Upload Inspection Photos
+            <Camera className="w-5 h-5" />{" "}{t("Upload Inspection Photos")}
           </button>
           <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed -mt-2">
             No seller-side inspection-photo rail has shipped yet. The buyer's evidence (shown above) is the only photo

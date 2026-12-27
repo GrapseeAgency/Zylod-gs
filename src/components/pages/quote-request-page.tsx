@@ -18,6 +18,7 @@
  * request can receive a seller's explicit one-SKU offer or stay inquiry-only.
  */
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useMemo, useCallback, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
@@ -93,6 +94,7 @@ interface FieldErrors {
 }
 
 export function QuoteRequestPage() {
+  const {t,language}=useWebLocale()
   const { goBack, navigate, pageParams } = useNavigationStore()
   const { token } = useAuthStore()
   const { formatPrice } = useCurrencyStore()
@@ -388,7 +390,7 @@ export function QuoteRequestPage() {
           className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 shadow-sm p-8 max-w-md w-full text-center space-y-3"
         >
           <CheckCircle2 className="h-12 w-12 mx-auto text-emerald-600" />
-          <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">Quote request submitted</h1>
+          <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">{t("Quote request submitted")}</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
             Your RFQ was saved with the reference{' '}
             <span className="font-bold text-slate-800 dark:text-neutral-200 break-all">{created.id}</span>. Suppliers can now respond with quotes — track them in your quote requests list.
@@ -398,7 +400,7 @@ export function QuoteRequestPage() {
               View My Quote Requests
             </Button>
             <Button variant="outline" className="w-full min-h-11 text-xs font-bold rounded-xl border-slate-200 dark:border-neutral-800" onClick={() => navigate('home')}>
-              Back to Home
+              {t("Back to Home")}
             </Button>
           </div>
         </motion.div>
@@ -413,14 +415,14 @@ export function QuoteRequestPage() {
         <div className="md:max-w-2xl md:mx-auto flex items-center gap-3">
           <button
             onClick={goBack}
-            aria-label="Go back"
+            aria-label={t("Go back")}
             className="md:hidden h-11 w-11 flex items-center justify-center rounded-full hover:bg-slate-100 dark:bg-card dark:hover:bg-card"
           >
             <ArrowLeft className="h-5 w-5 text-primary" />
           </button>
           <div>
-            <h1 className="text-base md:text-lg font-black tracking-tight text-slate-900 dark:text-neutral-100">Request a Bulk Quote</h1>
-            <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Tell suppliers what you need — they respond with tiered offers.</p>
+            <h1 className="text-base md:text-lg font-black tracking-tight text-slate-900 dark:text-neutral-100">{t("Request a Bulk Quote")}</h1>
+            <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">{t("Tell suppliers what you need — they respond with tiered offers.")}</p>
           </div>
         </div>
       </header>
@@ -455,7 +457,7 @@ export function QuoteRequestPage() {
                     {formatPrice(product.basePrice)}/{product.unit}
                   </span>
                   <span className="text-[10px] font-medium text-slate-600 dark:text-neutral-400 dark:text-neutral-500 bg-slate-100 dark:bg-card rounded-md px-1.5 py-0.5">
-                    MOQ {product.moq.toLocaleString()} {product.unit}
+                    {t("MOQ")}{" "}{product.moq.toLocaleString()} {product.unit}
                   </span>
                   {product.priceTiers.length > 0 && product.basePrice > 0
                     ? (() => {
@@ -464,7 +466,7 @@ export function QuoteRequestPage() {
                         return pct > 0 ? (
                           <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 rounded-md px-1.5 py-0.5">
                             <Tag className="h-2.5 w-2.5" />
-                            Save {pct}% at {best.minQty.toLocaleString()}+ {product.unit}
+                            {t("Save")}{" "}{pct}% at {best.minQty.toLocaleString()}+ {product.unit}
                           </span>
                         ) : null
                       })()
@@ -474,7 +476,7 @@ export function QuoteRequestPage() {
               {!productId ? (
                 <button
                   onClick={detachProduct}
-                  aria-label="Remove attached product"
+                  aria-label={t("Remove attached product")}
                   className="h-11 w-11 flex items-center justify-center text-slate-400 dark:text-neutral-500 dark:text-neutral-400 hover:text-primary shrink-0"
                 >
                   <X className="h-4 w-4" />
@@ -488,11 +490,11 @@ export function QuoteRequestPage() {
               {productStatus ? <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">HTTP {productStatus} from /api/products</p> : null}
               <div className="flex items-center justify-center gap-2 pt-1">
                 <Button variant="outline" size="sm" className="min-h-11 text-xs font-semibold text-primary border-primary" onClick={() => setProductRetry((t) => t + 1)}>
-                  <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Retry
+                  <RotateCcw className="h-3.5 w-3.5 mr-1.5" />{" "}{t("Retry")}
                 </Button>
-                {!productId && <Button variant="outline" size="sm" onClick={detachProduct}>Remove attachment</Button>}
+                {!productId && <Button variant="outline" size="sm" onClick={detachProduct}>{t("Remove attachment")}</Button>}
                 <Button variant="outline" size="sm" className="min-h-11 text-xs font-semibold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 border-slate-200 dark:border-neutral-800" onClick={() => navigate('category-browser')}>
-                  Browse Products
+                  {t("Browse Products")}
                 </Button>
               </div>
             </div>
@@ -501,7 +503,7 @@ export function QuoteRequestPage() {
           <div className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 shadow-2xs p-4 space-y-3">
             <div className="flex items-center gap-2">
               <Package className="h-4 w-4 text-primary" />
-              <p className="text-xs font-bold text-slate-800 dark:text-neutral-200">Link a marketplace product (optional)</p>
+              <p className="text-xs font-bold text-slate-800 dark:text-neutral-200">{t("Link a marketplace product (optional)")}</p>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
               Request an exact catalog SKU, or describe a single sourcing need. A seller can attach their own orderable SKU to a freeform quote; quotes without a SKU remain inquiries.
@@ -524,7 +526,7 @@ export function QuoteRequestPage() {
                     value={pickerQuery}
                     onChange={(e) => setPickerQuery(e.target.value)}
                     placeholder="Search products…"
-                    aria-label="Search products to attach"
+                    aria-label={t("Search products to attach")}
                     className="pl-9 pr-4 h-11 bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 rounded-xl text-xs font-medium"
                   />
                 </form>
@@ -557,7 +559,7 @@ export function QuoteRequestPage() {
                         <div className="flex-1 min-w-0">
                           <p className="text-[11px] font-bold text-slate-800 dark:text-neutral-200 line-clamp-1">{p.name}</p>
                           <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                            {formatPrice(p.basePrice)}/{p.unit} · MOQ {p.moq.toLocaleString()}
+                            {formatPrice(p.basePrice)}/{p.unit}{" "}{t("· MOQ")}{" "}{p.moq.toLocaleString()}
                           </p>
                         </div>
                         <Button size="sm" variant="outline" className="min-h-11 px-3 text-[11px] font-bold rounded-lg border-slate-200 dark:border-neutral-800" onClick={() => attachProduct(p)}>
@@ -576,11 +578,11 @@ export function QuoteRequestPage() {
         <form onSubmit={handleSubmit} className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 shadow-2xs p-4 md:p-5 space-y-4">
           <div className="flex items-center gap-2">
             <FileText className="h-4 w-4 text-primary" />
-            <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Request details</h2>
+            <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Request details")}</h2>
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="rfq-title" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">Title *</Label>
+            <Label htmlFor="rfq-title" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{t("Title *")}</Label>
             <Input
               id="rfq-title"
               value={form.title}
@@ -592,7 +594,7 @@ export function QuoteRequestPage() {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="rfq-description" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">What do you need? *</Label>
+            <Label htmlFor="rfq-description" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{t("What do you need? *")}</Label>
             <textarea
               id="rfq-description"
               value={form.description}
@@ -609,9 +611,9 @@ export function QuoteRequestPage() {
           </div>
 
           {!!product?.variants.length && <div className="space-y-1.5">
-            <Label htmlFor="rfq-variant" className="text-xs font-bold">Specific product variant *</Label>
+            <Label htmlFor="rfq-variant" className="text-xs font-bold">{t("Specific product variant *")}</Label>
             <select id="rfq-variant" value={selectedVariantId} onChange={e=>setSelectedVariantId(e.target.value)} className="w-full min-h-11 rounded-xl border bg-background px-3 text-sm">
-              <option value="">Choose the exact SKU variant</option>
+              <option value="">{t("Choose the exact SKU variant")}</option>
               {product.variants.map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?` · ${v.sku}`:''} ({v.stockQuantity} available)</option>)}
             </select>
             <p className="text-xs text-muted-foreground">The supplier must quote this exact variant; a quote never reserves stock until an order is placed.</p>
@@ -619,7 +621,7 @@ export function QuoteRequestPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="rfq-quantity" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
-                Quantity {product ? `· listing MOQ ${product.moq.toLocaleString()} ${product.bundleSize?'bundles':product.unit}` : ''}
+                {t("Quantity")}{" "}{product ? `· listing MOQ ${product.moq.toLocaleString()} ${product.bundleSize?'bundles':product.unit}` : ''}
               </Label>
               <Input
                 id="rfq-quantity"
@@ -636,7 +638,7 @@ export function QuoteRequestPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="rfq-unit" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">Unit</Label>
+              <Label htmlFor="rfq-unit" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{t("Unit")}</Label>
               <select
                 id="rfq-unit"
                 value={form.unit}
@@ -666,14 +668,14 @@ export function QuoteRequestPage() {
                 step="0.01"
                 value={form.targetPrice}
                 onChange={(e) => setField({ targetPrice: e.target.value })}
-                placeholder="What you're aiming to pay"
+                placeholder={t("What you're aiming to pay")}
                 className="h-11 bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 rounded-xl text-sm font-bold"
               />
               {fieldErrors.targetPrice ? <p className="text-[11px] font-bold text-primary">{fieldErrors.targetPrice}</p> : null}
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="rfq-deadline" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">Deadline — optional</Label>
+              <Label htmlFor="rfq-deadline" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{t("Deadline — optional")}</Label>
               <Input
                 id="rfq-deadline"
                 type="date"
@@ -688,7 +690,7 @@ export function QuoteRequestPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="rfq-city" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">Delivery city — optional</Label>
+              <Label htmlFor="rfq-city" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{t("Delivery city — optional")}</Label>
               <Input
                 id="rfq-city"
                 value={form.deliveryCity}
@@ -699,14 +701,14 @@ export function QuoteRequestPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="rfq-category" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">Category — optional</Label>
+              <Label htmlFor="rfq-category" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{t("Category — optional")}</Label>
               <select
                 id="rfq-category"
                 value={form.categorySlug}
                 onChange={(e) => setField({ categorySlug: e.target.value })}
                 className="w-full h-11 rounded-xl border border-slate-200 dark:border-neutral-800 bg-slate-50 dark:bg-background px-3 text-sm font-medium text-slate-700 dark:text-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary"
               >
-                <option value="">No category</option>
+                <option value="">{t("No category")}</option>
                 {categories.map((c) => (
                   <option key={c.id || c.slug} value={c.slug}>{c.name}</option>
                 ))}
@@ -732,7 +734,7 @@ export function QuoteRequestPage() {
               </div>
               {submitStatus === 401 && (
                 <Button type="button" className="w-full min-h-11 text-xs font-bold rounded-xl" onClick={() => navigate('login')}>
-                  Sign In
+                  {t("Sign In")}
                 </Button>
               )}
             </div>

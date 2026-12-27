@@ -20,6 +20,7 @@
  * (/api/admin/announcements). Real KYC review lives on the admin-suppliers
  * page (PATCH /api/admin/suppliers); the silent "// Graceful" catches are gone.
  */
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -101,6 +102,7 @@ function AdminStatCard({
 
 // ─── MAIN ADMIN PROFILE PAGE ──────────────────────────────────────────────────
 export function AdminProfilePage() {
+  const {t,language}=useWebLocale()
   const { navigate } = useNavigationStore()
   const { user, logout } = useAuthStore()
   const { formatPrice } = useCurrencyStore()
@@ -214,13 +216,13 @@ export function AdminProfilePage() {
       {/* Header */}
       <header className="sticky top-0 z-40 bg-card/95 backdrop-blur-md border-b border-slate-200 dark:border-neutral-800 px-4 py-3 shadow-xl flex items-center justify-between md:hidden">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('home')} className="p-1 text-slate-500 dark:text-neutral-400 hover:text-gray-900 dark:hover:text-white" title="Home">
+          <button onClick={() => navigate('home')} className="p-1 text-slate-500 dark:text-neutral-400 hover:text-gray-900 dark:hover:text-white" title={t("Home")}>
             <ArrowLeft className="h-5 w-5" />
           </button>
           <div>
             <span className="text-lg font-black tracking-tight text-primary">Zylod</span>
             <span className="text-[9px] font-bold text-rose-500 block -mt-0.5 uppercase tracking-widest">
-              Admin Command Center
+              {t("Admin Command Center")}
             </span>
           </div>
         </div>
@@ -256,7 +258,7 @@ export function AdminProfilePage() {
           <div>
             <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
             <span className="text-[9px] font-bold text-rose-500 block -mt-0.5 uppercase tracking-widest">
-              Admin Command Center
+              {t("Admin Command Center")}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -307,7 +309,7 @@ export function AdminProfilePage() {
                   </h1>
                   <span className="text-[10px] font-black text-rose-600 dark:text-rose-300 bg-rose-500/20 border border-rose-500/30 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                     <Shield className="h-3 w-3" />
-                    Admin
+                    {t("Admin")}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-neutral-400 mt-0.5">{user?.email || 'Not signed in'}</p>
@@ -340,7 +342,7 @@ export function AdminProfilePage() {
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
+                  <span>{t(tab.label)}</span>
                 </button>
               )
             })}
@@ -365,17 +367,17 @@ export function AdminProfilePage() {
                   {statsNeedsAuth ? (
                     <div className="bg-white dark:bg-card rounded-3xl p-10 border border-slate-200 dark:border-neutral-800 shadow-sm text-center space-y-3">
                       <Lock className="h-10 w-10 text-amber-500 dark:text-amber-400 mx-auto" />
-                      <h2 className="text-sm font-black text-gray-900 dark:text-white">Admin access required</h2>
-                      <p className="text-xs text-slate-500 dark:text-neutral-400 max-w-sm mx-auto">Platform stats come from the admin dashboard API. Sign in with an admin account to load live numbers.</p>
-                      <Button onClick={() => navigate('login')} className="h-11 px-5 rounded-xl text-xs font-bold">Sign In</Button>
+                      <h2 className="text-sm font-black text-gray-900 dark:text-white">{t("Admin access required")}</h2>
+                      <p className="text-xs text-slate-500 dark:text-neutral-400 max-w-sm mx-auto">{t("Platform stats come from the admin dashboard API. Sign in with an admin account to load live numbers.")}</p>
+                      <Button onClick={() => navigate('login')} className="h-11 px-5 rounded-xl text-xs font-bold">{t("Sign In")}</Button>
                     </div>
                   ) : statsError ? (
                     <div className="bg-white dark:bg-card rounded-3xl p-8 border border-red-200 dark:border-red-900/60 shadow-sm text-center space-y-3">
                       <AlertTriangle className="h-8 w-8 text-red-600 dark:text-red-400 mx-auto" />
-                      <h2 className="text-sm font-black text-gray-900 dark:text-white">Could not load platform stats</h2>
+                      <h2 className="text-sm font-black text-gray-900 dark:text-white">{t("Could not load platform stats")}</h2>
                       <p className="text-xs text-red-600 dark:text-red-400 break-words">{statsError}</p>
                       <Button onClick={fetchStats} variant="outline" className="h-10 px-5 rounded-xl text-xs font-bold gap-2 border-slate-200 dark:border-neutral-700 bg-slate-100 dark:bg-card text-slate-700 dark:text-neutral-200">
-                        <RefreshCw className="h-3.5 w-3.5" /> Retry
+                        <RefreshCw className="h-3.5 w-3.5" />{" "}{t("Retry")}
                       </Button>
                     </div>
                   ) : (
@@ -385,7 +387,7 @@ export function AdminProfilePage() {
                         <AdminStatCard
                           icon={Users}
                           value={stats.totalUsers !== undefined ? String(stats.totalUsers) : '—'}
-                          label="Registered Users"
+                          label={t("Registered Users")}
                         />
                         <AdminStatCard
                           icon={DollarSign}
@@ -400,19 +402,19 @@ export function AdminProfilePage() {
                         <AdminStatCard
                           icon={Store}
                           value={stats.totalOrders !== undefined ? String(stats.totalOrders) : '—'}
-                          label="Platform Orders"
+                          label={t("Platform Orders")}
                         />
                         <AdminStatCard
                           icon={ShieldCheck}
                           value={stats.pendingKyc !== undefined ? String(stats.pendingKyc) : '—'}
-                          label="Pending KYC"
+                          label={t("Pending KYC")}
                           sub={stats.pendingProducts !== undefined ? `${stats.pendingProducts} products awaiting review` : undefined}
                           urgent={Number(stats.pendingKyc) > 0}
                         />
                         <AdminStatCard
                           icon={Scale}
                           value={complaintCounts ? String(complaintCounts.open) : '—'}
-                          label="Open Complaints"
+                          label={t("Open Complaints")}
                           urgent={(complaintCounts?.open ?? 0) > 0}
                         />
                       </div>
@@ -421,7 +423,7 @@ export function AdminProfilePage() {
                       <div className="bg-white dark:bg-card rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-sm space-y-3">
                         <h2 className="text-sm font-black text-gray-900 dark:text-white flex items-center gap-2">
                           <Activity className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
-                          Jump into the queues
+                          {t("Jump into the queues")}
                         </h2>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                           {[
@@ -438,7 +440,7 @@ export function AdminProfilePage() {
                               className="min-h-11 flex items-center justify-between gap-2 rounded-xl bg-slate-100 dark:bg-card/60 border border-slate-200 dark:border-neutral-700 px-4 py-2.5 text-left hover:bg-slate-200 dark:hover:bg-card transition"
                             >
                               <span>
-                                <span className="text-xs font-black text-gray-900 dark:text-white block">{item.label}</span>
+                                <span className="text-xs font-black text-gray-900 dark:text-white block">{t(item.label)}</span>
                                 <span className="text-[10px] text-slate-500 dark:text-neutral-400">{item.desc}</span>
                               </span>
                               <ChevronRight className="h-4 w-4 text-slate-500 dark:text-neutral-400 shrink-0" />
@@ -452,7 +454,7 @@ export function AdminProfilePage() {
                         <div className="flex items-center justify-between">
                           <h2 className="text-sm font-black text-gray-900 dark:text-white flex items-center gap-2">
                             <Activity className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
-                            Infrastructure Health
+                            {t("Infrastructure Health")}
                           </h2>
                           {serverPing !== null && (
                             <span className={`text-[10px] font-bold flex items-center gap-1 ${serverPing < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-500 dark:text-emerald-400'}`}>
@@ -517,10 +519,10 @@ export function AdminProfilePage() {
                   ) : complaintsError ? (
                     <div className="bg-white dark:bg-card rounded-3xl p-8 border border-red-200 dark:border-red-900/60 shadow-sm text-center space-y-3">
                       <AlertTriangle className="h-8 w-8 text-red-600 dark:text-red-400 mx-auto" />
-                      <h2 className="text-sm font-black text-gray-900 dark:text-white">Could not load complaints</h2>
+                      <h2 className="text-sm font-black text-gray-900 dark:text-white">{t("Could not load complaints")}</h2>
                       <p className="text-xs text-red-600 dark:text-red-400 break-words">{complaintsError}</p>
                       <Button onClick={fetchComplaints} variant="outline" className="h-10 px-5 rounded-xl text-xs font-bold gap-2 border-slate-200 dark:border-neutral-700 bg-slate-100 dark:bg-card text-slate-700 dark:text-neutral-200">
-                        <RefreshCw className="h-3.5 w-3.5" /> Retry
+                        <RefreshCw className="h-3.5 w-3.5" />{" "}{t("Retry")}
                       </Button>
                     </div>
                   ) : complaints.length > 0 ? (
@@ -542,20 +544,20 @@ export function AdminProfilePage() {
                         onClick={() => navigate('admin-complaints')}
                         className="w-full min-h-11 bg-primary hover:bg-primary/90 text-gray-900 dark:text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2"
                       >
-                        <Megaphone className="h-4 w-4" /> Open the full complaints queue
+                        <Megaphone className="h-4 w-4" />{" "}{t("Open the full complaints queue")}
                       </Button>
                     </div>
                   ) : (
                     <div className="bg-white dark:bg-card rounded-3xl p-12 border border-slate-200 dark:border-neutral-800 shadow-sm text-center space-y-3">
                       <Inbox className="h-12 w-12 text-slate-500 dark:text-neutral-400 mx-auto" />
-                      <h3 className="text-sm font-bold text-slate-500 dark:text-neutral-400">No complaints filed yet</h3>
+                      <h3 className="text-sm font-bold text-slate-500 dark:text-neutral-400">{t("No complaints filed yet")}</h3>
                       <p className="text-xs text-slate-500 dark:text-neutral-400">Buyer complaints appear here the moment they are filed. The counts above are live from the complaints table.</p>
                       <Button
                         onClick={() => navigate('admin-complaints')}
                         variant="outline"
                         className="min-h-11 px-5 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-700 bg-slate-100 dark:bg-card text-slate-700 dark:text-neutral-200"
                       >
-                        Go to complaints queue
+                        {t("Go to complaints queue")}
                       </Button>
                     </div>
                   )}
@@ -569,7 +571,7 @@ export function AdminProfilePage() {
                 <div className="bg-white dark:bg-card rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-sm space-y-4">
                   <h2 className="text-sm font-black text-gray-900 dark:text-white flex items-center gap-2">
                     <DollarSign className="h-4 w-4 text-primary" />
-                    Money on the platform
+                    {t("Money on the platform")}
                   </h2>
                   <div className="space-y-2 text-xs">
                     <div className="flex justify-between py-2 border-b border-slate-200 dark:border-neutral-800">
@@ -577,8 +579,8 @@ export function AdminProfilePage() {
                       <span className="font-bold text-gray-900 dark:text-white font-mono">{stats.totalRevenue !== undefined ? formatPrice(stats.totalRevenue) : '—'}</span>
                     </div>
                     <div className="flex justify-between py-2 border-b border-slate-200 dark:border-neutral-800">
-                      <span className="text-slate-600 dark:text-neutral-300">Orders awaiting payment verification</span>
-                      <span className="font-bold text-gray-900 dark:text-white font-mono">See unpaid queue</span>
+                      <span className="text-slate-600 dark:text-neutral-300">{t("Orders awaiting payment verification")}</span>
+                      <span className="font-bold text-gray-900 dark:text-white font-mono">{t("See unpaid queue")}</span>
                     </div>
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-neutral-400">
@@ -600,7 +602,7 @@ export function AdminProfilePage() {
                 <div className="bg-white dark:bg-card rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-sm space-y-3">
                   <h2 className="text-sm font-black text-gray-900 dark:text-white flex items-center gap-2">
                     <Server className="h-4 w-4 text-primary" />
-                    System Health
+                    {t("System Health")}
                   </h2>
                   <div className="space-y-2 text-xs">
                     <div className="flex justify-between items-center py-2 border-b border-slate-200 dark:border-neutral-800">
@@ -610,7 +612,7 @@ export function AdminProfilePage() {
                       </span>
                     </div>
                     <div className="flex justify-between items-center py-2 border-b border-slate-200 dark:border-neutral-800">
-                      <span className="text-slate-600 dark:text-neutral-300">Realtime socket service</span>
+                      <span className="text-slate-600 dark:text-neutral-300">{t("Realtime socket service")}</span>
                       <span className="text-slate-500 dark:text-neutral-400 font-mono">loopback :3006 — degrades to polling when down</span>
                     </div>
                   </div>
@@ -637,7 +639,7 @@ export function AdminProfilePage() {
                   <div className="bg-white dark:bg-card rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-sm space-y-3">
                     <h2 className="text-sm font-black text-gray-900 dark:text-white flex items-center gap-2">
                       <Lock className="h-4 w-4 text-primary" />
-                      Administrator Security
+                      {t("Administrator Security")}
                     </h2>
                     <div className="space-y-2">
                       <Button
@@ -645,13 +647,13 @@ export function AdminProfilePage() {
                         variant="outline"
                         className="w-full min-h-11 justify-start border-slate-200 dark:border-neutral-700 bg-slate-100 dark:bg-card text-slate-700 dark:text-neutral-200 text-xs rounded-xl"
                       >
-                        Change Admin Password
+                        {t("Change Admin Password")}
                       </Button>
                       <Button
                         onClick={() => { logout?.(); navigate('login') }}
                         className="w-full min-h-11 bg-rose-600 hover:bg-rose-700 text-gray-900 dark:text-white text-xs font-bold rounded-xl"
                       >
-                        Sign Out Admin Session
+                        {t("Sign Out Admin Session")}
                       </Button>
                     </div>
                   </div>

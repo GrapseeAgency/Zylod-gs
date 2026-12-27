@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
@@ -27,6 +28,7 @@ interface SystemStatus {
 }
 
 export function HelpCenterPage() {
+  const {t,language}=useWebLocale()
   const { navigate, goBack } = useNavigationStore()
   const [searchQuery, setSearchQuery] = useState('')
   const [popularFaqs, setPopularFaqs] = useState<FAQItem[]>([])
@@ -88,23 +90,23 @@ export function HelpCenterPage() {
       {/* Hero Header */}
       <div className="bg-gradient-to-b from-red-600 to-red-700 text-white px-4 pt-4 pb-8 rounded-b-3xl shadow-lg">
         <div className="flex items-center gap-3 mb-6 md:hidden">
-          <button onClick={goBack} className="p-2 rounded-full bg-white dark:bg-gray-900/10 hover:bg-white dark:bg-gray-900/20 transition">
+          <button onClick={goBack} aria-label={t('Back')} className="min-h-11 min-w-11 flex items-center justify-center rounded-full bg-white dark:bg-gray-900/10 hover:bg-white dark:bg-gray-900/20 transition">
             <ArrowLeft className="w-5 h-5 text-white" />
           </button>
-          <span className="font-semibold text-lg">Help & Support Center</span>
+          <span className="font-semibold text-lg">{t("Help & Support Center")}</span>
         </div>
 
         <div className="max-w-md mx-auto text-center space-y-2">
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">How can we help you?</h1>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">{t("How can we help you?")}</h1>
           <p className="text-xs text-red-100">
-            Search Bangladesh wholesale policies, FAQs, or contact our Dhaka team
+            {t("Search Bangladesh wholesale policies, FAQs, or contact our Dhaka team")}
           </p>
 
           {/* Search bar */}
           <form onSubmit={handleSearch} className="relative mt-4">
             <input
               type="text"
-              placeholder="Search help, policies, payments, disputes..."
+              aria-label={t("Search help, policies, payments, disputes...")} placeholder={t("Search help, policies, payments, disputes...")}
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-2xl pl-11 pr-4 py-3.5 text-sm shadow-md focus:outline-none focus:ring-2 focus:ring-red-400 placeholder:text-gray-400 dark:text-gray-500"
@@ -116,7 +118,7 @@ export function HelpCenterPage() {
 
       <div className="flex-1 px-4 py-6 space-y-6 max-w-4xl mx-auto w-full pb-24 md:px-6 md:pb-8">
         {/* Quick Contact Banners */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
             onClick={() => navigate('chatbot')}
             className="flex items-center gap-3 p-4 bg-white dark:bg-gray-900 rounded-2xl border border-red-100 shadow-sm hover:shadow-md transition text-left group"
@@ -125,8 +127,8 @@ export function HelpCenterPage() {
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">AI Assistant</p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Instant policy lookups</p>
+              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{t("AI Assistant")}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{t("Instant policy lookups")}</p>
             </div>
           </button>
 
@@ -138,8 +140,8 @@ export function HelpCenterPage() {
               <MessageCircle className="w-5 h-5" />
             </div>
             <div>
-              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Live Chat</p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Human support rep</p>
+              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{t("Live Chat")}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{t("Human support rep")}</p>
             </div>
           </button>
         </div>
@@ -149,9 +151,9 @@ export function HelpCenterPage() {
           <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-2.5">
             <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-red-600" />
-              Reach the Team
+              {t("Reach the Team")}
             </h2>
-            <span className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">Official channels</span>
+            <span className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">{t("Official channels")}</span>
           </div>
 
           <div className="pt-3 space-y-2.5">
@@ -190,7 +192,7 @@ export function HelpCenterPage() {
                   </a>
                 )}
                 <p className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400 border-t border-gray-50 pt-2.5">
-                  Managed by site admins under Admin → System Settings.
+                  {t("Managed by site admins under Admin → System Settings.")}
                 </p>
               </>
             ) : (
@@ -206,12 +208,12 @@ export function HelpCenterPage() {
         {/* Browse by Topic */}
         <div>
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">Browse Help Topics</h2>
+            <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">{t("Browse Help Topics")}</h2>
             <button
               onClick={() => navigate('docs-browser')}
               className="text-xs font-semibold text-red-600 flex items-center gap-1 hover:underline"
             >
-              All Docs <ChevronRight className="w-3.5 h-3.5" />
+              {t("All Docs")}{" "}<ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
@@ -231,8 +233,8 @@ export function HelpCenterPage() {
                     <Icon className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-gray-900 dark:text-gray-100 group-hover:text-red-600 transition">{topic.title}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">{topic.desc}</p>
+                    <p className="text-sm font-bold text-gray-900 dark:text-gray-100 group-hover:text-red-600 transition">{t(topic.title)}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">{t(topic.desc)}</p>
                   </div>
                   <ChevronRight className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400 mt-1" />
                 </motion.button>
@@ -246,13 +248,13 @@ export function HelpCenterPage() {
           <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-2.5">
             <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
               <HelpCircle className="w-4 h-4 text-red-600" />
-              Frequently Asked Questions
+              {t("Frequently Asked Questions")}
             </h2>
             <button
               onClick={() => navigate('faq')}
               className="text-xs font-semibold text-red-600 hover:underline"
             >
-              View all
+              {t("View all")}
             </button>
           </div>
 
@@ -268,10 +270,10 @@ export function HelpCenterPage() {
                 <button
                   key={faq.id}
                   onClick={() => navigate('faq', { category: faq.category })}
-                  className="w-full py-3 flex items-center justify-between text-left hover:text-red-600 transition group"
+                  className="w-full min-h-11 py-3 flex focus-visible:outline-2 focus-visible:outline-primary items-center justify-between text-left hover:text-red-600 transition group"
                 >
                   <span className="text-xs font-medium text-gray-800 dark:text-gray-200 group-hover:text-red-600 pr-2">
-                    {faq.questionEn}
+                    {language==='bn'&&faq.questionBn ? faq.questionBn : faq.questionEn}
                   </span>
                   <ChevronRight className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400 flex-shrink-0" />
                 </button>
@@ -287,28 +289,28 @@ export function HelpCenterPage() {
             className="p-3 bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 text-center hover:border-red-200 transition"
           >
             <Mail className="w-4 h-4 text-red-600 mx-auto mb-1" />
-            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">Submit Ticket</p>
+            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">{t("Submit Ticket")}</p>
           </button>
           <button
             onClick={() => navigate('contact-us')}
             className="p-3 bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 text-center hover:border-red-200 transition"
           >
             <Phone className="w-4 h-4 text-red-600 mx-auto mb-1" />
-            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">Contact Us</p>
+            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">{t("Contact Us")}</p>
           </button>
           <button
             onClick={() => navigate('safety-center')}
             className="p-3 bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 text-center hover:border-red-200 transition"
           >
             <ShieldCheck className="w-4 h-4 text-red-600 mx-auto mb-1" />
-            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">Safety Center</p>
+            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">{t("Safety Center")}</p>
           </button>
           <button
             onClick={() => navigate('community-guidelines')}
             className="p-3 bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 text-center hover:border-red-200 transition"
           >
             <FileText className="w-4 h-4 text-red-600 mx-auto mb-1" />
-            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">Guidelines</p>
+            <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">{t("Guidelines")}</p>
           </button>
         </div>
 
@@ -318,12 +320,12 @@ export function HelpCenterPage() {
             <div className="flex items-center gap-2.5">
               <span className="w-2.5 h-2.5 rounded-full bg-muted-foreground" />
               <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
-                System Status: <span className="text-foreground">{status.overallStatus}</span>
+                {t("System Status:")}{" "}<span className="text-foreground">{status.overallStatus}</span>
               </p>
             </div>
             <span className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400 flex items-center gap-1">
               <Activity className="w-3 h-3 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-              Courier health unverified
+              {t("Courier health unverified")}
             </span>
           </div>
         )}

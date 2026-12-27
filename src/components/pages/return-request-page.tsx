@@ -1,5 +1,6 @@
 'use client'
 
+import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -44,6 +45,7 @@ const REASONS = [
 ]
 
 export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
+  const {t,language}=useWebLocale()
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
   const pageParams = _pageParams || storeParams || {}
@@ -176,16 +178,15 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
           <div className="w-20 h-20 mx-auto rounded-full bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 flex items-center justify-center mb-4">
             <Box className="h-9 w-9 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
           </div>
-          <h1 className="text-base font-black text-slate-900 dark:text-neutral-100">No order selected</h1>
+          <h1 className="text-base font-black text-slate-900 dark:text-neutral-100">{t("No order selected")}</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs mx-auto leading-relaxed">
-            Returns are started from a specific order. Open one of your delivered orders and choose
-            “Return”.
+            {t("Returns are started from a specific order. Open one of your delivered orders and choose “Return”.")}
           </p>
           <Button
             onClick={() => navigate('orders')}
             className="mt-6 bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 px-6 rounded-2xl shadow-md"
           >
-            View My Orders
+            {t("View My Orders")}
           </Button>
         </main>
       </div>
@@ -198,10 +199,10 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
       <div className="min-h-screen bg-background pb-24 md:pb-10 text-slate-900 dark:text-neutral-100">
         <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
           <div className="flex items-center gap-3">
-            <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
+            <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title={t("Back")}>
               <ArrowLeft className="h-5 w-5 text-primary" />
             </button>
-            <h1 className="text-base font-bold text-primary">Return Request</h1>
+            <h1 className="text-base font-bold text-primary">{t("Return Request")}</h1>
           </div>
         </header>
         <main className="px-4 py-16 max-w-lg mx-auto text-center">
@@ -224,7 +225,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                 onClick={() => navigate('login')}
                 className="w-full bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 rounded-2xl shadow-md"
               >
-                Sign In
+                {t("Sign In")}
               </Button>
             ) : (
               <Button
@@ -233,7 +234,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                 className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold text-xs h-11 rounded-2xl flex items-center justify-center gap-1.5"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Try Again
+                {t("Try Again")}
               </Button>
             )}
             <Button
@@ -241,7 +242,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
               onClick={goBack}
               className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold text-xs h-10 rounded-2xl"
             >
-              Go Back
+              {t("Go Back")}
             </Button>
           </div>
         </main>
@@ -254,15 +255,15 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
       {/* Top Header */}
       <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
         <div className="flex items-center gap-3">
-          <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
+          <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title={t("Back")}>
             <ArrowLeft className="h-5 w-5 text-primary" />
           </button>
-          <h1 className="text-base font-bold text-primary">Return Request</h1>
+          <h1 className="text-base font-bold text-primary">{t("Return Request")}</h1>
         </div>
       </header>
 
       <main className="px-4 py-4 space-y-4 max-w-lg mx-auto md:max-w-2xl md:px-6 md:py-8 md:space-y-6">
-        <h1 className="hidden md:block text-2xl font-bold text-primary">Return Request</h1>
+        <h1 className="hidden md:block text-2xl font-bold text-primary">{t("Return Request")}</h1>
 
         {/* Progress Card — real order identity */}
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
@@ -284,12 +285,12 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
             <div className="bg-primary h-full rounded-full w-1/3" />
           </div>
 
-          <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">Select items to return</p>
+          <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">{t("Select items to return")}</p>
         </div>
 
         {/* Section: Select Items */}
         <div className="space-y-3">
-          <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Select Items</h2>
+          <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100">{t("Select Items")}</h2>
 
           {items.map((item) => {
             const isSelected = !!selectedItems[item.id]
@@ -340,7 +341,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                         </span>
                       </span>
                       <span className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">
-                        Qty: {orderedQty}
+                        {t("Qty:")}{" "}{orderedQty}
                       </span>
                     </div>
                   </div>
@@ -352,16 +353,16 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                     {/* Reason */}
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-800 dark:text-neutral-200">
-                        Reason for Return *
+                        {t("Reason for Return *")}
                       </label>
                       <select
                         value={reasons[item.id] || ''}
                         onChange={(e) => setReasons((prev) => ({ ...prev, [item.id]: e.target.value }))}
                         className="w-full h-11 rounded-2xl bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 text-xs font-medium px-3 text-slate-800 dark:text-neutral-200 focus:outline-none focus:ring-2 focus:ring-primary/20"
                       >
-                        <option value="">Select a reason…</option>
+                        <option value="">{t("Select a reason…")}</option>
                         {REASONS.map((r) => (
-                          <option key={r.value} value={r.value}>{r.label}</option>
+                          <option key={r.value} value={r.value}>{t(r.label)}</option>
                         ))}
                       </select>
                     </div>
@@ -369,7 +370,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                     {/* Quantity Stepper */}
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-800 dark:text-neutral-200">
-                        Quantity to Return
+                        {t("Quantity to Return")}
                       </label>
                       <div className="flex items-center gap-3">
                         <div className="flex items-center border border-slate-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-gray-900 p-1">
@@ -379,7 +380,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                           >
                             <Minus className="h-3 w-3" />
                           </button>
-                          <input aria-label="Return quantity" type="number" inputMode="decimal" min={0.01} max={orderedQty} step={0.01} value={qty}
+                          <input aria-label={t("Return quantity")} type="number" inputMode="decimal" min={0.01} max={orderedQty} step={0.01} value={qty}
                             onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n)) setQuantities(prev => ({ ...prev, [item.id]: n })) }}
                             onBlur={() => handleQtyChange(item.id, 0, orderedQty)}
                             className="w-20 text-center text-xs font-bold text-slate-900 dark:text-neutral-100 bg-transparent" />
@@ -390,19 +391,19 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                             <Plus className="h-3 w-3" />
                           </button>
                         </div>
-                        <span className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">of {orderedQty} ordered</span>
+                        <span className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400">of {orderedQty}{" "}{t("ordered")}</span>
                       </div>
                     </div>
 
                     {/* Additional Comments */}
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-800 dark:text-neutral-200">
-                        Additional Comments
+                        {t("Additional Comments")}
                       </label>
                       <Textarea
                         value={comments}
                         onChange={(e) => setComments(e.target.value)}
-                        placeholder="Describe the issue in detail..."
+                        placeholder={t("Describe the issue in detail...")}
                         rows={2}
                         className="rounded-2xl bg-white dark:bg-gray-900 border-slate-200 dark:border-neutral-800 text-xs font-medium resize-none"
                       />
@@ -420,9 +421,9 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
             <div className="w-16 h-16 mx-auto rounded-full bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 flex items-center justify-center mb-4">
               <Package className="h-7 w-7 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
             </div>
-            <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">Nothing to return</h2>
+            <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">{t("Nothing to return")}</h2>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-sm mx-auto leading-relaxed">
-              This order doesn&apos;t contain any line items, so there is nothing to return.
+              {t("This order doesn't contain any line items, so there is nothing to return.")}
             </p>
           </div>
         )}
@@ -441,10 +442,10 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
 
             <div className="flex justify-between items-baseline text-xs">
               <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                Selected: <strong>{selectedCount}</strong> item{selectedCount === 1 ? '' : 's'} · Qty: <strong>{selectedQty}</strong>
+                {t("Selected:")}{" "}<strong>{selectedCount}</strong>{" "}{t("item")}{selectedCount === 1 ? '' : 's'}{" "}{t("· Qty:")}{" "}<strong>{selectedQty}</strong>
               </span>
               <div className="text-right">
-                <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 text-[10px] block">Estimated Refund:</span>
+                <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 text-[10px] block">{t("Estimated Refund:")}</span>
                 <span className="text-sm font-black text-primary">{formatPrice(totalRefund)}</span>
               </div>
             </div>
@@ -454,7 +455,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
               disabled={selectedCount === 0 || submitting || missingReason}
               className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              {submitting ? 'Submitting Request…' : 'Submit Return Request'}
+              {t(submitting ? 'Submitting Request…' : 'Submit Return Request')}
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
