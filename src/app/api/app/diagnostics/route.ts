@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 
+export const dynamic = 'force-dynamic'
+
 /**
  * GET /api/app/diagnostics
  * Executes live health probes across database, memory, and services.
@@ -24,7 +26,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      status: 'operational',
+      status: 'database_reachable',
       timestamp: new Date().toISOString(),
       latencyMs: totalLatencyMs,
       metrics: {
@@ -38,7 +40,8 @@ export async function GET(request: NextRequest) {
         serviceName: d.serviceName,
         status: d.status,
         responseTimeMs: d.responseTimeMs,
-        details: d.detailsJson ? JSON.parse(d.detailsJson) : null,
+        checkedAt: d.checkedAt.toISOString(),
+        source: 'operator_observation',
       })),
     })
   } catch (error) {
@@ -46,7 +49,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: false,
       status: 'degraded',
-      error: String(error),
+      error: 'Database or diagnostics unavailable',
       latencyMs: Date.now() - startTime,
     }, { status: 500 })
   }

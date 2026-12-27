@@ -316,14 +316,14 @@ export function HelpCenterPage() {
         {status && (
           <div className="bg-white dark:bg-gray-900 rounded-2xl p-4 border border-gray-100 dark:border-gray-800 flex items-center justify-between shadow-sm">
             <div className="flex items-center gap-2.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse" />
+              <span className="w-2.5 h-2.5 rounded-full bg-muted-foreground" />
               <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
-                System Status: <span className="text-green-600">{status.overallStatus}</span>
+                System Status: <span className="text-foreground">{status.overallStatus}</span>
               </p>
             </div>
             <span className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400 flex items-center gap-1">
               <Activity className="w-3 h-3 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-              All Courier APIs Active
+              Courier health unverified
             </span>
           </div>
         )}

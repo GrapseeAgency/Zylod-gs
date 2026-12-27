@@ -12,7 +12,7 @@
  *    prevents.
  *  - foreign keys OFF during the sweep, WAL checkpointed after, verified 0.
  *
- * Run: node scripts/qa/wipe.mjs
+ * Run only against a disposable fixture: ZYLOD_QA_DISPOSABLE_DB=1 node scripts/qa/wipe.mjs
  */
 import { DatabaseSync } from 'node:sqlite'
 import path from 'node:path'
@@ -21,6 +21,9 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_PATH = path.join(__dirname, '..', '..', 'db', 'custom.db')
 
+if (process.env.NODE_ENV === 'production' || process.env.ZYLOD_QA_DISPOSABLE_DB !== '1') {
+  throw Error('Refusing wipe: explicit disposable QA database required; production is forbidden')
+}
 const db = new DatabaseSync(DB_PATH)
 db.exec('PRAGMA foreign_keys = OFF;')
 

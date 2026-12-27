@@ -82,6 +82,24 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: '1'
 
+      - name: Wholesale launch guard (disposable SQLite, production server)
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          DATABASE_URL: file:${{ runner.temp }}/zylod-launch-smoke.db
+          ZYLOD_QA_DISPOSABLE_DB: '1'
+          QA_BASE: http://127.0.0.1:3147
+        run: |
+          bunx prisma db push --skip-generate
+          bunx next start -H 127.0.0.1 -p 3147 > /tmp/zylod-launch-smoke.log 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS "$QA_BASE/api/support/status" > /dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/qa/registry-doctor.mjs
+          node scripts/qa/launch-health-smoke.mjs || (tail -40 /tmp/zylod-launch-smoke.log; exit 1)
+
       - name: Upload build artifact
         if: always()
         uses: actions/upload-artifact@v4
