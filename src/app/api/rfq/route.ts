@@ -1,3 +1,5 @@
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactRfqGridToken } from '@/lib/rfq-negotiated-price'
 import { explicitRfqDeadlineCalendarValid } from '@/lib/explicit-calendar-date'
 import type { Prisma } from '@prisma/client'
 import { buyerRfqHistoryPage, positivePageParam } from '@/lib/buyer-rfq-history'
@@ -144,10 +146,15 @@ export async function POST(request: NextRequest) {
 
     const buyerId = auth.user.id
 
-    const body = await request.json()
+    const submitted = await readPurchaseInputJson(request)
+    const body=submitted.body
     if(body && Object.hasOwn(body,'sourcingLines')){
       const parsed=sourcingRequestSchema.safeParse(body)
       if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid sourcing basket'},{status:400})
+      if(parsed.data.sourcingLines.some((line,index)=>
+        !exactRfqGridToken(submitted.rfqSourcingQuantities[index]??line.quantity,line.quantity) ||
+        (line.bundleSize!=null&&!exactRfqGridToken(submitted.rfqSourcingBundleSizes[index]??line.bundleSize,line.bundleSize))))
+        return NextResponse.json({error:'Enter exact positive requesting quantities and bundle sizes with at most two decimal places.'},{status:400})
       // The parent and all its items are one atomic Prisma nested write; no
       // interactive transaction needs to time out around that single operation.
       const rfq=await createSourcingBasket(db,buyerId,parsed.data)
@@ -156,6 +163,8 @@ export async function POST(request: NextRequest) {
     if (body && Object.hasOwn(body,'basketLines')) {
       const parsed=basketRequestSchema.safeParse(body)
       if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid basket request'},{status:400})
+      if(parsed.data.basketLines.some((line,index)=>!exactRfqGridToken(submitted.rfqBasketQuantities[index]??line.quantity,line.quantity)))
+        return NextResponse.json({error:'Enter exact positive basket quantities with at most two decimal places.'},{status:400})
       const rfq=await checkoutTransaction(false,tx=>createBasket(tx,buyerId,parsed.data))
       return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)}},{status:201})
     }
@@ -203,16 +212,16 @@ export async function POST(request: NextRequest) {
     // New single-line requests may derive the request total from that one
     // explicitly supplied line; mixed requests remain inquiry-only.
     const normalizeQty=exactRfqPurchaseQuantity
-    if(quantity!=null && normalizeQty(quantity)===null)return NextResponse.json({error:'Enter a positive request quantity exactly representable to two decimal places.'},{status:400})
+    if(quantity!=null && normalizeQty(submitted.quantity??quantity)===null)return NextResponse.json({error:'Enter a positive request quantity exactly representable to two decimal places.'},{status:400})
     if(!explicitRfqDeadlineCalendarValid(deadline))return NextResponse.json({error:'Enter a valid quoting deadline.'},{status:400})
     const due=deadline?new Date(deadline):null
     if(due&&!Number.isFinite(due.getTime()))return NextResponse.json({error:'Enter a valid quoting deadline.'},{status:400})
     if(items!=null&&!Array.isArray(items))return NextResponse.json({error:'RFQ items must be an array'},{status:400})
     const allowedUnit=(u:unknown)=>typeof u==='string'&&u.length<=100&&!!u.trim()
     if(unit!=null&&!allowedUnit(unit))return NextResponse.json({error:'Choose a supported purchase unit'},{status:400})
-    if(Array.isArray(items)&&items.some(i=>!i||typeof i.productName!=='string'||!i.productName.trim()||normalizeQty(i.quantity)===null||(i.unit!=null&&!allowedUnit(i.unit))))return NextResponse.json({error:'Each RFQ line needs a real product description, positive quantity and supported unit'},{status:400})
-    const safeItems=Array.isArray(items)?items.map((item:{productName:string;specifications?:string;quantity:number;unit?:string;targetPrice?:number})=>({...item,quantity:normalizeQty(item.quantity)!,unit:item.unit||unit||'pcs'})):undefined
-    const safeQuantity=normalizeQty(quantity)??(safeItems?.length===1?safeItems[0].quantity:null)
+    if(Array.isArray(items)&&items.some((i,index)=>!i||typeof i.productName!=='string'||!i.productName.trim()||normalizeQty(submitted.itemQuantities[index]??i.quantity)===null||(i.unit!=null&&!allowedUnit(i.unit))))return NextResponse.json({error:'Each RFQ line needs a real product description, positive quantity and supported unit'},{status:400})
+    const safeItems=Array.isArray(items)?items.map((item:{productName:string;specifications?:string;quantity:number;unit?:string;targetPrice?:number},index:number)=>({...item,quantity:normalizeQty(submitted.itemQuantities[index]??item.quantity)!,unit:item.unit||unit||'pcs'})):undefined
+    const safeQuantity=normalizeQty(submitted.quantity??quantity)??(safeItems?.length===1?safeItems[0].quantity:null)
     const safeUnit=unit||(safeItems?.length===1?safeItems[0].unit:'pcs')
 
     const rfq = await db.rfqRequests.create({
