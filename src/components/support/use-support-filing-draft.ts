@@ -1,5 +1,5 @@
 'use client'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 
 export type SupportDraftFields={category:string;priority:string;subject:string;description:string;relatedOrderId:string}
 type Draft={form:SupportDraftFields;key:string;intent:string}
@@ -12,13 +12,17 @@ const fresh=(form:SupportDraftFields):Draft=>({form:{...form},key:'',intent:''})
  * receives a new key. No automatic network write is performed. */
 export function useSupportFilingDraft(owner:string|null|undefined,rail:'buyer'|'seller',context:string,initial:SupportDraftFields){
   const scope=owner?'zylod-support-draft-v1:'+encodeURIComponent(owner)+':'+rail+':'+encodeURIComponent(context):''
-  const active=useRef(scope);active.current=scope
-  const defaultFields=useRef(initial);defaultFields.current=initial
+  const active=useRef('')
+  const defaultFields=useRef(initial)
   const entry=useRef<{scope:string;draft:Draft}>({scope:'',draft:fresh(initial)})
-  const [view,setView]=useState(entry.current)
+  const [view,setView]=useState<{scope:string;draft:Draft}>(()=>({scope:'',draft:fresh(initial)}))
   const [storageError,setStorageError]=useState(false)
-  useEffect(()=>{
+  useLayoutEffect(()=>{defaultFields.current=initial},[initial])
+  useLayoutEffect(()=>{
     active.current=scope
+    return()=>{if(active.current===scope)active.current=''}
+  },[scope])
+  useEffect(()=>{
     const defaults=defaultFields.current
     let draft=fresh(defaults),error=false
     try{
@@ -36,7 +40,6 @@ export function useSupportFilingDraft(owner:string|null|undefined,rail:'buyer'|'
       }
     }catch{error=true}
     entry.current={scope,draft};setView(entry.current);setStorageError(error)
-    return()=>{if(active.current===scope)active.current=''}
   },[scope])
   function persist(draft:Draft){
     if(!scope||active.current!==scope||entry.current.scope!==scope)return false
@@ -60,5 +63,5 @@ export function useSupportFilingDraft(owner:string|null|undefined,rail:'buyer'|'
     entry.current={scope,draft:fresh(defaultFields.current)};setView(entry.current)
     try{sessionStorage.removeItem(scope);setStorageError(false)}catch{setStorageError(true)}
   }
-  return {scope,ready:!!scope&&view.scope===scope,form:view.scope===scope?view.draft.form:defaultFields.current,setForm,prepare,clear,storageError,retryStorage:()=>persist(entry.current.draft),isCurrent:()=>active.current===scope}
+  return {scope,ready:!!scope&&view.scope===scope,form:view.scope===scope?view.draft.form:initial,setForm,prepare,clear,storageError,retryStorage:()=>persist(entry.current.draft),isCurrent:()=>active.current===scope}
 }

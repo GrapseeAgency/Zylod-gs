@@ -1,5 +1,5 @@
 'use client'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 
 export type ReviewMedia={url:string;kind:'image'|'video'}
 export type ReviewDraft={rating:number;title:string;comment:string;durability:''|'high'|'medium'|'low';media:ReviewMedia[]}
@@ -47,16 +47,18 @@ export function validateReviewMediaFile(file:Pick<File,'type'|'size'>):string|nu
  * A late upload from another product/account cannot write the current draft. */
 export function useReviewDraft(owner:string|null|undefined,productId:string) {
   const key=reviewDraftKey(owner,productId)
-  const current=useRef(key);current.current=key
+  const current=useRef<string|null>(null)
   const entry=useRef<{key:string|null;draft:ReviewDraft}>({key:null,draft:emptyReviewDraft()})
-  const [view,setView]=useState(entry.current)
+  const [view,setView]=useState<{key:string|null;draft:ReviewDraft}>(()=>({key:null,draft:emptyReviewDraft()}))
   const [storageError,setStorageError]=useState(false)
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     current.current=key
+    return()=>{if(current.current===key)current.current=null}
+  },[key])
+  useEffect(()=>{
     let draft=emptyReviewDraft(),error=false
     try{if(key)draft=parseDraft(sessionStorage.getItem(key))}catch{error=true}
     entry.current={key,draft};setView(entry.current);setStorageError(error)
-    return()=>{if(current.current===key)current.current=null}
   },[key])
   function update(value:Partial<ReviewDraft>|((old:ReviewDraft)=>ReviewDraft)):boolean {
     if(!key||current.current!==key||entry.current.key!==key)return false
