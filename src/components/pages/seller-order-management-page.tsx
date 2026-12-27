@@ -1,4 +1,6 @@
 'use client'
+import {useReturnArchive} from '@/components/returns/use-return-archive'
+import {ReturnArchiveControls} from '@/components/returns/return-archive-controls'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 
@@ -26,7 +28,7 @@ import { ReturnReceiptFacts, type ReturnReceiptMeasurements } from '@/components
 
 import { useWebLocale } from '@/lib/web-locale'
 import { inspectedRestockItems, ReturnRestockInput } from '@/components/shared/return-restock-input'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigationStore } from '@/store/navigation-store';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -140,6 +142,11 @@ export function SellerOrderManagementPage() {
   const [authRequired, setAuthRequired] = useState(false);
   const [activeTab, setActiveTab] = useState('pending');
   const [searchQuery, setSearchQuery] = useState('');
+  const [appliedOrderSearch,setAppliedOrderSearch]=useState('')
+  const [orderPage,setOrderPage]=useState<{total:number;hasMore:boolean;nextCursor:string|null}|null>(null)
+  const [orderLoadingMore,setOrderLoadingMore]=useState(false),[orderMoreError,setOrderMoreError]=useState('')
+  const orderSequence=useRef(0),orderAbort=useRef<AbortController|null>(null)
+
   const [sellerRoom, setSellerRoom] = useState<string | null>(null);
 
   // ── Payment-verification inbox (Task 56-b manual leg) ──────────────────
@@ -151,43 +158,51 @@ export function SellerOrderManagementPage() {
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   // ── Returns queue (Task 59-a — the seller leg of the real returns flow) ─
-  const [returns, setReturns] = useState<SellerReturnRow[]>([]);
-  const [returnsLoading, setReturnsLoading] = useState(true);
-  const [returnsError, setReturnsError] = useState<string | null>(null);
+  const returnArchive=useReturnArchive<SellerReturnRow>('supplier');
+  const {rows:returns,loading:returnsLoading,error:returnsError,refresh:fetchReturns,refreshOne:fetchOneReturn}=returnArchive;
+  const orderOwner=returnArchive.owner
+  const [searchOwner,setSearchOwner]=useState<string|null>(null),[ordersOwner,setOrdersOwner]=useState<string|null>(null)
+  const currentOrderSearch=searchOwner===orderOwner?appliedOrderSearch:''
+  const currentDraft=searchOwner===orderOwner?searchQuery:''
+  useEffect(()=>{setSearchOwner(orderOwner);setSearchQuery('');setAppliedOrderSearch('');setOrders([]);setOrderPage(null);setOrdersOwner(null)},[orderOwner])
+
   const [returnsOpen, setReturnsOpen] = useState(true);
   // Task 60-a: receipt confirmation of the returned goods (restores stock).
   const [receiptConfirmFor, setReceiptConfirmFor] = useState<string | null>(null);
   const [receiptNotes, setReceiptNotes] = useState<Record<string, string>>({});
   const [restockDraft,setRestockDraft]=useState<Record<string,string>>({});
   const [confirmingReceiptId, setConfirmingReceiptId] = useState<string | null>(null);
+  const [expandedReturnLines,setExpandedReturnLines]=useState<Record<string,boolean>>({});
+  useEffect(()=>{setReceiptConfirmFor(null);setReceiptNotes({});setRestockDraft({});setExpandedReturnLines({})},[returnArchive.owner]);
 
-  const fetchOrders = useCallback(async (tab: string) => {
-    setLoading(true);
-    setError(null);
+  const fetchOrders = useCallback(async (tab: string,cursor?:string) => {
+    orderAbort.current?.abort()
+    if(!orderOwner){setAuthRequired(true);setOrders([]);setOrdersOwner(null);setOrderPage(null);setLoading(false);return}
+    const controller=new AbortController();orderAbort.current=controller
+    const seq=++orderSequence.current,append=Boolean(cursor)
+    const active=()=>!controller.signal.aborted&&seq===orderSequence.current
+    setOrderMoreError('')
+    if(append)setOrderLoadingMore(true)
+    else{setLoading(true);setError(null);setOrderPage(null);setOrderLoadingMore(false)}
     try {
-      const res = await fetch(`/api/supplier/orders?status=${encodeURIComponent(tab)}`, {
-        credentials: 'include',
-      });
-      if (res.status === 401) {
-        setAuthRequired(true);
-        setOrders([]);
-        return;
+      const params=new URLSearchParams({status:tab,limit:'30',...(currentOrderSearch?{q:currentOrderSearch}:{}),...(cursor?{cursor}:{})})
+      const res=await fetch(`/api/supplier/orders?${params}`,{credentials:'include',signal:controller.signal,cache:'no-store'})
+      const data=await res.json().catch(()=>null)
+      if(!active())return
+      if(res.status===401){setAuthRequired(true);setOrders([]);setOrderPage(null);return}
+      if(!res.ok||!Array.isArray(data?.orders)){
+        const message=data?.error||`Failed to load orders (HTTP ${res.status})`
+        if(append)setOrderMoreError(message);else{setError(message);setOrders([])}
+        return
       }
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setError(body.error || `Failed to load orders (HTTP ${res.status})`);
-        setOrders([]);
-        return;
-      }
-      const data = await res.json();
-      setOrders(Array.isArray(data.orders) ? data.orders : []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error while loading orders');
-      setOrders([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      setAuthRequired(false);setOrdersOwner(orderOwner)
+      const received=data.orders as SupplierOrderRow[]
+      setOrders(old=>append?Array.from(new Map([...old,...received].map(row=>[row.id,row])).values()):received)
+      const p=data.pagination
+      setOrderPage(p&&Number.isFinite(p.total)?{total:p.total,hasMore:Boolean(p.hasMore),nextCursor:p.nextCursor??null}:null)
+    }catch(err){if(active()){const msg=err instanceof Error?err.message:'Network error while loading orders';if(append)setOrderMoreError(msg);else{setError(msg);setOrders([])}}}
+    finally{if(active()){setLoading(false);setOrderLoadingMore(false)}}
+  },[currentOrderSearch,orderOwner]);
 
   // Session seller room id — from the real profile projection (no fabrication).
   useEffect(() => {
@@ -241,40 +256,6 @@ export function SellerOrderManagementPage() {
   useEffect(() => {
     void fetchPayments();
   }, [fetchPayments]);
-
-  const fetchReturns = useCallback(async () => {
-    setReturnsLoading(true);
-    setReturnsError(null);
-    try {
-      const res = await fetch('/api/seller/returns', { credentials: 'include' });
-      if (res.status === 401) {
-        setReturnsError('Sign in to see return requests.');
-        setReturns([]);
-        return;
-      }
-      if (res.status === 403) {
-        // No supplier profile — the section hides itself (no goods to return).
-        setReturns([]);
-        return;
-      }
-      const body = await res.json().catch(() => null);
-      if (!res.ok || !body?.success) {
-        setReturnsError(body?.error || `Failed to load return requests (HTTP ${res.status})`);
-        setReturns([]);
-        return;
-      }
-      setReturns(Array.isArray(body.data) ? body.data : []);
-    } catch {
-      setReturnsError('Network error while loading return requests');
-      setReturns([]);
-    } finally {
-      setReturnsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchReturns();
-  }, [fetchReturns]);
 
   const activeTabRef = useRef(activeTab);
   useEffect(() => {
@@ -364,7 +345,7 @@ export function SellerOrderManagementPage() {
           delete next[returnId];
           return next;
         });
-        void fetchReturns();
+        void fetchOneReturn(returnId);
         void fetchOrders(activeTabRef.current);
       } catch {
         toast.error('Network error while confirming receipt');
@@ -372,7 +353,7 @@ export function SellerOrderManagementPage() {
         setConfirmingReceiptId(null);
       }
     },
-    [receiptNotes, fetchReturns, fetchOrders, restockDraft, t]
+    [receiptNotes, fetchOneReturn, fetchOrders, restockDraft, t]
   );
 
   const onLiveEvent = useCallback(
@@ -408,20 +389,12 @@ export function SellerOrderManagementPage() {
 
   useEffect(() => {
     void fetchOrders(activeTab);
+    return ()=>orderAbort.current?.abort()
   }, [activeTab, fetchOrders]);
 
-  const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return orders;
-    return orders.filter(
-      (o) =>
-        o.orderNumber?.toLowerCase().includes(q) ||
-        o.buyerName?.toLowerCase().includes(q) ||
-        o.buyerCompanyName?.toLowerCase().includes(q)
-    );
-  }, [orders, searchQuery]);
+  const filtered = ordersOwner===orderOwner?orders:[];
 
-  const acceptOrder = async (parentOrderId: string) => {
+  const acceptOrder = async (parentOrderId: string, subOrderId:string) => {
     try {
       // t229: PATCH /api/supplier/orders/[id] resolves the PARENT order id.
       // This used to receive the subOrder id and 404 — Accept never worked.
@@ -429,14 +402,14 @@ export function SellerOrderManagementPage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ status: 'confirmed' }),
+        body: JSON.stringify({ status: 'confirmed', subOrderId }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(body.error || `Could not confirm order (HTTP ${res.status})`);
         return;
       }
-      toast.success('Order confirmed');
+      toast.success('Shipment confirmed');
       void fetchOrders(activeTabRef.current);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Network error');
@@ -468,7 +441,7 @@ export function SellerOrderManagementPage() {
     a.download = `zylod-orders-${format(new Date(), 'yyyyMMdd-HHmm')}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success(`Exported ${filtered.length} orders`);
+    toast.success(`Exported ${filtered.length} loaded shipment rows`);
   };
 
   if (authRequired) {
@@ -491,8 +464,8 @@ export function SellerOrderManagementPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-950 pb-20 md:pb-8">
-      <header className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-4 py-3 sticky top-0 z-10 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+      <header className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-4 py-3 sticky top-0 z-10 flex flex-wrap gap-2 items-center justify-between">
+        <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex flex-wrap min-w-0 items-center gap-2">
           {t("Order Management")}
           <span
             className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${
@@ -507,7 +480,7 @@ export function SellerOrderManagementPage() {
           onClick={exportCsv}
           className="min-h-11 text-primary font-medium text-sm flex items-center gap-1"
         >
-          <Download className="w-4 h-4" />{" "}{t("Export CSV")}
+          <Download className="w-4 h-4" />{" "}{t("Export loaded CSV")}
         </button>
       </header>
 
@@ -516,7 +489,7 @@ export function SellerOrderManagementPage() {
           {[{ value: 'all', label: 'All' }, ...STATUS_TABS].map((tab) => (
             <button
               key={tab.value}
-              onClick={() => setActiveTab(tab.value)}
+              onClick={() => setActiveTab(tab.value)} aria-pressed={activeTab===tab.value}
               className={`min-h-11 px-4 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
                 activeTab === tab.value
                   ? 'border-primary text-primary'
@@ -618,14 +591,14 @@ export function SellerOrderManagementPage() {
         {/* ── Returns queue (Task 59-a) — real requests touching this supplier ── */}
         <div className="bg-white dark:bg-gray-900 rounded-xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
           <button
-            onClick={() => setReturnsOpen((o) => !o)}
+            onClick={() => setReturnsOpen((o) => !o)} aria-expanded={returnsOpen}
             className="min-h-11 w-full px-4 py-3 flex items-center justify-between text-left"
           >
             <span className="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
               <Undo2 className="w-4 h-4 text-primary" />
               {t("Returns queue")}
-              {returns.length > 0 && (
-                <span className="text-xs bg-primary text-white px-2 py-0.5 rounded-full font-medium">{returns.length}</span>
+              {(returnArchive.page?.total??returns.length)>0 && (
+                <span aria-label={t('Matching return requests')} className="text-xs bg-primary text-white px-2 py-0.5 rounded-full font-medium">{returnArchive.page?.total??returns.length}</span>
               )}
             </span>
             {returnsOpen ? <ChevronUp className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" /> : <ChevronDown className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" />}
@@ -633,13 +606,15 @@ export function SellerOrderManagementPage() {
 
           {returnsOpen && (
             <div className="px-4 pb-4 space-y-3">
+              {returnArchive.owner&&<ReturnArchiveControls {...returnArchive}/>}
+              {!returnArchive.owner&&<p className="text-sm text-muted-foreground">{t('Sign in as a supplier to view return requests.')}</p>}
               {returnsError && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-lg p-3">{returnsError}</div>
               )}
-              {returnsLoading ? (
+              {returnsLoading && returns.length===0 ? (
                 <div className="h-16 bg-gray-100 dark:bg-gray-900 rounded-lg animate-pulse" />
-              ) : returns.length === 0 && !returnsError ? (
-                <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 py-2">{t("No return requests touching your goods right now.")}</p>
+              ) : returnArchive.owner && returns.length === 0 && !returnsError ? (
+                <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 py-2">{t("No matching return requests")}</p>
               ) : (
                 <>
                   <p className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
@@ -660,7 +635,7 @@ export function SellerOrderManagementPage() {
                         </div>
                       </div>
                       <div className="space-y-1.5">
-                        {r.items.map((it) => (
+                        {(expandedReturnLines[r.id]?r.items:r.items.slice(0,3)).map((it) => (
                           <div key={it.id} className="bg-gray-50 dark:bg-gray-950 border border-gray-100 dark:border-gray-800 rounded-md px-2.5 py-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <p className="text-sm font-medium text-gray-800 dark:text-gray-200 min-w-0 break-words">
@@ -673,6 +648,8 @@ export function SellerOrderManagementPage() {
                             <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">{t("Reason:")}{" "}{it.reason}{it.comments ? ` — “${it.comments}”` : ''}</p>
                           </div>
                         ))}
+                        {r.items.length>3&&<button type="button" className="min-h-11 w-full text-sm text-primary font-medium border rounded-md focus-visible:outline-2 focus-visible:outline-primary" aria-expanded={Boolean(expandedReturnLines[r.id])} onClick={()=>setExpandedReturnLines(old=>({...old,[r.id]:!old[r.id]}))}>{expandedReturnLines[r.id]?t('Show fewer return lines'):`${t('Show remaining return lines')} (${r.items.length-3})`}</button>}
+                        <button type="button" className="min-h-11 w-full rounded-md border text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary" onClick={()=>navigate('return-claim-detail',{returnId:r.id})}>{t('Open return inspection')}</button>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
                         <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {format(new Date(r.createdAt), 'MMM dd, HH:mm')}</span>
@@ -742,22 +719,25 @@ export function SellerOrderManagementPage() {
                       )}
                     </div>
                   ))}
+                  {returnArchive.page?.hasMore&&<button type="button" onClick={returnArchive.loadMore} disabled={returnArchive.loading||returnArchive.loadingMore} className="min-h-11 w-full rounded-lg border text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary">{t(returnArchive.loadingMore?'Loading…':'Load more return requests')}</button>}
                 </>
               )}
             </div>
           )}
         </div>
 
-        <div className="relative">
-          <Search className="w-5 h-5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-          <input
-            type="text"
-            placeholder={t("Search loaded orders by number or buyer")}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 min-h-11 bg-white dark:bg-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C8102E] focus:border-transparent text-sm"
-          />
-        </div>
+        <form className="rounded-xl border bg-card p-3 space-y-2" onSubmit={event=>{event.preventDefault();const q=currentDraft.trim();if(q===currentOrderSearch)void fetchOrders(activeTab);else setAppliedOrderSearch(q)}}>
+          <label htmlFor="seller-order-search" className="text-sm font-medium">{t('Search seller shipments')}</label>
+          <div className="flex flex-wrap gap-2">
+            <div className="relative flex-1 min-w-[12rem]"><Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"/>
+              <input id="seller-order-search" type="text" value={currentDraft} maxLength={200} onChange={e=>setSearchQuery(e.target.value)} placeholder={t('Order, shipment, tracking or buyer')} className="w-full min-h-11 pl-9 pr-3 border rounded-lg bg-background text-sm focus-visible:outline-2 focus-visible:outline-primary"/>
+            </div>
+            <button type="submit" className="min-h-11 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-medium">{t('Search')}</button>
+            {(currentDraft||currentOrderSearch)&&<button type="button" className="min-h-11 px-3 border rounded-lg text-sm" onClick={()=>{setSearchQuery('');if(currentOrderSearch)setAppliedOrderSearch('');else void fetchOrders(activeTab)}}>{t('Clear search')}</button>}
+            <button type="button" disabled={loading||orderLoadingMore} className="min-h-11 px-3 border rounded-lg text-sm" onClick={()=>void fetchOrders(activeTab)}>{t('Refresh shipments')}</button>
+          </div>
+          {!loading&&<p className="text-xs text-muted-foreground" aria-live="polite">{t('Loaded matching shipments')}: {filtered.length}{orderPage?` / ${orderPage.total}`:''}</p>}
+        </form>
 
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3">{error}</div>
@@ -776,7 +756,7 @@ export function SellerOrderManagementPage() {
         ) : filtered.length === 0 ? (
           <div className="text-center py-12 text-gray-500 dark:text-gray-400 dark:text-gray-500">
             <Package className="w-12 h-12 mx-auto text-gray-300 mb-3" />
-            <p>{searchQuery ? 'No loaded orders match your search' : 'No orders for this status yet'}</p>
+            <p>{currentOrderSearch ? t('No matching shipments') : t('No orders for this status yet')}</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -784,7 +764,7 @@ export function SellerOrderManagementPage() {
               <motion.div
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                key={order.id}
+                key={order.id} data-seller-shipment-id={order.id}
                 className="bg-white dark:bg-gray-900 rounded-xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden"
               >
                 <div className="p-4 border-b border-gray-100 dark:border-gray-800 flex justify-between items-start">
@@ -805,7 +785,7 @@ export function SellerOrderManagementPage() {
                   </div>
                 </div>
 
-                <button type="button" className="w-full text-left p-4 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[-2px]" onClick={() => navigate('seller-order-detail', { orderId: order.orderId })}>
+                <button type="button" className="w-full text-left p-4 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[-2px]" onClick={() => navigate('seller-order-detail', { orderId: order.orderId, subOrderId:order.id })}>
                   <div className="flex items-start gap-3 mb-3">
                     <div className="w-16 h-16 bg-gray-100 dark:bg-gray-900 rounded-md flex-shrink-0 overflow-hidden">
                       {order.items?.[0]?.imageUrl && (
@@ -824,7 +804,7 @@ export function SellerOrderManagementPage() {
                         {(order.items?.length??0)>2&&<li>{t('More order lines in details')}</li>}
                       </ul>
                       <p className="text-primary font-semibold text-sm mt-1">
-                        ৳{order.totalAmount?.toLocaleString()}
+                        {formatSettlementBdt(order.totalAmount)}
                       </p>
                     </div>
                   </div>
@@ -847,30 +827,30 @@ export function SellerOrderManagementPage() {
                     <>
                       <button
                         className="min-h-11 py-2 px-4 bg-white dark:bg-gray-900 border border-primary text-primary text-sm font-medium rounded-lg"
-                        onClick={() => navigate('seller-order-cancellation', { orderId: order.orderId })}
+                        onClick={() => navigate('seller-order-cancellation', { orderId: order.orderId, subOrderId:order.id })}
                       >
-                        {t("Reject")}
+                        {t("Cancellation help")}
                       </button>
                       <button
                         className="min-h-11 py-2 px-4 bg-primary text-white text-sm font-medium rounded-lg"
-                        onClick={() => void acceptOrder(order.orderId)}
+                        onClick={() => void acceptOrder(order.orderId,order.id)}
                       >
-                        {t("Accept Order")}
+                        {t("Accept shipment")}
                       </button>
                     </>
                   )}
                   {(order.status === 'confirmed' || order.status === 'packed') && (
                     <button
                       className="col-span-2 min-h-11 py-2 px-4 bg-primary text-white text-sm font-medium rounded-lg"
-                      onClick={() => navigate('seller-order-fulfillment', { orderId: order.orderId })}
+                      onClick={() => navigate('seller-order-detail', { orderId: order.orderId, subOrderId:order.id })}
                     >
-                      {t("Book Courier")}
+                      {t("Manage shipment")}
                     </button>
                   )}
                   {order.status !== 'pending' && order.status !== 'confirmed' && order.status !== 'packed' && (
                     <button
                       className="col-span-2 min-h-11 py-2 px-4 bg-white dark:bg-gray-900 border border-gray-300 text-gray-700 dark:text-gray-300 text-sm font-medium rounded-lg"
-                      onClick={() => navigate('seller-order-detail', { orderId: order.orderId })}
+                      onClick={() => navigate('seller-order-detail', { orderId: order.orderId, subOrderId:order.id })}
                     >
                       {t("View Details")}
                     </button>
@@ -880,6 +860,8 @@ export function SellerOrderManagementPage() {
             ))}
           </div>
         )}
+        {orderMoreError&&<p role="alert" className="text-sm text-destructive">{orderMoreError}</p>}
+        {orderPage?.hasMore&&orderPage.nextCursor&&<button type="button" className="min-h-11 w-full rounded-lg border bg-card text-sm font-medium" disabled={orderLoadingMore||loading} onClick={()=>void fetchOrders(activeTab,orderPage.nextCursor??undefined)}>{t(orderLoadingMore?'Loading…':'Load more shipments')}</button>}
       </div>
     </div>
   );

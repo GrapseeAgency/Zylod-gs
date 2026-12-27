@@ -180,6 +180,11 @@ export function AdminReturnsPage() {
   const [needsAuth, setNeedsAuth] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [tab, setTab] = useState<ReturnTab>('all')
+  const [searchText,setSearchText]=useState(''),[appliedSearch,setAppliedSearch]=useState('')
+  const [pagination,setPagination]=useState<{total:number;hasMore:boolean;nextCursor:string|null}|null>(null)
+  const [loadingMore,setLoadingMore]=useState(false)
+  const loadedRef=useRef(returns.length);loadedRef.current=returns.length
+
 
   // Decision dialog state (no optimistic moves — server response applied on 200)
   const [dialog, setDialog] = useState<{ ret: ApiAdminReturn; action: 'approve' | 'reject' } | null>(null)
@@ -210,21 +215,24 @@ export function AdminReturnsPage() {
     dialogOpenRef.current = dialog !== null || refundDialog !== null
   }, [dialog, refundDialog])
 
-  const loadReturns = useCallback(async (background = false) => {
+  const loadReturns = useCallback(async (background = false, cursor?:string) => {
     // A background refresh never fights a foreground load; a tab switch always wins.
-    if (background && inflightRef.current) return
+    if ((background||cursor) && inflightRef.current) return
     inflightRef.current = true
     const seq = ++seqRef.current
     const apply = (fn: () => void) => { if (seq === seqRef.current) fn() }
-    if (background) apply(() => setRefreshing(true))
+    if(cursor)apply(()=>setLoadingMore(true))
+    else if (background) apply(() => setRefreshing(true))
     else {
       setLoading(true)
+      setPagination(null)
       setError('')
       setRefreshError('')
     }
     apply(() => setRefreshError(''))
     try {
-      const res = await fetch(`/api/admin/returns?status=${tab}&take=100`, { credentials: 'include' })
+      const params=new URLSearchParams({status:tab,take:'30',...(appliedSearch?{q:appliedSearch}:{}),...(cursor?{cursor}:{})})
+      const res = await fetch(`/api/admin/returns?${params}`, { credentials: 'include',cache:'no-store' })
       if (res.status === 401 || res.status === 403) {
         apply(() => { setNeedsAuth(true); setReturns([]); setCounts(null) })
         return
@@ -232,11 +240,14 @@ export function AdminReturnsPage() {
       const json = await res.json().catch(() => null)
       if (!res.ok || !json?.success) {
         const msg = json?.error || `Failed to load return requests (HTTP ${res.status})`
-        apply(() => { if (background) setRefreshError(msg); else setError(msg) })
+        apply(() => { if (background||cursor) setRefreshError(msg); else setError(msg) })
         return
       }
       apply(() => {
-        setReturns(Array.isArray(json.data?.returns) ? json.data.returns : [])
+        const received:ApiAdminReturn[]=Array.isArray(json.data?.returns)?json.data.returns:[]
+        setReturns(old=>cursor?Array.from(new Map([...old,...received].map(row=>[row.id,row])).values()):received)
+        const p=json.pagination
+        setPagination(p&&Number.isFinite(p.total)?{total:p.total,hasMore:Boolean(p.hasMore),nextCursor:p.nextCursor??null}:null)
         setCounts(json.data?.counts ?? null)
         setDataNotes(Array.isArray(json.data?.dataNotes) ? json.data.dataNotes : [])
         setLastUpdated(new Date())
@@ -244,20 +255,21 @@ export function AdminReturnsPage() {
       })
     } catch {
       const msg = 'Network error while loading return requests. Check your connection and retry.'
-      apply(() => { if (background) setRefreshError(msg); else setError(msg) })
+      apply(() => { if (background||cursor) setRefreshError(msg); else setError(msg) })
     } finally {
       if (seq === seqRef.current) {
         inflightRef.current = false
         setRefreshing(false)
+        setLoadingMore(false)
         setLoading(false)
       }
     }
-  }, [tab])
+  }, [tab,appliedSearch])
 
   // Initial load + auto-refresh every 30s (cleared on unmount, paused while the decision dialog is open)
   useEffect(() => {
     loadReturns()
-    const id = setInterval(() => { if (!dialogOpenRef.current) loadReturns(true) }, REFRESH_INTERVAL_MS)
+    const id = setInterval(() => { if (!dialogOpenRef.current&&loadedRef.current<=30) loadReturns(true) }, REFRESH_INTERVAL_MS)
     return () => clearInterval(id)
   }, [loadReturns])
 
@@ -474,12 +486,12 @@ export function AdminReturnsPage() {
         </div>
         <div className="flex items-center gap-3">
           {lastUpdated && (
-            <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">Updated {lastUpdated.toLocaleTimeString('en-GB')} · auto-refreshes every 30s</span>
+            <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 tabular-nums">Updated {lastUpdated.toLocaleTimeString('en-GB')} · {returns.length>30?'auto-refresh paused while viewing earlier requests':'auto-refreshes first page every 30s'}</span>
           )}
           <Button
             variant="outline"
             onClick={() => loadReturns(true)}
-            disabled={refreshing}
+            disabled={refreshing||loadingMore||loading}
             className="min-h-11 px-3 rounded-xl text-xs font-bold gap-1.5 border-slate-200 dark:border-neutral-800 dark:border-neutral-700"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
@@ -496,14 +508,24 @@ export function AdminReturnsPage() {
         </div>
       )}
 
-      {/* Status tabs with real counts */}
+      <form className="rounded-xl border bg-card p-3 space-y-2" onSubmit={e=>{e.preventDefault();const q=searchText.trim();if(q===appliedSearch)void loadReturns();else setAppliedSearch(q)}}>
+        <label htmlFor="admin-return-search" className="block font-medium text-sm">Search return requests</label>
+        <div className="flex flex-wrap gap-2">
+          <Input id="admin-return-search" className="min-h-11 flex-1 min-w-[12rem]" value={searchText} onChange={e=>setSearchText(e.target.value)} maxLength={200} placeholder="Return, order or recorded reason"/>
+          <Button type="submit" className="min-h-11">Search</Button>
+          {(searchText||appliedSearch)&&<Button type="button" variant="outline" className="min-h-11" onClick={()=>{setSearchText('');if(appliedSearch)setAppliedSearch('');else void loadReturns()}}>Clear search</Button>}
+        </div>
+        {!loading&&<p aria-live="polite" className="text-xs text-muted-foreground">Loaded matching return requests: {returns.length}{pagination?` / ${pagination.total}`:''}. Status counts below cover the complete queue.</p>}
+      </form>
+
+      {/* Status tabs with real global counts */}
       <div className="flex flex-wrap items-center gap-2">
         {(Object.keys(TAB_LABELS) as ReturnTab[]).map((t) => {
           const n = tabCount(t)
           return (
             <button
               key={t}
-              onClick={() => setTab(t)}
+              onClick={() => setTab(t)} aria-pressed={tab===t}
               className={`min-h-11 px-4 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${tab === t ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300 hover:border-slate-300 dark:hover:border-slate-600'}`}
             >
               {TAB_LABELS[t]}
@@ -532,7 +554,7 @@ export function AdminReturnsPage() {
       ) : returns.length === 0 ? (
         // Honest empty state — the DB truly has zero (or zero matching) return requests
         <div className="bg-white dark:bg-gray-900 rounded-3xl p-10 border border-slate-200 dark:border-neutral-800 text-center space-y-2">
-          {tab === 'all' ? (
+          {appliedSearch ? <><Inbox className="h-10 w-10 text-muted-foreground mx-auto"/><h2 className="text-sm font-semibold">No matching return requests</h2><p className="text-sm text-muted-foreground">Try another exact reference, reason, or status.</p></> : tab === 'all' ? (
             <>
               <Inbox className="h-10 w-10 text-slate-300 dark:text-neutral-700 dark:text-neutral-300 mx-auto" />
               <h2 className="text-sm font-black">No return requests yet</h2>
@@ -749,6 +771,8 @@ export function AdminReturnsPage() {
           ))}
         </div>
       )}
+
+      {pagination?.hasMore&&pagination.nextCursor&&<Button variant="outline" className="min-h-11 w-full" disabled={loadingMore||refreshing||loading} onClick={()=>void loadReturns(false,pagination.nextCursor??undefined)}>{loadingMore?'Loading…':'Load more return requests'}</Button>}
 
       {/* Honest data notes straight from the API */}
       {!loading && dataNotes.length > 0 && returns.length > 0 && (

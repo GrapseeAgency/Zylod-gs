@@ -32,7 +32,7 @@ const next:Record<string,{status:string;label:string}>={
 export function SellerOrderDetailPage() {
   const { pageParams,goBack }=useNavigationStore()
   const token=useAuthStore(s=>s.token)
-  const orderId=pageParams?.orderId
+  const orderId=pageParams?.orderId,selectedShipment=pageParams?.subOrderId
   const [order,setOrder]=useState<SellerOrder|null>(null)
   const [loading,setLoading]=useState(true)
   const [error,setError]=useState('')
@@ -99,9 +99,9 @@ export function SellerOrderDetailPage() {
         </div>
         <OrderProcurementDetails source={order.procurement}/>
         {order.subOrders.length===0&&<p className="text-sm text-muted-foreground">No shipments were returned for your account.</p>}
-        {order.subOrders.map((shipment,i)=><section key={shipment.id} className="rounded-xl border p-4 bg-white dark:bg-gray-900 space-y-4">
+        {order.subOrders.map((shipment,i)=><section key={shipment.id} data-ship-detail-id={shipment.id} className={`rounded-xl border p-4 bg-card space-y-4 ${selectedShipment===shipment.id?'border-primary ring-1 ring-primary/25':''}`}>
           <header className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold flex gap-2 items-center"><Package size={17}/> Shipment {i+1}</h2><span className="rounded-lg border px-2 py-1 text-xs capitalize">{shipment.status}</span>
+            <h2 className="font-semibold flex gap-2 items-center"><Package size={17}/> Shipment {i+1}{selectedShipment===shipment.id&&<span className="text-xs font-medium text-primary">Selected shipment</span>}</h2><span className="rounded-lg border px-2 py-1 text-xs capitalize">{shipment.status}</span>
           </header>
           <ul className="divide-y dark:divide-gray-800">
             {shipment.items.map(item=>{const historical=agreedOrderOffer(order.procurement,item.id);const originalUnit=historical?offerUnitLabel(historical):recordedPurchaseBasisLabel(item.purchaseBasis);return <li key={item.id} data-order-line={item.id} className="flex items-start gap-3 py-3">
