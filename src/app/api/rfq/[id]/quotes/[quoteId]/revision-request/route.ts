@@ -3,6 +3,8 @@ import { db } from '@/lib/db'
 import { authenticateRequest,requireUserType } from '@/lib/auth'
 import { resolveSupplierProfile,SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
 import { checkRateLimit,rateLimitResponse } from '@/lib/rate-limit'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactRfqGridToken } from '@/lib/rfq-negotiated-price'
 import { rfqErrorResponse,rfqTransaction } from '@/lib/rfq-write'
 import { buyerRevision,revisionDecline,revisionProposal,revisionRequestView,sellerDeclineRevision } from '@/lib/rfq-revision-request'
 type Context={params:Promise<{id:string;quoteId:string}>}
@@ -24,8 +26,13 @@ export async function POST(request:NextRequest,{params}:Context){
   const auth=await authenticateRequest(request)
   if(!auth.authenticated||!auth.user)return NextResponse.json({error:'Authentication required'},{status:401})
   const rl=checkRateLimit(request,'rfq-revision-request',20,60000);if(!rl.ok)return rateLimitResponse(rl)
-  const body=revisionProposal.safeParse(await request.json().catch(()=>null))
+  const submitted=await readPurchaseInputJson(request).catch(()=>null)
+  const body=revisionProposal.safeParse(submitted?.body)
   if(!body.success)return NextResponse.json({error:body.error.issues[0]?.message??'Invalid revision request'},{status:400})
+  // This non-binding explicit per-line target already has a positive
+  // two-decimal grid. Preserve the actual submitted digits before filing.
+  if(body.data.targets?.some((target,index)=>!exactRfqGridToken(submitted?.rfqRevisionTargetPrices[index]??target.targetPricePerUnit,target.targetPricePerUnit)))
+    return NextResponse.json({error:'Enter exact positive target unit prices with at most two decimal places.'},{status:400})
   const {id,quoteId}=await params,buyerId=auth.user.id
   try{const result=await rfqTransaction(id,tx=>buyerRevision(tx,id,quoteId,buyerId,body.data));return NextResponse.json({success:true,data:revisionRequestView(result.record)},{status:result.status})}
   catch(e){const known=rfqErrorResponse(e);if(known)return known;console.error('RFQ revision request error:',e);return NextResponse.json({error:'Internal server error'},{status:500})}
