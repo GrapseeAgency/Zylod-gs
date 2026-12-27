@@ -240,6 +240,46 @@ def category_catalog_for(product, expected_moq, expected_price=None):
     screenshot("03-category-"+slug+"-exact-terms")
     return_home()
 
+def verify_complete_category_directory():
+    # Disposable fixture only: add a fifth actual child and a grandchild
+    # through the real admin API so the former children.take(4) regression
+    # cannot be masked by the ordinary flat marketplace seed. Never alter a
+    # live catalog or invent counts in the native app.
+    assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1"
+    local_endpoint()
+    login=api("/api/auth/login",body={"email":"market@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})
+    assert login.get("success") and login.get("token"), "Disposable category fixture admin login failed"
+    admin=login["token"]
+    if os.environ.get("GITHUB_ACTIONS")=="true": print("::add-mask::"+admin,flush=True)
+    root=api("/api/categories")["data"][0]
+    children=[]
+    for i in range(1,6):
+        created=api("/api/admin/categories",admin,{"name":f"Native QA Directory Child {i}","slug":f"native-qa-directory-child-{i}","parentId":root["id"],"isActive":True,"sortOrder":100+i})
+        assert created.get("success"), "Disposable category child fixture rejected"
+        children.append(created["data"])
+    created=api("/api/admin/categories",admin,{"name":"Native QA Directory Grandchild","slug":"native-qa-directory-grandchild","parentId":children[-1]["id"],"isActive":True,"sortOrder":1})
+    assert created.get("success"), "Disposable category grandchild fixture rejected"
+    grand=created["data"]
+    subtree=next(x for x in api("/api/categories")["data"] if x["id"]==root["id"])
+    fifth=next(x for x in subtree["children"] if x["id"]==children[-1]["id"])
+    assert any(x["id"]==grand["id"] for x in fifth["children"]), "Public category tree missing test grandchild"
+    return_home()
+    tap(by_tag("home-category-more"))
+    by_tag("native-category-directory")
+    scroll_to_tag("native-category-"+children[-1]["id"],attempts=12)
+    has_text("Native QA Directory Child 5")
+    row=scroll_to_tag("native-category-"+grand["id"],attempts=12)
+    has_text("Native QA Directory Grandchild")
+    screenshot("19-complete-native-category-directory")
+    tap(row)
+    by_tag("native-browse-catalog")
+    by_tag("catalog-empty")
+    assert not any(tag(n).startswith("catalog-product-") for n in ui()), "Empty grandchild category leaked unrelated items"
+    assert api("/api/products?category="+quote(grand["slug"]))["data"]==[]
+    screenshot("20-empty-real-grandchild-catalog")
+    return_home()
+    record("PASS Home More exposes actual fifth child and grandchild; exact grandchild browse returns its genuine empty catalog")
+
 def barcode_manual(code):
     field=scroll_to_tag("barcode-manual-code")
     tap(field)
@@ -586,6 +626,7 @@ try:
     screenshot("18-local-photo-qr-result")
     scan_result_expected(fractional,variant)
     record("PASS actual Android document picker and local ML Kit QR photo decode preserve exact catalog variant identity")
+    verify_complete_category_directory()
     record("No live order or payment was created.")
 except Exception as exc:
     def safe(text):

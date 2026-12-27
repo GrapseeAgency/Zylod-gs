@@ -1,7 +1,6 @@
 package com.zylod.wholesale.ui.categories
 
 import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zylod.wholesale.data.api.ApiClient
@@ -9,6 +8,7 @@ import com.zylod.wholesale.data.api.CategoryDto
 import com.zylod.wholesale.data.api.ServerConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,16 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
-/**
- * t233 — native Categories VM (SPA pageIds "category-browser" (the bottom
- * Categories tab), "categories", "all-categories", "category-directory" and
- * friends resolve here through RouteOwnership's native-first table).
- *
- * One call: GET api/categories (top level + children). Offline degrade
- * (DealsViewModel convention): in-memory rows first, then the saved snapshot
- * under prefs "zylod_config"/"native_categories_cache"; with neither, the
- * honest error + Retry. Never a white screen.
- */
+/** Native Categories retains the actual complete public tree, including known
+ * empty results. Offline snapshots and in-flight requests belong to one server. */
 data class CategoriesUiState(
     val loading: Boolean = true,
     val categories: List<CategoryDto> = emptyList(),
@@ -38,67 +30,90 @@ data class CategoriesUiState(
 private data class CategoriesSnapshot(val categories: List<CategoryDto> = emptyList())
 
 class CategoriesViewModel(private val appContext: Context) : ViewModel() {
-
     private val _state = MutableStateFlow(CategoriesUiState())
     val state: StateFlow<CategoriesUiState> = _state.asStateFlow()
+    private var activeBase: String? = null
+    private var hasSnapshot = false
+    @Volatile private var generation = 0
+    private var refreshJob: Job? = null
 
-    private var api: com.zylod.wholesale.data.api.ZylodApi? = null
-
-    /** Entry pull / retry (t208 parity: called on EVERY entry). */
     fun refresh() {
-        val hasData = _state.value.categories.isNotEmpty()
-        _state.update { it.copy(loading = !hasData, error = null) }
-        viewModelScope.launch { fetch() }
-    }
-
-    private suspend fun fetch() {
-        try {
-            val baseUrl = ServerConfig.resolve(appContext)
-            val client = api ?: ApiClient.create(baseUrl, appContext).also { api = it }
-            val envelope = client.categories()
-            val rows = envelope.data.orEmpty().filter { it.id.isNotBlank() && it.name.isNotBlank() }
-            if (!envelope.success && rows.isEmpty()) {
-                degrade("Server error — categories are temporarily unavailable.")
-                return
-            }
-            _state.value = CategoriesUiState(loading = false, categories = rows, offline = false)
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = ApiClient.json.encodeToString(CategoriesSnapshot.serializer(), CategoriesSnapshot(rows))
-                    appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, raw).apply()
-                }.onFailure { Log.w(TAG, "categories cache write failed: ${it.message}") }
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Log.w(TAG, "categories refresh failed: ${e.message}")
-            degrade("Network error — check your connection and retry.")
-        }
-    }
-
-    private suspend fun degrade(message: String) {
-        val inMemory = _state.value.categories
-        if (inMemory.isNotEmpty()) {
-            _state.value = _state.value.copy(loading = false, offline = true, error = null)
-            return
-        }
-        val saved = withContext(Dispatchers.IO) { readSnapshot() }
-        if (saved != null && saved.categories.isNotEmpty()) {
-            _state.value = CategoriesUiState(loading = false, categories = saved.categories, offline = true)
+        val attempt = ++generation
+        refreshJob?.cancel()
+        var requestedBase = ServerConfig.cached(appContext)
+        // Old rows must not stay tappable during a new host's cache read.
+        if (activeBase != requestedBase) {
+            activeBase = requestedBase
+            hasSnapshot = false
+            _state.value = CategoriesUiState()
         } else {
-            _state.value = CategoriesUiState(loading = false, error = message)
+            _state.update { it.copy(loading = !hasSnapshot, error = null) }
+        }
+        refreshJob = viewModelScope.launch {
+            var saved = requestedBase?.let { readSnapshot(it) }
+            if (attempt != generation) return@launch
+            if (!hasSnapshot && saved != null) {
+                hasSnapshot = true
+                _state.value = CategoriesUiState(loading = false, categories = saved.categories, offline = true)
+            }
+            try {
+                val base = ServerConfig.resolve(appContext)
+                if (attempt != generation) return@launch
+                if (base != requestedBase) {
+                    requestedBase = base
+                    activeBase = base
+                    hasSnapshot = false
+                    _state.value = CategoriesUiState()
+                    saved = readSnapshot(base)
+                    if (attempt != generation) return@launch
+                    if (saved != null) {
+                        hasSnapshot = true
+                        _state.value = CategoriesUiState(loading = false, categories = saved.categories, offline = true)
+                    }
+                }
+                val envelope = ApiClient.create(base, appContext).categories()
+                if (attempt != generation) return@launch
+                val result = envelope.data?.takeIf { envelope.success } ?: error("Directory unavailable")
+                val rows = result.filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
+                if (result.isNotEmpty() && rows.isEmpty()) error("Directory rows unavailable")
+                activeBase = base
+                hasSnapshot = true
+                _state.value = CategoriesUiState(loading = false, categories = rows)
+                // Preserve successful empty directories, too. A refresh may
+                // never resurrect the former host or an older nonempty result.
+                writeSnapshot(base, rows, attempt)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                if (attempt != generation) return@launch
+                val fallback = if (activeBase == requestedBase && hasSnapshot)
+                    CategoriesSnapshot(_state.value.categories) else saved
+                _state.value = fallback?.let {
+                    CategoriesUiState(loading = false, categories = it.categories, offline = true)
+                } ?: CategoriesUiState(loading = false, error = "Could not load the category directory. Check your connection and retry.")
+            }
         }
     }
 
-    private fun readSnapshot(): CategoriesSnapshot? = runCatching {
-        val raw = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            ?: return null
-        ApiClient.json.decodeFromString(CategoriesSnapshot.serializer(), raw)
-    }.onFailure { Log.w(TAG, "categories cache read failed: ${it.message}") }.getOrNull()
-
-    private companion object {
-        const val TAG = "ZylodCategories"
-        const val PREFS = "zylod_config"
-        const val KEY = "native_categories_cache"
+    private suspend fun readSnapshot(base: String): CategoriesSnapshot? = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(directoryCacheKey(base), null) ?: return@runCatching null
+            ApiClient.json.decodeFromString(CategoriesSnapshot.serializer(), raw)
+        }.getOrNull()
     }
+
+    private suspend fun writeSnapshot(base: String, rows: List<CategoryDto>, attempt: Int) = withContext(Dispatchers.IO) {
+        if (generation != attempt) return@withContext
+        val raw = runCatching {
+            ApiClient.json.encodeToString(CategoriesSnapshot.serializer(), CategoriesSnapshot(rows))
+        }.getOrNull() ?: return@withContext
+        // A local disk/cache failure is not a failed live catalog response.
+        if (generation == attempt) runCatching {
+            appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(directoryCacheKey(base), raw).apply()
+        }
+    }
+
+    private companion object { const val PREFS = "zylod_config" }
 }

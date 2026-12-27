@@ -127,9 +127,11 @@ data class SupplierFormsCreatePayload(
     val stockAlertThreshold: Double? = null,
     val isCustomizable: Boolean = false,
     val thumbnailUrl: String? = null,
-    val images: List<SupplierFormsImagePayload> = emptyList(),
+    // The canonical API requires both arrays even when empty. Keep them
+    // required so the shared Json encoder cannot omit default [] values.
+    val images: List<SupplierFormsImagePayload>,
     val variants: List<SupplierFormsVariantPayload> = emptyList(),
-    val priceTiers: List<SupplierFormsTierPayload> = emptyList(),
+    val priceTiers: List<SupplierFormsTierPayload>,
 )
 
 /** 201 body: data.id is the created product row. */

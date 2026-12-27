@@ -65,8 +65,9 @@ data class CategoryDto(
     val id: String,
     val name: String,
     val slug: String? = null,
-    val productCount: Int = 0,
-    val supplierCount: Int = 0,
+    // The public tree omits some child/grandchild counts. Absence is not zero.
+    val productCount: Int? = null,
+    val supplierCount: Int? = null,
     val children: List<CategoryDto> = emptyList(),
 )
 

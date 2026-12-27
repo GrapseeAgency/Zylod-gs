@@ -1,5 +1,7 @@
 package com.zylod.wholesale.ui.categories
 
+import android.net.Uri
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,18 +38,21 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zylod.wholesale.data.api.CategoryDto
+import com.zylod.wholesale.ui.home.CategoryArtwork
+import com.zylod.wholesale.ui.home.categoryKind
+import com.zylod.wholesale.ui.icons.ZylodIcons
 import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
@@ -132,8 +136,9 @@ private fun CategoriesList(
     state: CategoriesUiState,
     openPage: (pageId: String, query: String) -> Unit,
 ) {
+    val rows = remember(state.categories) { directoryCategories(state.categories) }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("native-category-directory"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -142,16 +147,18 @@ private fun CategoriesList(
         }
         item(key = "meta", contentType = "meta") {
             Text(
-                "${state.categories.size} top-level categories",
+                "${rows.size} categories · ${state.categories.size} top-level",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        items(state.categories, key = { "cat-${it.id}" }, contentType = { "category" }) { category ->
-            CategoryRow(category, openPage)
-            category.children.take(4).forEach { child ->
-                CategoryRow(child, openPage, indented = true)
-            }
+        if (rows.isEmpty()) item(key = "empty") {
+            Text(if (state.offline) "The saved category directory is empty." else "No categories available right now.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(12.dp).testTag("native-category-empty"))
+        }
+        items(rows, key = { "cat-${it.category.id}" }, contentType = { "category" }) { row ->
+            CategoryRow(row.category, openPage, depth = row.depth)
         }
         item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(4.dp)) }
     }
@@ -161,17 +168,19 @@ private fun CategoriesList(
 private fun CategoryRow(
     category: CategoryDto,
     openPage: (pageId: String, query: String) -> Unit,
-    indented: Boolean = false,
+    depth: Int = 0,
 ) {
+    val slug = category.slug?.takeIf(String::isNotBlank)
+    val counts = directoryCountText(category)
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = if (indented) 20.dp else 0.dp)
+            .padding(start = (depth.coerceAtMost(3) * 14).dp)
             .testTag("native-category-" + category.id)
-            .clickable { openPage("category-products", "category=${category.slug ?: category.id}") },
+            .clickable(enabled = slug != null) { slug?.let { openPage("category-products", "category=" + Uri.encode(it)) } },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(12.dp)) {
             Box(
@@ -180,12 +189,7 @@ private fun CategoryRow(
                     .size(38.dp)
                     .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
             ) {
-                Text(
-                    category.name.take(1).uppercase(),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
+                CategoryArtwork(categoryKind(category), Modifier.size(29.dp))
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -193,17 +197,17 @@ private fun CategoryRow(
                     category.name,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    "${category.productCount} products · ${category.supplierCount} suppliers",
+                if (counts != null) Text(
+                    counts,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (slug == null) Text("Browse unavailable", fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(
-                Icons.Outlined.GridView,
+            if (slug != null) Icon(
+                ZylodIcons.glyph("ChevronRight"),
                 null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp),

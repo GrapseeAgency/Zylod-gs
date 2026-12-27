@@ -316,11 +316,13 @@ private fun SupplierAddProductField(
     singleLine: Boolean = true,
     minLines: Int = 1,
     prefix: (@Composable () -> Unit)? = null,
+    readOnly: Boolean = false,
 ) {
     OutlinedTextField(
         textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 29.sp, lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)),
         value = value,
         onValueChange = onValueChange,
+        readOnly = readOnly,
         singleLine = singleLine,
         minLines = minLines,
         label = { Text(label, fontSize = 12.sp) },
@@ -456,22 +458,22 @@ private fun SupplierAddProductFormBody(
                     placeholder = if (form.unit == "bundle") "e.g., 50" else "Leave empty to sell single units",
                     keyboardType = KeyboardType.Decimal,
                 )
-                if (form.unit != "pcs") {
-                    Text(
-                        SUPPLIER_FORM_BUNDLE_HINT,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    SUPPLIER_FORM_BUNDLE_HINT,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 state.fieldIssues["bundleSize"]?.let { SupplierAddProductIssueText(it) }
                 SupplierAddProductField(
                     value = form.weightKg,
                     onValueChange = vm::setWeightKg,
-                    label = "Weight per unit (kg, optional)",
+                    label = "Weight per purchase unit (kg, optional)",
                     placeholder = "e.g., 12.5",
                     keyboardType = KeyboardType.Decimal,
                 )
+                Text("Use the weight of the entire pack if bundled (up to three decimal places).",
+                    fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 state.fieldIssues["weightKg"]?.let { SupplierAddProductIssueText(it) }
                 SupplierAddProductField(
                     value = form.moq,
@@ -498,13 +500,18 @@ private fun SupplierAddProductFormBody(
                     prefix = { Text("৳", fontSize = 13.sp) },
                 )
                 state.fieldIssues["basePrice"]?.let { SupplierAddProductIssueText(it) }
+                val hasVariants = supplierListingHasVariants(state.variantRows)
+                val variantStock = supplierListingVariantStockTotal(state.variantRows)
                 SupplierAddProductField(
-                    value = form.stockQuantity,
+                    value = if (hasVariants) variantStock?.let { com.zylod.wholesale.data.api.exactQuantityText(it) }.orEmpty() else form.stockQuantity,
                     onValueChange = vm::setStockQuantity,
-                    label = "Stock quantity *",
-                    placeholder = if (form.unit == "kg") "e.g., 250.5" else "e.g., 1200",
+                    label = if (hasVariants) "Total variant stock (calculated)" else "Stock quantity *",
+                    placeholder = if (hasVariants) "Complete each variant's stock" else if (form.unit == "kg") "e.g., 250.5" else "e.g., 1200",
                     keyboardType = KeyboardType.Decimal,
+                    readOnly = hasVariants,
                 )
+                if (hasVariants) Text("Listing stock is the sum of declared variant stocks. Edit the variant quantities below.",
+                    fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 state.fieldIssues["stockQuantity"]?.let { SupplierAddProductIssueText(it) }
                 SupplierAddProductField(
                     value = form.stockAlertThreshold,
@@ -855,6 +862,7 @@ private fun SupplierAddProductVariantRowEditor(
                     label = "Variant ${index + 1} name *",
                     placeholder = "e.g., Color",
                 )
+                fieldIssues["variants.$index.variantName"]?.let { SupplierAddProductIssueText(it) }
             }
             Column(modifier = Modifier.weight(1f)) {
                 SupplierAddProductField(
@@ -863,6 +871,7 @@ private fun SupplierAddProductVariantRowEditor(
                     label = "Variant ${index + 1} value *",
                     placeholder = "e.g., Red",
                 )
+                fieldIssues["variants.$index.variantValue"]?.let { SupplierAddProductIssueText(it) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

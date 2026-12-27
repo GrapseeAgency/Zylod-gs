@@ -205,7 +205,7 @@ private fun DeliveryWholesaleRow(location: String?, openPage: (String, String) -
 
 internal enum class CategoryArtKind { All, Food, Fashion, Electronics, Home, Beauty, Packaging, Other, More }
 private data class CategoryTile(val name: String, val kind: CategoryArtKind, val category: CategoryDto? = null)
-private fun categoryKind(category: CategoryDto): CategoryArtKind {
+internal fun categoryKind(category: CategoryDto): CategoryArtKind {
     val key = (category.slug.orEmpty() + " " + category.name).lowercase(Locale.ROOT)
     return when {
         listOf("grocer", "food", "agriculture", "spice").any { it in key } -> CategoryArtKind.Food
