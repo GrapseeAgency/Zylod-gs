@@ -1,358 +1,150 @@
 'use client'
 
+import React,{useCallback,useEffect,useRef,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {PageLoader} from '@/components/ui/page-loader'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {useReviewListing} from '@/components/reviews/use-review-listing'
 import {ReviewMediaPreview} from '@/components/reviews/review-media-preview'
 import {reviewMediaKind} from '@/components/reviews/review-draft'
-import React, { useState, useMemo, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
-import { useNavigationStore } from '@/store/navigation-store'
-import { toast } from 'sonner'
-import {
-  ArrowLeft, Star, ThumbsUp, Flag, QrCode, Bell, Package, CheckCircle2
-} from 'lucide-react'
+import {ArrowLeft,Flag,Package,Star} from 'lucide-react'
 
-interface ReviewItem {
-  id: string
-  authorName: string
-  companyName?: string
-  purchasedQty?: number
-  unit?: string
-  date: string
-  verified: boolean
-  rating: number
-  title: string
-  content: string
-  helpfulCount: number
-  photos?: string[]
-}
+type Review={id:string;rating:number;comment:string|null;images?:string[];verifiedPurchase:boolean;createdAt:string;buyer?:{name?:string|null;businessName?:string|null;businessType?:string|null};replies?:Review[]}
+type Summary={avgRating:number;totalReviews:number;ratingDistribution?:{rating:number;count:number;percentage:number}[]}
+type Pagination={page:number;limit:number;total:number;totalPages:number;hasMore?:boolean;nextCursor?:string|null}
+type Archive={key:string;rows:Review[];summary:Summary|null;pagination:Pagination|null;loading:boolean;loadingMore:boolean;error:string}
+const empty=(key:string):Archive=>({key,rows:[],summary:null,pagination:null,loading:true,loadingMore:false,error:''})
+const pageLimit=10
+const dateLabel=(value:string,language:string)=>value&&Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat(language==='bn'?'bn-BD':'en-GB',{day:'numeric',month:'short',year:'numeric'}).format(new Date(value)):null
 
-interface ProductInfo {
-  id: string
-  name: string
-  rating_avg: number
-  rating_count: number
-  images: { url: string }[]
-}
+export function ProductReviewsPage({pageParams:props}:{pageParams?:Record<string,string>}){
+  const {navigate,goBack,pageParams:storeParams}=useNavigationStore()
+  const {t,language}=useWebLocale()
+  const params=props??storeParams??{},productId=params.productId||params.id||''
+  const {listing,loading:listingLoading,error:listingError,retry:retryListing}=useReviewListing(productId)
+  const [verified,setVerified]=useState(false),[withMedia,setWithMedia]=useState(false)
+  const [rating,setRating]=useState(''),[sort,setSort]=useState('newest')
+  const key=JSON.stringify([productId,verified,withMedia,rating,sort])
+  const current=useRef(key);current.current=key
+  const [archive,setArchive]=useState<Archive>(()=>empty(key))
+  const sequence=useRef(0),busy=useRef(false)
+  const view=archive.key===key?archive:empty(key)
+  const requestPage=useCallback(async(append=false,pagination?:Pagination|null)=>{
+    if(!productId)return
+    if(append&&busy.current)return
+    const seq=++sequence.current
+    busy.current=true
+    if(append)setArchive(old=>({...old,loadingMore:true,error:''}))
+    else setArchive(empty(key))
+    try{
+      const query=new URLSearchParams({limit:String(pageLimit),sortBy:sort})
+      if(verified)query.set('verified','true')
+      if(withMedia)query.set('withMedia','true')
+      if(rating)query.set('rating',rating)
+      if(append&&pagination?.nextCursor)query.set('cursor',pagination.nextCursor)
+      else query.set('page',String(append?(pagination?.page??1)+1:1))
+      const r=await fetch('/api/products/'+encodeURIComponent(productId)+'/reviews?'+query,{credentials:'include'})
+      const j=await r.json().catch(()=>null)
+      if(seq!==sequence.current||current.current!==key)return
+      if(!r.ok||!j?.success||!Array.isArray(j.data?.reviews)||!j.data?.summary||!j.pagination)throw Error(j?.error||'Could not load product reviews.')
+      const next:Review[]=j.data.reviews.filter((row:Review)=>row&&typeof row.id==='string'&&row.id)
+      setArchive(old=>{
+        const previous=append&&old.key===key?old.rows:[]
+        const known=new Set(previous.map(row=>row.id))
+        return {key,rows:[...previous,...next.filter(row=>{if(known.has(row.id))return false;known.add(row.id);return true})],summary:j.data.summary,pagination:j.pagination,loading:false,loadingMore:false,error:''}
+      })
+    }catch(e){if(seq===sequence.current&&current.current===key)setArchive(old=>({...old,key,loading:false,loadingMore:false,error:e instanceof Error?e.message:'Could not load product reviews.'}))}
+    finally{if(seq===sequence.current&&current.current===key)busy.current=false}
+  },[key,productId,rating,sort,verified,withMedia])
+  useEffect(()=>{busy.current=false;if(listing?.id===productId)void requestPage();return()=>{sequence.current++}},[requestPage,listing?.id,productId])
 
-export function ProductReviewsPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const pageParams = _pageParams || storeParams || {}
-  const productId = pageParams.productId || pageParams.id || ''
-
-  const [product, setProduct] = useState<ProductInfo | null>(null)
-  const [reviews, setReviews] = useState<ReviewItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [activeFilter, setActiveFilter] = useState<'all' | 'photos' | 'verified' | '5star'>('all')
-  const [helpfulClicked, setHelpfulClicked] = useState<Record<string, boolean>>({})
-
-  useEffect(() => {
-    let mounted = true
-    const fetchData = async () => {
-      setLoading(true)
-      try {
-        const prodUrl = productId ? `/api/products/${productId}` : '/api/products?limit=1'
-        const res = await fetch(prodUrl)
-        if (res.ok) {
-          const data = await res.json()
-          const p = data.data || (Array.isArray(data) ? data[0] : data)
-          if (mounted && p) {
-            // HONEST mapping — no fabricated fallbacks. A product with no
-            // ratingAvg shows "0.0 (0 reviews)" instead of the previous
-            // fake "4.8 (1284)" copy.
-            const productData: ProductInfo = {
-              id: p.id || '',
-              name: p.name || 'Unnamed product',
-              rating_avg: Number(p.ratingAvg ?? p.rating_avg ?? 0),
-              rating_count: Number(p.reviewCount ?? p.reviewsCount ?? p.reviews_count ?? 0),
-              // t229g IMAGE FIX: /api/products image rows carry `imageUrl`
-              // (Prisma ProductImage) — normalize so the card shows the real photo.
-              images: (Array.isArray(p.images) ? p.images : [])
-                .map((img: { url?: string; imageUrl?: string }) => ({
-                  url: img.url ?? img.imageUrl ?? '',
-                }))
-                .filter((img: { url: string }) => img.url.length > 0),
-            }
-            setProduct(productData)
-
-            // Map REAL reviews from the API shape:
-            //   { id, rating, comment, images (array), verifiedPurchase, createdAt,
-            //     buyer: { id, buyerProfile: { fullName, businessName } | null },
-            //     replies: [...] }
-            // Previous code read r.user?.name (wrong shape) and synthesized
-            // fake "Midwest Logistics Corp" reviews when none existed.
-            const realReviews: ReviewItem[] = Array.isArray(p.reviews)
-              ? p.reviews.map((r: any, idx: number) => {
-                  const profile = r.buyer?.buyerProfile || null
-                  return {
-                    id: r.id || `r-${idx}`,
-                    authorName: profile?.fullName || 'Anonymous Buyer',
-                    companyName: profile?.businessName || undefined,
-                    purchasedQty: r.quantity || undefined,
-                    unit: p.unit || undefined,
-                    date: r.createdAt || r.date || new Date().toISOString(),
-                    verified: !!r.verifiedPurchase,
-                    rating: Number(r.rating ?? 0),
-                    title: r.title || '',
-                    content: r.comment || r.content || '',
-                    helpfulCount: Number(r.helpfulCount ?? 0),
-                    photos: Array.isArray(r.images) ? r.images : [],
-                  }
-                })
-              : []
-
-            setReviews(realReviews)
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load reviews:', err)
-      } finally {
-        if (mounted) setLoading(false)
-      }
-    }
-
-    fetchData()
-    return () => { mounted = false }
-  }, [productId])
-
-  const filteredReviews = useMemo(() => {
-    return reviews.filter((r) => {
-      if (activeFilter === 'photos') return r.photos && r.photos.length > 0
-      if (activeFilter === 'verified') return r.verified
-      if (activeFilter === '5star') return r.rating === 5
-      return true
-    })
-  }, [reviews, activeFilter])
-
-  const toggleHelpful = (id: string) => {
-    setHelpfulClicked(prev => ({ ...prev, [id]: !prev[id] }))
-  }
-
-  return (
-    <div className="min-h-screen bg-background pb-24 md:pb-10 text-slate-900 dark:text-neutral-100">
-      {/* Top Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
-        <div className="flex items-center justify-between mb-2">
-          <button onClick={() => navigate('home')} className="p-1 text-slate-700 dark:text-neutral-300" title="QR">
-            <QrCode className="h-6 w-6 text-primary" />
-          </button>
-          <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
-          <button onClick={() => navigate("notifications")} className="p-1 text-slate-700 dark:text-neutral-300" title="Notifications" aria-label="Notifications">
-            <Bell className="h-6 w-6" />
-          </button>
-        </div>
-
-        {/* Back Link */}
-        <button
-          onClick={goBack}
-          className="flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 hover:text-slate-900 dark:text-neutral-100 pt-1"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Product
-        </button>
-      </header>
-
-      <main className="px-4 py-3 space-y-4 md:px-6 md:py-6 md:max-w-4xl md:mx-auto md:w-full md:space-y-5">
-        <button
-          onClick={goBack}
-          className="hidden md:flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 hover:text-slate-900 dark:text-neutral-100"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Product
-        </button>
-        {/* Product Snippet Header Card */}
-        {loading ? (
-          <div className="bg-white dark:bg-gray-900 rounded-2xl p-3 border border-slate-100 dark:border-neutral-800 flex items-center gap-3">
-            <Skeleton className="w-14 h-14 rounded-xl shrink-0" />
-            <div className="space-y-1.5 flex-1">
-              <Skeleton className="h-4 w-3/4" />
-              <Skeleton className="h-3 w-1/3" />
-            </div>
-          </div>
-        ) : product ? (
-          <div
-            onClick={() => navigate('product-detail', { productId: product.id })}
-            className="bg-white dark:bg-gray-900 rounded-2xl p-3 border border-slate-100 dark:border-neutral-800 flex items-center gap-3 shadow-2xs cursor-pointer hover:border-slate-200 transition-all"
-          >
-            <div className="w-14 h-14 rounded-xl bg-slate-100 dark:bg-card overflow-hidden shrink-0 flex items-center justify-center">
-              {product.images[0]?.url ? (
-                <img src={product.images[0].url} alt={product.name} className="w-full h-full object-cover" />
-              ) : (
-                <Package className="h-6 w-6 text-slate-300" />
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <h2 className="text-xs font-bold text-slate-900 dark:text-neutral-100 line-clamp-1">{product.name}</h2>
-              <div className="flex items-center gap-1.5 mt-0.5">
-                <div className="flex items-center text-amber-500 text-xs font-bold">
-                  <Star className="h-3.5 w-3.5 fill-amber-500 mr-0.5" />
-                  {product.rating_avg.toFixed(1)}
-                </div>
-                <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">({product.rating_count.toLocaleString()} reviews)</span>
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Filter Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
-          {[
-            { key: 'all', label: 'All Reviews' },
-            { key: 'photos', label: 'With Photos' },
-            { key: 'verified', label: 'Verified Only' },
-            { key: '5star', label: '5 Star' },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveFilter(tab.key as any)}
-              className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                activeFilter === tab.key
-                  ? 'bg-primary text-white shadow-xs'
-                  : 'bg-white dark:bg-gray-900 text-slate-600 dark:text-neutral-400 border border-slate-200 dark:border-neutral-800 hover:bg-slate-50 dark:hover:bg-card'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 pt-1">
-          <span>Sort by: <strong className="text-primary font-semibold">Most Relevant</strong></span>
-          <button
-            onClick={() => navigate('write-review', { productId: product?.id || '' })}
-            className="text-xs font-bold text-primary hover:underline"
-          >
-            Write a Review
-          </button>
-        </div>
-
-        {/* Reviews List */}
-        {!loading && filteredReviews.length === 0 ? (
-          <div className="bg-white dark:bg-gray-900 rounded-2xl p-8 border border-slate-100 dark:border-neutral-800 text-center space-y-3">
-            <div className="w-14 h-14 mx-auto bg-rose-50 dark:bg-rose-950/40 text-primary rounded-full flex items-center justify-center">
-              <Star className="h-6 w-6" />
-            </div>
-            <h3 className="text-sm font-bold text-slate-800 dark:text-neutral-200">
-              {reviews.length === 0 ? 'No reviews yet' : 'No reviews match this filter'}
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 max-w-xs mx-auto">
-              {reviews.length === 0
-                ? 'Be the first to share your experience with this product.'
-                : 'Try a different filter to see more reviews.'}
-            </p>
-            {reviews.length === 0 && product?.id && (
-              <Button
-                size="sm"
-                onClick={() => navigate('write-review', { productId: product.id })}
-                className="bg-primary hover:bg-primary/90 text-white"
-              >
-                Write the First Review
-              </Button>
-            )}
-          </div>
-        ) : (
-        <div className="space-y-3 md:grid md:grid-cols-2 md:gap-4 md:space-y-0">
-          {filteredReviews.map((rev) => {
-            const hasHelpful = helpfulClicked[rev.id]
-            const count = rev.helpfulCount + (hasHelpful ? 1 : 0)
-            const relativeDate = (() => {
-              const d = new Date(rev.date)
-              if (isNaN(d.getTime())) return ''
-              const diffMs = Date.now() - d.getTime()
-              const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24))
-              if (diffDays < 1) return 'today'
-              if (diffDays === 1) return 'yesterday'
-              if (diffDays < 7) return `${diffDays} days ago`
-              if (diffDays < 30) return `${Math.floor(diffDays / 7)} week${Math.floor(diffDays / 7) > 1 ? 's' : ''} ago`
-              if (diffDays < 365) return `${Math.floor(diffDays / 30)} month${Math.floor(diffDays / 30) > 1 ? 's' : ''} ago`
-              return `${Math.floor(diffDays / 365)} year${Math.floor(diffDays / 365) > 1 ? 's' : ''} ago`
-            })()
-
-            return (
-              <div key={rev.id} className="bg-white dark:bg-gray-900 rounded-3xl p-4 border border-slate-100 dark:border-neutral-800 shadow-2xs space-y-3">
-                {/* Author Info */}
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-full bg-rose-50 text-primary font-bold flex items-center justify-center text-xs shrink-0">
-                      {rev.authorName.charAt(0)}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <h4 className="text-xs font-bold text-slate-800 dark:text-neutral-200">{rev.authorName}</h4>
-                        {rev.verified && (
-                          <Badge className="bg-rose-50 text-primary border-none text-[9px] font-bold px-1.5 py-0.5 rounded-full">
-                            Verified Buyer
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                        {rev.purchasedQty
-                          ? `Purchased ${rev.purchasedQty} ${rev.unit || ''}${relativeDate ? ' • ' : ''}`
-                          : relativeDate
-                            ? ''
-                            : 'Verified buyer'}
-                        {relativeDate}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Stars */}
-                  <div className="flex items-center text-rose-500">
-                    {Array.from({ length: 5 }).map((_, i) => (
-                      <Star
-                        key={i}
-                        className={`h-3 w-3 ${i < rev.rating ? 'fill-rose-500' : 'text-slate-200'}`}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                {/* Review Text */}
-                <div>
-                  {rev.title && <h5 className="text-xs font-bold text-slate-900 dark:text-neutral-100 mb-1">{rev.title}</h5>}
-                  <p className="text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">{rev.content}</p>
-                </div>
-
-                {/* Attached Photos */}
-                {rev.photos && rev.photos.length > 0 && (
-                  <div className="flex gap-2 overflow-x-auto pt-1">
-                    {rev.photos.map((photo, pIdx) => (
-                      <div key={pIdx} className={'rounded-xl overflow-hidden bg-slate-100 dark:bg-card shrink-0 border border-slate-100 dark:border-neutral-800 '+(reviewMediaKind(photo)==='video'?'w-40 h-28':'w-20 h-20')}>
-                        <ReviewMediaPreview url={photo} className="w-full h-full" />
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Actions: Helpful & Report */}
-                <div className="flex items-center gap-4 pt-2 border-t border-slate-50 text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">
-                  <button
-                    onClick={() => toggleHelpful(rev.id)}
-                    className={`flex items-center gap-1.5 transition-colors ${
-                      hasHelpful ? 'text-primary font-bold' : 'hover:text-slate-800'
-                    }`}
-                  >
-                    <ThumbsUp className={`h-3.5 w-3.5 ${hasHelpful ? 'fill-primary' : ''}`} />
-                    Helpful ({count})
-                  </button>
-                  <button
-                    onClick={() => {
-                      toast.success('Report submitted', { description: 'Our team will review this submission. Thanks for keeping Zylod safe.' })
-                    }}
-                    className="flex items-center gap-1 hover:text-rose-600 transition-colors"
-                    aria-label={`Report review ${rev.id}`}
-                  >
-                    <Flag className="h-3.5 w-3.5" />
-                    Report
-                  </button>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-        )}
-      </main>
+  const action='min-h-11 whitespace-normal text-sm font-semibold rounded-xl'
+  const card='rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-3'
+  const hasMore=Boolean(view.pagination&&(view.pagination.hasMore??view.pagination.page<view.pagination.totalPages))
+  const total=view.pagination?.total
+  function reset(){setRating('');setVerified(false);setWithMedia(false);setSort('newest')}
+  if(!productId||listingError)return <main className="max-w-xl mx-auto p-4 sm:p-8 min-h-[60vh] flex flex-col justify-center"><section className={card}>
+    <h1 className="font-bold text-lg">{t(productId?'Could not verify this product listing.':'Open this from a product')}</h1>
+    <p className="text-sm text-muted-foreground">{listingError||t('Choose an actual product to view its reviews.')}</p>
+    {listingError&&<Button onClick={()=>void retryListing()} className={'w-full '+action}>{t('Retry')}</Button>}
+    <Button variant="outline" className={'w-full '+action} onClick={()=>navigate('home')}>{t('Browse Products')}</Button>
+  </section></main>
+  if(listingLoading||!listing)return <PageLoader className="min-h-[50vh]"/>
+  return <main className="w-full max-w-3xl mx-auto px-4 py-5 pb-24 sm:px-6 md:py-8 space-y-4 text-foreground">
+    <div className="flex gap-3 items-start">
+      <Button variant="outline" size="icon" onClick={goBack} aria-label={t('Back')} className="min-w-11 min-h-11 rounded-xl shrink-0"><ArrowLeft aria-hidden="true" className="w-5 h-5"/></Button>
+      <div className="min-w-0"><h1 className="text-xl sm:text-2xl font-black">{t('Product reviews')}</h1><p className="text-sm text-muted-foreground">{t('All recorded reviews and their actual purchase evidence.')}</p></div>
     </div>
-  )
+    <section className={card}>
+      <div className="flex gap-3 items-start">
+        <div className="w-14 h-14 shrink-0 rounded-xl bg-muted flex items-center justify-center overflow-hidden">{listing.thumbnailUrl?<img src={listing.thumbnailUrl} alt="" className="w-full h-full object-cover"/>:<Package aria-hidden="true" className="w-5 h-5 text-muted-foreground"/>}</div>
+        <div className="min-w-0 break-words"><h2 className="font-bold">{listing.name}</h2>{listing.supplier?.companyName&&<p className="text-sm text-muted-foreground">{listing.supplier.companyName}</p>}{listing.sku&&<p className="text-xs text-muted-foreground">SKU: {listing.sku}</p>}</div>
+      </div>
+      {view.summary&&<div className="border-t pt-3 space-y-2">
+        <div className="flex flex-wrap items-baseline gap-2"><p className="font-black text-3xl text-primary">{view.summary.totalReviews?view.summary.avgRating.toFixed(1):'—'}<span className="text-sm font-medium text-muted-foreground"> /5</span></p><p className="text-sm text-muted-foreground">{t('Total recorded reviews')}: {view.summary.totalReviews}</p></div>
+        {(view.summary.ratingDistribution??[]).slice().sort((a,b)=>b.rating-a.rating).map(row=><div key={row.rating} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 text-xs">
+          <span>{row.rating} <Star aria-hidden="true" className="inline w-3 h-3 text-primary fill-primary"/></span>
+          <div className="h-2 rounded-full bg-muted overflow-hidden"><div className="bg-primary h-full rounded-full" style={{width:Math.max(0,Math.min(100,row.percentage))+'%'}}/></div><span className="tabular-nums">{row.count}</span>
+        </div>)}
+        <p className="text-xs text-muted-foreground">{t('Rating summary covers all recorded product reviews, not just the current filter.')}</p>
+      </div>}
+      <div className="grid gap-2 sm:grid-cols-2"><Button variant="outline" onClick={()=>navigate('product-detail',{productId})} className={action}>{t('Back to Product')}</Button><Button onClick={()=>navigate('write-review',{productId})} className={action}>{t('Write a product review')}</Button></div>
+    </section>
+    <section className={card}>
+      <div className="flex flex-wrap gap-2 items-center justify-between"><h2 className="font-bold">{t('Filter reviews')}</h2><Button variant="outline" onClick={reset} className={action}>{t('Reset filters')}</Button></div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="min-h-11 flex gap-2 items-center rounded-xl border border-border px-3 py-2 text-sm"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>{t('Verified purchases only')}</label>
+        <label className="min-h-11 flex gap-2 items-center rounded-xl border border-border px-3 py-2 text-sm"><input type="checkbox" checked={withMedia} onChange={e=>setWithMedia(e.target.checked)}/>{t('With media')}</label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5"><label htmlFor="review-filter-rating" className="font-semibold text-sm">{t('Rating filter')}</label><select id="review-filter-rating" value={rating} onChange={e=>setRating(e.target.value)} className="min-h-11 w-full rounded-xl bg-background border border-input px-3 text-sm">
+          <option value="">{t('All ratings')}</option>{[5,4,3,2,1].map(n=><option key={n} value={n}>{t(n===1?'1 star':n+' stars')}</option>)}
+        </select></div>
+        <div className="space-y-1.5"><label htmlFor="review-sort" className="font-semibold text-sm">{t('Sort reviews')}</label><select id="review-sort" value={sort} onChange={e=>setSort(e.target.value)} className="min-h-11 w-full rounded-xl bg-background border border-input px-3 text-sm">
+          <option value="newest">{t('Newest first')}</option><option value="highest">{t('Highest rating first')}</option><option value="lowest">{t('Lowest rating first')}</option>
+        </select></div>
+      </div>
+      <p className="text-xs text-muted-foreground">{t('With media means the review contains a recorded attachment reference. Individual attachments may be unavailable.')}</p>
+    </section>
+    <section className="space-y-3" aria-label={t('Matching product reviews')}>
+      <div className="flex flex-wrap justify-between items-center gap-2">
+        <h2 className="font-bold">{t('Matching product reviews')}</h2>
+        {total!==undefined&&<p role="status" className="text-sm text-muted-foreground">{t('Loaded matching reviews')}: {view.rows.length} / {total}</p>}
+      </div>
+      {view.loading?<PageLoader className="min-h-[20vh]"/>:null}
+      {view.error&&<div role="alert" className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-900 dark:bg-red-950 dark:text-red-200 space-y-2 text-sm break-words">
+        <p>{t(view.error)}</p><Button variant="outline" onClick={()=>void requestPage(view.rows.length>0,view.pagination)} className={action}>{t('Retry')}</Button>
+      </div>}
+      {!view.loading&&!view.error&&!view.rows.length&&<div className={card}><p className="font-semibold">{t(view.summary?.totalReviews?'No reviews match these filters':'No reviews recorded for this product')}</p><p className="text-sm text-muted-foreground">{t(view.summary?.totalReviews?'Change or reset the filters to see other reviews.':'You can write an honest review of this listing.')}</p></div>}
+      {view.rows.map(row=>{
+        const media=Array.isArray(row.images)?row.images.filter((url):url is string=>typeof url==='string'&&!!url.trim()):[]
+        return <article key={row.id} data-public-review-id={row.id} className={card+' break-words'}>
+          <div className="flex flex-wrap justify-between items-start gap-2">
+            <div className="min-w-0"><p className="font-bold">{row.buyer?.name||t('Buyer')}</p>{row.buyer?.businessName&&<p className="text-sm text-muted-foreground">{row.buyer.businessName}</p>}
+              <p className="text-xs text-muted-foreground">{dateLabel(row.createdAt,language)||t('Date not recorded')}</p>
+            </div>
+            <div className="space-y-1 flex flex-col items-start sm:items-end text-sm"><span className="font-semibold flex items-center gap-1"><Star aria-hidden="true" className="w-4 h-4 text-primary fill-primary"/>{row.rating}/5</span>
+              <span className={row.verifiedPurchase?'text-green-800 dark:text-green-300 text-xs font-semibold':'text-xs text-muted-foreground'}>{t(row.verifiedPurchase?'Verified purchase':'Purchase not verified')}</span>
+            </div>
+          </div>
+          {row.comment&&<p className="text-sm leading-relaxed whitespace-pre-wrap">{row.comment}</p>}
+          {!!media.length&&<div className="flex flex-wrap gap-2">
+            {media.map((url,i)=><ReviewMediaPreview key={i} url={url} className={'rounded-xl border border-border '+(reviewMediaKind(url)==='video'?'w-40 h-28':'w-24 h-24')}/>)}
+          </div>}
+          {Array.isArray(row.replies)&&row.replies.length>0&&<div className="rounded-xl border border-border bg-muted/40 p-3 space-y-3">
+            <h3 className="text-sm font-semibold">{t('Recorded replies')}</h3>
+            {row.replies.map(reply=><div key={reply.id} className="space-y-1 border-t border-border pt-2"><p className="text-xs font-semibold">{reply.buyer?.name||t('Reply')} · {dateLabel(reply.createdAt,language)||t('Date not recorded')}</p><p className="text-sm whitespace-pre-wrap break-words">{reply.comment}</p></div>)}
+          </div>}
+          <div className="pt-2 border-t border-border flex flex-wrap items-center gap-2">
+            <Button variant="outline" className={action} aria-label={t('Report issue to support for review')+' '+row.id} onClick={()=>navigate('submit-ticket',{reviewId:row.id,productId})}><Flag aria-hidden="true" className="w-4 h-4 mr-1"/>{t('Report issue to support')}</Button>
+            <span className="text-xs text-muted-foreground">{t('Opens a ticket form. Nothing is submitted yet.')}</span>
+          </div>
+        </article>
+      })}
+      {hasMore&&<Button variant="outline" className={'w-full '+action} disabled={view.loadingMore} onClick={()=>void requestPage(true,view.pagination)}>{t(view.loadingMore?'Loading more…':'Load more reviews')}</Button>}
+      <p className="text-xs text-muted-foreground text-center">{t('Helpful voting is not available.')}</p>
+    </section>
+  </main>
 }
+export default ProductReviewsPage

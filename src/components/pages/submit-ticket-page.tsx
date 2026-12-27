@@ -1,5 +1,6 @@
 'use client'
 import {BuyerOrderPicker} from '@/components/orders/buyer-order-picker'
+import {useWebLocale} from '@/lib/web-locale'
 
 import { useState } from 'react'
 import { motion } from 'framer-motion'
@@ -16,11 +17,14 @@ import {
 export function SubmitTicketPage() {
   const { navigate, goBack, pageParams } = useNavigationStore()
   const { isAuthenticated } = useAuthStore()
+  const {t}=useWebLocale()
+  const reviewRef=typeof pageParams.reviewId==='string'&&pageParams.reviewId? pageParams.reviewId : ''
+  const productRef=reviewRef&&typeof pageParams.productId==='string'?pageParams.productId:''
   const initialOrderId = pageParams.orderId || pageParams.id || ''
   const [formData, setFormData] = useState({
-    category: 'order_issue',
+    category: reviewRef?'general':'order_issue',
     priority: 'medium',
-    subject: '',
+    subject: reviewRef?'Product review issue':'',
     description: '',
     relatedOrderId: initialOrderId,
   })
@@ -47,6 +51,7 @@ export function SubmitTicketPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setErrorMsg('')
+    if(reviewRef&&formData.description.trim().length<20){setErrorMsg(t('Describe the review issue in at least 20 characters.'));return}
     if(formData.relatedOrderId&&!relatedOrderValid){setErrorMsg('Choose a verified related order or remove the attachment.');return}
     setLoading(true)
 
@@ -54,7 +59,7 @@ export function SubmitTicketPage() {
       const res = await fetch('/api/support/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({...formData,description:reviewRef?['Review reference: '+reviewRef,...(productRef?['Product reference: '+productRef]:[]),'',formData.description.trim()].join('\n'):formData.description}),
       })
       const json = await res.json()
       if (res.ok && json.data) {
@@ -77,7 +82,7 @@ export function SubmitTicketPage() {
       {/* Header */}
       <div className="md:hidden sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-3.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <button onClick={goBack} className="p-1.5 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
+          <button onClick={goBack} aria-label={t('Back')} className="min-h-11 min-w-11 flex items-center justify-center rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
             <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
           </button>
           <span className="font-bold text-gray-900 dark:text-gray-100 text-base">Open Support Ticket</span>
@@ -136,6 +141,13 @@ export function SubmitTicketPage() {
 
           <BuyerOrderPicker value={formData.relatedOrderId} onChange={id=>setFormData(old=>({...old,relatedOrderId:id}))}
             onValidityChange={setRelatedOrderValid} disabled={loading} label="Related order (optional)" />
+
+          {reviewRef&&<section className="rounded-xl border border-border bg-muted/40 p-3 space-y-1 text-sm break-words">
+            <h2 className="font-semibold">{t('Product review issue')}</h2>
+            <p className="text-muted-foreground">{t('Provided review reference')}: <span data-support-review-ref={reviewRef} className="font-mono break-all">{reviewRef}</span></p>
+            {productRef&&<p className="text-muted-foreground">{t('Product reference')}: <span className="font-mono break-all">{productRef}</span></p>}
+            <p className="text-xs text-muted-foreground">{t('The reference will be included in the ticket description when you submit. This is a support request, not an automatic review moderation action.')}</p>
+          </section>}
 
           {/* Subject */}
           <div className="space-y-1.5">
