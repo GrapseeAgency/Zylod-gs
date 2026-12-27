@@ -4,9 +4,9 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { checkoutTransaction } from '@/lib/checkout-write'
-import { parseSampleItem, sampleValueStatus } from '@/lib/sample-request-terms'
+import { parseSampleItem, sampleValueStatus, sampleValueEvidence } from '@/lib/sample-request-terms'
 import { SampleRequestError, sampleRequestError } from '@/lib/sample-request-error'
-import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
+import { exactNonNegativePurchaseQuantity } from '@/lib/purchase-quantity'
 import { sendNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 
@@ -15,7 +15,8 @@ import { broadcastToRoom } from '@/lib/realtime-broadcast'
  *
  *   requested → shipped     SHIP    — the SAMPLE'S SUPPLIER only (the buyer
  *           …cannot ship to themselves); optional samplePrice (≥ 0) is the
- *           supplier's honest declared value for the sample (0 = free).
+ *           supplier's explicitly declared value (including an actual zero);
+ *           omission is not a price declaration or evidence of payment.
  *   shipped → delivered     DELIVER — the BUYER confirms arrival.
  *   requested → cancelled   CANCEL  — either party, while nothing has shipped.
  *
@@ -51,7 +52,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (!parsed.success) return NextResponse.json({ error: 'Invalid sample action', details: parsed.error.flatten().fieldErrors }, { status: 400 })
     const { action, samplePrice } = parsed.data
     if (samplePrice !== undefined && action !== 'ship') return NextResponse.json({ error: 'Declare a sample value only when recording shipment.' }, { status: 400 })
-    if (samplePrice !== undefined && samplePrice !== 0 && exactPurchaseQuantity(samplePrice) === null)
+    if (samplePrice !== undefined && exactNonNegativePurchaseQuantity(samplePrice) === null)
       return NextResponse.json({ error: 'Declare an exact non-negative BDT amount with up to two decimal places.' }, { status: 400 })
     const actorId = auth.user.id
     const { sample, updated, role, supplierUserId, isBuyer, isSupplier, nextStatus } = await checkoutTransaction(true, async tx => {
@@ -68,7 +69,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       const required = action === 'deliver' ? 'shipped' : 'requested'
       if (sample.status !== required) throw new SampleRequestError(`Cannot ${action} — the sample is ${sample.status}`)
       const nextStatus = action === 'cancel' ? 'cancelled' : action === 'ship' ? 'shipped' : 'delivered'
-      const declared = action === 'ship' ? { samplePrice: samplePrice ?? sample.samplePrice, valueDeclaredAt: new Date() } : {}
+      const declared = action === 'ship'
+        ? samplePrice === undefined ? { valueExplicitlyDeclared: false }
+          : { samplePrice, valueDeclaredAt: new Date(), valueExplicitlyDeclared: true }
+        : {}
       const change = await tx.sampleOrders.updateMany({ where: { id, status: required, buyerId: sample.buyerId, supplierId: sample.supplierId },
         data: { status: nextStatus, ...declared } })
       if (change.count !== 1) throw new SampleRequestError('The sample just changed. Reload and try again.')
@@ -77,7 +81,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       const auditAction = action === 'cancel' ? 'sample_cancelled' : action === 'ship' ? 'sample_shipped' : 'sample_delivered'
       await tx.auditLogs.create({ data: { actorId, action: auditAction, entityType: 'sampleOrders', entityId: id,
         metadata: JSON.stringify({ role, from: sample.status, to: nextStatus,
-          ...(action === 'ship' ? { declaredSampleValue: updated.samplePrice, valueDeclaredAt: updated.valueDeclaredAt } : {}) }) } })
+          ...(action === 'ship' ? {
+            valueDeclarationEvidence: sampleValueEvidence(updated),
+            ...(samplePrice === undefined
+              ? { priorRecordedSampleValue: updated.samplePrice, priorValueDeclaredAt: updated.valueDeclaredAt }
+              : { declaredSampleValue: updated.samplePrice, valueDeclaredAt: updated.valueDeclaredAt }),
+          } : {}) }) } })
       return { sample, updated, role, supplierUserId, isBuyer, isSupplier, nextStatus }
     })
 
@@ -104,7 +113,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         title: action === 'ship' ? `Your sample is on its way: ${productLabel}` : `Sample cancelled: ${productLabel}`,
         body:
           action === 'ship'
-            ? `${sample.supplier.companyName || 'The supplier'} shipped your sample${updated.samplePrice > 0 ? ` (declared value ৳${updated.samplePrice})` : ''}.`
+            ? `${sample.supplier.companyName || 'The supplier'} shipped your sample${sampleValueEvidence(updated) === 'explicit' && updated.samplePrice > 0 ? ` (declared value ৳${updated.samplePrice})` : ''}.`
             : 'The supplier cancelled the sample request before shipment.',
         relatedEntityId: id,
       })
@@ -120,7 +129,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       })
     }
 
-    return NextResponse.json({ success: true, data: { sample: { ...updated, requestedItem: parseSampleItem(updated.requestedItemSnapshot), declaredValueStatus: sampleValueStatus(updated) } } })
+    return NextResponse.json({ success: true, data: { sample: { ...updated, requestedItem: parseSampleItem(updated.requestedItemSnapshot), declaredValueStatus: sampleValueStatus(updated), valueDeclarationEvidence: sampleValueEvidence(updated) } } })
   } catch (err) {
     const known = sampleRequestError(err)
     if (known) return known

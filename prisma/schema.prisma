@@ -1503,7 +1503,8 @@ model sampleOrders {
   productId               String
   quantity                Float    @default(1)
   requestedItemSnapshot   String?  // original listing/selected option and purchase basis
-  valueDeclaredAt         DateTime? // supplier shipment declaration, not a payment
+  valueDeclaredAt         DateTime? // recorded shipment value timestamp, not a payment
+  valueExplicitlyDeclared Boolean?  // true=supplied value, false=omitted, null=legacy evidence unavailable
   // status: requested | shipped | delivered | cancelled
   status                  String   @default("requested")
   samplePrice             Float    @default(0)

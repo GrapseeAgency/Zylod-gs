@@ -8,7 +8,7 @@ import { checkoutTransaction } from '@/lib/checkout-write'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { rfqSku } from '@/lib/rfq-offer'
-import { parseSampleItem, sampleItem, sampleValueStatus } from '@/lib/sample-request-terms'
+import { parseSampleItem, sampleItem, sampleValueStatus, sampleValueEvidence } from '@/lib/sample-request-terms'
 import { SampleRequestError, sampleRequestError } from '@/lib/sample-request-error'
 import { sendNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
@@ -123,7 +123,7 @@ export async function POST(request: NextRequest) {
     })
 
     return NextResponse.json(
-      { success: true, data: { sampleId: sample.id, status: sample.status, requestedItem, declaredValueStatus: sampleValueStatus(sample) } },
+      { success: true, data: { sampleId: sample.id, status: sample.status, requestedItem, declaredValueStatus: sampleValueStatus(sample), valueDeclarationEvidence: sampleValueEvidence(sample) } },
       { status: 201 }
     )
   } catch (err) {
@@ -179,6 +179,7 @@ export async function GET(request: NextRequest) {
         status: s.status,
         samplePrice: s.samplePrice,
         declaredValueStatus: sampleValueStatus(s),
+        valueDeclarationEvidence: sampleValueEvidence(s),
         valueDeclaredAt: s.valueDeclaredAt,
         requestedItem,
         itemEvidence: requestedItem ? 'request_snapshot' : 'legacy_unknown',

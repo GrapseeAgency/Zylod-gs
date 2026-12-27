@@ -3,7 +3,7 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
-import { parseSampleItem, sampleValueStatus } from '@/lib/sample-request-terms'
+import { parseSampleItem, sampleValueStatus, sampleValueEvidence } from '@/lib/sample-request-terms'
 import { parseAddressSnapshot } from '@/lib/addresses'
 
 /**
@@ -57,6 +57,7 @@ export async function GET(request: NextRequest) {
         status: s.status,
         samplePrice: s.samplePrice,
         declaredValueStatus: sampleValueStatus(s),
+        valueDeclarationEvidence: sampleValueEvidence(s),
         valueDeclaredAt: s.valueDeclaredAt,
         requestedItem,
         itemEvidence: requestedItem ? 'request_snapshot' : 'legacy_unknown',
