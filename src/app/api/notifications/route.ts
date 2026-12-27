@@ -1,6 +1,7 @@
 import { outcomeView } from '@/lib/rfq-outcomes'
 import { resolveRfqRevisionNoticeTargets } from '@/lib/rfq-revision-notice'
 import { resolveServiceNoticeTargets } from '@/lib/service-notice-target'
+import { resolveComplaintNoticeTargets } from '@/lib/commercial-complaint-notice'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -76,7 +77,7 @@ export async function GET(request: NextRequest) {
       db.notifications.count({ where: { userId: auth.user.id, isRead: false } }),
     ])
 
-    const [serviceTargets,rfqRevisionTargets]=await Promise.all([resolveServiceNoticeTargets(notifications,auth.user),resolveRfqRevisionNoticeTargets(notifications,auth.user.id)])
+    const [serviceTargets,rfqRevisionTargets,complaintTargets]=await Promise.all([resolveServiceNoticeTargets(notifications,auth.user),resolveRfqRevisionNoticeTargets(notifications,auth.user.id),resolveComplaintNoticeTargets(notifications,auth.user)])
     const data = notifications.map(n => ({
       id: n.id,
       type: n.type,
@@ -90,6 +91,7 @@ export async function GET(request: NextRequest) {
       rfqOutcome: outcomeView(n),
       rfqRevisionTarget: rfqRevisionTargets.get(n.id)??null,
       serviceTarget: serviceTargets.get(n.id)??null,
+      complaintTarget: complaintTargets.get(n.id)??null,
       actionUrl: null,
       actionLabel: null,
       priority: 'medium',

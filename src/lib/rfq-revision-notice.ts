@@ -5,11 +5,11 @@ const events=['requested','declined','revised'] as const
 type Event=(typeof events)[number]
 type Notice={id:string;type:string;relatedEntityId:string|null;relatedShipmentId:string|null;relatedPaymentId:string|null;
   relatedQuoteId:string|null;relatedQuoteRevision:number|null;relatedQuoteDecision:string|null;
-  relatedServiceKind:string|null;relatedServiceOrderId:string|null;relatedRfqRevisionRequestId:string|null;relatedRfqRevisionEvent:string|null}
+  relatedServiceKind:string|null;relatedServiceOrderId:string|null;relatedRfqRevisionRequestId:string|null;relatedRfqRevisionEvent:string|null;relatedComplaintTargetKind?:string|null;relatedComplaintOrderId?:string|null}
 export type RfqRevisionNoticeTarget={rfqId:string;quoteId:string;revision:number;revisionRequestId:string;event:Event;evidence:'recorded'} |
   {rfqId:string;evidence:'legacy_exact_request'}
 const candidate=(row:Notice)=>row.type==='system'&&!!row.relatedEntityId&&!row.relatedShipmentId&&!row.relatedPaymentId&&
-  row.relatedServiceKind===null&&row.relatedServiceOrderId===null&&row.relatedQuoteDecision===null
+  row.relatedServiceKind===null&&row.relatedServiceOrderId===null&&row.relatedQuoteDecision===null&&!row.relatedComplaintTargetKind&&!row.relatedComplaintOrderId
 
 /** Existing notices already carry their exact RFQ id; newly typed notices
  * also record the actual private request and involved supplier quote/revision.

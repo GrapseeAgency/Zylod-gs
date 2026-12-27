@@ -954,6 +954,10 @@ model notifications {
   relatedQuoteDecision String? // accepted | declined | not_selected
   relatedRfqRevisionRequestId String?
   relatedRfqRevisionEvent String? // requested | declined | revised
+  // Actual order-linked commercial complaint destinations. Sellers may
+  // navigate only the recorded own shipment, or the notice itself.
+  relatedComplaintTargetKind String? // complaint | shipment | notice_only
+  relatedComplaintOrderId String? // recorded shipment's parent only
   createdAt         DateTime @default(now())
 
   user users @relation(fields: [userId], references: [id], onDelete: Cascade)

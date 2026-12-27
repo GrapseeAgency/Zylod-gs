@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { recordedServiceTarget } from '@/lib/service-notice-target'
+import { recordedComplaintTarget, type ComplaintTargetKind } from '@/lib/commercial-complaint-notice'
 
 export type NotificationType =
   | 'order'
@@ -24,6 +25,8 @@ export interface CreateNotificationParams {
   relatedPaymentId?: string | null
   relatedServiceKind?: 'sample' | 'inspection' | null
   relatedServiceOrderId?: string | null
+  relatedComplaintTargetKind?: ComplaintTargetKind | null
+  relatedComplaintOrderId?: string | null
 }
 
 /**
@@ -40,6 +43,8 @@ export async function sendNotification({
   relatedPaymentId = null,
   relatedServiceKind = null,
   relatedServiceOrderId = null,
+  relatedComplaintTargetKind = null,
+  relatedComplaintOrderId = null,
 }: CreateNotificationParams) {
   try {
     // Check user preferences if exists
@@ -74,6 +79,8 @@ export async function sendNotification({
         relatedPaymentId: relatedPaymentId || null,
         relatedServiceKind,
         relatedServiceOrderId,
+        relatedComplaintTargetKind,
+        relatedComplaintOrderId,
       },
     })
 
@@ -91,6 +98,7 @@ export async function sendNotification({
       relatedShipmentId: notif.relatedShipmentId,
       relatedPaymentId: notif.relatedPaymentId,
       serviceTarget: recordedServiceTarget(notif),
+      complaintTarget: recordedComplaintTarget(notif),
       timestamp: notif.createdAt.toISOString(),
     })
 

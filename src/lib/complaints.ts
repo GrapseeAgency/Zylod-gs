@@ -3,6 +3,7 @@ import type { complaints } from '@prisma/client'
 import { db } from '@/lib/db'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { sendNotification } from '@/lib/notifications'
+import { supportsCommercialComplaintRetry } from '@/lib/commercial-complaint-filing'
 
 /**
  * Shared complaints types + serializer.
@@ -115,9 +116,13 @@ async function notifyComplaintSuppliers(complaint: ComplaintNoticeInput, title: 
   })
   // Sequential writes avoid avoidable SQLite write contention. Realtime
   // delivery remains best effort; the persisted complaint is authoritative.
+  const commercial = supportsCommercialComplaintRetry(complaint.category, complaint.orderId)
   for (const p of profiles) {
     await sendNotification({ userId: p.userId, type: 'system', title, body,
-      relatedEntityId: complaint.id, relatedShipmentId: complaint.subOrderId })
+      relatedEntityId: complaint.id, relatedShipmentId: complaint.subOrderId,
+      ...(commercial ? complaint.subOrderId
+        ? { relatedComplaintTargetKind: 'shipment', relatedComplaintOrderId: complaint.orderId }
+        : { relatedComplaintTargetKind: 'notice_only' } : {}) })
   }
 }
 
@@ -142,6 +147,7 @@ export async function notifyComplaintFiled(
           title: 'New complaint filed',
           body: `A buyer filed a ${categoryLabel.toLowerCase()} complaint: “${complaint.title}”.${orderSuffix}`,
           relatedEntityId: complaint.id,
+          ...(supportsCommercialComplaintRetry(complaint.category, complaint.orderId ?? undefined) ? {relatedComplaintTargetKind:'complaint'} : {}),
         })
       ),
       // Live tap so an open admin review queue refreshes without polling luck
@@ -178,6 +184,7 @@ export async function notifyComplaintDecided(
       title: '',
       body: '',
       relatedEntityId: complaint.id,
+      ...(supportsCommercialComplaintRetry(complaint.category, complaint.orderId ?? undefined) ? {relatedComplaintTargetKind:'complaint'} : {}),
     }
     if (action === 'start_review') {
       payload.title = 'Your complaint is being reviewed'
