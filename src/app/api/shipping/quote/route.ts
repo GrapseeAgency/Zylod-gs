@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
-import { computeQuote } from '@/lib/shipping'
+import { computeQuote, hasShippingQuoteConflict } from '@/lib/shipping'
 
 /**
  * PUBLIC SHIPPING QUOTE (Task 94) — GET /api/shipping/quote
@@ -41,12 +41,15 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'subtotal must be a non-negative number' }, { status: 400 })
     }
 
-    const [zones, methods, rates] = await Promise.all([
+    const [zones, methods, rates] = await db.$transaction([
       db.shippingZones.findMany(),
       db.shippingMethods.findMany(),
       db.shippingRates.findMany(),
     ])
 
+    if (hasShippingQuoteConflict(zones, methods, rates, district, weightKg)) {
+      return NextResponse.json({error:'Configured shipping rates require operator review for this lane. No rate was quoted.',code:'SHIPPING_CONFIGURATION_CONFLICT'}, {status:409})
+    }
     const options = computeQuote(zones, methods, rates, district, weightKg, subtotal)
     return NextResponse.json({
       success: true,

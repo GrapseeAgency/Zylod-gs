@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { createShippingZone, ShippingBookError } from '@/lib/shipping-book-write'
 import { parseDistricts } from '@/lib/shipping'
 
 /**
@@ -79,44 +80,12 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Districts must be unique within the platform's active zones — two
-    // zones claiming the same district would give a buyer two different
-    // prices for the same address.
-    const duplicate = await db.shippingZones.findFirst({
-      where: { isActive: true },
-    })
-    const wanted = new Set(parsed.data.districts.map((d) => d.toLowerCase()))
-    if (duplicate) {
-      const all = await db.shippingZones.findMany({ where: { isActive: true }, select: { id: true, name: true, districts: true } })
-      for (const z of all) {
-        for (const d of parseDistricts(z.districts)) {
-          if (wanted.has(d.toLowerCase())) {
-            return NextResponse.json(
-              { error: `District "${d}" is already covered by zone "${z.name}".` },
-              { status: 409 }
-            )
-          }
-        }
-      }
-    }
-
-    const zone = await db.shippingZones.create({
-      data: { name: parsed.data.name, districts: parsed.data.districts.map((d) => d.trim()).join(','), isActive: parsed.data.isActive },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'shipping_zone_created',
-        entityType: 'shippingZones',
-        entityId: zone.id,
-        metadata: JSON.stringify({ name: zone.name, districts: parsed.data.districts }),
-      },
-    })
+    const zone = await createShippingZone(auth.user.id, parsed.data)
     await tapAllAdmins('shipping:changed', { kind: 'zone', id: zone.id, action: 'created' })
 
     return NextResponse.json({ success: true, data: { id: zone.id, name: zone.name, districts: parseDistricts(zone.districts), isActive: zone.isActive } }, { status: 201 })
   } catch (err) {
+    if (err instanceof ShippingBookError) return NextResponse.json({ error: err.message, ...(err.conflictId?{conflictId:err.conflictId}:{}) }, { status: err.status })
     console.error('Admin shipping zones POST failed:', err)
     return NextResponse.json({ error: 'Failed to create shipping zone' }, { status: 500 })
   }

@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { updateShippingZone, deleteShippingZone, ShippingBookError } from '@/lib/shipping-book-write'
 import { parseDistricts } from '@/lib/shipping'
 
 /**
@@ -53,11 +54,6 @@ export async function PATCH(
 
   try {
     const { id } = await params
-    const existing = await db.shippingZones.findUnique({ where: { id } })
-    if (!existing) {
-      return NextResponse.json({ error: 'Shipping zone not found' }, { status: 404 })
-    }
-
     const parsed = ZonePatchSchema.safeParse(await request.json().catch(() => null))
     if (!parsed.success) {
       return NextResponse.json(
@@ -66,51 +62,12 @@ export async function PATCH(
       )
     }
 
-    const nextDistricts = parsed.data.districts ? parsed.data.districts.map((d) => d.trim()).join(',') : existing.districts
-    const stillActive = parsed.data.isActive ?? existing.isActive
-
-    // Cross-zone district conflicts (only among ACTIVE zones; a district
-    // must resolve to exactly one price book).
-    if (stillActive) {
-      const wanted = new Set(parseDistricts(nextDistricts).map((d) => d.toLowerCase()))
-      const others = await db.shippingZones.findMany({
-        where: { isActive: true, id: { not: id } },
-        select: { id: true, name: true, districts: true },
-      })
-      for (const o of others) {
-        for (const d of parseDistricts(o.districts)) {
-          if (wanted.has(d.toLowerCase())) {
-            return NextResponse.json(
-              { error: `District "${d}" is already covered by zone "${o.name}".` },
-              { status: 409 }
-            )
-          }
-        }
-      }
-    }
-
-    const zone = await db.shippingZones.update({
-      where: { id },
-      data: {
-        ...(parsed.data.name ? { name: parsed.data.name } : {}),
-        ...(parsed.data.districts ? { districts: nextDistricts } : {}),
-        ...(parsed.data.isActive !== undefined ? { isActive: parsed.data.isActive } : {}),
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: g.auth!.user!.id,
-        action: 'shipping_zone_updated',
-        entityType: 'shippingZones',
-        entityId: zone.id,
-        metadata: JSON.stringify({ name: zone.name, isActive: zone.isActive }),
-      },
-    })
+    const zone = await updateShippingZone(g.auth!.user!.id, id, parsed.data)
     await tapAllAdmins('shipping:changed', { kind: 'zone', id: zone.id, action: 'updated' })
 
     return NextResponse.json({ success: true, data: { id: zone.id, name: zone.name, districts: parseDistricts(zone.districts), isActive: zone.isActive } })
   } catch (err) {
+    if (err instanceof ShippingBookError) return NextResponse.json({ error: err.message, ...(err.conflictId?{conflictId:err.conflictId}:{}) }, { status: err.status })
     console.error('Admin shipping zone PATCH failed:', err)
     return NextResponse.json({ error: 'Failed to update shipping zone' }, { status: 500 })
   }
@@ -130,29 +87,12 @@ export async function DELETE(
 
   try {
     const { id } = await params
-    const existing = await db.shippingZones.findUnique({
-      where: { id },
-      include: { _count: { select: { shippingRates: true } } },
-    })
-    if (!existing) {
-      return NextResponse.json({ error: 'Shipping zone not found' }, { status: 404 })
-    }
-
-    await db.shippingZones.delete({ where: { id } })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: g.auth!.user!.id,
-        action: 'shipping_zone_deleted',
-        entityType: 'shippingZones',
-        entityId: id,
-        metadata: JSON.stringify({ name: existing.name, removedRates: existing._count.shippingRates }),
-      },
-    })
+    const deleted = await deleteShippingZone(g.auth!.user!.id, id)
     await tapAllAdmins('shipping:changed', { kind: 'zone', id, action: 'deleted' })
 
-    return NextResponse.json({ success: true, data: { id, removed: true, removedRates: existing._count.shippingRates } })
+    return NextResponse.json({ success: true, data: deleted })
   } catch (err) {
+    if (err instanceof ShippingBookError) return NextResponse.json({ error: err.message, ...(err.conflictId?{conflictId:err.conflictId}:{}) }, { status: err.status })
     console.error('Admin shipping zone DELETE failed:', err)
     return NextResponse.json({ error: 'Failed to delete shipping zone' }, { status: 500 })
   }

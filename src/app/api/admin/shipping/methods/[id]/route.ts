@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { updateShippingMethod, deleteShippingMethod, ShippingBookError } from '@/lib/shipping-book-write'
 
 /**
  * PATCH /api/admin/shipping/methods/[id] — rename / describe / toggle.
@@ -51,11 +52,6 @@ export async function PATCH(
 
   try {
     const { id } = await params
-    const existing = await db.shippingMethods.findUnique({ where: { id } })
-    if (!existing) {
-      return NextResponse.json({ error: 'Shipping method not found' }, { status: 404 })
-    }
-
     const parsed = MethodPatchSchema.safeParse(await request.json().catch(() => null))
     if (!parsed.success) {
       return NextResponse.json(
@@ -64,38 +60,12 @@ export async function PATCH(
       )
     }
 
-    if (parsed.data.name) {
-      const wanted = parsed.data.name
-      const allMethods = await db.shippingMethods.findMany({ where: { id: { not: id } }, select: { id: true, name: true } })
-      const clash = allMethods.find((m) => m.name.toLowerCase() === wanted.toLowerCase())
-      if (clash) {
-        return NextResponse.json({ error: `A shipping method named "${clash.name}" already exists.` }, { status: 409 })
-      }
-    }
-
-    const method = await db.shippingMethods.update({
-      where: { id },
-      data: {
-        ...(parsed.data.name ? { name: parsed.data.name } : {}),
-        ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
-        ...(parsed.data.estimatedDays !== undefined ? { estimatedDays: parsed.data.estimatedDays } : {}),
-        ...(parsed.data.isActive !== undefined ? { isActive: parsed.data.isActive } : {}),
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: g.auth!.user!.id,
-        action: 'shipping_method_updated',
-        entityType: 'shippingMethods',
-        entityId: method.id,
-        metadata: JSON.stringify({ name: method.name, isActive: method.isActive }),
-      },
-    })
+    const method = await updateShippingMethod(g.auth!.user!.id, id, parsed.data)
     await tapAllAdmins('shipping:changed', { kind: 'method', id: method.id, action: 'updated' })
 
     return NextResponse.json({ success: true, data: { id: method.id, name: method.name, isActive: method.isActive } })
   } catch (err) {
+    if (err instanceof ShippingBookError) return NextResponse.json({ error: err.message, ...(err.conflictId?{conflictId:err.conflictId}:{}) }, { status: err.status })
     console.error('Admin shipping method PATCH failed:', err)
     return NextResponse.json({ error: 'Failed to update shipping method' }, { status: 500 })
   }
@@ -115,29 +85,12 @@ export async function DELETE(
 
   try {
     const { id } = await params
-    const existing = await db.shippingMethods.findUnique({
-      where: { id },
-      include: { _count: { select: { shippingRates: true } } },
-    })
-    if (!existing) {
-      return NextResponse.json({ error: 'Shipping method not found' }, { status: 404 })
-    }
-
-    await db.shippingMethods.delete({ where: { id } })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: g.auth!.user!.id,
-        action: 'shipping_method_deleted',
-        entityType: 'shippingMethods',
-        entityId: id,
-        metadata: JSON.stringify({ name: existing.name, removedRates: existing._count.shippingRates }),
-      },
-    })
+    const deleted = await deleteShippingMethod(g.auth!.user!.id, id)
     await tapAllAdmins('shipping:changed', { kind: 'method', id, action: 'deleted' })
 
-    return NextResponse.json({ success: true, data: { id, removed: true, removedRates: existing._count.shippingRates } })
+    return NextResponse.json({ success: true, data: deleted })
   } catch (err) {
+    if (err instanceof ShippingBookError) return NextResponse.json({ error: err.message, ...(err.conflictId?{conflictId:err.conflictId}:{}) }, { status: err.status })
     console.error('Admin shipping method DELETE failed:', err)
     return NextResponse.json({ error: 'Failed to delete shipping method' }, { status: 500 })
   }

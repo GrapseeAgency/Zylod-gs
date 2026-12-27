@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { createShippingMethod, ShippingBookError } from '@/lib/shipping-book-write'
 
 /**
  * Admin shipping methods (Task 94) — the carrier vocabulary buyers choose
@@ -76,34 +77,12 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const allMethods = await db.shippingMethods.findMany({ select: { id: true, name: true } })
-    const clashHit = allMethods.find((m) => m.name.toLowerCase() === parsed.data.name.toLowerCase())
-    if (clashHit) {
-      return NextResponse.json({ error: `A shipping method named "${clashHit.name}" already exists.` }, { status: 409 })
-    }
-
-    const method = await db.shippingMethods.create({
-      data: {
-        name: parsed.data.name,
-        description: parsed.data.description ?? null,
-        estimatedDays: parsed.data.estimatedDays ?? null,
-        isActive: parsed.data.isActive,
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'shipping_method_created',
-        entityType: 'shippingMethods',
-        entityId: method.id,
-        metadata: JSON.stringify({ name: method.name }),
-      },
-    })
+    const method = await createShippingMethod(auth.user.id, parsed.data)
     await tapAllAdmins('shipping:changed', { kind: 'method', id: method.id, action: 'created' })
 
     return NextResponse.json({ success: true, data: { id: method.id, name: method.name, isActive: method.isActive } }, { status: 201 })
   } catch (err) {
+    if (err instanceof ShippingBookError) return NextResponse.json({ error: err.message, ...(err.conflictId?{conflictId:err.conflictId}:{}) }, { status: err.status })
     console.error('Admin shipping methods POST failed:', err)
     return NextResponse.json({ error: 'Failed to create shipping method' }, { status: 500 })
   }

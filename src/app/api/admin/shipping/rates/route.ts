@@ -4,7 +4,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
-import { weightWindowsOverlap } from '@/lib/shipping'
+import { createShippingRate, ShippingBookError } from '@/lib/shipping-book-write'
 import { isExactBdtAmount } from '@/lib/shipping-admin-input'
 
 /**
@@ -65,18 +65,6 @@ function shape(r: {
   }
 }
 
-async function assertNoConflict(
-  zoneId: string,
-  methodId: string,
-  band: { weightMin: number; weightMax: number | null },
-  excludeId?: string
-): Promise<{ id: string; weightMin: number; weightMax: number | null } | null> {
-  const siblings = await db.shippingRates.findMany({ where: { zoneId, methodId, ...(excludeId ? { id: { not: excludeId } } : {}) } })
-  for (const s of siblings) {
-    if (weightWindowsOverlap(band, s)) return s
-  }
-  return null
-}
 
 export async function GET(request: NextRequest) {
   const auth = await requireUserType(request, ['admin'])
@@ -115,47 +103,12 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const zone = await db.shippingZones.findUnique({ where: { id: parsed.data.zoneId }, select: { id: true, name: true } })
-    if (!zone) return NextResponse.json({ error: 'Shipping zone not found' }, { status: 404 })
-    const method = await db.shippingMethods.findUnique({ where: { id: parsed.data.methodId }, select: { id: true, name: true } })
-    if (!method) return NextResponse.json({ error: 'Shipping method not found' }, { status: 404 })
-
-    const band = { weightMin: parsed.data.weightMin, weightMax: parsed.data.weightMax ?? null }
-    const conflict = await assertNoConflict(parsed.data.zoneId, parsed.data.methodId, band)
-    if (conflict) {
-      return NextResponse.json(
-        {
-          error: `This weight band overlaps an existing rate for ${zone.name} × ${method.name} ([${conflict.weightMin}kg, ${conflict.weightMax === null ? '∞' : `${conflict.weightMax}kg`}]).`,
-          conflictId: conflict.id,
-        },
-        { status: 409 }
-      )
-    }
-
-    const rate = await db.shippingRates.create({
-      data: {
-        zoneId: parsed.data.zoneId,
-        methodId: parsed.data.methodId,
-        weightMin: parsed.data.weightMin,
-        weightMax: parsed.data.weightMax ?? null,
-        price: parsed.data.price,
-        freeAbove: parsed.data.freeAbove ?? null,
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'shipping_rate_created',
-        entityType: 'shippingRates',
-        entityId: rate.id,
-        metadata: JSON.stringify({ zone: zone.name, method: method.name, ...band, price: rate.price, freeAbove: rate.freeAbove }),
-      },
-    })
+    const rate = await createShippingRate(auth.user.id, parsed.data)
     await tapAllAdmins('shipping:changed', { kind: 'rate', id: rate.id, action: 'created' })
 
     return NextResponse.json({ success: true, data: shape(rate) }, { status: 201 })
   } catch (err) {
+    if (err instanceof ShippingBookError) return NextResponse.json({ error: err.message, ...(err.conflictId?{conflictId:err.conflictId}:{}) }, { status: err.status })
     console.error('Admin shipping rates POST failed:', err)
     return NextResponse.json({ error: 'Failed to create shipping rate' }, { status: 500 })
   }

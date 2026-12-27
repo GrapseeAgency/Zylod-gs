@@ -1,3 +1,5 @@
+import { isExactBdtAmount } from './shipping-admin-input'
+
 /**
  * THE SHIPPING CONFIG RAIL (Task 94) — shared server helpers for the
  * shippingZones / shippingMethods / shippingRates trio.
@@ -87,6 +89,29 @@ export interface QuoteOption {
   freeAbove: number | null
 }
 
+/** Historical or manually imported rows may predate the atomic operator
+ * writer. Do not choose a price from an ambiguous or invalid legacy book.
+ * Checkout uses the identical guard, and the public quote API can explain
+ * that operator review is needed instead of returning a fabricated price. */
+export function hasShippingQuoteConflict(
+  zones:ZoneLike[], methods:MethodLike[], rates:RateLike[], district:string, weightKg:number
+):boolean {
+  const active=zones.filter(z=>z.isActive&&zoneCoversDistrict(z,district))
+  if(active.length>1)return true
+  const zone=active[0]
+  if(!zone)return false
+  const enabled=new Map(methods.filter(m=>m.isActive).map(m=>[m.id,m.name.toLowerCase()]))
+  const seen=new Set<string>(),seenNames=new Set<string>()
+  for(const rate of rates){
+    if(rate.zoneId!==zone.id||!enabled.has(rate.methodId)||!rateCoversWeight(rate,weightKg))continue
+    const name=enabled.get(rate.methodId)!
+    if(seen.has(rate.methodId)||seenNames.has(name)||!isExactBdtAmount(rate.price)||rate.price>1_000_000||
+      (rate.freeAbove!==null&&(!isExactBdtAmount(rate.freeAbove)||rate.freeAbove>10_000_000)))return true
+    seen.add(rate.methodId);seenNames.add(name)
+  }
+  return false
+}
+
 /**
  * Compute the honest quote: active zones covering the district × active
  * methods × weight-matching rates, sorted by what the buyer pays. When
@@ -101,6 +126,7 @@ export function computeQuote(
   weightKg: number,
   subtotal: number
 ): QuoteOption[] {
+  if (hasShippingQuoteConflict(zones, methods, rates, district, weightKg)) return []
   const options: QuoteOption[] = []
   const methodById = new Map(methods.map((m) => [m.id, m]))
 
