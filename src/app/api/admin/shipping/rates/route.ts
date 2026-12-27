@@ -5,6 +5,7 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { weightWindowsOverlap } from '@/lib/shipping'
+import { isExactBdtAmount } from '@/lib/shipping-admin-input'
 
 /**
  * Admin shipping rates (Task 94) — the price book itself. A rate says:
@@ -24,8 +25,8 @@ const RateCreateSchema = z
     methodId: z.string().trim().min(1).max(64),
     weightMin: z.number().min(0).max(100_000),
     weightMax: z.number().min(0).max(100_000).nullable().optional(),
-    price: z.number().min(0).max(1_000_000),
-    freeAbove: z.number().min(0).max(10_000_000).nullable().optional(),
+    price: z.number().min(0).max(1_000_000).refine(isExactBdtAmount, 'Price must have at most two decimal places'),
+    freeAbove: z.number().min(0).max(10_000_000).refine(isExactBdtAmount, 'Free-above threshold must have at most two decimal places').nullable().optional(),
   })
   .strict()
   .refine((v) => v.weightMax === undefined || v.weightMax === null || v.weightMax > v.weightMin, {

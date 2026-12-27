@@ -5,6 +5,7 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { weightWindowsOverlap } from '@/lib/shipping'
+import { isExactBdtAmount } from '@/lib/shipping-admin-input'
 
 /**
  * PATCH /api/admin/shipping/rates/[id] — reband / reprice / set the free
@@ -17,8 +18,8 @@ const RatePatchSchema = z
   .object({
     weightMin: z.number().min(0).max(100_000).optional(),
     weightMax: z.number().min(0).max(100_000).nullable().optional(),
-    price: z.number().min(0).max(1_000_000).optional(),
-    freeAbove: z.number().min(0).max(10_000_000).nullable().optional(),
+    price: z.number().min(0).max(1_000_000).refine(isExactBdtAmount, 'Price must have at most two decimal places').optional(),
+    freeAbove: z.number().min(0).max(10_000_000).refine(isExactBdtAmount, 'Free-above threshold must have at most two decimal places').nullable().optional(),
   })
   .strict()
   .refine((v) => {

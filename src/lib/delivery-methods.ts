@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isExactBdtAmount } from './shipping-admin-input'
 
 /**
  * Task 108: THE DELIVERY-METHODS RAIL (shared contracts). The checkout
@@ -23,7 +24,7 @@ export const deliveryMethodSchema = z
     price: z
       .number()
       .min(0, 'Price cannot be negative')
-      .max(100_000, 'Price looks wrong — cap is ৳100,000'),
+      .max(100_000, 'Price looks wrong — cap is ৳100,000').refine(isExactBdtAmount, 'Price must have at most two decimal places'),
     estimatedDelivery: z.string().trim().max(60).optional().nullable(),
     badge: z.string().trim().max(40).optional().nullable(),
     icon: z.enum(DELIVERY_ICONS).optional(),
@@ -36,7 +37,7 @@ export const deliveryMethodPatchSchema = z
   .object({
     name: z.string().trim().min(1, 'Name is required').max(80).optional(),
     description: z.string().trim().max(200).nullable().optional(),
-    price: z.number().min(0, 'Price cannot be negative').max(100_000, 'Price looks wrong — cap is ৳100,000').optional(),
+    price: z.number().min(0, 'Price cannot be negative').max(100_000, 'Price looks wrong — cap is ৳100,000').refine(isExactBdtAmount, 'Price must have at most two decimal places').optional(),
     estimatedDelivery: z.string().trim().max(60).nullable().optional(),
     badge: z.string().trim().max(40).nullable().optional(),
     icon: z.enum(DELIVERY_ICONS).optional(),

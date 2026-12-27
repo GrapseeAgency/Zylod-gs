@@ -48,8 +48,9 @@ node scripts/qa/registry-doctor.mjs
 node scripts/qa/order-overall-status-smoke.mjs
 node scripts/qa/wholesale-search-query-smoke.mjs
 node scripts/qa/explicit-wholesale-decimal-smoke.mjs
+node scripts/qa/shipping-admin-input-smoke.mjs
 node --experimental-transform-types scripts/qa/auth-transport-smoke.mjs
-for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer rfq-basket rfq-sourcing rfq-revision-request rfq-quote-history rfq-activity-notice rfq-decimal-stock bulk-cart-quantity reorder-cart quick-order-sku bulk-pricing-terms manual-delivery-agreement shipping-quote-notification merchandising-funding rewards-availability group-price-history live-showcase unavailable-offers kyc-private inventory-warehouse warehouse-reconciliation backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
+for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer rfq-basket rfq-sourcing rfq-revision-request rfq-quote-history rfq-activity-notice rfq-decimal-stock bulk-cart-quantity reorder-cart quick-order-sku bulk-pricing-terms manual-delivery-agreement shipping-quote-notification admin-shipping-configuration merchandising-funding rewards-availability group-price-history live-showcase unavailable-offers kyc-private inventory-warehouse warehouse-reconciliation backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
 
 # An intentionally wrong but reachable SQLite schema cannot pass readiness.
 unset QA_EXPECT_BOOT_SENTINEL ZYLOD_DISPOSABLE_FINANCE_TEST PAYMENT_WEBHOOK_SECRET
