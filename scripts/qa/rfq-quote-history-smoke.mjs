@@ -53,9 +53,15 @@ try{
  assert.equal((await accept(rfq.id,qa2.d)).s,200)
  const decided=await history(buyer,rfq.id,qa),lost=await history(other,rfq.id,qb)
  check('decision status is reported separately; award/rejection never edits either submitted history',decided.d.currentStatus==='accepted'&&lost.d.currentStatus==='rejected'&&JSON.stringify(decided.d.history)===JSON.stringify(buyerA.d.history))
- const change=await seller('/api/supplier/products/'+bagA.id,{name:'Updated packaging '+tag,sku:bagA.sku,description:'Disposable later pack',categoryId:category.d.id,unit:'pcs',bundleSize:50,moq:2,stockQuantity:20,basePrice:999,priceTiers:[],images:[],videos:[],variants:[]},'PATCH')
- assert.equal(change.s,200,JSON.stringify(change.j))
- check('later live catalog price and pack edit do not rewrite earlier submitted offers',JSON.stringify((await history(buyer,rfq.id,qa)).d.history)===JSON.stringify(buyerA.d.history))
+ const originalListing=await db.products.findUniqueOrThrow({where:{id:bagA.id}})
+ const edit={name:'Updated catalog label '+tag,sku:originalListing.sku,description:'Disposable later metadata',categoryId:category.d.id,unit:'pcs',bundleSize:25,moq:2,stockQuantity:originalListing.stockQuantity,basePrice:999,priceTiers:[],images:[],videos:[],variants:[],
+  expectedInventoryRevision:originalListing.inventoryRevision,expectedUpdatedAt:originalListing.updatedAt.toISOString()}
+ const rejectedPack=await seller('/api/supplier/products/'+bagA.id,{...edit,bundleSize:50},'PATCH')
+ assert.equal(rejectedPack.s,409,JSON.stringify(rejectedPack.j));assert.equal(rejectedPack.j.code,'PRODUCT_PACK_IN_USE')
+ const change=await seller('/api/supplier/products/'+bagA.id,edit,'PATCH');assert.equal(change.s,200,JSON.stringify(change.j))
+ // Isolated historical row as it could have existed under the earlier editor.
+ await db.products.update({where:{id:bagA.id},data:{bundleSize:50,inventoryRevision:{increment:1}}})
+ check('current referenced repack is refused; valid metadata/price edit and older repacked row cannot rewrite earlier submitted offers',change.d.basePrice===999&&JSON.stringify((await history(buyer,rfq.id,qa)).d.history)===JSON.stringify(buyerA.d.history))
  const free=await createRfq({quantity:4,unit:'box'})
  const inquiry=await quote(other,free.id,{offeredProductId:null,pricePerUnit:31,message:'Inquiry only'});assert.equal(inquiry.s,201,JSON.stringify(inquiry.j))
  const iv=(await history(buyer,free.id,inquiry.d)).d.history[0]

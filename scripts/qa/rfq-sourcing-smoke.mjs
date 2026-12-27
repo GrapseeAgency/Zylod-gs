@@ -98,13 +98,19 @@ try{
  await db.auditLogs.create({data:{actorId:regular.buyerId,entityId:legacy.id,entityType:'rfqRequests',action:'rfq_converted_to_order',metadata:JSON.stringify({after:{convertedOrderId:regular.id,convertedOrderNumber:regular.orderNumber,shippingAgreedSeparately:true}})}})
  const historic=(await buyer('/api/orders/'+regular.id)).d.procurement
  check('pre-revision RFQ conversion shows its real request link but never invents a reviewed revision or historical SKU',historic?.evidence==='request_link_only'&&historic.request.id===legacy.id&&historic.quote===null&&historic.lines.length===0)
- // Actual seller catalog edits after conversion must not rewrite the accepted
- // SKU label, price or purchasing pack visible on the historical order.
- const changed=await other('/api/supplier/products/'+bagB.id,{name:bagB.name+' new catalog label',description:'Updated disposable listing',
-  categoryId:category.d.id,unit:'pcs',bundleSize:50,moq:5,basePrice:660,stockQuantity:stock.find(p=>p.id===bagB.id).stockQuantity,priceTiers:[],images:[],videos:[],variants:[]},'PATCH')
- assert.equal(changed.s,200,JSON.stringify(changed.j))
+ // The current listing editor must refuse changing a purchased pack in place.
+ const live=await db.products.findUniqueOrThrow({where:{id:bagB.id}})
+ const edit={name:bagB.name+' new catalog label',sku:live.sku,description:'Updated disposable listing',
+  categoryId:category.d.id,unit:'pcs',bundleSize:25,moq:5,basePrice:660,stockQuantity:live.stockQuantity,priceTiers:[],images:[],videos:[],variants:[],
+  expectedInventoryRevision:live.inventoryRevision,expectedUpdatedAt:live.updatedAt.toISOString()}
+ const rejectedPack=await other('/api/supplier/products/'+bagB.id,{...edit,bundleSize:50},'PATCH')
+ assert.equal(rejectedPack.s,409,JSON.stringify(rejectedPack.j));assert.equal(rejectedPack.j.code,'PRODUCT_PACK_IN_USE')
+ const changed=await other('/api/supplier/products/'+bagB.id,edit,'PATCH');assert.equal(changed.s,200,JSON.stringify(changed.j))
+ // Older versions did allow repacking a referenced plain listing. The
+ // disposable legacy state remains useful for verifying immutable order terms.
+ await db.products.update({where:{id:bagB.id},data:{bundleSize:50,inventoryRevision:{increment:1}}})
  const retained=(await other('/api/supplier/orders/'+o.id)).d.procurement
  const agreed=retained?.lines.find(l=>l.requestItemId===packId)?.offer
- check('later catalog rename, repack and price change cannot rewrite original seller order procurement terms',retained?.evidence==='verified_at_conversion'&&agreed?.productName===bagB.name&&agreed.bundleSize===25&&agreed.pricePerUnit===175&&retained.quote.totalPrice===540.5)
+ check('current referenced pack edit is refused; valid metadata/price edit and a legacy repacked row cannot rewrite original seller order procurement terms',changed.d.basePrice===660&&retained?.evidence==='verified_at_conversion'&&agreed?.productName===bagB.name&&agreed.bundleSize===25&&agreed.pricePerUnit===175&&retained.quote.totalPrice===540.5)
  console.log('TALLY',checks.length,'passed')
 }catch(error){console.error('RFQ SOURCING REGRESSION STOPPED:',error);process.exitCode=1}finally{await db.$disconnect()}

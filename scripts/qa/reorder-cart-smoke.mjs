@@ -72,11 +72,18 @@ try{
  assert.equal(onlyPrice.s,200,JSON.stringify(onlyPrice.j))
  const priceUpdate=await preview([{orderItemId:p.orderItemId,quantity:1}])
  check('changed live unit price alone requires a new review even when identity, pack, stock and selected quantities still match',priceUpdate.ready&&priceUpdate.lines[0].unitPrice===83&&priceUpdate.lines[0].current.availableStock===preChange.lines[0].current.availableStock&&(await add(preChange,randomUUID(),[{orderItemId:p.orderItemId,quantity:1}])).s===409)
- const changed=await seller('/api/supplier/products/'+pack.id,{name:pack.name+' 50-pack',sku:pack.sku,description:'Updated local catalog listing',
-  categoryId:category.d.id,unit:'pcs',bundleSize:50,moq:1,basePrice:110,stockQuantity:40,priceTiers:[],images:[],videos:[],variants:[]},'PATCH')
- assert.equal(changed.s,200,JSON.stringify(changed.j))
+ const livePack=await db.products.findUniqueOrThrow({where:{id:pack.id}})
+ const body={name:pack.name+' updated label',sku:livePack.sku,description:'Updated local catalog listing',
+  categoryId:category.d.id,unit:'pcs',bundleSize:25,moq:1,basePrice:110,stockQuantity:livePack.stockQuantity,priceTiers:[],images:[],videos:[],variants:[],
+  expectedInventoryRevision:livePack.inventoryRevision,expectedUpdatedAt:livePack.updatedAt.toISOString()}
+ const rejectedPack=await seller('/api/supplier/products/'+pack.id,{...body,bundleSize:50},'PATCH')
+ assert.equal(rejectedPack.s,409,JSON.stringify(rejectedPack.j));assert.equal(rejectedPack.j.code,'PRODUCT_PACK_IN_USE')
+ const changed=await seller('/api/supplier/products/'+pack.id,body,'PATCH');assert.equal(changed.s,200,JSON.stringify(changed.j))
+ // Explicit disposable legacy representation: the old editor accepted a
+ // 50-pack and a new absolute count. Do not re-enable this mutation publicly.
+ await db.products.update({where:{id:pack.id},data:{bundleSize:50,stockQuantity:40,inventoryRevision:{increment:1}}})
  const repriced=await preview([{orderItemId:p.orderItemId,quantity:1}])
- check('renamed/repacked SKU is shown as changed, not silently reordered or submitted under stale terms',!repriced.ready&&repriced.lines[0].issue==='purchase_pack_changed'&&repriced.lines[0].historical.bundleSize===25&&repriced.lines[0].current.bundleSize===50&&(await add(preChange,randomUUID(),[{orderItemId:p.orderItemId,quantity:1}])).s===409&&(await add(review,op)).s===200)
+ check('current referenced repack is refused; an older renamed/repacked row is shown as changed, not silently reordered or submitted under stale terms',changed.d.basePrice===110&&!repriced.ready&&repriced.lines[0].issue==='purchase_pack_changed'&&repriced.lines[0].historical.bundleSize===25&&repriced.lines[0].current.bundleSize===50&&(await add(preChange,randomUUID(),[{orderItemId:p.orderItemId,quantity:1}])).s===409&&(await add(review,op)).s===200)
  const justB=await preview([{orderItemId:b.orderItemId,quantity:3}]);check('buyer may explicitly select still-valid exact lines, without substituting or auto-skipping selected unavailable goods',justB.ready&&justB.lines.length===1&&justB.lines[0].unitPrice===95)
  const plain=await buyer('/api/orders/create-direct',{productId:pack.id,quantity:1,shippingAddressId:address.d.id,paymentMethod:'bank_transfer',acceptSeparateShipping:true});assert.equal(plain.s,201)
  const normalPath='/api/orders/'+plain.d.orderId+'/reorder',normal=(await buyer(normalPath)).d
