@@ -620,12 +620,12 @@ export function MobileProductDetailPage() {
             watch), ordering stays impossible via the button guards below. */}
         {product.variants && product.variants.length > 0 && (
           <div className="mt-4">
-            <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
               {t("Select Variant")}
               {product.variants.length > VARIANT_SCROLL_THRESHOLD && (
                 <span className="ml-2 normal-case font-normal text-[10px] text-muted-foreground">swipe for more →</span>
               )}
-            </h3>
+            </h2>
             {product.variants.length > VARIANT_SCROLL_THRESHOLD ? (
               /* Task 68-b: many variants — a horizontal snap strip keeps the
                  buy actions above the fold; the half-cut next chip is the
@@ -739,7 +739,7 @@ export function MobileProductDetailPage() {
         {/* Tiered Pricing */}
         {product.priceTiers && product.priceTiers.length > 0 && (
           <div className="mt-4">
-            <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Tiered Pricing</h3>
+            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Tiered Pricing</h2>
             <div className="border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden">
               <table className="w-full text-xs">
                 <thead>
@@ -762,7 +762,7 @@ export function MobileProductDetailPage() {
                         <td className="px-3 py-2.5 text-right">
                           <span className="font-semibold text-foreground">{formatPrice(tier.pricePerUnit)}</span>
                           {discountPercent > 0 && (
-                            <span className="ml-1.5 text-[10px] font-medium text-green-600 bg-green-50 px-1.5 py-0.5 rounded">
+                            <span className="ml-1.5 text-[10px] font-medium text-green-800 bg-green-50 dark:text-green-300 dark:bg-green-950 px-1.5 py-0.5 rounded">
                               {discountPercent}% OFF
                             </span>
                           )}
@@ -800,7 +800,7 @@ export function MobileProductDetailPage() {
         {/* ─── Product Videos (only when the supplier uploaded real ones) ─── */}
         {product.videos && product.videos.length > 0 && (
           <div className="mt-4">
-            <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{t("Product Videos")}</h3>
+            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{t("Product Videos")}</h2>
             <div className="space-y-3">
               {product.videos.map((video) => (
                 <div key={video.id}>
@@ -1023,7 +1023,7 @@ export function MobileProductDetailPage() {
                           </div>
                         )}
                         {review.comment && <p className="text-xs text-muted-foreground mt-2 leading-relaxed">{review.comment}</p>}
-                        {review.verifiedPurchase && <p className="text-[10px] text-green-600 mt-1">✓ Verified purchase</p>}
+                        {review.verifiedPurchase && <p className="text-[10px] text-green-800 dark:text-green-300 mt-1">✓ Verified purchase</p>}
                         {review.replies?.length > 0 && review.replies.map(reply => (
                           <div key={reply.id} className="ml-6 mt-2 p-2 bg-white dark:bg-gray-900 rounded-lg border border-gray-100 dark:border-gray-800">
                             <p className="text-[10px] font-medium text-foreground">{reply.buyer?.buyerProfile?.fullName || 'Seller'} replied:</p>
@@ -1062,7 +1062,7 @@ export function MobileProductDetailPage() {
             <div className="flex items-center gap-1.5">
               <p className="text-sm font-semibold text-foreground truncate">{product.supplier.companyName}</p>
               {product.supplier.verificationStatus === 'approved' && (
-                <MaterialIcon name="verified" size={16} className="text-green-600" fill />
+                <span className="inline-flex text-emerald-800 dark:text-emerald-300" aria-label={t("Verified Supplier")} title={t("Verified Supplier")}><CheckCircle2 className="size-4" aria-hidden="true"/><span className="sr-only">{t("Verified Supplier")}</span></span>
               )}
             </div>
             <p className="text-[10px] text-muted-foreground">{product.supplier.city || '—'}</p>

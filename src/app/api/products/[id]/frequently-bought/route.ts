@@ -93,6 +93,7 @@ export async function GET(
         basePrice: p.basePrice,
         currency: p.currency,
         unit: p.unit,
+        bundleSize: p.bundleSize,
         moq: p.moq,
         stock: p.stockQuantity,
         image: p.images[0]?.imageUrl ?? p.thumbnailUrl ?? null,

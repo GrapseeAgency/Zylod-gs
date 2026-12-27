@@ -248,7 +248,7 @@ export function RecentlyViewedRail({
             </button>
 
             {/* recency caption — filled pill hugging the card's base */}
-            <p className="-mt-0.5 inline-flex items-center gap-1 rounded-md bg-gray-100 px-1.5 py-[3px] text-[10.5px] font-semibold text-gray-500 dark:bg-muted dark:text-muted-foreground">
+            <p className="-mt-0.5 inline-flex items-center gap-1 rounded-md bg-gray-100 px-1.5 py-[3px] text-[11px] font-semibold text-gray-700 dark:bg-muted dark:text-neutral-300">
               <History className="h-3 w-3 shrink-0" aria-hidden="true" />
               {t("Viewed")}{" "}{viewedAgo(item.viewedAt)}
             </p>

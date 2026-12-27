@@ -293,7 +293,7 @@ export function CartPage() {
                         </button>
 
                         <div className="min-w-0 flex-1">
-                          <h3 className="text-sm font-bold leading-snug break-words">{item.productName}</h3>
+                          <h2 className="text-sm font-bold leading-snug break-words">{item.productName}</h2>
                           <p className="text-xs text-muted-foreground mt-0.5 break-words">
                             {item.supplierName}{" "}{t("· MOQ")}{" "}{item.moq} {purchasableUnitLabel(item.unit,item.bundleSize)}
                           </p>

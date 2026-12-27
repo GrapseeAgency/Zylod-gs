@@ -483,9 +483,9 @@ export function SearchResultsPage() {
               return (
                 <motion.div
                   key={product.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="relative bg-card rounded-2xl border border-border p-3 shadow-2xs hover:border-primary/25 transition-all"
+                  initial={{ y: 8 }}
+                  animate={{ y: 0 }}
+                  className="relative bg-card rounded-2xl border border-border p-3 shadow-2xs hover:border-primary/25 transition-colors"
                 >
                   <a href={'/?page=product-detail&productId='+encodeURIComponent(product.id)} onClick={e=>{if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){e.preventDefault();navigate('product-detail',{productId:product.id})}}} className="flex gap-3 items-start rounded-lg focus-visible:outline-2 focus-visible:outline-primary">
                   {/* Thumbnail */}
@@ -534,7 +534,7 @@ export function SearchResultsPage() {
                         {product.bundleSize && product.bundleSize>1 && <span className="text-xs text-muted-foreground">{product.bundleSize} {product.unit} {t("per bundle")}</span>}
                         {!product.requiresVariant && !outOfStock && <span className="text-xs text-muted-foreground">{formatPrice(minimumUnitPrice*product.moq)} {t("min. before delivery")}</span>}
                         {!product.requiresVariant && bestTier && savingsPercent > 0 && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 rounded-md px-1.5 py-0.5">
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-800 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-950 rounded-md px-1.5 py-0.5">
                             <Tag className="h-2.5 w-2.5" />
                             {t("Save")}{" "}{savingsPercent}% at {bestTier.minQty.toLocaleString()}+ {unit}
                           </span>

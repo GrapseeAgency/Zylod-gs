@@ -45,10 +45,6 @@ import {
   ShieldAlert, ShieldCheck, AlertTriangle, PackageOpen, BadgePercent,
 } from 'lucide-react'
 
-/* ─── Color Constants ─── */
-const RED = '#E53935'
-const GREEN = '#16A34A'
-
 /* Order-confirmation/tracking types removed with the inline one-click order
    dialog — buying now routes through the buy-now page (auth gate + address
    selection + server-priced order) and tracking lives on track-order. */
@@ -193,10 +189,10 @@ const LOW_STOCK_THRESHOLD_DEFAULT = 5
 
 function getStockStatus(stock: number, maxStock: number, threshold: number = LOW_STOCK_THRESHOLD_DEFAULT) {
   const ratio = maxStock > 0 ? stock / maxStock : 0
-  if (stock === 0) return { label: 'Out of Stock', color: 'text-red-600', bg: 'bg-red-50', barColor: 'bg-red-500', urgency: false }
-  if (stock <= threshold || ratio < 0.2) return { label: `Only ${formatQty(stock)} left!`, color: 'text-amber-600', bg: 'bg-amber-50', barColor: 'bg-amber-500', urgency: true }
+  if (stock === 0) return { label: 'Out of Stock', color: 'text-red-800', bg: 'bg-red-50', barColor: 'bg-red-500', urgency: false }
+  if (stock <= threshold || ratio < 0.2) return { label: `Only ${formatQty(stock)} left!`, color: 'text-amber-800', bg: 'bg-amber-50', barColor: 'bg-amber-500', urgency: true }
   if (ratio < 0.5) return { label: 'Low Stock', color: 'text-yellow-600', bg: 'bg-yellow-50', barColor: 'bg-yellow-500', urgency: false }
-  return { label: 'In Stock', color: 'text-green-600', bg: 'bg-green-50', barColor: 'bg-green-500', urgency: false }
+  return { label: 'In Stock', color: 'text-green-800', bg: 'bg-green-50', barColor: 'bg-green-500', urgency: false }
 }
 
 /* ─── Task 55-c bundle display helpers ───
@@ -732,7 +728,7 @@ function DesktopProductDetailPage() {
           {/* ─── Product Videos (only when the supplier uploaded real ones) ─── */}
           {product?.videos && product.videos.length > 0 && (
             <div className="pt-2 space-y-2">
-              <h3 className="text-sm font-semibold">{t("Product Videos")}</h3>
+              <h2 className="text-sm font-semibold">{t("Product Videos")}</h2>
               <div className={`grid gap-3 ${product.videos.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                 {product.videos.map((video) => (
                   <VideoPlayer key={video.id} video={video} productName={productName} />
@@ -1010,21 +1006,20 @@ function DesktopProductDetailPage() {
           <div className="space-y-3" ref={buyButtonRef}>
             <div className="flex flex-wrap gap-3">
               <Button
-                className="flex-1 min-h-12 text-base font-semibold"
+                variant="outline"
+                className="flex-1 min-h-12 text-base font-semibold border-primary text-primary hover:bg-primary/5"
                 size="lg"
                 onClick={handleAddToCart}
                 disabled={!canPurchase}
-                style={{ backgroundColor: RED }}
               >
                 <ShoppingCart className="h-5 w-5 mr-2" />
                 {t(addedToCart ? 'Added to Cart ✓' : 'Add to Cart')}
               </Button>
               <Button
-                className="flex-1 h-14 text-base font-semibold text-white"
+                className="flex-1 h-14 text-base font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
                 size="lg"
                 onClick={handleBuyNow}
                 disabled={!canPurchase}
-                style={{ backgroundColor: GREEN }}
               >
                 <Zap className="h-5 w-5 mr-2" />
                 {t("Buy Now")}
@@ -1102,7 +1097,7 @@ function DesktopProductDetailPage() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="font-semibold">{productSupplier?.companyName || product?.supplier?.companyName || 'Supplier'}</h3>
+                    <h2 className="font-semibold">{productSupplier?.companyName || product?.supplier?.companyName || 'Supplier'}</h2>
                     {productSupplier?.verificationStatus === 'approved' && (
                       <Badge className="bg-primary/5 text-primary border-primary/30 text-[10px] px-1.5 py-0">
                         <span className="material-symbols-outlined mr-0.5" style={{ fontSize: 12, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>verified</span>{" "}{t("Verified")}
@@ -1340,7 +1335,7 @@ function DesktopProductDetailPage() {
               <Separator className="mb-4" />
 
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-semibold">{t("Customer Reviews")}</h3>
+                <h2 className="font-semibold">{t("Customer Reviews")}</h2>
                 <Button size="sm" variant="outline" onClick={() => navigate('write-review', { productId })}>
                   <Edit className="mr-1.5 h-3.5 w-3.5" />{" "}{t("Write a Review")}
                 </Button>
@@ -1449,11 +1444,10 @@ function DesktopProductDetailPage() {
                 {chatLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <MessageSquare className="h-5 w-5" />}
               </Button>
               <Button
-                className="h-12 px-8 text-base font-bold text-white shrink-0"
+                className="h-12 px-8 text-base font-bold bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
                 size="lg"
                 onClick={handleBuyNow}
                 disabled={!canPurchase}
-                style={{ backgroundColor: GREEN }}
               >
                 <Zap className="h-5 w-5 mr-2" />
                 {t("Buy Now")}
