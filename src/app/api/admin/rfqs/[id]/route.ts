@@ -1,3 +1,4 @@
+import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -65,16 +66,10 @@ function serializeRfq(rfq: NonNullable<Awaited<ReturnType<typeof loadRfqDetail>>
     createdAt: rfq.createdAt,
     updatedAt: rfq.updatedAt,
     buyer: { displayName: rfq.buyer.buyerProfile?.fullName ?? null },
-    items: rfq.items.map((i) => ({
-      id: i.id,
-      productName: i.productName,
-      specifications: i.specifications,
-      quantity: i.quantity,
-      unit: i.unit,
-      targetPrice: i.targetPrice,
-    })),
+    requestMode:rfq.requestMode,items:rfq.items.map(basketItemView),
     quotes: rfq.quotes.map((q) => ({
       id: q.id,
+      revision:q.revision,offerMode:q.offerMode,lines:parseBasketOffer(q.offerSnapshot,q.offerMode),
       pricePerUnit: q.pricePerUnit,
       totalPrice: q.totalPrice,
       deliveryDays: q.deliveryDays,

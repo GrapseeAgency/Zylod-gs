@@ -1368,6 +1368,7 @@ model warehouseSkuLocationStocks {
 // ============================================================
 
 model rfqRequests {
+  requestMode          String? // basket = opt-in all-lines, one-supplier contract; null = legacy
   id                   String    @id @default(cuid())
   buyerId              String
   title                String
@@ -1408,6 +1409,7 @@ model rfqRequests {
 }
 
 model rfqItems {
+  requestedSkuSnapshot String? // Immutable buyer-selected catalog SKU and packaging for basket lines
   id             String  @id @default(cuid())
   rfqId          String
   productName    String
@@ -1431,9 +1433,9 @@ model rfqQuotes {
   offeredProductId String?
   offeredVariantId String?
   offerSnapshot    String?
-  offerMode        String? // null = legacy, sku = explicit offer, inquiry = explicit non-orderable quote
+  offerMode        String? // null = legacy, sku = single, basket = all exact lines, inquiry = non-orderable
   revision         Int @default(0)
-  pricePerUnit Float
+  pricePerUnit Float? // No common unit price for a basket
   totalPrice   Float
   deliveryDays Int?
   message      String?

@@ -104,6 +104,7 @@ export async function GET(request: NextRequest) {
         id: r.id,
         title: r.title,
         status: r.status,
+        requestMode:r.requestMode,
         quantity: r.quantity,
         unit: r.unit,
         targetPrice: r.targetPrice,

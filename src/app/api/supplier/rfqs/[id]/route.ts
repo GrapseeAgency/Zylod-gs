@@ -1,3 +1,4 @@
+import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
 import { db } from '@/lib/db'
@@ -85,7 +86,7 @@ export async function GET(
           supplierId: own.supplierId,
           revision:own.revision,
           offerMode:own.offerMode,
-          offer:parseRfqOffer(own.offerSnapshot),
+          offer:parseRfqOffer(own.offerSnapshot),lines:parseBasketOffer(own.offerSnapshot,own.offerMode),
           pricePerUnit: own.pricePerUnit,
           totalPrice: own.totalPrice,
           deliveryDays: own.deliveryDays,
@@ -114,7 +115,7 @@ export async function GET(
       quoteCount: rfq._count.quotes,
       // PRIVACY: display name only — the users row's email/phone never cross this boundary.
       buyer: { displayName: rfq.buyer?.buyerProfile?.fullName ?? null },
-      items: rfq.items,
+      requestMode:rfq.requestMode,items:rfq.items.map(basketItemView),
       myQuote,
       createdAt: rfq.createdAt,
       updatedAt: rfq.updatedAt,

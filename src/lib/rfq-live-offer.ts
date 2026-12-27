@@ -3,7 +3,7 @@ import { legacyLinkedOffer, matchesRequestedSku, orderableRequestQuantity, parse
 import { RfqContractError } from './rfq-write'
 import { roundQty } from './product-contract'
 
-type QuoteRow = {supplierId:string;pricePerUnit:number;totalPrice:number;offeredProductId:string|null;offeredVariantId:string|null;offerSnapshot:string|null;offerMode:string|null}
+type QuoteRow = {supplierId:string;pricePerUnit:number|null;totalPrice:number;offeredProductId:string|null;offeredVariantId:string|null;offerSnapshot:string|null;offerMode:string|null}
 type RequestRow = {productId:string|null;requestedVariantId:string|null;requestedSkuSnapshot:string|null;quantity:number|null;unit:string;items:{quantity:number;unit:string}[]}
 
 /** Read the accepted/reviewed identity inside the request transaction. Never

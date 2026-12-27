@@ -1,3 +1,4 @@
+import { basketItemView } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
 import { db } from '@/lib/db'
@@ -122,7 +123,7 @@ export async function GET(request: NextRequest) {
       quoteCount: r._count.quotes,
       // PRIVACY: display name only — the users row's email/phone never cross this boundary.
       buyer: { displayName: r.buyer?.buyerProfile?.fullName ?? null },
-      items: r.items,
+      requestMode:r.requestMode,items:r.items.map(basketItemView),
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     }))

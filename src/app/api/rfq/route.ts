@@ -1,3 +1,5 @@
+import { basketRequestSchema, createBasket, basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
+import { rfqErrorResponse } from '@/lib/rfq-write'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { rfqSku, parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
 import { NextRequest, NextResponse } from 'next/server'
@@ -83,8 +85,8 @@ export async function GET(request: NextRequest) {
       requestedSku: parseRequestedSku(r.requestedSkuSnapshot),
       convertedOrderId: r.convertedOrderId,
       convertedOrderNumber: r.convertedOrderNumber,
-      items: r.items,
-      quotes: r.quotes.map(q => ({ ...q, offer:parseRfqOffer(q.offerSnapshot) })),
+      requestMode:r.requestMode,items:r.items.map(basketItemView),
+      quotes: r.quotes.map(q => ({ ...q, offer:parseRfqOffer(q.offerSnapshot),lines:parseBasketOffer(q.offerSnapshot,q.offerMode) })),
       quoteCount: r._count.quotes,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
@@ -127,6 +129,12 @@ export async function POST(request: NextRequest) {
     const buyerId = auth.user.id
 
     const body = await request.json()
+    if (body && Object.hasOwn(body,'basketLines')) {
+      const parsed=basketRequestSchema.safeParse(body)
+      if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid basket request'},{status:400})
+      const rfq=await db.$transaction(tx=>createBasket(tx,buyerId,parsed.data))
+      return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)}},{status:201})
+    }
     const { title, description, categorySlug, quantity, unit, targetPrice, deliveryCity, deadline, items } = body
 
     if (!title || !description) {
@@ -209,6 +217,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: rfq }, { status: 201 })
   } catch (error) {
+    const known=rfqErrorResponse(error);if(known)return known
     console.error('RFQ POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

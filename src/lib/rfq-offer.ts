@@ -8,7 +8,7 @@ const skuSchema = z.object({
   // Preserve the actual purchasable label exactly; do not alias or convert it.
   unit: z.string().min(1).max(100).refine(u=>!!u.trim()), baseUnit: z.string().min(1).max(100).refine(u=>!!u.trim()), bundleSize: z.number().positive().nullable(),
 }).strict()
-const offerSchema = skuSchema.extend({ quantity: z.number().positive(), pricePerUnit: z.number().positive(), totalPrice: z.number().positive() }).strict()
+export const offerSchema = skuSchema.extend({ quantity: z.number().positive(), pricePerUnit: z.number().positive(), totalPrice: z.number().positive() }).strict()
 export type RfqSku = z.infer<typeof skuSchema>
 export type RfqOffer = z.infer<typeof offerSchema>
 type ProductRow = { id: string; name: string; sku: string|null; supplierId: string; unit: string; bundleSize: number|null }
@@ -68,8 +68,8 @@ export function offerUnitLabel(sku:Pick<RfqSku,'unit'|'baseUnit'|'bundleSize'>):
 /** Existing accepted linked simple-unit, nonvariant quotes keep their prior
  * negotiated-order path. No legacy variant, freeform or ambiguous bundle is
  * retroactively bound to a SKU the buyer never agreed to. */
-export function legacyLinkedOffer(rfq:RequestQuantity & {productId:string|null;requestedVariantId:string|null;requestedSkuSnapshot:string|null}, quote:{supplierId:string;pricePerUnit:number;offerSnapshot:string|null;offeredProductId:string|null;offeredVariantId:string|null;offerMode?:string|null}, product:(ProductRow & { isActive:boolean;isApproved:boolean;variants?: unknown[] })|null):RfqOffer|null {
-  if(quote.offerMode || quote.offerSnapshot || quote.offeredProductId || quote.offeredVariantId || !rfq.productId || rfq.requestedVariantId || !product || product.id!==rfq.productId || !product.isActive || !product.isApproved || product.supplierId!==quote.supplierId || product.variants?.length)return null
+export function legacyLinkedOffer(rfq:RequestQuantity & {productId:string|null;requestedVariantId:string|null;requestedSkuSnapshot:string|null}, quote:{supplierId:string;pricePerUnit:number|null;offerSnapshot:string|null;offeredProductId:string|null;offeredVariantId:string|null;offerMode?:string|null}, product:(ProductRow & { isActive:boolean;isApproved:boolean;variants?: unknown[] })|null):RfqOffer|null {
+  if(quote.pricePerUnit===null || quote.offerMode || quote.offerSnapshot || quote.offeredProductId || quote.offeredVariantId || !rfq.productId || rfq.requestedVariantId || !product || product.id!==rfq.productId || !product.isActive || !product.isApproved || product.supplierId!==quote.supplierId || product.variants?.length)return null
   const sku=rfqSku(product)
   const quantity=orderableRequestQuantity({...rfq,quantity:rfq.quantity??(!rfq.requestedSkuSnapshot&&rfq.items.length===1?rfq.items[0].quantity:null)})
   if(!sku || sku.bundleSize || sku.unit!==rfq.unit || quantity===null)return null

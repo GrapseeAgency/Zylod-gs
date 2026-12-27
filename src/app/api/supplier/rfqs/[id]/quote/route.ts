@@ -1,3 +1,4 @@
+import { basketPrices, parseBasketOffer, priceBasket } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireUserType } from '@/lib/auth'
@@ -10,11 +11,11 @@ import { roundQty } from '@/lib/product-contract'
 
 const QUOTE_LIMIT = { limit:20, windowMs:60_000 }
 const quoteBodySchema=z.object({
-  pricePerUnit:z.number().positive(), deliveryDays:z.number().int().min(0).max(365).optional(), message:z.string().max(2000).optional(),
+  lines:basketPrices.optional(),pricePerUnit:z.number().positive().optional(), deliveryDays:z.number().int().min(0).max(365).optional(), message:z.string().max(2000).optional(),
   offeredProductId:z.string().min(1).nullable().optional(), offeredVariantId:z.string().min(1).nullable().optional(), expectedRevision:z.number().int().nonnegative().optional(),
-})
-function quoteView(q:{id:string;rfqId:string;supplierId:string;pricePerUnit:number;totalPrice:number;deliveryDays:number|null;message:string|null;status:string;createdAt:Date;revision:number;offerSnapshot:string|null;offerMode:string|null}) {
-  return {id:q.id,rfqId:q.rfqId,supplierId:q.supplierId,pricePerUnit:q.pricePerUnit,totalPrice:q.totalPrice,deliveryDays:q.deliveryDays,message:q.message,status:q.status,createdAt:q.createdAt.toISOString(),revision:q.revision,offerMode:q.offerMode,offer:parseRfqOffer(q.offerSnapshot)}
+}).strict()
+function quoteView(q:{id:string;rfqId:string;supplierId:string;pricePerUnit:number|null;totalPrice:number;deliveryDays:number|null;message:string|null;status:string;createdAt:Date;revision:number;offerSnapshot:string|null;offerMode:string|null}) {
+  return {id:q.id,rfqId:q.rfqId,supplierId:q.supplierId,pricePerUnit:q.pricePerUnit,totalPrice:q.totalPrice,deliveryDays:q.deliveryDays,message:q.message,status:q.status,createdAt:q.createdAt.toISOString(),revision:q.revision,offerMode:q.offerMode,offer:parseRfqOffer(q.offerSnapshot),lines:parseBasketOffer(q.offerSnapshot,q.offerMode)}
 }
 
 /** A seller can negotiate an inquiry-only price, or explicitly bind their own
@@ -52,35 +53,44 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       if(own && (own.offerMode || own.offerSnapshot || input.offeredProductId!==undefined) && input.expectedRevision===undefined)throw new RfqContractError('Review the latest quote revision before changing an explicit SKU offer.')
       // A legacy client may edit an inquiry-only quote. It cannot accidentally
       // remove a previously explicit offer by simply omitting its SKU fields.
-      if((own?.offerMode||own?.offerSnapshot) && input.offeredProductId===undefined)throw new RfqContractError('Select an offered SKU or explicitly choose inquiry only in the current quote editor.')
-      let offer:RfqOffer|null=null
-      if(input.offeredProductId){
-        const quantity=orderableRequestQuantity(rfq)
-        if(quantity===null)throw new RfqContractError('A convertible quote requires one explicit quantity and matching purchase unit. Mixed-item or description-only requests remain inquiry only.')
-        if(linkedId && linkedId!==input.offeredProductId)throw new RfqContractError('The offer must use the buyer’s exact linked product.')
-        const product=await tx.products.findFirst({where:{id:input.offeredProductId,supplierId:profile.id,isActive:true,isApproved:true},include:{variants:true}})
-        if(!product)throw new RfqContractError('Choose your own live, approved marketplace listing.')
-        const variant=input.offeredVariantId?product.variants.find(v=>v.id===input.offeredVariantId):null
-        if((input.offeredVariantId && !variant)||(!input.offeredVariantId&&product.variants.length))throw new RfqContractError('Choose an exact variant belonging to the offered product.')
-        const sku=rfqSku(product,variant)
-        if(!sku || sku.unit!==rfq.unit)throw new RfqContractError('The offered listing’s purchase unit must match the request — individual pieces and bundles are not interchangeable.')
-        if(rfq.requestedVariantId && sku.variantId!==rfq.requestedVariantId)throw new RfqContractError('The offer must use the buyer’s exact requested variant.')
-        if(requested && !matchesRequestedSku(requested,sku))throw new RfqContractError('The requested product/variant or packaging changed. Ask the buyer to make a new request.')
-        if(quantity>product.stockQuantity || (variant && quantity>variant.stockQuantity))throw new RfqContractError('Not enough sellable stock for this explicit SKU offer.',409,Math.min(product.stockQuantity,variant?.stockQuantity??product.stockQuantity))
-        if(roundQty(input.pricePerUnit)!==input.pricePerUnit || roundQty(input.pricePerUnit)<=0)throw new RfqContractError('Enter a positive negotiated unit price with at most two decimal places.',400)
-        offer=createRfqOffer(sku,quantity,input.pricePerUnit)
-        if(!Number.isFinite(offer.totalPrice)||offer.totalPrice<=0)throw new RfqContractError('The quoted total must be finite and greater than zero.',400)
+      if(rfq.requestMode!=='basket' && (own?.offerMode||own?.offerSnapshot) && input.offeredProductId===undefined)throw new RfqContractError('Select an offered SKU or explicitly choose inquiry only in the current quote editor.')
+      let data:{pricePerUnit:number|null;totalPrice:number;deliveryDays:number|null;message:string|null;offeredProductId:string|null;offeredVariantId:string|null;offerSnapshot:string|null;offerMode:string|null}
+      if(rfq.requestMode==='basket'){
+        if(!input.lines || input.pricePerUnit!==undefined || input.offeredProductId!==undefined || input.offeredVariantId!==undefined)throw new RfqContractError('Quote each basket item separately, without an overall unit price or substitute SKU.',400)
+        const result=await priceBasket(tx,rfq.items,profile.id,input.lines)
+        data={pricePerUnit:null,totalPrice:result.totalPrice,deliveryDays:input.deliveryDays??null,message:input.message??null,
+          offeredProductId:null,offeredVariantId:null,offerMode:'basket',offerSnapshot:JSON.stringify(result.resolved.map(r=>r.offer))}
+      }else{
+        if(input.lines!==undefined || input.pricePerUnit===undefined)throw new RfqContractError('A single-price quote is required for this request. Basket lines are only valid for an explicit basket.',400)
+        let offer:RfqOffer|null=null
+        if(input.offeredProductId){
+          const quantity=orderableRequestQuantity(rfq)
+          if(quantity===null)throw new RfqContractError('A convertible quote requires one explicit quantity and matching purchase unit. Mixed-item or description-only requests remain inquiry only.')
+          if(linkedId && linkedId!==input.offeredProductId)throw new RfqContractError('The offer must use the buyer’s exact linked product.')
+          const product=await tx.products.findFirst({where:{id:input.offeredProductId,supplierId:profile.id,isActive:true,isApproved:true},include:{variants:true}})
+          if(!product)throw new RfqContractError('Choose your own live, approved marketplace listing.')
+          const variant=input.offeredVariantId?product.variants.find(v=>v.id===input.offeredVariantId):null
+          if((input.offeredVariantId && !variant)||(!input.offeredVariantId&&product.variants.length))throw new RfqContractError('Choose an exact variant belonging to the offered product.')
+          const sku=rfqSku(product,variant)
+          if(!sku || sku.unit!==rfq.unit)throw new RfqContractError('The offered listing’s purchase unit must match the request — individual pieces and bundles are not interchangeable.')
+          if(rfq.requestedVariantId && sku.variantId!==rfq.requestedVariantId)throw new RfqContractError('The offer must use the buyer’s exact requested variant.')
+          if(requested && !matchesRequestedSku(requested,sku))throw new RfqContractError('The requested product/variant or packaging changed. Ask the buyer to make a new request.')
+          if(quantity>product.stockQuantity || (variant && quantity>variant.stockQuantity))throw new RfqContractError('Not enough sellable stock for this explicit SKU offer.',409,Math.min(product.stockQuantity,variant?.stockQuantity??product.stockQuantity))
+          if(roundQty(input.pricePerUnit)!==input.pricePerUnit || roundQty(input.pricePerUnit)<=0)throw new RfqContractError('Enter a positive negotiated unit price with at most two decimal places.',400)
+          offer=createRfqOffer(sku,quantity,input.pricePerUnit)
+          if(!Number.isFinite(offer.totalPrice)||offer.totalPrice<=0)throw new RfqContractError('The quoted total must be finite and greater than zero.',400)
+        }
+        const totalPrice=offer?.totalPrice ?? input.pricePerUnit*advisoryQuoteQuantity(rfq)
+        if(!Number.isFinite(totalPrice)||totalPrice<=0)throw new RfqContractError('The quoted total must be finite and greater than zero.',400)
+        data={pricePerUnit:input.pricePerUnit,totalPrice,deliveryDays:input.deliveryDays??null,message:input.message??null,
+          offeredProductId:offer?.productId??null,offeredVariantId:offer?.variantId??null,offerSnapshot:offer?JSON.stringify(offer):null,offerMode:input.offeredProductId===undefined?null:offer?'sku':'inquiry'}
       }
-      const totalPrice=offer?.totalPrice ?? input.pricePerUnit*advisoryQuoteQuantity(rfq)
-      if(!Number.isFinite(totalPrice)||totalPrice<=0)throw new RfqContractError('The quoted total must be finite and greater than zero.',400)
-      const data={pricePerUnit:input.pricePerUnit,totalPrice,deliveryDays:input.deliveryDays??null,message:input.message??null,
-        offeredProductId:offer?.productId??null,offeredVariantId:offer?.variantId??null,offerSnapshot:offer?JSON.stringify(offer):null,offerMode:input.offeredProductId===undefined?null:offer?'sku':'inquiry'}
       let saved
       if(own){
         const updated=await tx.rfqQuotes.updateMany({where:{id:own.id,status:'pending',revision:own.revision},data:{...data,revision:{increment:1}}})
         if(updated.count!==1)throw new RfqContractError('The quote changed. Refresh and review its latest revision.')
         saved=await tx.rfqQuotes.findUniqueOrThrow({where:{id:own.id}})
-      }else saved=await tx.rfqQuotes.create({data:{...data,rfqId:id,supplierId:profile.id,revision:input.offeredProductId===undefined?0:1}})
+      }else saved=await tx.rfqQuotes.create({data:{...data,rfqId:id,supplierId:profile.id,revision:data.offerMode===null?0:1}})
       if(rfq.status==='open')await tx.rfqRequests.update({where:{id},data:{status:'quoted'}})
       await tx.auditLogs.create({data:{actorId,action:'rfq_quoted',entityType:'rfqRequests',entityId:id,metadata:JSON.stringify({actorType:'supplier',supplierId:profile.id,rfqId:id,quoteId:saved.id,before:own?quoteView(own):null,after:quoteView(saved)})}})
       return saved

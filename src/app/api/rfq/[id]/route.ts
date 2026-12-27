@@ -1,3 +1,4 @@
+import { basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
 import { legacyLinkedOffer, parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
 import { db } from '@/lib/db'
@@ -83,14 +84,14 @@ export async function GET(
       deliveryCity: rfq.deliveryCity,
       deadline: rfq.deadline,
       status: rfq.status,
-      items: rfq.items,
+      requestMode:rfq.requestMode,items:rfq.items.map(basketItemView),
       quotes: rfq.quotes.map((q) => ({
         id: q.id,
         rfqId: q.rfqId,
         supplierId: q.supplierId,
         revision:q.revision,
         offerMode:q.offerMode,
-        offer:parseRfqOffer(q.offerSnapshot),
+        offer:parseRfqOffer(q.offerSnapshot),lines:parseBasketOffer(q.offerSnapshot,q.offerMode),
         legacyOffer:legacyLinkedOffer(rfq,q,rfq.product),
         pricePerUnit: q.pricePerUnit,
         totalPrice: q.totalPrice,
