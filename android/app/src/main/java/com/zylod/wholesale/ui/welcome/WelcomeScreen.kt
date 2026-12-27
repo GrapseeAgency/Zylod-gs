@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import com.zylod.wholesale.ui.icons.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -223,7 +225,8 @@ fun WelcomeScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp),
+                        .height(54.dp)
+                        .testTag("welcome-primary"),
                 ) {
                     Text(
                         if (isLast) "Get Started" else "Next",
@@ -236,7 +239,8 @@ fun WelcomeScreen(
 
                 // Phase 1 CTA pair (brief §D.11) — account creation shortcuts.
                 if (isLast) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = { complete(onCreateBuyerAccount) },
                             colors = ButtonDefaults.buttonColors(
@@ -246,7 +250,8 @@ fun WelcomeScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp),
+                                .heightIn(min = 48.dp)
+                                .testTag("welcome-create-account"),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         ) {
                             Text(
@@ -256,13 +261,14 @@ fun WelcomeScreen(
                                 textAlign = TextAlign.Center,
                             )
                         }
-                        Button(
+                        OutlinedButton(
                             onClick = { complete(onSignIn) },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp),
+                                .heightIn(min = 48.dp)
+                                .testTag("welcome-sign-in"),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         ) {
                             Text("Sign in", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -271,13 +277,20 @@ fun WelcomeScreen(
                     Spacer(Modifier.height(8.dp))
                 }
 
-                TextButton(onClick = { complete(onContinueAsGuest) }) {
-                    Text(
-                        if (isLast) "Continue as guest" else "Skip",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                // The real f28 device advanced to the last slide but this
+                // secondary slot retained the previous Skip label. Recreate
+                // the slot on the final-state change; the action remains the
+                // same legitimate guest onboarding callback on every slide.
+                key(isLast) {
+                    TextButton(onClick = { complete(onContinueAsGuest) },
+                        modifier = Modifier.testTag("welcome-guest")) {
+                        Text(
+                            if (isLast) "Continue as guest" else "Skip",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(if (compact) 14.dp else 28.dp))
             }
