@@ -82,7 +82,7 @@ export function MaintenanceSchedulePage() {
       <div className="border-b border-gray-100 dark:border-gray-800 pb-4">
         <h1 className="text-2xl font-black text-foreground">Maintenance Calendar &amp; Window Log</h1>
         <p className="text-xs text-muted-foreground mt-0.5">
-          Active and upcoming windows — read live from the maintenanceSchedules table
+          Published current and upcoming operator announcements. Traffic control is separate.
         </p>
       </div>
 
@@ -101,9 +101,7 @@ export function MaintenanceSchedulePage() {
             <Calendar className="h-8 w-8 mx-auto text-gray-400 dark:text-gray-500" />
             <h2 className="text-sm font-bold text-foreground">No maintenance windows scheduled</h2>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
-              There are no active or upcoming maintenance windows right now. The full historical log is
-              admin-only — when a window is scheduled, it will appear here in real time, and the platform-wide
-              banner is shown on the maintenance status page.
+              No active or upcoming published window was returned. This does not establish service availability or guarantee uptime. The history is available to administrators.
             </p>
           </CardContent>
         </Card>
@@ -166,8 +164,7 @@ export function MaintenanceSchedulePage() {
         <CardContent className="p-4 flex items-start gap-3 text-xs text-muted-foreground">
           <ServerCog className="h-4 w-4 text-primary shrink-0 mt-0.5" />
           <p>
-            The full historical archive of past windows is admin-only. Admins can read every window that has ever
-            been scheduled via the admin maintenance console.
+            The administrator can review the maintenance records retained by the system. A published announcement does not automatically drain traffic or stop database writes.
           </p>
         </CardContent>
       </Card>

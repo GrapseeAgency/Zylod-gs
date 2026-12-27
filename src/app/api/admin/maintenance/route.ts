@@ -5,15 +5,9 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { tapAllAdmins } from '@/lib/warehouses'
 import { maintenanceSchema, shapeMaintenance } from '@/lib/app-status'
 
-/**
- * Task 109: MAINTENANCE WINDOWS (admin side). GET /api/app/maintenance has
- * always checked isActive + windows + the IP whitelist correctly — with
- * nothing able to create a window, it could only ever answer "no
- * maintenance". This is the writer: real windows with start<end enforced,
- * the affectedServices vocabulary the reader implies (all|checkout|api|
- * search), and a comma-separated IP whitelist.
+/** Admin-managed maintenance announcements. The enabled flag publishes the
+ * scheduled interval; it is not a traffic-control or database-drain command.
  */
-
 export async function GET(request: NextRequest) {
   const auth = await requireUserType(request, ['admin'])
   if (!auth.authenticated || !auth.user) {
@@ -43,29 +37,25 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid request body' }, { status: 400 })
     }
     const d = parsed.data
-    const row = await db.maintenanceSchedules.create({
-      data: {
-        title: d.title,
-        messageEn: d.messageEn,
-        messageBn: d.messageBn ?? null,
-        scheduledStart: new Date(d.scheduledStart),
-        scheduledEnd: new Date(d.scheduledEnd),
-        isActive: d.isActive ?? false,
-        allowedIps: d.allowedIps ?? null,
-        affectedServices: d.affectedServices ?? 'all',
-      },
-    })
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'maintenance_created',
-        entityType: 'maintenanceSchedules',
-        entityId: row.id,
-        metadata: JSON.stringify({ title: row.title, isActive: row.isActive, services: row.affectedServices }),
-      },
+    const actorId = auth.user.id
+    const row = await db.$transaction(async tx => {
+      const created = await tx.maintenanceSchedules.create({
+        data: {
+          title: d.title, messageEn: d.messageEn, messageBn: d.messageBn ?? null,
+          scheduledStart: new Date(d.scheduledStart), scheduledEnd: new Date(d.scheduledEnd),
+          isActive: d.isActive ?? false, allowedIps: d.allowedIps ?? null,
+          affectedServices: d.affectedServices ?? 'all',
+        },
+      })
+      await tx.auditLogs.create({ data: {
+        actorId, action: 'maintenance_created', entityType: 'maintenanceSchedules', entityId: created.id,
+        metadata: JSON.stringify({ title: created.title, enabled: created.isActive, services: created.affectedServices,
+          scheduledStart: created.scheduledStart, scheduledEnd: created.scheduledEnd, trafficControlEnforced: false }),
+      } })
+      return created
     })
     await tapAllAdmins('appstatus:changed', { action: 'maintenance-created', title: row.title, isActive: row.isActive })
-    return NextResponse.json({ success: true, data: shapeMaintenance(row), message: 'Maintenance window saved' }, { status: 201 })
+    return NextResponse.json({ success: true, data: shapeMaintenance(row), message: 'Maintenance announcement saved. This does not drain traffic or stop writes.' }, { status: 201 })
   } catch (error) {
     console.error('Admin maintenance POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

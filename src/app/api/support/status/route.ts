@@ -1,26 +1,22 @@
 import { NextResponse } from 'next/server'
-import { db } from '@/lib/db'
+import { getTechnicalReadiness } from '@/lib/readiness'
 
 export const dynamic = 'force-dynamic'
 
-/** Report only observations from real probes. No invented uptime or partner SLAs. */
+/** Customer-facing observation, not a load-balancer health contract.
+ * The independent /api/health/ready endpoint uses status 503 for not-ready.
+ */
 export async function GET() {
-  let dbStatus = 'operational'
-  let latencyMs: number | null = null
-  try {
-    const start = Date.now()
-    await db.$queryRaw`SELECT 1`
-    latencyMs = Date.now() - start
-  } catch {
-    dbStatus = 'degraded'
-  }
+  const check = await getTechnicalReadiness()
+  const dbStatus = check.database.status === 'reachable' && check.database.schema === 'compatible' ? 'operational' : 'degraded'
   return NextResponse.json({
     success: true,
     data: {
-      overallStatus: dbStatus === 'operational' ? 'Database reachable; external services unverified' : 'Database degraded',
-      lastChecked: new Date().toISOString(),
+      overallStatus: check.status === 'ready' ? 'Technical readiness confirmed; external services unverified' : 'Technical readiness not confirmed; external services unverified',
+      lastChecked: check.checkedAt,
+      technicalReadiness: check.status,
       services: [
-        { name: 'Marketplace database', status: dbStatus, latencyMs, uptimePercent: null },
+        { name: 'Marketplace database', status: dbStatus, latencyMs: check.database.latencyMs, uptimePercent: null },
         ...['Payment providers', 'Courier partners', 'SMS and email delivery'].map(name =>
           ({ name, status: 'not_monitored', latencyMs: null, uptimePercent: null })),
       ],

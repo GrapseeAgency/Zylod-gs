@@ -41,22 +41,27 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid request body' }, { status: 400 })
     }
     const d = parsed.data
-    const row = await db.appDiagnostics.create({
-      data: {
-        serviceName: d.serviceName,
-        status: d.status,
-        responseTimeMs: d.responseTimeMs ?? 0,
-        detailsJson: d.details ? JSON.stringify({ note: d.details }) : null,
-      },
-    })
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'diagnostic_logged',
-        entityType: 'appDiagnostics',
-        entityId: row.id,
-        metadata: JSON.stringify({ service: row.serviceName, status: row.status, responseTimeMs: row.responseTimeMs }),
-      },
+    const actorId = auth.user.id
+    const recordedAt = new Date()
+    const observedAt = d.observedAt ? new Date(d.observedAt) : recordedAt
+    if (observedAt > recordedAt) return NextResponse.json({ error: 'Observation time cannot be in the future' }, { status: 400 })
+    const row = await db.$transaction(async tx => {
+      const observation = await tx.appDiagnostics.create({
+        data: {
+          serviceName: d.serviceName, status: d.status,
+          responseTimeMs: d.responseTimeMs ?? 0, checkedAt: observedAt,
+          detailsJson: JSON.stringify({ note: d.details, responseTimeMeasured: d.responseTimeMs !== undefined,
+            recordedById: actorId, recordedAt: recordedAt.toISOString() }),
+        },
+      })
+      await tx.auditLogs.create({
+        data: {
+          actorId, action: 'diagnostic_logged', entityType: 'appDiagnostics', entityId: observation.id,
+          metadata: JSON.stringify({ service: observation.serviceName, status: observation.status,
+            responseTimeMs: d.responseTimeMs ?? null, checkedAt: observation.checkedAt.toISOString(), recordedAt: recordedAt.toISOString() }),
+        },
+      })
+      return observation
     })
     await tapAllAdmins('appstatus:changed', { action: 'diagnostic-logged', service: row.serviceName, status: row.status })
     return NextResponse.json({ success: true, data: shapeDiagnostic(row), message: 'Observation logged' }, { status: 201 })

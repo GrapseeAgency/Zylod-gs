@@ -90,7 +90,8 @@ export const diagnosticSchema = z
     serviceName: z.string().trim().min(1, 'Service name is required').max(60),
     status: z.enum(SERVICE_STATUSES),
     responseTimeMs: z.number().int().min(0, 'Response time cannot be negative').max(600_000).optional(),
-    details: z.string().trim().max(1000).optional().nullable(),
+    details: z.string().trim().min(5, 'Record the actual private observation basis').max(1000),
+    observedAt: z.string().datetime({ offset: true }).optional(),
   })
   .strict()
 
@@ -147,23 +148,47 @@ export function shapeMaintenance(row: {
     isActive: row.isActive,
     allowedIps: row.allowedIps,
     affectedServices: row.affectedServices,
+    trafficControlEnforced: false,
   }
 }
 
-export function shapeDiagnostic(row: {
+type DiagnosticRow = {
   id: string
   serviceName: string
   status: string
   responseTimeMs: number
   detailsJson: string | null
   checkedAt: Date
-}) {
+}
+function diagnosticMeta(value: string | null): Record<string, unknown> {
+  try {
+    const decoded = value ? JSON.parse(value) : null
+    return decoded && typeof decoded === 'object' && !Array.isArray(decoded) ? decoded : {}
+  } catch { return {} }
+}
+export function shapeDiagnostic(row: DiagnosticRow) {
+  const details = diagnosticMeta(row.detailsJson)
   return {
     id: row.id,
     serviceName: row.serviceName,
     status: row.status,
-    responseTimeMs: row.responseTimeMs,
-    details: row.detailsJson ? JSON.parse(row.detailsJson) : null,
+    // Legacy rows defaulted an unmeasured value. Only an explicitly recorded
+    // measurement is a measured latency, including a genuine zero.
+    responseTimeMs: details.responseTimeMeasured === true ? row.responseTimeMs : null,
+    details: row.detailsJson ? details : null,
     checkedAt: row.checkedAt.toISOString(),
+    recordedById: typeof details.recordedById === 'string' ? details.recordedById : null,
+    recordedAt: typeof details.recordedAt === 'string' ? details.recordedAt : null,
+  }
+}
+export function shapePublicDiagnostic(row: DiagnosticRow, now = Date.now()) {
+  const record = shapeDiagnostic(row)
+  const ageMs = now - row.checkedAt.getTime()
+  const freshness = !record.recordedById ? 'legacy_unattributed'
+    : ageMs >= 0 && ageMs <= 60 * 60 * 1000 ? 'recent' : 'stale'
+  return {
+    serviceName: record.serviceName, status: record.status,
+    responseTimeMs: record.responseTimeMs, checkedAt: record.checkedAt,
+    source: 'operator_observation' as const, freshness,
   }
 }

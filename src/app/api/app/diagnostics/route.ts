@@ -1,56 +1,41 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { getTechnicalReadiness } from '@/lib/readiness'
+import { shapePublicDiagnostic } from '@/lib/app-status'
 
 export const dynamic = 'force-dynamic'
 
-/**
- * GET /api/app/diagnostics
- * Executes live health probes across database, memory, and services.
+/** Current local process observations and dated manual service reports.
+ * No fake microservice telemetry, partner uptime or live launch guarantee.
  */
-export async function GET(request: NextRequest) {
-  const startTime = Date.now()
-
+export async function GET() {
+  const started = performance.now()
+  const check = await getTechnicalReadiness()
+  if (check.database.status !== 'reachable' || check.database.schema !== 'compatible') {
+    return NextResponse.json({ success: false, status: 'degraded', technicalReadiness: check, services: [],
+      error: 'Database or current schema unavailable' }, { status: 503, headers: { 'Cache-Control': 'no-store' } })
+  }
   try {
-    // 1. Probe database
-    const dbStart = Date.now()
-    const productCount = await db.products.count()
-    const dbLatencyMs = Date.now() - dbStart
-
-    // 2. Fetch logged services status
-    const diagnosticsList = await db.appDiagnostics.findMany({
-      orderBy: { checkedAt: 'desc' },
-      take: 10,
-    })
-
-    const totalLatencyMs = Date.now() - startTime
-
+    const [activeProductRecords, publishedProductRecords, observations] = await db.$transaction([
+      db.products.count({ where: { isActive: true } }),
+      db.products.count({ where: { isActive: true, isApproved: true } }),
+      db.appDiagnostics.findMany({ orderBy: [{ checkedAt: 'desc' }, { id: 'desc' }], take: 50 }),
+    ])
+    const latest = new Map<string, typeof observations[number]>()
+    for (const row of observations) if (!latest.has(row.serviceName)) latest.set(row.serviceName, row)
     return NextResponse.json({
-      success: true,
-      status: 'database_reachable',
-      timestamp: new Date().toISOString(),
-      latencyMs: totalLatencyMs,
+      success: true, status: 'database_reachable', timestamp: new Date().toISOString(),
+      latencyMs: Math.max(0, Math.round(performance.now() - started)), technicalReadiness: check,
       metrics: {
         serverUptimeHours: Math.floor(process.uptime() / 3600),
-        databaseLatencyMs: dbLatencyMs,
-        activeProductRecords: productCount,
+        databaseLatencyMs: check.database.latencyMs, activeProductRecords, publishedProductRecords,
         memoryUsageMB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
-        nodeEnvironment: process.env.NODE_ENV || 'production',
+        metricScope: 'this_process_and_local_database',
       },
-      services: diagnosticsList.map(d => ({
-        serviceName: d.serviceName,
-        status: d.status,
-        responseTimeMs: d.responseTimeMs,
-        checkedAt: d.checkedAt.toISOString(),
-        source: 'operator_observation',
-      })),
-    })
-  } catch (error) {
-    console.error('Diagnostics check error:', error)
-    return NextResponse.json({
-      success: false,
-      status: 'degraded',
-      error: 'Database or diagnostics unavailable',
-      latencyMs: Date.now() - startTime,
-    }, { status: 500 })
+      services: [...latest.values()].slice(0, 10).map(row => shapePublicDiagnostic(row)),
+    }, { headers: { 'Cache-Control': 'no-store' } })
+  } catch {
+    return NextResponse.json({ success: false, status: 'degraded', technicalReadiness: check, services: [],
+      error: 'Database or observations unavailable' }, { status: 503, headers: { 'Cache-Control': 'no-store' } })
   }
 }
