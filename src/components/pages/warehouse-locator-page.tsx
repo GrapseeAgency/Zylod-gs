@@ -89,7 +89,7 @@ export function WarehouseLocatorPage() {
         <div>
           <h1 className="text-xl md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">Warehouse Directory</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-            Supplier-listed ship-from locations. Confirm stock and pickup arrangements with the supplier; SKU stock is not tracked per warehouse.
+            Supplier-listed ship-from locations. This public directory does not show current per-location sellable stock or create pickup reservations; confirm actual availability and arrangements with the supplier.
           </p>
         </div>
 

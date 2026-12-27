@@ -47,12 +47,11 @@ export function WarehouseStockPanel({ token }: { token: string | null }) {
   const load = useCallback(async (after: string | null, search: string, signal?: AbortSignal) => {
     setLoading(true); setError('')
     try {
-      if (!token) throw new Error('Sign in as a supplier to reconcile stock.')
       const params = new URLSearchParams({ limit: '15' })
       if (search) params.set('q', search)
       if (after) params.set('after', after)
       const res = await fetch('/api/supplier/warehouse-stock?' + params, {
-        credentials: 'include', headers: { Authorization: 'Bearer ' + token }, signal,
+        credentials: 'include', headers: token ? { Authorization: 'Bearer ' + token } : {}, signal,
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || !json?.success || !Array.isArray(json.data?.items)) throw new Error(json?.error || 'Could not load warehouse SKU counts.')
@@ -89,12 +88,12 @@ export function WarehouseStockPanel({ token }: { token: string | null }) {
   const exact = complete && enteredTicks === requiredTicks
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selected || !page || !token || saving || !exact || reason.trim().length < 5) return
+    if (!selected || !page || saving || !exact || reason.trim().length < 5) return
     if (scopeAtSelection !== page.locationScope) { setFormError('Warehouse locations changed. Refresh and select the SKU again.'); return }
     setSaving(true); setFormError(''); setNotice('')
     try {
       const res = await fetch('/api/supplier/warehouse-stock', { method: 'PATCH', credentials: 'include',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        headers: { 'Content-Type': 'application/json', ...(token?{Authorization:'Bearer '+token}:{}) },
         body: JSON.stringify({ reason: reason.trim(), updates: [{
           productId: selected.productId, variantId: selected.variantId, inventoryRevision: selected.inventoryRevision,
           allocationRevision: selected.allocationRevision, locationScope: scopeAtSelection,

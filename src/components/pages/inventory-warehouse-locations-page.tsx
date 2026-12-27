@@ -49,16 +49,11 @@ export function InventoryWarehouseLocationsPage() {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
 
   const load = useCallback(async () => {
-    if (!token) {
-      setState('auth');
-      setLoadError('Sign in as a supplier to view warehouse locations.');
-      return;
-    }
     setState('loading');
     setLoadError('');
     try {
       const res = await fetch('/api/supplier/warehouses', {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
         credentials: 'include',
       });
       const json = await res.json().catch(() => null);
@@ -156,14 +151,15 @@ export function InventoryWarehouseLocationsPage() {
           </button>
         </div>
         <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 -mt-2">
-          Your real ship-from locations. Manage addresses and activation in self-pickup settings. Reconciled SKU counts below are not capacity or pickup promises.
+          Supplier-recorded ship-from locations and private SKU declarations. Directory activation does not promise stock, pickup availability, or a warehouse-selected checkout.
         </p>
 
+        <button type="button" onClick={()=>navigate('self-pickup-settings')} className="min-h-11 w-full sm:w-auto rounded-lg border px-4 text-sm font-medium text-primary">Manage warehouse location records</button>
         {warehouses.length === 0 ? (
           <div className="bg-white dark:bg-gray-900 p-6 rounded-xl border border-gray-100 dark:border-gray-800 shadow-sm text-center space-y-2">
             <MapPin className="w-8 h-8 text-gray-400 dark:text-gray-500 mx-auto" />
             <p className="text-sm font-medium text-gray-900 dark:text-gray-100">No warehouse locations yet</p>
-            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Add a pickup location from self-pickup settings to see it here.</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Add a physical location record to see it here. No pickup reservation is created.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
