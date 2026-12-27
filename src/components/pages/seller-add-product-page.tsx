@@ -9,7 +9,7 @@
  *  - client-side Zod validation mirrors the server (one shared contract lib)
  *  - images/videos upload to /api/uploads/product-media and the returned URLs
  *    are submitted in the contract
- *  - every API error is surfaced verbatim; navigation happens ONLY on real 201
+ *  - every API error is surfaced verbatim; creation is confirmed by a real 201 or recovery of its recorded receipt
  *  - new products land in the moderation queue (isApproved=false) — the page
  *    says so honestly after creation.
  */
@@ -21,6 +21,7 @@ import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
 import { AccountGate } from '@/components/shared/account-gate';
 import { productPayloadSchema } from '@/lib/product-contract';
+import { useListingCreationIntent } from '@/lib/listing-creation-client';
 import {
   ProductFormFields,
   EMPTY_PRODUCT_FORM,
@@ -48,6 +49,7 @@ function optionalQty(value: string): number | null {
 export function SellerAddProductPage() {
   const { goBack, navigate } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
+  const creation=useListingCreationIntent();
   // Honesty fix: publishing a product writes to a supplier catalog — guests
   // and non-supplier accounts get an account gate, not a doomed form.
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -186,12 +188,16 @@ export function SellerAddProductPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || creation.busy || creation.record) return;
 
     const uploadingCount = images.filter((i) => i.status === 'uploading').length;
     if (uploadingCount > 0) {
       toast.error('Wait for all image uploads to finish before publishing.');
       return;
+    }
+    if(images.some(i=>i.status==='error')){
+      const message='Remove or retry each failed image upload before publishing this listing.'
+      setError(message);toast.error(message);return
     }
 
     const bundleSizeNumber = Number(form.bundleSize);
@@ -224,29 +230,19 @@ export function SellerAddProductPage() {
     setServerIssues({});
     setCreatedWithVideoErrors(null);
     try {
-      const res = await fetch('/api/supplier/products', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify(parsed.data),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        // Real backend error verbatim (401 auth, 403 no profile, 400 Zod, 429 limit).
-        const message = json?.error || `Product creation failed (HTTP ${res.status})`;
-        setError(message);
-        if (json?.issues) setServerIssues(json.issues as Record<string, string[]>);
-        toast.error(message);
-        return; // never navigate on failure
+      const result=await creation.submit(parsed.data)
+      if(!result.ok||!result.productId){
+        setError(result.message);if(result.issues)setServerIssues(result.issues)
+        toast.error(result.message);return
       }
-      const productId: string = json.data?.id ?? '';
-
+      const productId=result.productId
+      // A replay confirms a listing already exists. Never re-attach deferred
+      // files by guessing which earlier video operations finished.
+      if(result.replayed){toast.success(result.message);return}
       // Task 55-c two-step video attach — AFTER the product exists. A failure
       // here never un-creates the product: surface exactly what happened.
-      const failures = productId ? await attachPendingVideos(productId) : [];
+      let failures:string[]=[]
+      try{failures=await attachPendingVideos(productId)}catch{failures=['Video attachment outcome is not confirmed. Review the existing listing before retrying any video.']}
       if (failures.length > 0) {
         setCreatedWithVideoErrors({ productId, failures });
         toast.success('Product created');
@@ -254,16 +250,28 @@ export function SellerAddProductPage() {
         return; // stay on the page with the honest partial-success panel
       }
 
-      toast.success(json.message || 'Product created');
+      toast.success(result.message || 'Product created');
       navigate('product-listings-manager');
     } catch {
-      const message = 'Network error while creating the product. Check your connection and retry.';
+      const message = 'Listing creation outcome is not confirmed. Recover the original listing before starting another.';
       setError(message);
       toast.error(message);
     } finally {
       setLoading(false);
     }
   };
+
+  const recoverListing=async()=>{
+    if(loading||creation.busy)return
+    setLoading(true);setError('')
+    try{const result=await creation.recover();if(result.ok)toast.success(result.message);else{setError(result.message);toast.error(result.message)}}finally{setLoading(false)}
+  }
+  const startAnotherListing=async()=>{
+    if(loading||creation.busy)return
+    if(!await creation.startAnother()){toast.error('Review the recorded listing before starting another.');return}
+    setForm(EMPTY_PRODUCT_FORM);setTiers([emptyTier()]);setVariants([]);setImages([]);setVideos([])
+    setError('');setServerIssues({});setCreatedWithVideoErrors(null)
+  }
 
   if (!gateLoading && !isAuthenticated) {
     return (
@@ -301,6 +309,25 @@ export function SellerAddProductPage() {
 
       <div className="p-4 max-w-3xl mx-auto space-y-6 md:p-6 md:pt-6">
         <h1 className="hidden md:block text-2xl font-bold text-gray-900 dark:text-gray-100">Add New Product</h1>
+        {creation.storageError&&<p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{creation.storageError}</p>}
+        {creation.record?.status==='pending'&&(
+          <section role="status" className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+            <p className="text-sm font-medium">Unconfirmed listing: {creation.record.payload.name}</p>
+            <p className="text-sm">Recover the exact original submission, not a new copy. Its recorded media links are retained; deferred video files can be attached from the existing listing after recovery.</p>
+            <button type="button" onClick={()=>void recoverListing()} disabled={loading||creation.busy} className="min-h-11 rounded-lg bg-amber-800 px-4 font-medium text-white disabled:opacity-60">{loading||creation.busy?'Checking listing…':'Recover previous listing'}</button>
+          </section>
+        )}
+        {creation.record?.status==='confirmed'&&(
+          <section role="status" className="space-y-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
+            <p className="text-sm font-semibold">Listing already created: {creation.record.productName}</p>
+            <p className="text-sm">Open your listings to review its current moderation state and media. Attach any deferred video files to that listing instead of publishing it again.</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={()=>navigate('product-listings-manager')} disabled={loading} className="min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-white disabled:opacity-60">Open my listings</button>
+              <button type="button" onClick={()=>void startAnotherListing()} disabled={loading||creation.busy} className="min-h-11 rounded-lg border border-emerald-700 px-4 text-sm font-medium disabled:opacity-60">Start another listing</button>
+            </div>
+          </section>
+        )}
+
 
         {error && (
           <div className="bg-red-50 border border-red-100 rounded-xl px-4 py-3 flex items-start gap-2" role="alert">
@@ -344,7 +371,7 @@ export function SellerAddProductPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        {!creation.record&& <form onSubmit={handleSubmit} className="space-y-6">
           <ProductFormFields
             form={form}
             onFormChange={handleFormChange}
@@ -363,7 +390,7 @@ export function SellerAddProductPage() {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading||creation.busy||!!creation.record}
             className="w-full min-h-11 bg-primary text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-60"
           >
             {loading ? 'Publishing…' : (
@@ -376,7 +403,7 @@ export function SellerAddProductPage() {
           <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 text-center -mt-2">
             New listings go to the moderation queue — an admin approves them before buyers can see them.
           </p>
-        </form>
+        </form>}
       </div>
     </motion.div>
   );

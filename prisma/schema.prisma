@@ -1937,6 +1937,24 @@ model supplierInventoryEditReceipts {
   @@index([supplierId, createdAt])
 }
 
+// A listing creation receipt binds one explicit supplier intent to the
+// identity and original result of the committed catalog row. Legacy
+// unkeyed creations remain intentional independent products.
+model sellerProductCreateReceipts {
+  id           String   @id @default(cuid())
+  supplierId   String
+  actorId      String
+  requestKey   String
+  requestHash  String
+  productId    String
+  responseJson String
+  createdAt    DateTime @default(now())
+
+  @@unique([supplierId, requestKey])
+  @@index([productId])
+  @@index([supplierId, createdAt])
+}
+
 model sellerBulkUploads {
   id           String   @id @default(cuid())
   supplierId   String

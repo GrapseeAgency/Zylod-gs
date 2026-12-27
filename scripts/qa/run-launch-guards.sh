@@ -27,6 +27,10 @@ run() {
   local test="$1"
   export DATABASE_URL="file:$root/$test.db" KYC_PRIVATE_DIR="$root/$test-media"
   mkdir -p -m 700 "$KYC_PRIVATE_DIR"
+  # Real synthetic product-media uploads must never use an unreviewed
+  # deployment volume or leave uploaded fixture files in the checkout.
+  export PRODUCT_MEDIA_UPLOAD_DIR="$root/$test-product-media"
+  mkdir -p -m 700 "$PRODUCT_MEDIA_UPLOAD_DIR"
   bunx prisma db push --skip-generate
   unset QA_EXPECT_BOOT_SENTINEL ZYLOD_DISPOSABLE_FINANCE_TEST PAYMENT_WEBHOOK_SECRET
   if [[ "$test" == launch-health ]]; then
@@ -50,7 +54,7 @@ node scripts/qa/wholesale-search-query-smoke.mjs
 node scripts/qa/explicit-wholesale-decimal-smoke.mjs
 node scripts/qa/shipping-admin-input-smoke.mjs
 node --experimental-transform-types scripts/qa/auth-transport-smoke.mjs
-for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer rfq-basket rfq-sourcing rfq-revision-request rfq-quote-history rfq-activity-notice rfq-decimal-stock bulk-cart-quantity reorder-cart quick-order-sku bulk-pricing-terms barcode-exact manual-delivery-agreement shipping-quote-notification admin-shipping-configuration shipping-book-concurrency merchandising-funding rewards-availability group-price-history live-showcase unavailable-offers kyc-private inventory-warehouse inventory-adjustment-intent warehouse-reconciliation seller-upload-intent-scale seller-product-edit backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
+for test in launch-health auth-delivery auth-security rfq-conversion rfq-offer rfq-basket rfq-sourcing rfq-revision-request rfq-quote-history rfq-activity-notice rfq-decimal-stock bulk-cart-quantity reorder-cart quick-order-sku bulk-pricing-terms barcode-exact manual-delivery-agreement shipping-quote-notification admin-shipping-configuration shipping-book-concurrency merchandising-funding rewards-availability group-price-history live-showcase unavailable-offers kyc-private listing-create-intent inventory-warehouse inventory-adjustment-intent warehouse-reconciliation seller-upload-intent-scale seller-product-edit backend-finance backend-concurrency backend-cancellation-returns readiness-incident; do run "$test"; done
 
 # An intentionally wrong but reachable SQLite schema cannot pass readiness.
 unset QA_EXPECT_BOOT_SENTINEL ZYLOD_DISPOSABLE_FINANCE_TEST PAYMENT_WEBHOOK_SECRET
