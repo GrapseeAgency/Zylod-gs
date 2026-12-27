@@ -7,13 +7,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zylod.wholesale.data.api.AddressDto
 import com.zylod.wholesale.data.api.ApiClient
+import com.zylod.wholesale.data.api.ProfileApi
+import com.zylod.wholesale.data.api.CheckoutApi
+import com.zylod.wholesale.data.api.CheckoutErrorDto
 import com.zylod.wholesale.data.api.CheckoutCouponValidated
 import com.zylod.wholesale.data.api.CheckoutCouponValidatePayload
-import com.zylod.wholesale.data.api.CheckoutCreateItem
-import com.zylod.wholesale.data.api.CheckoutCreatePayload
 import com.zylod.wholesale.data.api.CheckoutCreatedOrder
 import com.zylod.wholesale.data.api.CheckoutQuoteOption
-import com.zylod.wholesale.data.api.CheckoutSessionUser
 import com.zylod.wholesale.data.api.CheckoutShippingChoice
 import com.zylod.wholesale.data.api.CartItemData
 import com.zylod.wholesale.data.api.ServerConfig
@@ -28,44 +28,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.math.BigDecimal
+import okhttp3.Authenticator
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
-/**
- * t273 — CHECKOUT VM (pageIds "checkout" + "checkout-page"): the honest
- * Kotlin port of checkout-page.tsx against the verified server contracts
- * (POST api/orders / GET api/shipping/quote / POST api/coupons/validate —
- * data/api/CheckoutApi.kt).
- *
- *  - GATE: resolved ONCE at init — no token → SignedOut (the web gate is
- *    only the 401 from GET api/addresses; there is NO buyer-only UI gate).
- *    A later 401 from addresses or orders flips [CheckoutUiState.needsAuth]
- *    instead (web parity), and SessionManager.expiredTick does the same.
- *    The session user is parsed to compute the COD lock:
- *    userType=="buyer" && !isEmailVerified && !isPhoneVerified.
- *  - CART: the VM COLLECTS CartStore.state — items live there, never cached
- *    here. Supplier groups + per-group weight (null when ANY line has no
- *    weightKg on file) are derived in the state; a signature change re-quotes
- *    and a subtotal change re-validates the applied coupon.
- *  - QUOTES: one GET api/shipping/quote per quotable group (district from
- *    the selected address, weightKg + subtotal as strings). Groups without
- *    weight get an honest empty state and NO request. Choices whose methodId
- *    is no longer offered are pruned. quoteTick increments per run (retry).
- *  - MONEY: subtotal = totalPrice when non-zero else unitPrice × quantity;
- *    shippingFee = Σ selected option prices; orderTotal = subtotal +
- *    shippingFee; payableTotal = max(0, orderTotal − couponDiscount).
- *  - PLACE ORDER: the client pre-checks verbatim (empty cart / address /
- *    payment method / COD lock), then POSTs the EXACT web payload (items
- *    carry only productId/variantId/quantity — no supplierId, no prices;
- *    shippingChoices omitted entirely when empty) and mirrors the web's
- *    response ladder branch-for-branch with VERBATIM messages.
- *  - After order placed the cart is cleared and quotes/addresses are NOT
- *    reloaded — the screen switches to the success panel.
- */
+/** Native selected checkout: current server-cart rows, actual account scope,
+ * exact supplier shipment terms, explicit unquoted consent, and durable
+ * one-key/one-body receipt recovery. The server alone prices/places orders. */
 data class CheckoutSupplierGroup(
     val supplierId: String,
     val supplierName: String,
     val items: List<CartItemData>,
-    /** Σ(quantity × weightKg) — null when ANY line has no weight on file. */
-    val weightKg: Double?,
+    /** Exact purchase hundredths × actual measured kg thousandths. */
+    val weightKg: BigDecimal?,
+    val subtotal: BigDecimal?,
 )
 
 /** Session gate states (Checking never lingers — native reads the session synchronously). */
@@ -81,6 +60,7 @@ data class CheckoutQuoteState(
     val loading: Boolean = false,
     val options: List<CheckoutQuoteOption> = emptyList(),
     val error: String = "",
+    val authoritativeMethodId: String? = null,
 )
 
 @Immutable
@@ -88,8 +68,15 @@ data class CheckoutUiState(
     val authState: CheckoutAuthState = CheckoutAuthState.Checking,
     /** Set on an addresses/orders 401 (or session expiry) — the sign-in wall. */
     val needsAuth: Boolean = false,
-    /** Live cart lines — mirrored from CartStore, never cached separately. */
+    /** These are the actual selected server-cart lines at the last fresh read. */
     val items: List<CartItemData> = emptyList(),
+    val cartLoading: Boolean = true,
+    val cartError: String = "",
+    val intentLoading: Boolean = true,
+    val pendingRecovery: Boolean = false,
+    val pendingItemCount: Int = 0,
+    val pendingPaymentMethod: String = "",
+    val recoveryBlocked: Boolean = false,
     val addressesLoading: Boolean = false,
     val addressesError: String = "",
     val addresses: List<AddressDto> = emptyList(),
@@ -102,6 +89,7 @@ data class CheckoutUiState(
     val quotes: Map<String, CheckoutQuoteState> = emptyMap(),
     /** supplierId → methodId, pruned when the offer disappears. */
     val shippingChoices: Map<String, String> = emptyMap(),
+    val separateShippingAccepted: Boolean = false,
     val couponInput: String = "",
     val couponApplied: CheckoutCouponValidated? = null,
     val couponAppliedDiscount: Double = 0.0,
@@ -114,9 +102,7 @@ data class CheckoutUiState(
     /** Increments per quote run — the retry affordance's stability key. */
     val quoteTick: Int = 0,
 ) {
-    /** Web: `i.totalPrice || i.unitPrice * i.quantity` — totalPrice when non-zero. */
-    val subtotal: Double
-        get() = items.sumOf { it.totalPrice.takeIf { t -> t > 0.0 } ?: (it.unitPrice * it.quantity) }
+    val subtotal: Double get() = checkoutGroupExactSubtotal(items)?.toDouble() ?: 0.0
 
     /** Items grouped by supplierId — the per-supplier shipment blocks. */
     val groups: List<CheckoutSupplierGroup>
@@ -125,7 +111,8 @@ data class CheckoutUiState(
                 supplierId = supplierId,
                 supplierName = groupItems.first().supplierName.ifBlank { "Supplier" },
                 items = groupItems,
-                weightKg = checkoutGroupWeight(groupItems),
+                weightKg = checkoutGroupExactWeight(groupItems),
+                subtotal = checkoutGroupExactSubtotal(groupItems),
             )
         }
 
@@ -140,6 +127,13 @@ data class CheckoutUiState(
         }
 
     val hasAnyShippingChoice: Boolean get() = shippingChoices.isNotEmpty()
+    val hasOpenShipping: Boolean get() = groups.any { group -> shippingChoices[group.supplierId] == null }
+    val waitingForQuotes: Boolean get() = selectedAddress?.district?.isNotBlank() == true &&
+        groups.any { it.weightKg != null && it.subtotal != null && (quotes[it.supplierId] == null || quotes[it.supplierId]?.loading == true) }
+    val canPlaceOrder: Boolean get() = !submitting && !cartLoading && !intentLoading && !recoveryBlocked && !pendingRecovery &&
+        cartError.isBlank() && items.isNotEmpty() && items.all(::checkoutRowEligible) && selectedAddress != null &&
+        paymentMethod.isNotBlank() && !(paymentMethod == "cod" && codLocked) && !waitingForQuotes &&
+        (!hasOpenShipping || separateShippingAccepted) && !couponChecking && (paymentMethod != "wallet" || walletCanCover)
 
     val orderTotal: Double get() = subtotal + shippingFee
 
@@ -152,82 +146,184 @@ data class CheckoutUiState(
         }
 }
 
-/** Σ(quantity × weightKg) — null the moment ANY line lacks a weight. */
-private fun checkoutGroupWeight(items: List<CartItemData>): Double? {
-    var total = 0.0
-    for (item in items) {
-        val weight = item.weightKg ?: return null
-        total += item.quantity * weight
-    }
-    return total
-}
-
-class CheckoutViewModel(private val appContext: Context) : ViewModel() {
-
+class CheckoutViewModel internal constructor(private val appContext: Context, private val selection: CheckoutSelection = CheckoutSelection()) : ViewModel() {
     private val _state = MutableStateFlow(CheckoutUiState())
     val state: StateFlow<CheckoutUiState> = _state.asStateFlow()
 
     private var baseUrl: String? = null
+    private var activeScope: String? = null
+    private var verifiedToken: String? = null
+    private var selectedIds = selection.ids
+    private val attemptStore = CheckoutAttemptStore(appContext)
+    private var pendingAttempt: NativeCheckoutAttempt? = null
+    /** Actual server-recomputed quote from a definitive fee-change rejection.
+     * It may include an authenticated entitlement the public preview cannot
+     * know. Retain only for the same cart/address basis until explicitly chosen. */
+    private data class RevisedQuote(val supplierId: String, val quote: CheckoutQuoteOption,
+        val cartFingerprint: String, val addressId: String)
+    private var revisedQuotes: Map<String, RevisedQuote> = emptyMap()
+    private var contextJob: Job? = null
     private var quoteJob: Job? = null
     private var couponJob: Job? = null
-    private var lastGroupsSignature: String = ""
     private var lastValidatedSubtotal: Double? = null
 
     init {
-        resolveGate()
-        // The cart store is the source of truth — the VM only mirrors it.
-        viewModelScope.launch {
-            CartStore.state.collect { cart ->
-                _state.update { it.copy(items = cart.items) }
-                onCartChanged()
-            }
-        }
-        // 401→refresh→logout chain: a dropped session moves the screen to
-        // the sign-in wall (TrackOrderViewModel convention).
+        recheckGate()
         viewModelScope.launch {
             SessionManager.expiredTick.collect {
                 if (SessionManager.token() == null) {
+                    quoteJob?.cancel()
+                    couponJob?.cancel()
                     _state.update { it.copy(needsAuth = true) }
                 }
             }
         }
     }
 
-    /* ─── Session gate ─── */
-
-    /**
-     * Web mirror: the checkout gate is ONLY the token (the web page's own
-     * gate is the 401 from GET api/addresses). The session user is still
-     * parsed for the COD verification lock; an unreadable user object never
-     * locks COD (nothing proven unverified).
-     */
-    private fun resolveGate() {
-        val token = SessionManager.token()
-        if (token == null) {
-            _state.update { it.copy(authState = CheckoutAuthState.SignedOut) }
+    /** Resolve the actual authenticated account and endpoint before reading its
+     * durable order key. Never resume another host/account's pending intent. */
+    fun recheckGate() {
+        if (contextJob?.isActive == true || _state.value.submitting || _state.value.orderPlaced) return
+        if (SessionManager.token() == null) {
+            quoteJob?.cancel(); couponJob?.cancel()
+            activeScope = null; baseUrl = null; verifiedToken = null; pendingAttempt = null
+            _state.value = CheckoutUiState(authState = CheckoutAuthState.SignedOut, cartLoading = false, intentLoading = false)
             return
         }
-        val sessionUser = SessionManager.userJson()?.let { raw ->
-            runCatching { ApiClient.json.decodeFromString(CheckoutSessionUser.serializer(), raw) }
-                .getOrNull()
+        _state.update { it.copy(authState = CheckoutAuthState.Allowed, needsAuth = false, intentLoading = true, cartLoading = true) }
+        contextJob = viewModelScope.launch {
+            try {
+                val base = ServerConfig.resolve(appContext)
+                val profileResponse = ApiClient.profileApi(base).me()
+                if (profileResponse.code() == 401) {
+                    _state.update { it.copy(needsAuth = true, intentLoading = false, cartLoading = false) }
+                    return@launch
+                }
+                val token = SessionManager.token()
+                val pinned = if (profileResponse.isSuccessful && token != null) pinnedCheckoutRetrofit(base, token).create(ProfileApi::class.java).me() else null
+                val profile = pinned?.takeIf { it.isSuccessful }?.body()?.takeIf { it.success }?.data
+                if (token == null || token != SessionManager.token() || profile == null || profile.id.isBlank() || profile.userType != "buyer") {
+                    _state.update { it.copy(items = emptyList(), intentLoading = false, cartLoading = false,
+                        recoveryBlocked = true, error = "Sign in with your verified buyer account to continue checkout.") }
+                    return@launch
+                }
+                val scope = checkoutAttemptScope(base, profile.id)
+                if (activeScope != scope) {
+                    quoteJob?.cancel(); couponJob?.cancel()
+                    selectedIds = selection.ids
+                    lastValidatedSubtotal = null
+                    pendingAttempt = null
+                    revisedQuotes = emptyMap()
+                    _state.value = CheckoutUiState(authState = CheckoutAuthState.Allowed)
+                }
+                baseUrl = base
+                activeScope = scope
+                verifiedToken = token
+                val pendingResult = attemptStore.load(scope)
+                if (!currentScope(scope)) return@launch
+                if (pendingResult.isFailure) {
+                    _state.update { it.copy(intentLoading = false, cartLoading = false, recoveryBlocked = true,
+                        error = "Could not read the previous checkout attempt. Check your orders before trying again.") }
+                    return@launch
+                }
+                val pending = pendingResult.getOrNull()
+                pendingAttempt = pending
+                if (pending != null) selectedIds = pending.cartItemIds
+                _state.update { it.copy(intentLoading = false, needsAuth = false, recoveryBlocked = false,
+                    codLocked = !profile.isEmailVerified && !profile.isPhoneVerified,
+                    pendingRecovery = pending != null, pendingItemCount = pending?.cartItemIds?.size ?: 0,
+                    pendingPaymentMethod = pending?.let { request ->
+                        runCatching { ApiClient.json.decodeFromString(com.zylod.wholesale.data.api.CheckoutCreatePayload.serializer(), request.body).paymentMethod }.getOrDefault("")
+                    }.orEmpty(), cartLoading = pending == null, error = "") }
+                if (pending != null) {
+                    _state.update { it.copy(items = emptyList(), cartLoading = false) }
+                    return@launch
+                }
+                if (selection.recoverOnly) {
+                    _state.update { it.copy(items = emptyList(), cartLoading = false,
+                        cartError = "No pending checkout for this account. Review My Orders or return to the cart.") }
+                    return@launch
+                }
+                loadSelectedCart(base)
+                if (!currentScope(scope)) return@launch
+                loadAddresses()
+                loadWallet()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                _state.update { it.copy(intentLoading = false, cartLoading = false, recoveryBlocked = true,
+                    error = "Could not verify your current buyer account. Retry checkout when connected.") }
+            }
         }
-        val userType = sessionUser?.userType?.trim().orEmpty()
-        val codLocked = userType == "buyer" && sessionUser != null &&
-            !sessionUser.isEmailVerified && !sessionUser.isPhoneVerified
-        Log.i(TAG, "gate: allowed codLocked=$codLocked")
-        _state.update { it.copy(authState = CheckoutAuthState.Allowed, codLocked = codLocked) }
-        loadAddresses()
-        loadWallet()
     }
 
-    /** Re-entry hook: signing in on the login page pushed over the wall. */
-    fun recheckGate() {
-        if (_state.value.authState == CheckoutAuthState.Allowed) return
-        resolveGate()
+    private fun pinnedCheckoutRetrofit(base: String, token: String): Retrofit {
+        val client = ApiClient.okHttpClient().newBuilder().apply {
+            interceptors().clear()
+            authenticator(Authenticator.NONE)
+            addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $token").build()) }
+        }.build()
+        return Retrofit.Builder().baseUrl(base.trimEnd('/') + "/").client(client)
+            .addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType())).build()
     }
 
-    private suspend fun resolveBase(): String =
-        baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
+    private fun scopeExists(scope: String?): Boolean = scope != null && scope == activeScope && SessionManager.token() != null
+
+    private suspend fun currentScope(scope: String?): Boolean {
+        val token = SessionManager.token()
+        if (scope != null && scope == activeScope && token != null) {
+            if (token == verifiedToken) return true
+            // Legitimate refresh rotation must not discard an identical buyer's
+            // checkout. Reverify the replacement credential pinned to /me.
+            val base = baseUrl
+            if (base != null) {
+                val profile = try {
+                    val verified = pinnedCheckoutRetrofit(base, token).create(ProfileApi::class.java).me()
+                    verified.body()?.takeIf { verified.isSuccessful && it.success }?.data
+                } catch (ce: CancellationException) { throw ce }
+                catch (_: Exception) { null }
+                if (profile != null && profile.id.isNotBlank() && profile.userType == "buyer" &&
+                    SessionManager.token() == token && activeScope == scope && checkoutAttemptScope(base, profile.id) == scope) {
+                    verifiedToken = token
+                    return true
+                }
+            }
+        }
+        if (scope == activeScope) _state.update { it.copy(needsAuth = true, items = emptyList(), addresses = emptyList(),
+            quotes = emptyMap(), shippingChoices = emptyMap(), separateShippingAccepted = false) }
+        return false
+    }
+
+    private suspend fun resolveBase(): String = baseUrl ?: error("Checkout endpoint not verified")
+
+    private suspend fun fetchSelectedCart(base: String): CheckedServerCart {
+        selection.error?.let { return CheckedServerCart(emptyList(), it) }
+        val scope = activeScope
+        if (!currentScope(scope)) return CheckedServerCart(emptyList(), "Sign in again to review your cart.")
+        val response = ApiClient.cartApi(base).getCart()
+        if (!currentScope(scope)) return CheckedServerCart(emptyList(), "Buyer session changed. Review your cart again.")
+        if (response.code() == 401) {
+            _state.update { it.copy(needsAuth = true) }
+            return CheckedServerCart(emptyList(), "Sign in again to review your cart.")
+        }
+        val cart = response.body()?.takeIf { response.isSuccessful && it.success }?.data
+            ?: return CheckedServerCart(emptyList(), "Could not refresh the actual cart. Check your connection and retry.")
+        return checkoutServerSelection(cart, selectedIds)
+    }
+
+    private suspend fun loadSelectedCart(base: String) {
+        val checked = fetchSelectedCart(base)
+        if (selectedIds == null && checked.error == null && checked.items.isNotEmpty()) selectedIds = checked.items.map { it.id }
+        val changed = checkoutCartFingerprint(checked.items) != checkoutCartFingerprint(_state.value.items)
+        _state.update { it.copy(items = checked.items, cartLoading = false, cartError = checked.error.orEmpty()) }
+        if (changed) {
+            if (_state.value.submitting) {
+                removeCoupon()
+                _state.update { it.copy(couponError = "Cart terms changed; reapply any coupon before submitting.") }
+            } else maybeRevalidateCoupon(_state.value)
+            refreshQuotes()
+        }
+    }
 
     /* ─── Addresses ─── */
 
@@ -235,11 +331,15 @@ class CheckoutViewModel(private val appContext: Context) : ViewModel() {
     fun loadAddresses() {
         if (_state.value.authState != CheckoutAuthState.Allowed) return
         if (_state.value.addressesLoading) return
+        val scope = activeScope ?: return
+        if (!scopeExists(scope)) return
         _state.update { it.copy(addressesLoading = true) }
         viewModelScope.launch {
             try {
+                if (!currentScope(scope)) return@launch
                 val base = resolveBase()
                 val response = ApiClient.addressesApi(base).list()
+                if (!currentScope(scope)) return@launch
                 if (response.code() == 401) {
                     Log.w(TAG, "addresses http=401 — needsAuth")
                     _state.update {
@@ -289,6 +389,7 @@ class CheckoutViewModel(private val appContext: Context) : ViewModel() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
+                if (!currentScope(scope)) return@launch
                 Log.w(TAG, "addresses fetch failed: ${e.message}")
                 _state.update {
                     it.copy(
@@ -302,10 +403,14 @@ class CheckoutViewModel(private val appContext: Context) : ViewModel() {
 
     /** Courtesy wallet probe — ANY failure leaves null and never blocks checkout. */
     private fun loadWallet() {
+        val scope = activeScope ?: return
+        if (!scopeExists(scope)) return
         viewModelScope.launch {
             try {
+                if (!currentScope(scope)) return@launch
                 val base = resolveBase()
                 val response = ApiClient.walletApi(base).balance()
+                if (!currentScope(scope)) return@launch
                 val available = response.body()
                     ?.takeIf { response.isSuccessful && it.success }
                     ?.data
@@ -323,7 +428,7 @@ class CheckoutViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun selectAddress(id: String) {
-        if (_state.value.selectedAddressId == id) return
+        if (_state.value.selectedAddressId == id || _state.value.submitting || _state.value.pendingRecovery || _state.value.addresses.none { it.id == id }) return
         _state.update { it.copy(selectedAddressId = id) }
         refreshQuotes()
     }
@@ -338,100 +443,81 @@ class CheckoutViewModel(private val appContext: Context) : ViewModel() {
     fun refreshQuotes() {
         quoteJob?.cancel()
         val snapshot = _state.value
-        if (snapshot.authState != CheckoutAuthState.Allowed) return
-        if (snapshot.orderPlaced) return
+        if (snapshot.authState != CheckoutAuthState.Allowed || snapshot.needsAuth || snapshot.orderPlaced || snapshot.pendingRecovery) return
+        if (!scopeExists(activeScope)) return
         val district = snapshot.selectedAddress?.district?.takeIf(String::isNotBlank)
-        if (district == null) {
-            Log.i(TAG, "quotes skipped — no address district yet")
-            return
-        }
         val groups = snapshot.groups
-        val subtotal = snapshot.subtotal
-        _state.update { st ->
-            st.copy(
-                quotes = groups.associate { group ->
-                    val previous = st.quotes[group.supplierId] ?: CheckoutQuoteState()
-                    group.supplierId to if (group.weightKg == null) {
-                        CheckoutQuoteState()
-                    } else {
-                        previous.copy(loading = true, error = "")
-                    }
-                },
-                quoteTick = st.quoteTick + 1,
-            )
-        }
+        val basis = checkoutCartFingerprint(snapshot.items)
+        revisedQuotes = revisedQuotes.filterValues { it.cartFingerprint == basis && it.addressId == snapshot.selectedAddressId }
+        val revised = revisedQuotes
+        val tick = snapshot.quoteTick + 1
+        _state.update { st -> st.copy(quoteTick = tick, shippingChoices = emptyMap(), separateShippingAccepted = false,
+            quotes = groups.associate { group -> group.supplierId to CheckoutQuoteState(
+                loading = district != null && group.weightKg != null && group.subtotal != null) }) }
+        if (district == null || groups.isEmpty()) return
+        val scope = activeScope
         quoteJob = viewModelScope.launch {
             try {
+                if (!currentScope(scope)) return@launch
                 val base = resolveBase()
                 for (group in groups) {
                     val weight = group.weightKg ?: continue
+                    val subtotal = group.subtotal ?: continue
                     try {
-                        val response = ApiClient.checkoutApi(base)
-                            .quote(district, weight.toString(), subtotal.toString())
+                        val response = ApiClient.checkoutApi(base).quote(district, weight.toPlainString(), subtotal.toPlainString())
                         val body = response.body()
-                        if (response.isSuccessful && body?.success == true) {
-                            applyQuoteResult(
-                                group.supplierId,
-                                CheckoutQuoteState(loading = false, options = body.data.orEmpty(), error = ""),
-                            )
+                        val options = body?.data.orEmpty().filter { it.methodId.isNotBlank() && it.methodName.isNotBlank() && validCheckoutQuotePrice(it.price) }
+                        val result = if (response.isSuccessful && body?.success == true && body.data != null && options.size == body.data.size) {
+                            CheckoutQuoteState(options = options.distinctBy { it.methodId })
                         } else {
-                            val message = parseCheckoutError(response.errorBody()?.string())
-                                ?: "Could not quote shipping (HTTP ${response.code()})"
-                            Log.w(TAG, "quote http=${response.code()} supplier=${group.supplierId}: $message")
-                            applyQuoteResult(
-                                group.supplierId,
-                                CheckoutQuoteState(loading = false, options = emptyList(), error = message),
-                            )
+                            CheckoutQuoteState(error = parseCheckoutError(response.errorBody()?.string()) ?: "Could not verify the current shipping quote.")
                         }
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (e: Exception) {
-                        Log.w(TAG, "quote failed supplier=${group.supplierId}: ${e.message}")
-                        applyQuoteResult(
-                            group.supplierId,
-                            CheckoutQuoteState(loading = false, options = emptyList(), error = "Network error while quoting shipping."),
-                        )
+                        val actual = revised[group.supplierId]?.quote
+                        val withRevision = if (actual != null) result.copy(error = "", authoritativeMethodId = actual.methodId,
+                            options = listOf(actual) + result.options.filterNot { it.methodId == actual.methodId }) else result
+                        applyQuoteResult(scope, tick, group.supplierId, withRevision)
+                    } catch (ce: CancellationException) { throw ce }
+                    catch (_: Exception) {
+                        val actual = revised[group.supplierId]?.quote
+                        applyQuoteResult(scope, tick, group.supplierId, if (actual == null) CheckoutQuoteState(error = "Network error while quoting shipping.")
+                            else CheckoutQuoteState(options = listOf(actual), authoritativeMethodId = actual.methodId))
                     }
                 }
-            } catch (ce: CancellationException) {
-                throw ce
+            } catch (ce: CancellationException) { throw ce }
+            catch (_: Exception) {
+                groups.forEach { applyQuoteResult(scope, tick, it.supplierId, CheckoutQuoteState(error = "Current shipping quote unavailable.")) }
             }
         }
     }
 
-    /** Error-card retry — full re-run (quoteTick increments inside). */
-    fun retryQuotes() {
-        refreshQuotes()
-    }
+    fun retryQuotes() = refreshQuotes()
 
-    /** Stores one group's quote result and prunes dead shipping choices. */
-    private fun applyQuoteResult(supplierId: String, result: CheckoutQuoteState) {
-        _state.update { st ->
-            val current = st.shippingChoices[supplierId]
-            val offered = result.options.map { it.methodId }
-            st.copy(
-                quotes = st.quotes + (supplierId to result),
-                shippingChoices = if (current != null && current !in offered) {
-                    st.shippingChoices - supplierId
-                } else {
-                    st.shippingChoices
-                },
-            )
-        }
+    private suspend fun applyQuoteResult(scope: String?, tick: Int, supplierId: String, result: CheckoutQuoteState) {
+        if (!currentScope(scope)) return
+        _state.update { st -> if (st.quoteTick != tick) st else st.copy(quotes = st.quotes + (supplierId to result)) }
     }
 
     fun selectShipping(supplierId: String, methodId: String) {
-        _state.update { it.copy(shippingChoices = it.shippingChoices + (supplierId to methodId)) }
+        _state.update { st ->
+            val quote = st.quotes[supplierId]
+            if (st.submitting || st.pendingRecovery || quote == null || quote.loading || quote.options.none { it.methodId == methodId }) st
+            else st.copy(shippingChoices = st.shippingChoices + (supplierId to methodId), separateShippingAccepted = false)
+        }
     }
 
     fun clearShipping(supplierId: String) {
-        _state.update { it.copy(shippingChoices = it.shippingChoices - supplierId) }
+        _state.update { if (it.submitting || it.pendingRecovery) it else it.copy(shippingChoices = it.shippingChoices - supplierId, separateShippingAccepted = false) }
+    }
+
+    fun acceptSeparateShipping(accepted: Boolean) {
+        _state.update { if (it.submitting || it.pendingRecovery || it.waitingForQuotes) it else it.copy(separateShippingAccepted = accepted) }
     }
 
     /* ─── Payment ─── */
 
     /** Only sets "wallet" when the balance actually covers the order. */
     fun selectPaymentMethod(method: String) {
+        if (_state.value.submitting || _state.value.pendingRecovery || method !in setOf("wallet", "bank_transfer", "mobile_banking", "cod")) return
         if (method == "wallet" && !_state.value.walletCanCover) return
         _state.update { it.copy(paymentMethod = method) }
     }
@@ -453,15 +539,24 @@ class CheckoutViewModel(private val appContext: Context) : ViewModel() {
             _state.update { it.copy(couponError = "Enter a coupon code first.") }
             return
         }
-        if (_state.value.couponChecking) return
+        if (_state.value.couponChecking || _state.value.submitting || _state.value.pendingRecovery) return
+        val scope = activeScope ?: return
+        if (!scopeExists(scope)) return
         val orderAmount = _state.value.subtotal
         _state.update { it.copy(couponChecking = true, couponError = "") }
         couponJob?.cancel()
         couponJob = viewModelScope.launch {
             try {
+                if (!currentScope(scope)) return@launch
                 val base = resolveBase()
                 val response = ApiClient.checkoutApi(base)
                     .validateCoupon(CheckoutCouponValidatePayload(code = code, orderAmount = orderAmount))
+                if (!currentScope(scope)) return@launch
+                if (_state.value.subtotal != orderAmount) {
+                    _state.update { it.copy(couponChecking = false, couponApplied = null, couponAppliedDiscount = 0.0,
+                        couponError = "Cart terms changed; apply the coupon again.") }
+                    return@launch
+                }
                 val body = response.body()
                 if (!response.isSuccessful || body?.valid != true) {
                     val message = parseCheckoutError(response.errorBody()?.string())
@@ -492,6 +587,7 @@ class CheckoutViewModel(private val appContext: Context) : ViewModel() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
+                if (!currentScope(scope)) return@launch
                 Log.w(TAG, "coupon validate failed: ${e.message}")
                 _state.update {
                     it.copy(
@@ -525,155 +621,197 @@ class CheckoutViewModel(private val appContext: Context) : ViewModel() {
         applyCoupon(code)
     }
 
-    /* ─── Cart mirror ─── */
+    /* ─── Exact selected intent and receipt recovery ─── */
 
-    /**
-     * CartStore just emitted a new snapshot. A supplier-group signature
-     * change re-quotes; a subtotal change re-validates an applied coupon.
-     * After the order is placed NOTHING reloads (success panel owns the
-     * screen and the cart is empty).
-     */
-    private fun onCartChanged() {
-        if (_state.value.orderPlaced) return
-        val snapshot = _state.value
-        val signature = snapshot.groups.joinToString("|") { group ->
-            group.supplierId + ":" + group.items.joinToString(",") { item ->
-                "${item.productId}:${item.variantId}:${item.quantity}:${item.weightKg}"
-            }
-        }
-        val groupsChanged = signature != lastGroupsSignature
-        lastGroupsSignature = signature
-        maybeRevalidateCoupon(snapshot)
-        if (groupsChanged) refreshQuotes()
-    }
-
-    /* ─── Place order ─── */
-
-    /**
-     * The client pre-checks VERBATIM in order, then POSTs the exact web
-     * payload and mirrors the web's response ladder branch-for-branch.
-     */
     fun placeOrder() {
         val snapshot = _state.value
-        if (snapshot.submitting) return
-        if (snapshot.items.isEmpty()) {
-            _state.update { it.copy(error = "Your cart is empty — add products before placing an order.") }
+        if (snapshot.pendingRecovery) { retryPending(); return }
+        if (!snapshot.canPlaceOrder) {
+            _state.update { it.copy(error = "Review the selected cart, address, payment and current shipping terms before placing the order.") }
             return
         }
-        if (snapshot.selectedAddress == null) {
-            _state.update { it.copy(error = "Select a real shipping address before placing the order.") }
-            return
-        }
-        if (snapshot.paymentMethod.isEmpty()) {
-            _state.update {
-                it.copy(error = "Select a payment method — wallet, bank transfer, mobile banking or cash on delivery.")
-            }
-            return
-        }
-        if (snapshot.paymentMethod == "cod" && snapshot.codLocked) {
-            _state.update {
-                it.copy(error = "Cash on Delivery requires a verified account — verify your email or phone in your profile first.")
-            }
-            return
-        }
-        val addressId = snapshot.selectedAddress?.id.orEmpty()
-        val choices = snapshot.shippingChoices.entries
-            .map { (supplierId, methodId) -> CheckoutShippingChoice(supplierId = supplierId, methodId = methodId) }
-        val payload = CheckoutCreatePayload(
-            shippingAddressId = addressId,
-            paymentMethod = snapshot.paymentMethod,
-            couponCode = snapshot.couponApplied?.code,
-            // Only sent when a choice exists — null (omitted by explicitNulls) otherwise.
-            shippingChoices = choices.ifEmpty { null },
-            // The web Zod schema carries ONLY productId/variantId/quantity.
-            items = snapshot.items.map { item ->
-                CheckoutCreateItem(productId = item.productId, variantId = item.variantId, quantity = item.quantity)
-            },
-        )
+        val scope = activeScope ?: return
+        val displayedFingerprint = checkoutCartFingerprint(snapshot.items)
         _state.update { it.copy(submitting = true, error = "") }
         viewModelScope.launch {
             try {
                 val base = resolveBase()
-                val response = ApiClient.checkoutApi(base).createOrder(payload)
-                val code = response.code()
-                if (code == 401) {
-                    val message = parseCheckoutError(response.errorBody()?.string())
-                        ?: "Your session has expired. Sign in again to place this order."
-                    Log.w(TAG, "order 401: $message")
-                    _state.update { it.copy(needsAuth = true, error = message) }
+                // Use actual current selected rows, not a stale client price.
+                val fresh = fetchSelectedCart(base)
+                if (!currentScope(scope)) return@launch
+                val current = _state.value
+                if (fresh.error != null || checkoutCartFingerprint(fresh.items) != displayedFingerprint) {
+                    _state.update { it.copy(items = fresh.items, cartError = fresh.error.orEmpty(), error = "Your selected cart terms changed. Review the current terms and try again.") }
+                    removeCoupon()
+                    refreshQuotes()
                     return@launch
                 }
-                if (code == 402) {
-                    val message = parseCheckoutError(response.errorBody()?.string())
-                        ?: "Insufficient wallet balance."
-                    Log.w(TAG, "order 402: $message")
-                    _state.update { it.copy(paymentMethod = "", error = message) }
+                if (current.selectedAddressId != snapshot.selectedAddressId || current.paymentMethod != snapshot.paymentMethod ||
+                    current.shippingChoices != snapshot.shippingChoices || current.separateShippingAccepted != snapshot.separateShippingAccepted ||
+                    current.couponApplied?.code != snapshot.couponApplied?.code || current.quoteTick != snapshot.quoteTick) {
+                    _state.update { it.copy(error = "Checkout changed while refreshing. Please review and confirm again.") }
                     return@launch
                 }
-                if (code == 409 || code == 400) {
-                    val parsed = parseCheckoutError(response.errorBody()?.string())
-                    val lowered = parsed.orEmpty().lowercase(Locale.US)
-                    if (code == 409 && lowered.contains("coupon")) {
-                        _state.update {
-                            it.copy(
-                                couponApplied = null,
-                                couponAppliedDiscount = 0.0,
-                                couponError = parsed ?: "Coupon could not be applied.",
-                            )
-                        }
-                        return@launch
+                val addressResponse = ApiClient.addressesApi(base).list()
+                if (!currentScope(scope)) return@launch
+                val addresses = addressResponse.body()?.takeIf { addressResponse.isSuccessful && it.success }?.data
+                if (addresses == null || addresses.firstOrNull { it.id == snapshot.selectedAddressId } != snapshot.selectedAddress) {
+                    _state.update { it.copy(error = "Delivery address changed or could not be verified. Review it again before placing the order.") }
+                    loadAddresses()
+                    return@launch
+                }
+                val choices = snapshot.shippingChoices.entries.map { (supplierId, methodId) ->
+                    CheckoutShippingChoice(supplierId, methodId, snapshot.quotes[supplierId]?.options?.firstOrNull { it.methodId == methodId }?.price)
+                }
+                val district = snapshot.selectedAddress?.district
+                for (choice in choices) {
+                    val group = snapshot.groups.firstOrNull { it.supplierId == choice.supplierId }
+                    val weight = group?.weightKg
+                    val subtotal = group?.subtotal
+                    if (district.isNullOrBlank() || weight == null || subtotal == null || !validCheckoutQuotePrice(choice.expectedPrice)) {
+                        _state.update { it.copy(error = "The selected shipping quote is no longer valid. Choose shipping again.") }
+                        refreshQuotes(); return@launch
                     }
-                    if (code == 409 && lowered.contains("promotion")) {
-                        _state.update {
-                            it.copy(error = parsed ?: "A promotion just reached its limit — place the order again to price it without it.")
-                        }
-                        return@launch
-                    }
-                    if (lowered.contains("shipping") || lowered.contains("method")) {
-                        retryQuotes()
-                        Log.w(TAG, "order $code shipping/method mismatch — quotes re-run")
-                        _state.update {
-                            it.copy(error = parsed ?: "Shipping options changed — pick a method again.")
-                        }
-                        return@launch
+                    val checked = ApiClient.checkoutApi(base).quote(district, weight.toPlainString(), subtotal.toPlainString())
+                    if (!currentScope(scope)) return@launch
+                    val observed = checked.body()?.takeIf { checked.isSuccessful && it.success }?.data?.firstOrNull { it.methodId == choice.methodId }
+                    val authoritative = revisedQuotes[choice.supplierId]?.takeIf { it.quote.methodId == choice.methodId &&
+                        it.cartFingerprint == displayedFingerprint && it.addressId == snapshot.selectedAddressId }
+                    val expectedVerified = if (authoritative != null) sameCheckoutQuotePrice(choice.expectedPrice, authoritative.quote.price)
+                        else sameCheckoutQuotePrice(choice.expectedPrice, observed?.price)
+                    if (!expectedVerified) {
+                        _state.update { it.copy(error = "The quoted shipping fee changed or could not be verified. Review the new shipping options before confirming.") }
+                        refreshQuotes(); return@launch
                     }
                 }
-                if (code == 403) {
-                    val message = parseCheckoutError(response.errorBody()?.string())
-                        ?: "Order failed (HTTP 403). Please try again."
-                    Log.w(TAG, "order 403: $message")
-                    _state.update { it.copy(error = message) }
+                val afterQuote = _state.value
+                if (afterQuote.selectedAddressId != snapshot.selectedAddressId || afterQuote.paymentMethod != snapshot.paymentMethod ||
+                    afterQuote.shippingChoices != snapshot.shippingChoices || afterQuote.separateShippingAccepted != snapshot.separateShippingAccepted ||
+                    afterQuote.couponApplied?.code != snapshot.couponApplied?.code || afterQuote.quoteTick != snapshot.quoteTick) {
+                    _state.update { it.copy(error = "Checkout changed while verifying shipping. Please review and confirm again.") }
                     return@launch
                 }
-                val body = response.body()
-                if (!response.isSuccessful || body?.success != true) {
-                    val message = parseCheckoutError(response.errorBody()?.string())
-                        ?: "Order failed (HTTP ${code}). Please try again."
-                    Log.w(TAG, "order failed http=$code: $message")
-                    _state.update { it.copy(error = message) }
+                val intent = buildCheckoutAttempt(ApiClient.json, fresh.items, snapshot.selectedAddressId, snapshot.paymentMethod,
+                    snapshot.couponApplied?.code, choices, snapshot.separateShippingAccepted)
+                if (!attemptStore.save(scope, intent)) {
+                    _state.update { it.copy(recoveryBlocked = true,
+                        error = "Could not safely save this checkout attempt. Reload checkout to recover any previous attempt.") }
                     return@launch
                 }
-                val created = body.data
-                CartStore.clear()
-                Log.i(TAG, "order placed id=${created?.orderId} orderNumber=${created?.orderNumber}")
-                _state.update {
-                    it.copy(
-                        submitting = false,
-                        placedOrder = created,
-                        orderPlaced = true,
-                    )
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.w(TAG, "order network failure: ${e.message}")
-                _state.update {
-                    it.copy(error = "Network error while placing the order. Check your connection and retry.")
-                }
-            } finally {
-                _state.update { it.copy(submitting = false) }
-            }
+                pendingAttempt = intent
+                _state.update { it.copy(pendingRecovery = true, pendingItemCount = intent.cartItemIds.size,
+                    pendingPaymentMethod = snapshot.paymentMethod) }
+                sendAttempt(base, scope, intent)
+            } catch (ce: CancellationException) { throw ce }
+            catch (_: Exception) {
+                _state.update { it.copy(error = if (it.pendingRecovery) "Order outcome not confirmed. Retry the same checkout to recover its receipt." else "Could not refresh checkout. Try again when connected.") }
+            } finally { _state.update { it.copy(submitting = false) } }
         }
+    }
+
+    fun retryPending() {
+        val intent = pendingAttempt ?: return
+        val scope = activeScope ?: return
+        if (_state.value.submitting || _state.value.recoveryBlocked || _state.value.needsAuth) return
+        _state.update { it.copy(submitting = true, error = "") }
+        viewModelScope.launch {
+            try { sendAttempt(resolveBase(), scope, intent) }
+            catch (ce: CancellationException) { throw ce }
+            catch (_: Exception) { _state.update { it.copy(error = "Order outcome not confirmed. Retry the same checkout to recover its receipt.") } }
+            finally { _state.update { it.copy(submitting = false) } }
+        }
+    }
+
+    private suspend fun sendAttempt(base: String, scope: String, intent: NativeCheckoutAttempt) {
+        // Confirm current account scope, even when retrying after sign-in.
+        val token = SessionManager.token()
+        if (token == null || activeScope != scope) { _state.update { it.copy(needsAuth = true) }; return }
+        val pinned = pinnedCheckoutRetrofit(base, token)
+        val profileResponse = pinned.create(ProfileApi::class.java).me()
+        val profile = profileResponse.body()?.takeIf { profileResponse.isSuccessful && it.success }?.data
+        if (profileResponse.code() == 401) { _state.update { it.copy(needsAuth = true) }; return }
+        if (profile == null || profile.id.isBlank() || profile.userType != "buyer" || checkoutAttemptScope(base, profile.id) != scope || activeScope != scope || SessionManager.token() != token) {
+            _state.update { it.copy(needsAuth = true, error = "Sign in to the buyer account that started this checkout.") }
+            return
+        }
+        verifiedToken = token
+        val response = pinned.create(CheckoutApi::class.java).createOrder(intent.key, intent.body.toRequestBody("application/json".toMediaType()))
+        if (activeScope != scope) return
+        // A rotated token may still represent the same buyer. Verify it
+        // again before using the receipt or releasing the durable old key.
+        if (SessionManager.token() != token) {
+            val currentToken = SessionManager.token()
+            val currentProfile = currentToken?.let { newToken ->
+                val identity = pinnedCheckoutRetrofit(base, newToken).create(ProfileApi::class.java).me()
+                identity.body()?.takeIf { identity.isSuccessful && it.success }?.data
+            }
+            if (currentToken == null || currentToken != SessionManager.token() || currentProfile == null ||
+                currentProfile.id.isBlank() || checkoutAttemptScope(base, currentProfile.id) != scope) {
+                _state.update { it.copy(needsAuth = true, error = "The buyer session changed. Recover this saved checkout from the original account.") }
+                return
+            }
+            verifiedToken = currentToken
+        }
+        if (!currentScope(scope)) return
+        val status = response.code()
+        val receipt = response.body()?.takeIf { response.isSuccessful && it.success }?.data
+        if (receipt?.orderId?.isNotBlank() == true) {
+            // Fresh 201 and replayed 200 return the same authoritative order.
+            // Never clear the buyer's different/unselected current cart lines.
+            CartStore.removeItems(intent.cartItemIds.toSet())
+            attemptStore.clear(scope, intent.key)
+            pendingAttempt = null
+            revisedQuotes = emptyMap()
+            _state.update { it.copy(pendingRecovery = false, pendingItemCount = 0,
+                placedOrder = receipt, orderPlaced = true, error = "") }
+            return
+        }
+        val rawError = response.errorBody()?.string()
+        val rejection = rawError?.let { runCatching { ApiClient.json.decodeFromString(CheckoutErrorDto.serializer(), it) }.getOrNull() }
+        val message = rejection?.error
+        if (status == 401) {
+            _state.update { it.copy(needsAuth = true, error = message ?: "Sign in to recover this checkout.") }
+            return
+        }
+        if (!checkoutDefinitiveRejection(status, message)) {
+            _state.update { it.copy(error = message ?: "Order outcome not confirmed. Retry the same checkout to recover its receipt.") }
+            return
+        }
+        // Only an actual definitive rejection releases the key. Any changed
+        // basket or quote is reviewed explicitly before a fresh order attempt.
+        if (!attemptStore.clear(scope, intent.key)) {
+            _state.update { it.copy(error = "Could not release the rejected checkout safely. Retry recovery before placing another order.") }
+            return
+        }
+        pendingAttempt = null
+        val rejectedPayload = runCatching { ApiClient.json.decodeFromString(com.zylod.wholesale.data.api.CheckoutCreatePayload.serializer(), intent.body) }.getOrNull()
+        selectedIds = intent.cartItemIds
+        _state.update { st -> st.copy(pendingRecovery = false, pendingItemCount = 0, pendingPaymentMethod = "",
+            selectedAddressId = rejectedPayload?.shippingAddressId ?: st.selectedAddressId,
+            paymentMethod = if (status == 402) "" else (rejectedPayload?.paymentMethod ?: st.paymentMethod),
+            shippingChoices = emptyMap(), separateShippingAccepted = false,
+            error = if (rejection?.code == "SHIPPING_QUOTE_CHANGED") "The courier fee changed. Review the new quote and explicitly confirm again."
+                else message ?: "Order rejected (HTTP $status). Review checkout and try again.") }
+        val lowered = message.orEmpty().lowercase(Locale.US)
+        if (lowered.contains("coupon")) removeCoupon()
+        loadSelectedCart(base)
+        if (!currentScope(scope)) return
+        if (rejection?.code == "SHIPPING_QUOTE_CHANGED") {
+            val actual = rejection.currentQuote
+            val supplier = rejection.supplierId
+            val basis = checkoutCartFingerprint(_state.value.items)
+            revisedQuotes = revisedQuotes.filterValues { it.cartFingerprint == basis && it.addressId == _state.value.selectedAddressId }
+            if (supplier != null) {
+                revisedQuotes = revisedQuotes - supplier
+                if (actual != null && actual.methodId == rejection.methodId && validCheckoutQuotePrice(actual.price) &&
+                    _state.value.groups.any { it.supplierId == supplier }) revisedQuotes = revisedQuotes +
+                    (supplier to RevisedQuote(supplier, actual, basis, _state.value.selectedAddressId))
+            }
+        } else revisedQuotes = emptyMap()
+        // Rejected quote/stock/pricing may need a fresh explicit choice.
+        refreshQuotes()
+        loadAddresses()
+        loadWallet()
     }
 
     private companion object {

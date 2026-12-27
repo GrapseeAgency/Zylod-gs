@@ -1,0 +1,105 @@
+package com.zylod.wholesale.ui.checkout
+
+import com.zylod.wholesale.data.api.CartItemData
+import com.zylod.wholesale.data.api.CheckoutShippingChoice
+import com.zylod.wholesale.data.api.ServerCartDto
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class CheckoutContractTest {
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private fun row(id: String = "line-a", supplier: String = "seller-a", quantity: Double = 0.26,
+        price: Double = 120.0, weight: Double? = 0.141, variant: String? = "variant-a", bundle: Double? = null) =
+        CartItemData(id = id, productId = "product-$id", productName = "Actual fixture $id", variantId = variant,
+            quantity = quantity, unitPrice = price, totalPrice = quantity * price, supplierId = supplier,
+            weightKg = weight, bundleSize = bundle, unit = "kg")
+
+    @Test fun exactMeasuredWeightDoesNotRoundToGramOrMultiplyPackContents() {
+        assertEquals("0.03666", checkoutGroupExactWeight(listOf(row()))!!.toPlainString())
+        assertEquals("0.423", checkoutGroupExactWeight(listOf(row(quantity = 1.0), row(id = "b", quantity = 2.0, bundle = 50.0)))!!.toPlainString())
+        assertEquals("0.30875", checkoutGroupExactWeight(listOf(row(quantity = .25, weight = 1.235)))!!.toPlainString())
+        for (bad in listOf(null, 0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY, .1411, 100000.001))
+            assertNull(checkoutGroupExactWeight(listOf(row(weight = bad))))
+        assertNull(checkoutGroupExactWeight(listOf(row(quantity = .261))))
+        assertNull(checkoutGroupExactWeight(listOf(row(quantity = 2.0, weight = 100000.0))))
+        assertNull(checkoutGroupExactWeight(listOf(row(), row(id = "unknown", weight = null))))
+        assertNull(checkoutGroupExactWeight(emptyList()))
+    }
+
+    @Test fun quoteSubtotalBelongsToItsSupplierAndPreservesExactFractionalBdt() {
+        val a = row()
+        val b = row(id = "line-b", supplier = "seller-b", quantity = 2.0, price = 100.0, variant = null)
+        assertEquals("31.2", checkoutGroupExactSubtotal(listOf(a))!!.toPlainString())
+        assertEquals("200", checkoutGroupExactSubtotal(listOf(b))!!.toPlainString())
+        assertEquals("231.2", checkoutGroupExactSubtotal(listOf(a, b))!!.toPlainString())
+        assertEquals("31.135", checkoutGroupExactSubtotal(listOf(row(price = 119.75)))!!.toPlainString())
+        assertEquals("0.87", checkoutGroupExactSubtotal(listOf(row(quantity = 3.0, price = .29)))!!.toPlainString())
+        assertNull(checkoutGroupExactSubtotal(listOf(a.copy(pricingIssue = "Unavailable"))))
+    }
+
+    @Test fun explicitSelectionDoesNotBecomeWholeCartOnMalformedInput() {
+        assertEquals(listOf("id-a", "id-b"), parseCheckoutSelection("cartItemIds=id-a%2Cid-b").ids)
+        assertNull(parseCheckoutSelection("").ids)
+        assertTrue(parseCheckoutSelection("recover=true").recoverOnly)
+        for (bad in listOf("cartItemIds=", "cartItemIds=local-a", "cartItemIds=a,a", "cartItemIds=%ZZ", "cartItemIds=a&cartItemIds=b"))
+            assertNotNull(bad, parseCheckoutSelection(bad).error)
+    }
+
+    @Test fun selectedRowsMustBeCurrentRealServerIdsAndCurrentAuthoritativePrices() {
+        val cart = json.decodeFromString<ServerCartDto>("""{"suppliers":[{"supplierId":"seller-a","supplierName":"Supplier A","items":[
+            {"id":"line-a","productId":"p-a","variantId":"v-a","quantity":0.26,"supplierId":"seller-a","product":{"id":"p-a","name":"Rice","weightKg":0.141,"unit":"kg"},"variant":{"variantName":"Grade","variantValue":"Natural"},"unitPrice":120,"totalPrice":31.2,"pricingIssue":null},
+            {"id":"line-b","productId":"p-b","quantity":2,"supplierId":"seller-a","product":{"id":"p-b","name":"Pack","bundleSize":50,"unit":"pcs"},"unitPrice":100,"totalPrice":200,"pricingIssue":null},
+            {"id":"line-legacy","productId":"p-c","quantity":1,"supplierId":"seller-a","product":{"id":"p-c","name":"Old","basePrice":100}}]}]}""")
+        val chosen = checkoutServerSelection(cart, listOf("line-b", "line-a"))
+        assertNull(chosen.error)
+        assertEquals(listOf("line-b", "line-a"), chosen.items.map { it.id })
+        assertEquals("v-a", chosen.items.last().variantId)
+        assertEquals(.26, chosen.items.last().quantity, 0.0)
+        assertNotNull(checkoutServerSelection(cart, listOf("missing")).error)
+        assertNotNull(checkoutServerSelection(cart, listOf("line-a", "line-a")).error)
+        assertNotNull(checkoutServerSelection(cart, listOf("line-legacy")).error)
+        assertFalse(checkoutRowEligible(row(id="local-123")))
+        assertNotEquals(checkoutCartFingerprint(chosen.items), checkoutCartFingerprint(chosen.items.map { it.copy(unitPrice = 1.0) }))
+    }
+
+    @Test fun exactSavedIntentContainsRealSelectedLineIdsAndExplicitConsentNeverPrices() {
+        val a = row()
+        val b = row(id = "line-b", supplier = "seller-b", quantity = 2.0, price = 100.0, variant = null)
+        val choice = CheckoutShippingChoice("seller-a", "actual-method", 21.25)
+        val key = "f87df486-6bb7-44c0-9211-a88d42b6fc70"
+        assertThrows(IllegalArgumentException::class.java) {
+            buildCheckoutAttempt(json, listOf(a, b), "actual-address", "bank_transfer", null, listOf(choice), false, key)
+        }
+        val intent = buildCheckoutAttempt(json, listOf(a, b), "actual-address", "bank_transfer", null, listOf(choice), true, key)
+        assertEquals(key, intent.key)
+        val data = json.parseToJsonElement(intent.body).jsonObject
+        assertEquals(listOf("line-a", "line-b"), data.getValue("cartItemIds").jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(data.getValue("acceptSeparateShipping").jsonPrimitive.boolean)
+        assertEquals(21.25, data.getValue("shippingChoices").jsonArray.single().jsonObject.getValue("expectedPrice").jsonPrimitive.double, 0.0)
+        assertEquals(.26, data.getValue("items").jsonArray.first().jsonObject.getValue("quantity").jsonPrimitive.double, 0.0)
+        assertEquals("variant-a", data.getValue("items").jsonArray.first().jsonObject.getValue("variantId").jsonPrimitive.content)
+        assertFalse(data.getValue("items").jsonArray.last().jsonObject.containsKey("variantId"))
+        assertFalse(intent.body.contains("unitPrice")); assertFalse(intent.body.contains("totalPrice")); assertFalse(intent.body.contains("shippingFee"))
+        assertEquals(intent, json.decodeFromString<NativeCheckoutAttempt>(json.encodeToString(NativeCheckoutAttempt.serializer(), intent)))
+        assertEquals(intent.body, buildCheckoutAttempt(json, listOf(a, b), "actual-address", "bank_transfer", null, listOf(choice), true, key).body)
+    }
+
+    @Test fun pendingAttemptDoesNotCrossBuyerOrServerAndAmbiguousResponsesKeepIt() {
+        val scope = checkoutAttemptScope("https://zylod.com", "buyer-a")
+        assertEquals(scope, checkoutAttemptScope("https://zylod.com/", "buyer-a"))
+        assertNotEquals(scope, checkoutAttemptScope("https://zylod.com", "buyer-b"))
+        assertNotEquals(scope, checkoutAttemptScope("https://other.example", "buyer-a"))
+        for (status in listOf(200, 201, 401, 408, 425, 429, 499, 500, 503)) assertFalse(checkoutDefinitiveRejection(status, "Actual response"))
+        for (status in listOf(400, 402, 403, 404, 409, 422)) assertTrue(checkoutDefinitiveRejection(status, "Actual checkout rejection"))
+        assertFalse(checkoutDefinitiveRejection(400, null))
+        assertFalse(checkoutDefinitiveRejection(409, ""))
+        assertFalse(checkoutDefinitiveRejection(409, "This checkout retry key belongs to a different order intent."))
+        assertTrue(checkoutDefinitiveRejection(409, "Shipping quote changed. Choose again."))
+        assertTrue(sameCheckoutQuotePrice(21.25, 21.25))
+        assertTrue(sameCheckoutQuotePrice(0.0, 0.0))
+        assertFalse(sameCheckoutQuotePrice(21.25, 21.26))
+        assertFalse(validCheckoutQuotePrice(21.251))
+        assertFalse(validCheckoutQuotePrice(null))
+    }
+}

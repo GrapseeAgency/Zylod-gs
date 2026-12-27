@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real debug APK + disposable local marketplace only; no order/payment actions."""
 import json, os, pathlib, re, shlex, struct, subprocess, sys, time
+from decimal import Decimal
 from urllib.request import Request, urlopen
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
@@ -292,6 +293,134 @@ def verify_complete_category_directory():
     return_home()
     record("PASS Home More exposes actual fifth child and grandchild; exact grandchild browse returns its genuine empty catalog")
 
+def verify_native_selected_checkout(token, fractional, bundle, address_id):
+    # Explicit isolated loopback fixture only. No real order, wallet debit or
+    # external payment can occur. Establish a real admin rate-book boundary.
+    assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1"
+    local_endpoint()
+    login=api("/api/auth/login",body={"email":"market@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})
+    assert login.get("success") and login.get("token"), "Disposable shipping fixture admin login failed"
+    admin=login["token"]
+    if os.environ.get("GITHUB_ACTIONS")=="true": print("::add-mask::"+admin,flush=True)
+    zone=api("/api/admin/shipping/zones",admin,{"name":"Native QA measured freight zone","districts":["Dhaka"]})
+    assert zone.get("success"), "Disposable measured freight zone rejected"
+    method=api("/api/admin/shipping/methods",admin,{"name":"Native QA measured courier","estimatedDays":"2 days (isolated fixture)","isActive":True})
+    assert method.get("success"), "Disposable measured courier rejected"
+    zid,mid=zone["data"]["id"],method["data"]["id"]
+    for lo,hi,fee in ((0,.036,12),(.036,.037,21.25)):
+        rate=api("/api/admin/shipping/rates",admin,{"zoneId":zid,"methodId":mid,"weightMin":lo,"weightMax":hi,"price":fee,"freeAbove":100})
+        assert rate.get("success"), "Disposable exact rate band rejected"
+    measured_rate_id=rate["data"]["id"]
+    quote_expected=api("/api/shipping/quote?district=Dhaka&weightKg=0.03666&subtotal=31.2")
+    assert any(x["methodId"]==mid and x["price"]==21.25 for x in quote_expected["data"])
+    # The same measured leg would wrongly become free if the whole selected
+    # cart subtotal (231.20) were used instead of its actual supplier goods.
+    wrong=api("/api/shipping/quote?district=Dhaka&weightKg=0.03666&subtotal=231.2")
+    assert any(x["methodId"]==mid and x["price"]==0 for x in wrong["data"])
+    before=cart_lines(token)
+    chosen=[x for x in before if x.get("productId") in {fractional["id"],bundle["id"]}]
+    assert len(chosen)==2 and len(before)>2, "Need two genuine selected rows and a real unselected row"
+    f=next(x for x in chosen if x["productId"]==fractional["id"])
+    b=next(x for x in chosen if x["productId"]==bundle["id"])
+    assert f["quantity"]==0.26 and f["unitPrice"]==120 and f["product"]["weightKg"]==.141
+    assert b["quantity"]==2 and b["unitPrice"]==100 and b["product"].get("weightKg") is None
+    selected_ids={x["id"] for x in chosen}
+    measured_supplier,unquoted_supplier=f["supplierId"],b["supplierId"]
+    assert measured_supplier!=unquoted_supplier
+    earlier={x["id"] for x in api("/api/orders?limit=50",token)["data"]}
+    return_home(); tap(by_tag("tab-cart")); has_text("Your Cart")
+    def checked_state(node): return node.get("checked")=="true" or node.get("selected")=="true"
+    for x in before:
+        selector=scroll_to_tag("cart-select-"+x["id"],attempts=12)
+        should_select=x["id"] in selected_ids
+        if checked_state(selector)!=should_select:
+            tap(selector)
+            wait(lambda n:tag(n)=="cart-select-"+x["id"] and checked_state(n)==should_select,"actual cart item selection",20)
+    has_text(f"2 of {len(before)} cart items selected")
+    screenshot("21-real-selected-cart")
+    tap(scroll_to_tag("cart-checkout")); has_text("Review Order (2 items)")
+    scroll_to_tag("checkout-item-"+f["id"],attempts=12)
+    scroll_to_tag("checkout-item-"+b["id"],attempts=12)
+    shown=[tag(n).removeprefix("checkout-item-") for n in ui() if tag(n).startswith("checkout-item-")]
+    assert len(shown)==2 and set(shown)==selected_ids, "Native checkout did not review exactly the actual selected rows"
+    weight=scroll_to_tag("checkout-weight-"+measured_supplier,attempts=12)
+    assert "0.03666" in label(weight),"Native shipment weight was rounded or multiplied by pack"
+    subtotal=scroll_to_tag("checkout-subtotal-"+measured_supplier,attempts=12)
+    assert "31.2" in label(subtotal),"Native quote used another supplier's goods subtotal"
+    quote_price=scroll_to_tag("checkout-quote-price-"+measured_supplier+"-"+mid,attempts=12)
+    assert "21.25" in label(quote_price),"Native exact measured leg incorrectly became free or used another band"
+    tap(scroll_to_tag("checkout-quote-"+measured_supplier+"-"+mid,attempts=12))
+    missing_weight=scroll_to_tag("checkout-weight-"+unquoted_supplier,attempts=12)
+    assert "unquoted" in label(missing_weight).lower(),"Missing shipment weight was fabricated"
+    consent=scroll_to_tag("checkout-separate-shipping-consent",attempts=12)
+    assert not checked_state(consent), "Separate shipping consent was preselected"
+    tap(scroll_to_tag("checkout-payment-bank_transfer",attempts=12))
+    assert scroll_to_tag("checkout-place-order",attempts=12).get("enabled")=="false", "Native order could submit without explicit separate shipping consent"
+    tap(scroll_to_tag("checkout-separate-shipping-consent",attempts=12))
+    wait(lambda n:tag(n)=="checkout-separate-shipping-consent" and checked_state(n),"actual separate shipping consent",20)
+    total=scroll_to_tag("checkout-payable",attempts=12)
+    assert "252.45" in label(total),"Native selected payable amount did not include only measured shipping"
+    screenshot("22-real-native-checkout-exact-terms")
+    place=scroll_to_tag("checkout-place-order",attempts=12)
+    assert place.get("enabled")=="true"
+    # Change the real isolated rate after the buyer reviewed it. The native
+    # preflight and optional atomic server precondition must not silently
+    # charge the revised fee or create an order without renewed consent.
+    req=Request(BASE+"/api/admin/shipping/rates/"+quote(measured_rate_id),method="PATCH",
+        headers={"Content-Type":"application/json","Authorization":"Bearer "+admin},data=json.dumps({"price":22.25}).encode())
+    with urlopen(req,timeout=20) as changed:
+        result=json.load(changed); assert result.get("success"), "Disposable revised rate rejected"
+    local_endpoint(); tap(place)
+    scroll_to_tag("checkout-error-banner",attempts=14)
+    wait(lambda n:"fee changed" in label(n).lower() or "quote changed" in label(n).lower(),"native revised fee review required",30)
+    assert {x["id"] for x in api("/api/orders?limit=50",token)["data"]}==earlier,"A changed courier fee created an order before consent"
+    updated=scroll_to_tag("checkout-quote-price-"+measured_supplier+"-"+mid,attempts=12)
+    assert "22.25" in label(updated),"Checkout did not display the actual revised courier fee"
+    revised_consent=scroll_to_tag("checkout-separate-shipping-consent",attempts=12)
+    assert not checked_state(revised_consent),"Separate shipping consent was retained across a changed quote"
+    tap(scroll_to_tag("checkout-quote-"+measured_supplier+"-"+mid,attempts=12))
+    tap(scroll_to_tag("checkout-separate-shipping-consent",attempts=12))
+    revised_total=scroll_to_tag("checkout-payable",attempts=12)
+    assert "253.45" in label(revised_total),"Revised selected goods plus shipping total is incorrect"
+    screenshot("22b-real-revised-checkout-consent")
+    place=scroll_to_tag("checkout-place-order",attempts=12)
+    assert place.get("enabled")=="true"
+    local_endpoint(); tap(place)
+    by_tag("checkout-order-receipt",120)
+    screenshot("23-native-disposable-checkout-receipt")
+    orders=api("/api/orders?limit=50",token)["data"]
+    fresh=[x for x in orders if x["id"] not in earlier]
+    assert len(fresh)==1,"Actual selected native checkout did not create exactly one disposable receipt"
+    order=fresh[0]
+    assert order.get("checkoutKey") and order.get("checkoutExactQuantity") is True,"Native order did not use current keyed exact selected checkout"
+    assert order.get("shippingFee")==22.25 and order.get("paymentStatus")!="paid"
+    native_lines=[x for g in order["subOrders"] for x in g["items"]]
+    assert {(x["productId"],x.get("variantId"),float(x["quantity"])) for x in native_lines}=={(x["productId"],x.get("variantId"),float(x["quantity"])) for x in chosen}
+    measure=next(g for g in order["subOrders"] if g["supplierId"]==measured_supplier)
+    unquoted=next(g for g in order["subOrders"] if g["supplierId"]==unquoted_supplier)
+    assert measure["shippingMethodId"]==mid and measure["shippingCost"]==22.25
+    assert unquoted.get("shippingMethodId") is None and unquoted.get("shippingCost") in (None,0)
+    assert all(x.get("status") not in ("success","paid") for x in order.get("payments",[])),"Disposable native checkout must not make payment"
+    # Retry the exact normalized native intent using the actual persisted key.
+    # Server must replay the same order after consumed lines, not place again.
+    by_id={x["id"]:x for x in chosen}
+    retry_items=[]
+    for id in shown:
+        x=by_id[id]; line={"productId":x["productId"],"quantity":x["quantity"]}
+        if x.get("variantId"): line["variantId"]=x["variantId"]
+        retry_items.append(line)
+    body={"shippingAddressId":address_id,"paymentMethod":"bank_transfer","shippingChoices":[{"supplierId":measured_supplier,"methodId":mid,"expectedPrice":22.25}],"acceptSeparateShipping":True,"cartItemIds":shown,"items":retry_items}
+    req=Request(BASE+"/api/orders",headers={"Content-Type":"application/json","Authorization":"Bearer "+token,"Idempotency-Key":order["checkoutKey"]},data=json.dumps(body).encode())
+    with urlopen(req,timeout=30) as response:
+        replay=json.load(response); assert response.status==200 and replay["data"]["orderId"]==order["id"],"Native keyed receipt replay created or returned a different order"
+    assert len([x for x in api("/api/orders?limit=50",token)["data"] if x["id"] not in earlier])==1
+    remaining={x["id"] for x in cart_lines(token)}
+    assert remaining=={x["id"] for x in before}-selected_ids,"Selected checkout removed unrelated server cart lines"
+    tap(has_text("Continue Shopping")); home(); tap(by_tag("tab-cart")); has_text("Your Cart")
+    for id in remaining: scroll_to_tag("cart-select-"+id,attempts=12)
+    screenshot("24-real-unselected-cart-preserved")
+    record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee requires renewed selection/consent, one disposable unpaid keyed order, same-key receipt replay and unselected cart preserved")
+
 def barcode_manual(code):
     field=scroll_to_tag("barcode-manual-code")
     tap(field)
@@ -490,14 +619,30 @@ try:
         # the real button by its stable semantic identity in both directions.
         match=scroll_to_tag("pdp-add-to-cart")
         assert match.get("enabled")=="true", "Actual in-stock MOQ purchasing action disabled"
+        # Add Cart is intentionally additive. Confirm what the actual server
+        # already has, then require exactly the displayed MOQ delta (not a
+        # guessed one-piece add or duplicate replay). Keep exact diagnostic
+        # facts if the device/server disagree, without weakening the gate.
+        existing=next((x for x in cart_lines(token) if x.get("productId")==pid and not x.get("variantId")),None)
+        prior=Decimal(str(existing.get("quantity",0))) if existing else Decimal(0)
+        minimum=Decimal(str(detail.get("moq") or 1))
+        expected=prior+minimum
+        assert Decimal(str(by_tag("pdp-quantity-input").get("text")))==minimum, "Native PDP actual quantity did not equal the selected listing MOQ"
         local_endpoint(); tap(match)
         def valid_cart():
-            data=api("/api/cart",token).get("data",{})
-            items=[item for group in data.get("suppliers",[]) for item in group.get("items",[])] if isinstance(data,dict) else []
-            return any(x.get("productId")==pid and float(x.get("quantity",0))==float(detail.get("moq") or 1) and not x.get("pricingIssue") for x in items)
-        wait_server(valid_cart,"MOQ cart line missing or invalid")
+            item=next((x for x in cart_lines(token) if x.get("productId")==pid and not x.get("variantId")),None)
+            if item is None or Decimal(str(item.get("quantity",0)))!=expected or item.get("pricingIssue"): return False
+            tiers=detail.get("priceTiers") or []
+            price=next((t["pricePerUnit"] for t in tiers if Decimal(str(t["minQty"]))<=expected and (t.get("maxQty") is None or expected<=Decimal(str(t["maxQty"])))),detail["basePrice"])
+            return item.get("unitPrice")==price
+        try:
+            wait_server(valid_cart,"MOQ cart line missing or invalid")
+        except AssertionError:
+            facts=[{k:x.get(k) for k in ("productId","variantId","quantity","unitPrice","pricingIssue")} for x in cart_lines(token)]
+            record(f"DIAGNOSTIC actual server cart selected product {pid}, before {prior}, MOQ {minimum}, expected {expected}, rows={json.dumps(facts,separators=(',',':'))}")
+            raise
         tap(by_tag("tab-cart")); has_text("Your Cart"); screenshot("09-cart")
-        record("PASS native cart line persisted at MOQ with server pricing")
+        record("PASS native cart line persisted with exact MOQ delta, server total quantity and applicable price")
     else:
         record("INFO Selected fixture not in stock; buying-options navigation verified, add not attempted")
 
@@ -644,7 +789,8 @@ try:
     scan_result_expected(fractional,variant)
     record("PASS actual Android document picker and local ML Kit QR photo decode preserve exact catalog variant identity")
     verify_complete_category_directory()
-    record("No live order or payment was created.")
+    verify_native_selected_checkout(token, fractional, bundle, address["data"]["id"])
+    record("One explicitly authorized disposable synthetic unpaid checkout; no live order or external payment was created.")
 except Exception as exc:
     def safe(text):
         for key in ("ZYLOD_DEMO_PASSWORD","ADMIN_BOOTSTRAP_SECRET"):

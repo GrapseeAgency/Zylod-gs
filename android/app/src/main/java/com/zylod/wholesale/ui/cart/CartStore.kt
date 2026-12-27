@@ -171,8 +171,12 @@ object CartStore {
         persist(_state.value.items)
     }
 
-    fun removeItem(itemId: String) {
-        _state.update { s -> s.copy(items = s.items.filterNot { it.id == itemId }) }
+    fun removeItem(itemId: String) = removeItems(setOf(itemId))
+
+    /** A confirmed selected checkout consumes only its own server row IDs.
+     * The server already removed them; do not delete or clear other lines. */
+    fun removeItems(itemIds: Set<String>) {
+        _state.update { s -> s.copy(items = s.items.filterNot { it.id in itemIds }) }
         persist(_state.value.items)
     }
 

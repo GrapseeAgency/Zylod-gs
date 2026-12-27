@@ -1,5 +1,7 @@
 package com.zylod.wholesale.ui.cart
 
+import android.net.Uri
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +72,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.zylod.wholesale.data.api.CartItemData
+import com.zylod.wholesale.data.api.ApiClient
+import com.zylod.wholesale.data.api.CheckoutSessionUser
+import com.zylod.wholesale.data.api.ServerConfig
+import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.ui.checkout.CheckoutAttemptStore
+import com.zylod.wholesale.ui.checkout.checkoutAttemptScope
+import com.zylod.wholesale.ui.checkout.checkoutRowEligible
+import com.zylod.wholesale.ui.checkout.checkoutGroupExactSubtotal
 import com.zylod.wholesale.data.api.apiQty
 import com.zylod.wholesale.data.api.exactQuantityText
 import com.zylod.wholesale.data.api.normalizedQuantityInput
@@ -78,7 +91,7 @@ import kotlinx.coroutines.launch
 /**
  * Cart — port of src/components/pages/cart-page.tsx (spec §3.10): supplier
  * grouped sections, MOQ-aware steppers, tier-priced line totals, visual-only
- * coupon entry, sticky checkout CTA → WebView `checkout`, soft sign-in CTA
+ * real selected-row checkout CTA → native `checkout`, soft sign-in CTA
  * for the unauthenticated local cart. `onBack == null` renders as a TAB
  * destination (no back bar, no extra top padding).
  */
@@ -110,6 +123,25 @@ fun CartScreen(
     LaunchedEffect(Unit) { vm.refresh() }
 
     val items = state.items
+    var deselected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val eligible = remember(items) { items.filter(::checkoutRowEligible) }
+    val eligibleIds = remember(eligible) { eligible.mapTo(HashSet()) { it.id } }
+    val selected = remember(eligible, deselected) { eligible.filter { it.id !in deselected } }
+    val selectedIds = remember(selected) { selected.mapTo(HashSet()) { it.id } }
+    LaunchedEffect(items.map { it.id }) {
+        val current = items.mapTo(HashSet()) { it.id }
+        deselected = ArrayList(deselected.filter { it in current })
+    }
+    fun choose(id: String, checked: Boolean) {
+        deselected = ArrayList(if (checked) deselected.filterNot { it == id } else (deselected + id).distinct())
+    }
+    var recoverable by remember { mutableStateOf(false) }
+    LaunchedEffect(authed, items) {
+        val base = ServerConfig.cached(context)
+        val user = SessionManager.userJson()?.let { runCatching { ApiClient.json.decodeFromString(CheckoutSessionUser.serializer(), it) }.getOrNull() }
+        recoverable = if (authed && !base.isNullOrBlank() && !user?.id.isNullOrBlank())
+            CheckoutAttemptStore(context.applicationContext).hasPending(checkoutAttemptScope(base, requireNotNull(user?.id))) else false
+    }
     // t216: the supplier grouping ran on EVERY recomposition of the screen
     // (sync flag toggles, item errors, quantity updates) — recomputed once
     // per items change instead.
@@ -121,6 +153,8 @@ fun CartScreen(
             .background(MaterialTheme.colorScheme.background),
     ) {
         CartHeader(onBack)
+        if (authed && recoverable) TextButton(onClick = { openPage("checkout", "recover=true") },
+            modifier = Modifier.fillMaxWidth().testTag("cart-recover-checkout")) { Text("Recover previous checkout") }
 
         // t195 ACCOUNT WALL (web cart-page.tsx parity): an unauthenticated
         // visitor NEVER sees a working cart — stale SharedPreferences rows
@@ -153,6 +187,14 @@ fun CartScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    item(key = "selection", contentType = "selection") {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = eligible.isNotEmpty() && selected.size == eligible.size,
+                                onCheckedChange = { checked -> deselected = if (checked) arrayListOf() else ArrayList(eligibleIds) },
+                                enabled = eligible.isNotEmpty() && !syncing, modifier = Modifier.testTag("cart-select-all"))
+                            Text("Select cart items (${selected.size} of ${items.size})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     grouped.forEach { (supplierKey, supplierItems) ->
                         item(key = "supplier-$supplierKey", contentType = "supplier-header") {
                             SupplierSectionHeader(supplierKey, supplierItems)
@@ -160,6 +202,9 @@ fun CartScreen(
                         items(supplierItems, key = { it.id }, contentType = { "cart-item" }) { item ->
                             CartItemCard(
                                 item = item,
+                                selected = item.id in selectedIds,
+                                selectable = item.id in eligibleIds && !syncing,
+                                onSelected = { choose(item.id, it) },
                                 error = itemErrors[item.id],
                                 onChange = { delta -> vm.changeQuantity(item, delta) },
                                 onSetQuantity = { raw -> vm.setQuantityInput(item, raw) },
@@ -181,8 +226,10 @@ fun CartScreen(
             }
 
             CartSummaryCard(
-                items = items,
-                onCheckout = { openPage("checkout", "") },
+                items = selected,
+                availableCount = items.size,
+                syncing = syncing,
+                onCheckout = { openPage("checkout", "cartItemIds=" + Uri.encode(selected.joinToString(",") { it.id })) },
             )
         }
     }
@@ -249,6 +296,9 @@ private fun SupplierSectionHeader(supplierName: String, supplierItems: List<Cart
 @Composable
 private fun CartItemCard(
     item: CartItemData,
+    selected: Boolean,
+    selectable: Boolean,
+    onSelected: (Boolean) -> Unit,
     error: String?,
     onChange: (Int) -> Unit,
     onSetQuantity: (String) -> Unit,
@@ -262,6 +312,12 @@ private fun CartItemCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = selected, onCheckedChange = onSelected, enabled = selectable,
+                    modifier = Modifier.testTag("cart-select-" + item.id))
+                Text(if (selectable) "Include in checkout" else "Awaiting available cart terms", fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Row(verticalAlignment = Alignment.Top) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -477,19 +533,20 @@ private fun RemoveButton(onRemove: () -> Unit) {
 }
 
 @Composable
-private fun CartSummaryCard(items: List<CartItemData>, onCheckout: () -> Unit) {
+private fun CartSummaryCard(items: List<CartItemData>, availableCount: Int, syncing: Boolean, onCheckout: () -> Unit) {
     // t216: sum once per items change (was recomputed on every recomposition).
-    val subtotal = remember(items) { items.sumOf { it.totalPrice } }
-    val totalUnits = remember(items) { items.sumOf { it.quantity } }
+    val subtotal = remember(items) { checkoutGroupExactSubtotal(items)?.toDouble() ?: 0.0 }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text("${items.size} of $availableCount cart items selected", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (items.size > 50) Text("Choose up to 50 items for one checkout.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
             Spacer(Modifier.height(10.dp))
 
-            SummaryLine("Subtotal (${items.size} products, ${totalUnits.apiQty()} units)", formatBdt(subtotal))
+            SummaryLine("Subtotal (${items.size} selected products)", formatBdt(subtotal))
             SummaryLine("Shipping", "Calculated at checkout")
 
             // t209: NO fake coupon entry — the previous card rendered a dead
@@ -521,13 +578,13 @@ private fun CartSummaryCard(items: List<CartItemData>, onCheckout: () -> Unit) {
                 }
                 Button(
                     onClick = onCheckout,
-                    enabled = items.isNotEmpty(),
+                    enabled = items.size in 1..50 && !syncing,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
-                    modifier = Modifier.height(48.dp),
+                    modifier = Modifier.height(48.dp).testTag("cart-checkout"),
                 ) {
                     Icon(Icons.Outlined.Lock, null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))

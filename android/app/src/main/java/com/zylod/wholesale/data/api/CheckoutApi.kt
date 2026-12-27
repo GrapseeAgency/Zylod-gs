@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -14,18 +15,12 @@ import retrofit2.http.Query
  * ports of checkout-page.tsx + order-confirmation-page.tsx). Routes verified
  * against the server contracts the batch was briefed with:
  *
- *  - POST api/orders — creates the order from the buyer's cart. The client
- *    NEVER sends prices: the body carries only shippingAddressId,
- *    paymentMethod, the optional couponCode, the optional per-supplier
- *    shippingChoices (omitted entirely when empty — explicitNulls=false on
- *    the shared Json instance drops the null key, matching the web
- *    spread-omits) and the item list of EXACTLY productId/variantId/quantity
- *    (the web Zod schema ignores anything else — the web client sends a
- *    supplierId that never reaches the server, so native does not send it).
- *    Success is 201 { success, data: { orderId, orderNumber, totalAmount,
- *    shippingFee, paymentStatus, paymentMethod, couponApplied,
- *    promotionApplied } }; every failure ladder branch (401/402/409/400/403)
- *    is mirrored verbatim in CheckoutViewModel.placeOrder.
+ *  - POST api/orders — real selected server-cart IDs and exact product/variant
+ *    quantities, buyer address, explicit payment method/separate-shipping
+ *    acceptance, optional coupon and selected courier method/expected fee.
+ *    The fee is only an authoritative-requote precondition, never the charge.
+ *    A persisted exact JSON body + Idempotency-Key supports a 201 fresh
+ *    receipt or 200 recovery of that same receipt; no price totals are sent.
  *  - GET api/shipping/quote — per-supplier courier options for the selected
  *    address district + shipment weight + goods subtotal. Answers
  *    { success, data: [ { methodId, methodName, estimatedDays, basePrice,
@@ -38,15 +33,16 @@ import retrofit2.http.Query
  *    supplier briefs + line items + product briefs). Never redeclared
  *    anywhere else.
  *
- * Every route rides the shared OkHttp client (Bearer header attached
- * dynamically + the 401-refresh chain) — never attach Authorization here.
+ * Reads use the shared authenticated client. Money-sensitive checkout sends
+ * the durable body with a verified account-pinned Retrofit client so an
+ * account switch or token refresh cannot submit another buyer's attempt.
  * All money fields are Prisma Doubles (JSON numbers) with Double?/defaults
  * so a fractional amount or an absent column never breaks a parse.
  */
 interface CheckoutApi {
 
     @POST("api/orders")
-    suspend fun createOrder(@Body payload: CheckoutCreatePayload): Response<CheckoutCreateEnvelope>
+    suspend fun createOrder(@Header("Idempotency-Key") key: String, @Body payload: okhttp3.RequestBody): Response<CheckoutCreateEnvelope>
 
     @GET("api/shipping/quote")
     suspend fun quote(
@@ -72,11 +68,13 @@ data class CheckoutCreateItem(
     val quantity: Double,
 )
 
-/** One POST api/orders shippingChoices[] row (supplierId → chosen methodId). */
+/** One selected shipment's actual courier identity and reviewed fee. */
 @Serializable
 data class CheckoutShippingChoice(
     val supplierId: String,
     val methodId: String,
+    /** Optional legacy-compatible assertion; never the authoritative fee. */
+    val expectedPrice: Double? = null,
 )
 
 /**
@@ -91,6 +89,8 @@ data class CheckoutCreatePayload(
     val paymentMethod: String,
     val couponCode: String? = null,
     val shippingChoices: List<CheckoutShippingChoice>? = null,
+    val acceptSeparateShipping: Boolean,
+    val cartItemIds: List<String>,
     val items: List<CheckoutCreateItem>,
 )
 
@@ -141,7 +141,7 @@ data class CheckoutQuoteOption(
     /** The rate-book price before any free-shipping rule (strikethrough when free). */
     val basePrice: Double = 0.0,
     /** What the buyer is actually charged today. */
-    val price: Double = 0.0,
+    val price: Double,
     val freeShipping: Boolean = false,
     val freeAbove: Double? = null,
 )
@@ -249,6 +249,7 @@ data class CheckoutSuccessEnvelope(
  */
 @Serializable
 data class CheckoutSessionUser(
+    val id: String? = null,
     val userType: String? = null,
     val isEmailVerified: Boolean = false,
     val isPhoneVerified: Boolean = false,
@@ -256,7 +257,14 @@ data class CheckoutSessionUser(
 
 /** Every t273 error body: the flat error line (flat `error` key). */
 @Serializable
-data class CheckoutErrorDto(val error: String? = null)
+data class CheckoutErrorDto(
+    val error: String? = null,
+    val code: String? = null,
+    val supplierId: String? = null,
+    val methodId: String? = null,
+    val expectedPrice: Double? = null,
+    val currentQuote: CheckoutQuoteOption? = null,
+)
 
 /**
  * Parses a t273 error body with the shared lenient Json instance and returns

@@ -172,7 +172,7 @@ async function createProduct(supEmail, p) {
     ...(p.maxOrderQty == null ? {} : { maxOrderQty: p.maxOrderQty }),
     basePrice: p.price,
     stockQuantity: p.stock,
-    weightKg: 1,
+    weightKg: p.weightKg === undefined ? 1 : p.weightKg,
     priceTiers: tiers,
     images: [{ imageUrl: IMG(p.img), sortOrder: 0 }],
     videos: [],
@@ -225,11 +225,11 @@ log(`created ${PRODUCTS.length * VARIANTS.length} variant lots (catalog depth fo
 // catalog above them; the tests find both via genuine search.
 if (process.env.ZYLOD_NATIVE_QUANTITY_FIXTURE === '1') {
   const focused = [
-    { name: 'Native QA Fractional Rice', cat: 'agriculture-food', sup: 'bengal.agro@zylod.bd', price: 100, moq: 0.25, stock: 0.6, maxOrderQty: 0.3,
+    { name: 'Native QA Fractional Rice', cat: 'agriculture-food', sup: 'bengal.agro@zylod.bd', price: 100, moq: 0.25, stock: 0.6, maxOrderQty: 0.3, weightKg: 0.141,
       img: 'basmati-rice.png', unit: 'kg', sold: 0, rating: 0, variant: true,
       priceTiers: [{minQty:0.25,maxQty:0.29,pricePerUnit:90},{minQty:0.3,maxQty:0.3,pricePerUnit:80}],
       skuVariants: [{variantName:'Grade',variantValue:'QA Natural',sku:'NATIVE-QA-NATURAL',stockQuantity:0.3,priceOverride:120},{variantName:'Grade',variantValue:'QA Standard',sku:'NATIVE-QA-STANDARD',stockQuantity:0.3}] },
-    { name: 'Native QA Bundle Lot', cat: 'packaging', sup: 'green.jute@zylod.bd', price: 120, moq: 2, stock: 10, bundleSize: 50,
+    { name: 'Native QA Bundle Lot', cat: 'packaging', sup: 'green.jute@zylod.bd', price: 120, moq: 2, stock: 10, bundleSize: 50, weightKg: null,
       img: 'jute-shopping-bags.png', unit: 'pcs', sold: 0, rating: 0, variant: true,
       priceTiers: [{minQty:2,maxQty:4,pricePerUnit:100},{minQty:5,pricePerUnit:90}] },
   ]

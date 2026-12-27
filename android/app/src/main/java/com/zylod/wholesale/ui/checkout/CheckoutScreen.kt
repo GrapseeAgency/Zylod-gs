@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Inventory
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +50,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -103,8 +106,9 @@ fun CheckoutScreen(
     query: String,
 ) {
     val context = LocalContext.current
-    val vm: CheckoutViewModel = viewModel(key = "checkout-$pageId") {
-        CheckoutViewModel(context.applicationContext)
+    val selection = remember(query) { parseCheckoutSelection(query) }
+    val vm: CheckoutViewModel = viewModel(key = "checkout-$pageId-$query") {
+        CheckoutViewModel(context.applicationContext, selection)
     }
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -133,6 +137,12 @@ fun CheckoutScreen(
                         when {
                             state.orderPlaced && placed != null ->
                                 CheckoutPlacedPanel(order = placed, openPage = openPage)
+                            state.intentLoading || state.cartLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                            state.pendingRecovery -> CheckoutRecoveryPanel(state, vm, openPage)
+                            state.recoveryBlocked || (state.items.isEmpty() && state.cartError.isNotBlank()) ->
+                                CheckoutUnavailablePanel(state.error.ifBlank { state.cartError }, vm, openPage)
                             state.items.isEmpty() -> CheckoutEmptyCartWall(openPage = openPage)
                             else -> CheckoutFormBody(state = state, vm = vm, openPage = openPage)
                         }
@@ -140,6 +150,44 @@ fun CheckoutScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CheckoutRecoveryPanel(state: CheckoutUiState, vm: CheckoutViewModel, openPage: (String, String) -> Unit) {
+    val payment = when (state.pendingPaymentMethod) {
+        "bank_transfer" -> "Bank transfer"
+        "mobile_banking" -> "Mobile banking"
+        "wallet" -> "Wallet"
+        "cod" -> "Cash on delivery"
+        else -> "Original payment choice"
+    }
+    Column(Modifier.fillMaxSize().padding(24.dp).testTag("checkout-recovery"),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(Icons.Outlined.ReceiptLong, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+        Text(if (state.submitting) "Confirming checkout" else "Recover your checkout", fontSize = 21.sp, fontWeight = FontWeight.Black)
+        Text("${state.pendingItemCount} original selected items · $payment", fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+        Text("The previous request may have reached Zylod. Retry the same saved checkout to recover its receipt instead of creating another order.",
+            fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 14.dp))
+        if (state.error.isNotBlank()) CheckoutErrorBanner(state.error)
+        Button(onClick = vm::retryPending, enabled = !state.submitting && !state.recoveryBlocked,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("checkout-retry-intent")) {
+            if (state.submitting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            else Text("Recover checkout receipt", fontWeight = FontWeight.Bold)
+        }
+        TextButton(onClick = { openPage("orders", "") }) { Text("View My Orders") }
+    }
+}
+
+@Composable
+private fun CheckoutUnavailablePanel(message: String, vm: CheckoutViewModel, openPage: (String, String) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        CheckoutErrorBanner(message.ifBlank { "Checkout could not be verified. Please retry." })
+        Button(onClick = vm::recheckGate, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp).testTag("checkout-reload")) { Text("Retry checkout") }
+        TextButton(onClick = { openPage("cart", "") }) { Text("Return to cart") }
+        TextButton(onClick = { openPage("orders", "") }) { Text("View My Orders") }
     }
 }
 
@@ -300,7 +348,7 @@ private fun CheckoutPlacedPanel(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = 24.dp).testTag("checkout-order-receipt"),
     ) {
         Surface(
             shape = RoundedCornerShape(50),
@@ -316,7 +364,7 @@ private fun CheckoutPlacedPanel(
             )
         }
         Text(
-            "Order ${order.orderNumber.orEmpty()} Created",
+            if (order.orderNumber.isNullOrBlank()) "Order confirmed" else "Order ${order.orderNumber} Created",
             fontSize = 22.sp,
             fontWeight = FontWeight.Black,
             color = MaterialTheme.colorScheme.onSurface,
@@ -434,11 +482,8 @@ private fun CheckoutFormBody(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        if (state.error.isNotEmpty()) {
-            item(key = "error-banner") {
-                CheckoutErrorBanner(message = state.error)
-            }
-        }
+        val error = state.error.ifBlank { state.cartError }
+        if (error.isNotBlank()) item(key = "error-banner") { CheckoutErrorBanner(message = error) }
         item(key = "address") {
             CheckoutAddressCard(state = state, openPage = openPage, onSelectAddress = { vm.selectAddress(it) })
         }
@@ -480,7 +525,7 @@ private fun CheckoutErrorBanner(message: String) {
         color = Color(0xFFFEE2E2),
         border = BorderStroke(1.dp, red700.copy(alpha = 0.45f)),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("checkout-error-banner"),
     ) {
         Row(
             verticalAlignment = Alignment.Top,
@@ -743,8 +788,8 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
     CheckoutSectionCard(title = "Items", icon = Icons.Outlined.Inventory) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items.forEach { item ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val image = item.productImage
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("checkout-item-" + item.id)) {
+                    val image = com.zylod.wholesale.ui.home.resolveUrl(item.productImage)
                     if (image.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -764,7 +809,7 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
                         AsyncImage(
                             model = image,
                             contentDescription = null,
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(10.dp)),
@@ -777,26 +822,23 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val variantSuffix =
-                            if (item.variantName != null && item.variantValue != null) {
-                                " · ${item.variantName}: ${item.variantValue}"
-                            } else {
-                                ""
-                            }
-                        Text(
-                            "Qty: " + item.quantity.apiQty() + " " + item.purchaseUnit + " · " + item.supplierName.ifBlank { "Supplier" } + variantSuffix,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Text("Qty: " + item.quantity.apiQty() + " " + item.purchaseUnit,
+                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        com.zylod.wholesale.data.api.wholesaleBundleLabel(item.unit, item.bundleSize)?.let { pack ->
+                            Text(pack, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (item.variantName != null && item.variantValue != null) Text("${item.variantName}: ${item.variantValue}",
+                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(item.supplierName.ifBlank { "Supplier" }, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (checkoutRowEligible(item)) Text("${formatBdt(item.unitPrice)} / ${item.purchaseUnit}",
+                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        formatBdt(item.totalPrice.takeIf { it > 0.0 } ?: (item.unitPrice * item.quantity)),
+                        checkoutGroupExactSubtotal(listOf(item))?.let { formatBdt(it.toDouble()) } ?: "Unavailable",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -810,8 +852,7 @@ private fun CheckoutItemsCard(items: List<CartItemData>) {
 /* ─── shipping card ──────────────────────────────────────────────────────── */
 
 /** "12" from 12.0 / "12.5" from 12.5 — web Number() interpolation parity. */
-private fun checkoutWeightLabel(weight: Double): String =
-    if (weight % 1.0 == 0.0) weight.toLong().toString() else weight.toString()
+private fun checkoutWeightLabel(weight: java.math.BigDecimal): String = weight.toPlainString()
 
 @Composable
 private fun CheckoutShippingCard(
@@ -854,9 +895,18 @@ private fun CheckoutShippingCard(
                     red700 = red700,
                 )
             }
+            if (state.hasOpenShipping) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = state.separateShippingAccepted, onCheckedChange = vm::acceptSeparateShipping,
+                        enabled = !state.waitingForQuotes && !state.submitting,
+                        modifier = Modifier.testTag("checkout-separate-shipping-consent"))
+                    Text("I agree to arrange and pay any unquoted shipping separately with the supplier. It is not included in the amount shown.",
+                        fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+                }
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
             Text(
-                "Quotes are re-computed server-side from the live rate book when the order is placed — what you see is what the couriers charge today, not a stored estimate.",
+                "Courier rates are checked again from the live rate book when the order is placed. Separately arranged shipping is not included in your checkout amount.",
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -888,17 +938,21 @@ private fun CheckoutGroupQuoteBlock(
             )
             Text(
                 if (groupWeight == null) {
-                    "no weight on file"
+                    "unquoted weight"
                 } else {
                     "${checkoutWeightLabel(groupWeight)} kg · ships separately"
                 },
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("checkout-weight-" + group.supplierId),
             )
         }
+        group.subtotal?.let { amount -> Text("Supplier goods ${formatBdt(amount.toDouble())}",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("checkout-subtotal-" + group.supplierId)) }
         if (groupWeight == null) {
             Text(
-                "A product in this shipment has no weight on file — shipping settles directly with the supplier.",
+                "This shipment has no valid measured weight or is outside the courier weight limit. Arrange shipping separately with the supplier.",
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -931,15 +985,19 @@ private fun CheckoutGroupQuoteBlock(
                     }
                 }
                 quoteState.options.isEmpty() -> Text(
-                    "No courier covers ${checkoutWeightLabel(groupWeight)} kg to ${district.orEmpty()} — place the order and settle shipping with the supplier.",
+                    if (district.isNullOrBlank()) "The selected address has no district for a courier quote." else "No courier covers ${checkoutWeightLabel(groupWeight)} kg to $district. Arrange shipping separately with the supplier.",
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (quoteState.authoritativeMethodId != null) Text("Updated checkout quote from Zylod. Select the revised fee to confirm it.",
+                        fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("checkout-revised-quote-" + group.supplierId))
                     quoteState.options.forEach { option ->
                         CheckoutQuoteOptionRow(
                             option = option,
+                            supplierId = group.supplierId,
                             selected = selectedMethodId == option.methodId,
                             emerald = emerald,
                             onSelect = { vm.selectShipping(group.supplierId, option.methodId) },
@@ -963,6 +1021,7 @@ private fun CheckoutGroupQuoteBlock(
 @Composable
 private fun CheckoutQuoteOptionRow(
     option: CheckoutQuoteOption,
+    supplierId: String,
     selected: Boolean,
     emerald: Color,
     onSelect: () -> Unit,
@@ -971,6 +1030,7 @@ private fun CheckoutQuoteOptionRow(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("checkout-quote-" + supplierId + "-" + option.methodId)
             .clickable(onClick = onSelect)
             .padding(vertical = 4.dp),
     ) {
@@ -1024,6 +1084,7 @@ private fun CheckoutQuoteOptionRow(
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = if (option.price == 0.0) emerald else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.testTag("checkout-quote-price-" + supplierId + "-" + option.methodId),
         )
     }
 }
@@ -1045,6 +1106,7 @@ private fun CheckoutPaymentCard(
                         title = "Pay ${formatBdt(state.payableTotal)} from wallet balance",
                         subtitle = "Balance ${formatBdt(walletBalance)} — the order is marked PAID instantly, no verification wait.",
                         selected = state.paymentMethod == "wallet",
+                        methodId = "wallet",
                         enabled = true,
                         onSelect = { vm.selectPaymentMethod("wallet") },
                     )
@@ -1053,6 +1115,7 @@ private fun CheckoutPaymentCard(
                         title = "Wallet balance ${formatBdt(walletBalance)}",
                         subtitle = "Not enough for this order (${formatBdt(state.payableTotal)}) — top up from the wallet page.",
                         selected = state.paymentMethod == "wallet",
+                        methodId = "wallet",
                         enabled = false,
                         onSelect = {},
                     )
@@ -1062,6 +1125,7 @@ private fun CheckoutPaymentCard(
                 title = "Bank Transfer",
                 subtitle = "Transfer the total, then submit the payment reference for verification.",
                 selected = state.paymentMethod == "bank_transfer",
+                methodId = "bank_transfer",
                 enabled = true,
                 onSelect = { vm.selectPaymentMethod("bank_transfer") },
             )
@@ -1069,6 +1133,7 @@ private fun CheckoutPaymentCard(
                 title = "Mobile Banking",
                 subtitle = "bKash / Nagad — submit the transaction ID after sending.",
                 selected = state.paymentMethod == "mobile_banking",
+                methodId = "mobile_banking",
                 enabled = true,
                 onSelect = { vm.selectPaymentMethod("mobile_banking") },
             )
@@ -1080,6 +1145,7 @@ private fun CheckoutPaymentCard(
                     "Pay the supplier in cash when the goods arrive."
                 },
                 selected = state.paymentMethod == "cod",
+                methodId = "cod",
                 enabled = !state.codLocked,
                 alertIcon = state.codLocked,
                 onSelect = { vm.selectPaymentMethod("cod") },
@@ -1114,12 +1180,14 @@ private fun CheckoutPaymentRow(
     enabled: Boolean,
     onSelect: () -> Unit,
     alertIcon: Boolean = false,
+    methodId: String,
 ) {
     val amber = Color(0xFFB45309)
     Row(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("checkout-payment-" + methodId)
             .alpha(if (enabled) 1f else 0.7f)
             .clickable(enabled = enabled, onClick = onSelect)
             .padding(vertical = 6.dp),
@@ -1234,12 +1302,16 @@ private fun CheckoutSummaryCard(
                 )
                 when {
                     !state.hasAnyShippingChoice -> Text(
-                        "Settled with supplier",
+                        if (state.separateShippingAccepted) "Separate supplier agreement" else "Review shipping",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    state.hasOpenShipping -> Text(
+                        "${formatBdt(state.shippingFee)} quoted + separate", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                     state.shippingFee == 0.0 -> Text(
-                        "Free",
+                        "Free (quoted)",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = emerald,
@@ -1255,7 +1327,7 @@ private fun CheckoutSummaryCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (state.hasAnyShippingChoice) "Total (goods + shipping)" else "Goods total",
+                    if (state.hasOpenShipping) "Payable here (excludes separate shipping)" else "Total (goods + quoted shipping)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -1266,6 +1338,7 @@ private fun CheckoutSummaryCard(
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("checkout-payable"),
                 )
             }
             val coupon = state.couponApplied
@@ -1397,11 +1470,11 @@ private fun CheckoutPlaceOrderCta(
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     Button(
         onClick = vm::placeOrder,
-        enabled = !state.submitting && !state.addressesLoading && state.selectedAddress != null,
+        enabled = state.canPlaceOrder && !state.addressesLoading,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp),
+            .heightIn(min = 56.dp).testTag("checkout-place-order"),
     ) {
         if (state.submitting) {
             CircularProgressIndicator(
