@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { buyerHasDeliveredProduct, requireNewRootReview, refreshRootReviewRating, RootReviewAlreadyExists } from '@/lib/review-purchase-evidence'
 
 function mapReview(review: {
   id: string
@@ -229,35 +231,6 @@ export async function POST(
       }
     }
 
-    // For a top-level review, check if buyer already reviewed this product
-    if (!replyToId) {
-      const existing = await db.reviews.findFirst({
-        where: { productId: id, buyerId, replyToId: null },
-      })
-      if (existing) {
-        return NextResponse.json(
-          { error: 'You have already reviewed this product' },
-          { status: 409 }
-        )
-      }
-    }
-
-    // Check if this buyer has a verified purchase (delivered order item for this product)
-    let verifiedPurchase = false
-    if (!replyToId) {
-      const delivered = await db.orderItems.findFirst({
-        where: {
-          productId: id,
-          subOrder: {
-            order: { buyerId },
-            status: 'delivered',
-          },
-        },
-        select: { id: true },
-      })
-      verifiedPurchase = !!delivered
-    }
-
     // Validate images array (strings)
     let imagesJson: string | null = null
     if (Array.isArray(images) && images.length > 0) {
@@ -265,46 +238,38 @@ export async function POST(
       if (valid.length > 0) imagesJson = JSON.stringify(valid.slice(0, 6))
     }
 
-    const review = await db.reviews.create({
-      data: {
-        productId: id,
-        buyerId,
-        rating: replyToId ? 0 : rating, // replies carry no rating
-        comment: comment || null,
-        images: imagesJson,
-        verifiedPurchase,
-        replyToId: replyToId || null,
-      },
-      include: {
-        buyer: {
-          select: {
-            id: true,
-            buyerProfile: {
-              select: {
-                fullName: true,
-                businessName: true,
-                businessType: true,
+    const review = await checkoutTransaction(!replyToId, async tx => {
+      if (!replyToId) await requireNewRootReview(tx, buyerId, id)
+      const verifiedPurchase = !replyToId && await buyerHasDeliveredProduct(tx, buyerId, id)
+      const created = await tx.reviews.create({
+        data: {
+          productId: id,
+          buyerId,
+          rating: replyToId ? 0 : rating, // replies carry no rating
+          comment: comment || null,
+          images: imagesJson,
+          verifiedPurchase,
+          replyToId: replyToId || null,
+        },
+        include: {
+          buyer: {
+            select: {
+              id: true,
+              buyerProfile: {
+                select: {
+                  fullName: true,
+                  businessName: true,
+                  businessType: true,
+                },
               },
             },
           },
         },
-      },
-    })
+      })
 
-    // Recompute product rating/reviewCount from top-level reviews
-    if (!replyToId) {
-      const all = await db.reviews.findMany({
-        where: { productId: id, replyToId: null },
-        select: { rating: true },
-      })
-      const avg = all.length > 0
-        ? all.reduce((s, r) => s + r.rating, 0) / all.length
-        : 0
-      await db.products.update({
-        where: { id },
-        data: { ratingAvg: Math.round(avg * 10) / 10, reviewCount: all.length },
-      })
-    }
+      if (!replyToId) await refreshRootReviewRating(tx, id)
+      return created
+    })
 
     return NextResponse.json(
       {
@@ -314,6 +279,8 @@ export async function POST(
       { status: 201 }
     )
   } catch (error) {
+    if (error instanceof RootReviewAlreadyExists) return NextResponse.json({ error: 'You have already reviewed this product', existingReviewId: error.reviewId }, { status: 409 })
+    if (isCheckoutBusy(error)) return NextResponse.json({ error: 'Review submission is temporarily busy. Reload the product reviews and retry if needed.' }, { status: 503, headers: { 'Retry-After': '2' } })
     console.error('Product review POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { buyerHasDeliveredProduct, requireNewRootReview, refreshRootReviewRating, RootReviewAlreadyExists } from '@/lib/review-purchase-evidence'
 
 /**
  * REAL reviews API — every review is persisted in the `reviews` table.
  * - POST requires buyer auth, a real productId, rating 1–5.
- * - verifiedPurchase is computed from the buyer's REAL order history.
+ * - verifiedPurchase is computed from the buyer's real DELIVERED order lines.
  * - Product ratingAvg/reviewCount are recomputed from actual rows.
  * - Failures return the real error; success is never simulated.
  */
@@ -101,36 +103,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Product not found — you can only review real catalog products' }, { status: 404 })
     }
 
-    // Task 74: ONE review per buyer per product — the product-scoped review
-    // route already enforced this; this twin route silently allowed a buyer
-    // to stack reviews and skew the product's ratingAvg. Same honest 409.
-    const already = await db.reviews.findFirst({
-      where: { productId, buyerId, replyToId: null },
-      select: { id: true },
-    })
-    if (already) {
-      return NextResponse.json(
-        { error: 'You have already reviewed this product — one review per buyer per product.' },
-        { status: 409 }
-      )
-    }
-
-    // Verified purchase = the buyer actually has this product in a real order
-    const purchased = await db.orderItems.findFirst({
-      where: {
-        productId,
-        subOrder: { order: { buyerId } },
-      },
-      select: { id: true },
-    })
-
     // Store title (and durability context) inside comment — the schema keeps
     // one text field, and no user-provided text is silently dropped.
     const storedComment = [title, comment, durability ? `(Durability: ${durability})` : '']
       .filter(Boolean)
       .join('\n\n')
 
-    const review = await db.$transaction(async (tx) => {
+    const review = await checkoutTransaction(true, async tx => {
+      await requireNewRootReview(tx, buyerId, productId)
+      const purchased = await buyerHasDeliveredProduct(tx, buyerId, productId)
       const created = await tx.reviews.create({
         data: {
           productId,
@@ -142,19 +123,7 @@ export async function POST(request: NextRequest) {
         },
       })
 
-      // Recompute aggregates from REAL rows only
-      const agg = await tx.reviews.aggregate({
-        where: { productId },
-        _avg: { rating: true },
-        _count: { id: true },
-      })
-      await tx.products.update({
-        where: { id: productId },
-        data: {
-          ratingAvg: Math.round((agg._avg.rating ?? 0) * 10) / 10,
-          reviewCount: agg._count.id,
-        },
-      })
+      await refreshRootReviewRating(tx, productId)
 
       return created
     })
@@ -170,6 +139,8 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     )
   } catch (error) {
+    if (error instanceof RootReviewAlreadyExists) return NextResponse.json({ error: 'You have already reviewed this product — one review per buyer per product.', existingReviewId: error.reviewId }, { status: 409 })
+    if (isCheckoutBusy(error)) return NextResponse.json({ error: 'Review submission is temporarily busy. Reload the product reviews and retry if needed.' }, { status: 503, headers: { 'Retry-After': '2' } })
     console.error('Reviews POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
