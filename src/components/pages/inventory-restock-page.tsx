@@ -31,6 +31,8 @@ import { toast } from 'sonner';
 import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useInventoryAdjustment, InventoryAdjustmentRecovery, inventoryPurchaseUnit } from '@/lib/inventory-adjustment-client';
+import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal';
 
 interface InvVariant {
   id: string;
@@ -45,6 +47,8 @@ interface InvItem {
   name: string;
   sku: string | null;
   unit: string;
+  bundleSize: number | null;
+  inventoryRevision: number;
   stockQuantity: number;
   moq: number;
   thumbnailUrl: string | null;
@@ -62,6 +66,7 @@ const money = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 
 export function InventoryRestockPage() {
   const { goBack, navigate } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
+  const adjustment=useInventoryAdjustment();
 
   const [state, setState] = useState<LoadState>('loading');
   const [loadError, setLoadError] = useState('');
@@ -78,17 +83,12 @@ export function InventoryRestockPage() {
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
-    if (!token) {
-      setState('auth');
-      setLoadError('Sign in as a supplier to restock inventory.');
-      return;
-    }
     setState('loading');
     setLoadError('');
     try {
       const res = await fetch('/api/supplier/inventory', {
-        headers: { Authorization: `Bearer ${token}` },
-        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        credentials: 'include',cache:'no-store',
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401 || res.status === 403) {
@@ -126,37 +126,23 @@ export function InventoryRestockPage() {
   );
 
   const currentStock = selectedVariant ? selectedVariant.stockQuantity : selectedItem?.stockQuantity ?? 0;
-  const qtyNum = Number(quantity);
-  const qtyValid = quantity !== '' && Number.isFinite(qtyNum) && qtyNum > 0;
+  const qtyMinor=explicitWholesaleHundredths(quantity,Number.MAX_SAFE_INTEGER/100);
+  const qtyNum=qtyMinor===null?0:qtyMinor/100;
+  const qtyValid=qtyMinor!==null&&qtyMinor>0;
 
   const submit = async () => {
-    if (saving) return;
+    if (saving || adjustment.busy || adjustment.pending) return;
     if (!selectedProductId) { toast.error('Pick a product to restock.'); return; }
     if (selectedItem && selectedItem.variants.length > 0 && !selectedVariantId) {
       toast.error('This product has variants — pick which one to restock.');
       return;
     }
-    if (!qtyValid) { toast.error('Quantity received must be a number greater than 0.'); return; }
+    if (!qtyValid) { toast.error('Enter an exact positive count with up to two decimal places.'); return; }
     setSaving(true);
     try {
-      const update: Record<string, unknown> = { delta: qtyNum };
-      if (selectedVariantId) update.variantId = selectedVariantId;
-      else update.productId = selectedProductId;
-      const res = await fetch('/api/supplier/inventory', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({ updates: [update] }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        toast.error(json?.error || `Restock failed (HTTP ${res.status})`);
-        return;
-      }
-      toast.success(json.message || `Restocked +${qtyNum} ${selectedItem?.unit || 'units'}`);
+      const result=await adjustment.submit([{...(selectedVariantId?{variantId:selectedVariantId}:{productId:selectedProductId}),delta:qtyNum}])
+      if(!result.ok){toast.error(result.message);await load();return}
+      toast.success(result.message)
       // Reset the form
       setQuantity('');
       setPoNumber('');
@@ -164,11 +150,18 @@ export function InventoryRestockPage() {
       setBatchExpiry('');
       void load();
     } catch {
-      toast.error('Network error while restocking. Retry.');
+      toast.error('Stock adjustment outcome is not confirmed. Recover the original adjustment.');
     } finally {
       setSaving(false);
     }
   };
+
+  const recoverAdjustment=async()=>{
+    const result=await adjustment.recover()
+    if(result.ok){toast.success(result.message);setQuantity('');setPoNumber('');setSupplierSource('');setBatchExpiry('')}
+    else toast.error(result.message)
+    await load()
+  }
 
   if (state === 'loading') {
     return (
@@ -234,6 +227,7 @@ export function InventoryRestockPage() {
       </div>
 
       <div className="p-4 md:max-w-3xl md:mx-auto md:p-6 md:pt-8 space-y-6">
+        <InventoryAdjustmentRecovery pending={adjustment.pending} busy={adjustment.busy} storageError={adjustment.storageError} onRecover={()=>void recoverAdjustment()} />
         <div className="hidden md:flex items-center justify-between">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Restock Intake</h1>
           <button onClick={load} className="text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:text-primary inline-flex items-center gap-1">
@@ -290,7 +284,7 @@ export function InventoryRestockPage() {
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{i.name}</div>
                           <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 truncate">
-                            {i.sku || 'no SKU'} · stock: {money(i.stockQuantity)} {i.unit}
+                            {i.sku || 'no SKU'} · stock: {money(i.stockQuantity)} {inventoryPurchaseUnit(i)}
                             {i.variants.length > 0 && ` · ${i.variants.length} variant${i.variants.length === 1 ? '' : 's'}`}
                           </div>
                         </div>
@@ -326,7 +320,7 @@ export function InventoryRestockPage() {
                     <span> · {selectedVariant.variantName}: {selectedVariant.variantValue}</span>
                   )}
                   <br />
-                  Current stock: <span className="font-medium text-gray-900 dark:text-gray-100">{money(currentStock)} {selectedItem.unit}</span>
+                  Current stock: <span className="font-medium text-gray-900 dark:text-gray-100">{money(currentStock)} {inventoryPurchaseUnit(selectedItem)}</span>
                 </div>
               )}
             </div>
@@ -338,10 +332,9 @@ export function InventoryRestockPage() {
                 <div className="space-y-1">
                   <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Quantity received *</label>
                   <input
-                    type="number"
-                    inputMode="numeric"
-                    min="1"
-                    step="1"
+                    type="text"
+                    inputMode="decimal"
+                    aria-label="Quantity received"
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
                     className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:border-primary"
@@ -385,7 +378,7 @@ export function InventoryRestockPage() {
 
               <button
                 onClick={submit}
-                disabled={saving || !selectedProductId || !qtyValid || (selectedItem?.variants.length ?? 0) > 0 && !selectedVariantId}
+                disabled={saving || adjustment.busy || !!adjustment.pending || !selectedProductId || !qtyValid || (selectedItem?.variants.length ?? 0) > 0 && !selectedVariantId}
                 className="w-full bg-primary text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Save className="w-5 h-5" />

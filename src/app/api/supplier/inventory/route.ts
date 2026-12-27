@@ -4,7 +4,10 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { notifyBackInStock, notifyVariantBackInStock } from '@/lib/stock-alerts'
-import { roundQty } from '@/lib/product-contract'
+import { createHash } from 'node:crypto'
+import { inventorySteps, inventoryChange, InventoryGridError } from '@/lib/inventory-quantity-grid'
+import { acquireSellerUpload } from '@/lib/seller-upload-intent'
+import type { supplierInventoryEditReceipts } from '@prisma/client'
 import { z } from 'zod'
 import { invalidateCacheKeys } from '@/lib/api-cache'
 
@@ -14,7 +17,10 @@ import { invalidateCacheKeys } from '@/lib/api-cache'
  *      Admins may pass ?all=true to audit every supplier's stock.
  * PATCH /api/supplier/inventory — REAL-TIME stock edits, applied instantly in a
  *      single transaction: {updates:[{productId?|variantId?, newQuantity?|delta?,
- *      stockAlertThreshold?}]}. Product- and variant-level updates may be mixed;
+ *      stockAlertThreshold?, expectedInventoryRevision?}]}. Absolute counts require
+ *      the observed inventory revision. Optional explicit Idempotency-Key
+ *      recovers an atomic recorded adjustment rather than a duplicate write.
+ *      Product- and variant-level updates may be mixed;
  *      stockAlertThreshold (Task 79) is product-only — variants inherit it — and
  *      may be sent alone (null clears back to the platform default) or together
  *      with a quantity change. Every id is verified for ownership through
@@ -48,6 +54,7 @@ const stockUpdateSchema = z
     variantId: z.string().min(1).optional(),
     newQuantity: z.number().min(0, 'Quantity cannot be negative').optional(),
     delta: z.number().optional(),
+    expectedInventoryRevision: z.number().int().min(0).optional(),
     stockAlertThreshold: z
       .number({ error: 'Alert threshold must be a number' })
       .min(0, 'Alert threshold cannot be negative')
@@ -131,6 +138,8 @@ export async function GET(request: NextRequest) {
         sku: true,
         unit: true,
         stockQuantity: true,
+        inventoryRevision: true,
+        bundleSize: true,
         moq: true,
         thumbnailUrl: true,
         isActive: true,
@@ -171,11 +180,23 @@ export async function GET(request: NextRequest) {
       totalInventoryUnits: products.reduce((acc, p) => acc + p.stockQuantity, 0),
     }
 
-    return NextResponse.json({ success: true, data: { items: products, summary } })
+    return NextResponse.json({ success: true, data: { items: products, summary } },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Supplier inventory GET error:', error)
     return NextResponse.json({ error: 'Failed to load inventory' }, { status: 500 })
   }
+}
+
+type InventoryAttempt = {actorId:string;key:string;hash:string}
+function changedIntent(){return NextResponse.json({error:'This stock adjustment intent belongs to a different request. Review the recorded adjustment before making another.',code:'INVENTORY_INTENT_CONFLICT'},{status:409})}
+function receiptResponse(row:supplierInventoryEditReceipts,hash:string){
+  if(row.requestHash!==hash)return changedIntent()
+  const recorded=JSON.parse(row.responseJson)
+  return NextResponse.json({...recorded,data:{...recorded.data,replayed:true}})
+}
+async function recoverInventoryAttempt(attempt:InventoryAttempt){
+  const previous=await db.supplierInventoryEditReceipts.findUnique({where:{actorId_requestKey:{actorId:attempt.actorId,requestKey:attempt.key}}})
+  return previous?receiptResponse(previous,attempt.hash):null
 }
 
 export async function PATCH(request: NextRequest) {
@@ -190,6 +211,10 @@ export async function PATCH(request: NextRequest) {
   const rl = checkRateLimit(request, 'supplier-inventory-write', WRITE_LIMIT.limit, WRITE_LIMIT.windowMs)
   if (!rl.ok) return rateLimitResponse(rl)
 
+  let attempt:InventoryAttempt|null=null
+  let release=()=>{}
+  const key=request.headers.get('Idempotency-Key'),actorId=auth.user.id
+  if(key!==null&&!/^[A-Za-z0-9_-]{16,100}$/.test(key))return NextResponse.json({error:'Invalid stock adjustment intent key'},{status:400})
   try {
     const body = await request.json().catch(() => null)
     const parsedBody = z.object({ updates: z.array(stockUpdateSchema).min(1, 'updates array is required') }).safeParse(body)
@@ -209,6 +234,13 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
+    if(key){
+      attempt={actorId,key,hash:createHash('sha256').update(JSON.stringify({updates})).digest('hex')}
+      release=await acquireSellerUpload('inventory:'+actorId,key)
+      const previous=await recoverInventoryAttempt(attempt)
+      if(previous)return previous
+    }
+    const thresholdOnly=updates.every(u=>u.stockAlertThreshold!==undefined&&u.newQuantity===undefined&&u.delta===undefined)
     const isAdmin = auth.user.userType === 'admin'
     let profileId: string | null = null
     const variantProductIds = new Map<string, string>()
@@ -232,6 +264,7 @@ export async function PATCH(request: NextRequest) {
     const resolved: Array<{
       key: 'productId' | 'variantId'
       id: string
+      productId: string
       before: number
       unit: string
       bundleSize: number | null
@@ -251,7 +284,7 @@ export async function PATCH(request: NextRequest) {
           )
         }
         if(product._count.variants>0 && (u.newQuantity!==undefined || u.delta!==undefined)) return NextResponse.json({error:'Edit variant stock; the product total is calculated from its variants'},{status:409})
-        resolved.push({ key: 'productId', id: product.id, before: product.stockQuantity, unit: product.unit, bundleSize: product.bundleSize, thresholdBefore: product.stockAlertThreshold })
+        resolved.push({ key: 'productId', id: product.id, productId: product.id, before: product.stockQuantity, unit: product.unit, bundleSize: product.bundleSize, thresholdBefore: product.stockAlertThreshold })
       } else if (u.variantId) {
         const variant = await db.productVariants.findUnique({
           where: { id: u.variantId },
@@ -269,13 +302,19 @@ export async function PATCH(request: NextRequest) {
           )
         }
         variantProductIds.set(variant.id, variant.productId)
-        resolved.push({ key: 'variantId', id: variant.id, before: variant.stockQuantity, unit: variant.product.unit, bundleSize: variant.product.bundleSize, thresholdBefore: null })
+        resolved.push({ key: 'variantId', id: variant.id, productId: variant.productId, before: variant.stockQuantity, unit: variant.product.unit, bundleSize: variant.product.bundleSize, thresholdBefore: null })
       }
     }
 
     // Apply ALL updates instantly in one transaction — the real-time stock edit.
-    const results = await db.$transaction(async (tx) => {
+    const currentAttempt=attempt
+    const outcome = await db.$transaction(async (tx) => {
+      if(currentAttempt){
+        const prior=await tx.supplierInventoryEditReceipts.findUnique({where:{actorId_requestKey:{actorId,requestKey:currentAttempt.key}}})
+        if(prior)return {replayed:true as const,prior}
+      }
       const changedParents=new Set<string>()
+      const initialRevisions=new Map<string,number>()
       const applied: Array<{
         productId?: string
         variantId?: string
@@ -290,13 +329,18 @@ export async function PATCH(request: NextRequest) {
         // Read inside the transaction; a concurrent sale must not be lost
         // when a seller submits a relative adjustment.
         const current=r.key==='productId'
-          ? await tx.products.findUnique({where:{id:r.id},select:{stockQuantity:true,supplierId:true,_count:{select:{variants:true}}}})
-          : await tx.productVariants.findUnique({where:{id:r.id},select:{stockQuantity:true,product:{select:{supplierId:true}}}})
+          ? await tx.products.findUnique({where:{id:r.id},select:{stockQuantity:true,supplierId:true,inventoryRevision:true,stockAlertThreshold:true,_count:{select:{variants:true}}}})
+          : await tx.productVariants.findUnique({where:{id:r.id},select:{stockQuantity:true,product:{select:{supplierId:true,inventoryRevision:true}}}})
         if(!current || (!isAdmin && ('supplierId' in current?current.supplierId:current.product.supplierId)!==profileId)) throw Error('STOCK_TARGET_CHANGED')
         r.before=current.stockQuantity
         if(r.key==='productId' && '_count' in current && current._count.variants>0 && (u.newQuantity!==undefined||u.delta!==undefined)) throw Error('VARIANT_TOTAL')
-        const target=roundQty(u.newQuantity!==undefined?u.newQuantity:r.before+(u.delta??0))
-        if(target<0) throw Error('NEGATIVE_STOCK')
+        const revision='inventoryRevision' in current?current.inventoryRevision:current.product.inventoryRevision
+        if(!initialRevisions.has(r.productId))initialRevisions.set(r.productId,revision)
+        const loadedRevision=initialRevisions.get(r.productId)!
+        if(u.newQuantity!==undefined&&u.expectedInventoryRevision===undefined)throw Error('STOCK_REVISION_REQUIRED')
+        if(u.expectedInventoryRevision!==undefined&&u.expectedInventoryRevision!==loadedRevision)throw Error('STOCK_REVISION_CHANGED')
+        const target=u.newQuantity!==undefined?inventorySteps(u.newQuantity)/100:u.delta!==undefined?inventoryChange(r.before,u.delta).next:r.before
+        const thresholdBefore='stockAlertThreshold' in current?current.stockAlertThreshold:null
         if (r.key === 'productId') {
           // Task 79: the seller-tuned alert threshold rides the same
           // transactional write when the update carries it (undefined = not
@@ -316,7 +360,7 @@ export async function PATCH(request: NextRequest) {
             after: row.stockQuantity,
             updatedAt: row.updatedAt,
             ...(thresholdTouched
-              ? { thresholdBefore: r.thresholdBefore, thresholdAfter: row.stockAlertThreshold }
+              ? { thresholdBefore, thresholdAfter: row.stockAlertThreshold }
               : {}),
           })
         } else {
@@ -334,35 +378,26 @@ export async function PATCH(request: NextRequest) {
       }
       for(const parentId of changedParents) {
         const before=await tx.products.findUniqueOrThrow({where:{id:parentId},select:{stockQuantity:true}})
-        const sum=await tx.productVariants.aggregate({where:{productId:parentId},_sum:{stockQuantity:true}})
-        const parent=await tx.products.update({where:{id:parentId},data:{stockQuantity:roundQty(sum._sum.stockQuantity??0),inventoryRevision:{increment:1}},select:{stockQuantity:true,updatedAt:true}})
+        const variantStocks=await tx.productVariants.findMany({where:{productId:parentId},select:{stockQuantity:true}})
+        const steps=variantStocks.reduce((n,v)=>n+inventorySteps(v.stockQuantity),0)
+        if(!Number.isSafeInteger(steps))throw new InventoryGridError('range')
+        const parent=await tx.products.update({where:{id:parentId},data:{stockQuantity:steps/100,inventoryRevision:{increment:1}},select:{stockQuantity:true,updatedAt:true}})
         applied.push({productId:parentId,before:before.stockQuantity,after:parent.stockQuantity,updatedAt:parent.updatedAt})
       }
-      return applied
-    })
+      const response={success:true,data:{results:applied,replayed:false},message:thresholdOnly
+        ? `Low-stock alert updated for ${applied.length} ${applied.length===1?'item':'items'}`
+        : `Stock updated for ${applied.length} ${applied.length===1?'item':'items'}`}
+      await tx.auditLogs.create({data:{
+        actorId,action:'inventory_updated',entityType:'products',
+        entityId:applied.length===1&&applied[0].productId?applied[0].productId:null,
+        metadata:JSON.stringify({actorType:isAdmin?'admin':'supplier',supplierId:profileId,requestKey:currentAttempt?.key??null,updates:applied}),
+      }})
+      if(currentAttempt)await tx.supplierInventoryEditReceipts.create({data:{actorId,supplierId:profileId,requestKey:currentAttempt.key,requestHash:currentAttempt.hash,responseJson:JSON.stringify(response)}})
+      return {replayed:false as const,results:applied,response}
+    },{maxWait:8_000,timeout:30_000})
+    if(outcome.replayed)return receiptResponse(outcome.prior,currentAttempt!.hash)
+    const {results,response}=outcome
     invalidateCacheKeys('products:list:')
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'inventory_updated',
-        entityType: 'products',
-        entityId: results.length === 1 && results[0].productId ? results[0].productId : null,
-        metadata: JSON.stringify({
-          actorType: isAdmin ? 'admin' : 'supplier',
-          supplierId: profileId,
-          updates: results.map((r) => ({
-            ...(r.productId ? { productId: r.productId } : { variantId: r.variantId }),
-            before: r.before,
-            after: r.after,
-            ...(r.thresholdAfter !== undefined
-              ? { thresholdBefore: r.thresholdBefore, thresholdAfter: r.thresholdAfter }
-              : {}),
-            updatedAt: r.updatedAt.toISOString(),
-          })),
-        }),
-      },
-    })
 
     // Real-time (Task 51-a): each updated product pushes its REAL persisted
     // before/after into the public product room. Only public-parity fields
@@ -376,7 +411,7 @@ export async function PATCH(request: NextRequest) {
       const productId = r.productId ?? variantProductIds.get(r.variantId ?? '')
       if (!productId) continue
       const target = resolved.find((x) => (x.key === 'variantId' ? x.id === r.variantId : x.id === r.productId))
-      const parent=target??await db.products.findUnique({where:{id:productId},select:{unit:true,bundleSize:true}})
+      const parent=target??resolved.find(x=>x.productId===productId)
       const unit = parent?.unit ?? 'pcs'
       const bundleSize = parent?.bundleSize ?? null
       void broadcastToRoom(`product:${productId}`, 'inventory:updated', {
@@ -421,21 +456,21 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
-    // An honest message: a threshold-only touch is not a stock edit.
-    const thresholdOnly =
-      updates.length > 0 &&
-      updates.every((u) => u.stockAlertThreshold !== undefined && u.newQuantity === undefined && u.delta === undefined)
-
-    return NextResponse.json({
-      success: true,
-      data: { results },
-      message: thresholdOnly
-        ? `Low-stock alert updated for ${results.length} ${results.length === 1 ? 'item' : 'items'}`
-        : `Stock updated for ${results.length} ${results.length === 1 ? 'item' : 'items'}`,
-    })
+    return NextResponse.json(response)
   } catch (error) {
-    if(error instanceof Error && ['VARIANT_TOTAL','STOCK_TARGET_CHANGED','NEGATIVE_STOCK'].includes(error.message)) return NextResponse.json({error:error.message==='NEGATIVE_STOCK'?'Adjustment would make stock negative':'Inventory changed; refresh and edit the current variant stock'},{status:409})
+    if(attempt){try{const previous=await recoverInventoryAttempt(attempt);if(previous)return previous}catch{}}
+    if(error instanceof Error){
+      const msg=error.message
+      if(msg==='STOCK_REVISION_REQUIRED')return NextResponse.json({error:'Reload the current inventory count before setting an absolute quantity.',code:msg},{status:409})
+      if(msg==='STOCK_REVISION_CHANGED')return NextResponse.json({error:'Stock changed since this count was opened. Reload and review the exact quantity before setting it.',code:msg},{status:409})
+      if(['VARIANT_TOTAL','STOCK_TARGET_CHANGED','NEGATIVE_STOCK'].includes(msg))return NextResponse.json({error:msg==='NEGATIVE_STOCK'?'Adjustment would make stock negative':'Inventory changed; refresh and edit the current variant stock',code:msg},{status:409})
+    }
+    if(error instanceof InventoryGridError)return NextResponse.json({error:error.reason==='insufficient'?'Adjustment would make stock negative':'Use an exact count with up to two decimal places; reconcile any off-grid historical count first.',code:error.reason==='insufficient'?'NEGATIVE_STOCK':'INVENTORY_OFF_GRID'},{status:error.reason==='insufficient'?409:422})
+    if(attempt){
+      console.warn('Inventory adjustment outcome not confirmed; retry explicit intent')
+      return NextResponse.json({error:'Stock adjustment outcome is not confirmed. Recover the same adjustment before starting another.',code:'INVENTORY_OUTCOME_UNKNOWN'},{status:503})
+    }
     console.error('Supplier inventory PATCH error:', error)
     return NextResponse.json({ error: 'Failed to update inventory' }, { status: 500 })
-  }
+  } finally {release()}
 }

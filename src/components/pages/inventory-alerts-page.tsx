@@ -33,6 +33,8 @@ import { ArrowLeft, Save, RefreshCw, AlertTriangle, Bell, Users } from 'lucide-r
 import { toast } from 'sonner';
 import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
+import { useInventoryAdjustment, InventoryAdjustmentRecovery, inventoryPurchaseUnit } from '@/lib/inventory-adjustment-client';
+import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal';
 import { Skeleton } from '@/components/ui/skeleton';
 
 interface DemandRow {
@@ -45,6 +47,8 @@ interface DemandRow {
 }
 interface InvItem {
   id: string;
+  bundleSize: number | null;
+  inventoryRevision: number;
   name: string;
   sku: string | null;
   unit: string;
@@ -64,6 +68,7 @@ const money = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 
 export function InventoryAlertsPage() {
   const { goBack, navigate } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
+  const adjustment=useInventoryAdjustment();
 
   const [state, setState] = useState<LoadState>('loading');
   const [loadError, setLoadError] = useState('');
@@ -73,17 +78,12 @@ export function InventoryAlertsPage() {
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
-    if (!token) {
-      setState('auth');
-      setLoadError('Sign in as a supplier to manage stock alerts.');
-      return;
-    }
     setState('loading');
     setLoadError('');
     try {
       const [invRes, demandRes] = await Promise.all([
-        fetch('/api/supplier/inventory', { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' }),
-        fetch('/api/seller/stock-watches', { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' }),
+        fetch('/api/supplier/inventory', { headers: token ? { Authorization: `Bearer ${token}` } : undefined, credentials: 'include',cache:'no-store' }),
+        fetch('/api/seller/stock-watches', { headers: token ? { Authorization: `Bearer ${token}` } : undefined, credentials: 'include',cache:'no-store' }),
       ]);
       const invJson = await invRes.json().catch(() => null);
       const demandJson = await demandRes.json().catch(() => null);
@@ -134,8 +134,8 @@ export function InventoryAlertsPage() {
       if (trimmed === '') {
         if (beforeNum !== null) n++;
       } else {
-        const num = Number(trimmed);
-        if (Number.isFinite(num) && num !== beforeNum) n++;
+        const parsed=explicitWholesaleHundredths(trimmed,1_000_000);
+        if(parsed===null||parsed/100!==beforeNum)n++;
       }
     }
     return n;
@@ -146,7 +146,7 @@ export function InventoryAlertsPage() {
   };
 
   const saveRules = async () => {
-    if (saving || dirtyCount === 0) return;
+    if (saving || adjustment.busy || adjustment.pending || dirtyCount === 0) return;
     // Validate
     const updates: Array<{ productId: string; stockAlertThreshold: number | null }> = [];
     for (const i of items) {
@@ -157,12 +157,12 @@ export function InventoryAlertsPage() {
       if (trimmed === '') {
         if (beforeNum !== null) updates.push({ productId: i.id, stockAlertThreshold: null });
       } else {
-        const num = Number(trimmed);
-        if (!Number.isFinite(num) || num < 0 || !Number.isInteger(num)) {
-          toast.error(`"${i.name}": threshold must be a whole number ≥ 0 (or empty for default).`);
+        const parsed=explicitWholesaleHundredths(trimmed,1_000_000);
+        if(parsed===null){
+          toast.error(`"${i.name}": threshold must be an exact nonnegative count with up to two decimals (or empty for default).`);
           return;
         }
-        if (num !== beforeNum) updates.push({ productId: i.id, stockAlertThreshold: num });
+        if (parsed/100 !== beforeNum) updates.push({ productId: i.id, stockAlertThreshold: parsed/100 });
       }
     }
     if (updates.length === 0) {
@@ -171,28 +171,21 @@ export function InventoryAlertsPage() {
     }
     setSaving(true);
     try {
-      const res = await fetch('/api/supplier/inventory', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({ updates }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        toast.error(json?.error || `Save failed (HTTP ${res.status})`);
-        return;
-      }
-      toast.success(json.message || `Updated low-stock threshold for ${updates.length} ${updates.length === 1 ? 'item' : 'items'}`);
+      const result=await adjustment.submit(updates)
+      if(!result.ok){toast.error(result.message);return}
+      toast.success(result.message)
       void load();
     } catch {
-      toast.error('Network error while saving. Retry.');
+      toast.error('Stock alert adjustment outcome is not confirmed. Recover the original adjustment.');
     } finally {
       setSaving(false);
     }
   };
+
+  const recoverAdjustment=async()=>{
+    const result=await adjustment.recover()
+    if(result.ok){toast.success(result.message);await load()}else toast.error(result.message)
+  }
 
   if (state === 'loading') {
     return (
@@ -258,6 +251,7 @@ export function InventoryAlertsPage() {
       </div>
 
       <div className="p-4 md:max-w-3xl md:mx-auto md:p-6 md:pt-8 space-y-6">
+        <InventoryAdjustmentRecovery pending={adjustment.pending} busy={adjustment.busy} storageError={adjustment.storageError} onRecover={()=>void recoverAdjustment()} />
         <div className="hidden md:flex items-center justify-between">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Stock Alerts</h1>
           <button onClick={load} className="text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:text-primary inline-flex items-center gap-1">
@@ -285,7 +279,7 @@ export function InventoryAlertsPage() {
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{d.productName}</div>
                       <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                        Stock: {money(d.stockQuantity)} {d.unit} · {!d.isActive && 'inactive · '}
+                        Stock: {money(d.stockQuantity)} {inventoryPurchaseUnit(items.find(i=>i.id===d.productId)??d)} · {!d.isActive && 'inactive · '}
                         <span className="text-primary font-medium">{d.watchers} watcher{d.watchers === 1 ? '' : 's'}</span>
                       </div>
                     </div>
@@ -315,31 +309,31 @@ export function InventoryAlertsPage() {
             <div className="divide-y divide-gray-100 dark:divide-gray-800">
               {items.map((i) => {
                 const t = thresholds[i.id] ?? '';
-                const effective = t.trim() === '' ? LOW_STOCK_FALLBACK : Number(t);
+                const effective=i.stockAlertThreshold??LOW_STOCK_FALLBACK;
                 const isLow = i.stockQuantity > 0 && i.stockQuantity <= effective;
                 const isOut = i.stockQuantity <= 0;
                 const beforeNum = i.stockAlertThreshold;
-                const dirty = (t.trim() === '' ? beforeNum !== null : Number.isFinite(Number(t)) && Number(t) !== beforeNum);
+                const parsed=explicitWholesaleHundredths(t,1_000_000);
+                const dirty=t.trim()===''?beforeNum!==null:parsed===null||parsed/100!==beforeNum;
                 return (
               <div key={i.id} className="py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{i.name}</div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                    {i.sku || 'no SKU'} · stock: {money(i.stockQuantity)} {i.unit}
+                    {i.sku || 'no SKU'} · stock: {money(i.stockQuantity)} {inventoryPurchaseUnit(i)}
                     {isOut && <span className="ml-2 text-red-600 dark:text-red-400 font-medium">Out of stock</span>}
                     {!isOut && isLow && <span className="ml-2 text-amber-600 dark:text-amber-400 font-medium">Low</span>}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    step="1"
+                    type="text"
+                    inputMode="decimal"
+                    aria-label={`Low-stock alert threshold for ${i.name}`}
                     value={t}
                     onChange={(e) => updateThreshold(i.id, e.target.value)}
                     placeholder={String(LOW_STOCK_FALLBACK)}
-                    className={`w-20 px-2 py-1.5 bg-gray-50 dark:bg-gray-950 border rounded text-sm text-center text-gray-900 dark:text-gray-100 focus:outline-none ${dirty ? 'border-primary' : 'border-gray-200 dark:border-gray-800 focus:border-primary'}`}
+                    className={`min-h-11 w-20 px-2 py-1.5 bg-gray-50 dark:bg-gray-950 border rounded text-sm text-center text-gray-900 dark:text-gray-100 focus:outline-none ${dirty ? 'border-primary' : 'border-gray-200 dark:border-gray-800 focus:border-primary'}`}
                   />
                   {dirty && <span className="w-1.5 h-1.5 rounded-full bg-primary" />}
                 </div>
@@ -362,7 +356,7 @@ export function InventoryAlertsPage() {
 
           <button
             onClick={saveRules}
-            disabled={saving || dirtyCount === 0}
+            disabled={saving || adjustment.busy || !!adjustment.pending || dirtyCount === 0}
             className="w-full bg-primary text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Save className="w-5 h-5" />

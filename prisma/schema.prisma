@@ -1921,6 +1921,22 @@ model sellerPayouts {
   @@index([createdAt])
 }
 
+// A recorded seller/operator adjustment is a receipt for a single explicit
+// intent. Legacy unkeyed adjustments remain independent. No movement is
+// inferred from a repeated payload, and no location is automatically reserved.
+model supplierInventoryEditReceipts {
+  id           String   @id @default(cuid())
+  actorId      String
+  supplierId   String?
+  requestKey   String
+  requestHash  String
+  responseJson String
+  createdAt    DateTime @default(now())
+
+  @@unique([actorId, requestKey])
+  @@index([supplierId, createdAt])
+}
+
 model sellerBulkUploads {
   id           String   @id @default(cuid())
   supplierId   String

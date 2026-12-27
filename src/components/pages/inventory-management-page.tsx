@@ -5,8 +5,8 @@
  * shape (products with nested variants; the old page read data.items of a
  * payload that never existed and expected {sku,title,stock,location}), and
  * quick-adjust actually works now: PATCH {updates:[{productId|variantId, delta|
- * newQuantity}]} with ownership verified server-side. Optimistic updates roll
- * back on failure — success is never faked.
+ * newQuantity}]} with ownership verified server-side and exact persisted receipts.
+ * Current inventory is reloaded after confirmed or uncertain outcomes.
  *
  * Task 79: every low-stock judgment here honors the SELLER-TUNED
  * products.stockAlertThreshold (inline "Alert at" editor per row; null falls
@@ -21,6 +21,8 @@ import {
 import { toast } from 'sonner';
 import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
+import { useInventoryAdjustment, InventoryAdjustmentRecovery, inventoryPurchaseUnit } from '@/lib/inventory-adjustment-client';
+import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal';
 import { useRealtimeRoom, type RealtimeRoomMessage } from '@/hooks/use-realtime-room';
 
 interface ApiVariant {
@@ -37,6 +39,8 @@ interface ApiInventoryProduct {
   name: string;
   sku: string | null;
   unit: string;
+  bundleSize: number | null;
+  inventoryRevision: number;
   stockQuantity: number;
   moq: number;
   thumbnailUrl: string | null;
@@ -100,6 +104,7 @@ function StockChip({ quantity, unit, alertLine }: { quantity: number; unit?: str
 export function InventoryManagementPage() {
   const { goBack, navigate } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
+  const adjustment=useInventoryAdjustment();
 
   const [items, setItems] = useState<ApiInventoryProduct[]>([]);
   const [summary, setSummary] = useState<ApiSummary | null>(null);
@@ -112,6 +117,7 @@ export function InventoryManagementPage() {
   // per-target single-flight + set-to-value inputs
   const [actingKey, setActingKey] = useState('');
   const [setValueInputs, setSetValueInputs] = useState<Record<string, string>>({});
+  const [countRevisions,setCountRevisions]=useState<Record<string,number>>({});
   const [thresholdInputs, setThresholdInputs] = useState<Record<string, string>>({});
   const seqRef = useRef(0);
 
@@ -125,7 +131,7 @@ export function InventoryManagementPage() {
     try {
       const res = await fetch('/api/supplier/inventory', {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        credentials: 'include',
+        credentials: 'include',cache:'no-store',
       });
       if (seq !== seqRef.current) return;
       if (res.status === 401 || res.status === 403) {
@@ -162,40 +168,23 @@ export function InventoryManagementPage() {
   // Product rooms are PUBLIC (no token). The socket service allows 10
   // subscribes/min per socket, so the hook (and this list) caps at 8 rooms —
   // rows beyond that still stay fresh through the Refresh button / refetch.
-  // Only real event payload fields are applied; the rollback-safe optimistic
-  // pattern below is untouched (this handler is a separate truth channel).
+  // A valid event triggers a read of the actual count and inventory revision.
   const liveRooms = useMemo(
     () => items.slice(0, 8).map((p) => `product:${p.id}`),
     [items]
   );
 
-  const handleLiveInventory = useCallback((msg: RealtimeRoomMessage) => {
-    if (msg.event !== 'inventory:updated') return;
-    const d = msg.data as Record<string, unknown> | null;
-    if (!d || typeof d !== 'object' || Array.isArray(d)) return;
-    if (typeof d.productId !== 'string' || d.productId.length === 0) return;
-    const stock = d.stockQuantity;
-    if (typeof stock !== 'number' || !Number.isFinite(stock) || stock < 0) return;
-    const variantId = typeof d.variantId === 'string' && d.variantId.length > 0 ? d.variantId : null;
-    // Task 79: a threshold change rides the same cross-session event.
-    const thresholdTouched = 'stockAlertThreshold' in d;
-    const threshold = thresholdTouched && (d.stockAlertThreshold === null || typeof d.stockAlertThreshold === 'number')
-      ? (d.stockAlertThreshold as number | null)
-      : undefined;
-    setItems((prev) =>
-      variantId
-        ? prev.map((p) =>
-            p.id === d.productId
-              ? { ...p, variants: p.variants.map((v) => (v.id === variantId ? { ...v, stockQuantity: stock } : v)) }
-              : p
-          )
-        : prev.map((p) =>
-            p.id === d.productId
-              ? { ...p, stockQuantity: stock, ...(threshold !== undefined ? { stockAlertThreshold: threshold } : {}) }
-              : p
-          )
-    );
-  }, []);
+  const liveRefreshTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
+  useEffect(()=>()=>{if(liveRefreshTimer.current)clearTimeout(liveRefreshTimer.current)},[])
+  const handleLiveInventory=useCallback((msg:RealtimeRoomMessage)=>{
+    if(!['inventory:updated','product:stock'].includes(msg.event))return
+    const d=msg.data as Record<string,unknown>|null
+    if(!d||typeof d.productId!=='string'||typeof d.stockQuantity!=='number'||!Number.isFinite(d.stockQuantity)||d.stockQuantity<0)return
+    // A stock push may omit the authoritative revision. Refresh actual
+    // count and revision together rather than attaching old state to a push.
+    if(liveRefreshTimer.current)clearTimeout(liveRefreshTimer.current)
+    liveRefreshTimer.current=setTimeout(()=>{liveRefreshTimer.current=null;void fetchInventory(true)},200)
+  },[fetchInventory])
 
   useRealtimeRoom(needsAuth ? [] : liveRooms, { onEvent: handleLiveInventory });
 
@@ -212,171 +201,61 @@ export function InventoryManagementPage() {
     });
   }, [items]);
 
-  /**
-   * One real PATCH per adjust. Optimistic local update is applied immediately
-   * and ROLLED BACK from the server's before/after response on failure — the
-   * UI never invents a successful state.
-   */
-  const applyStockUpdate = async (
-    target: { productId: string } | { variantId: string },
-    change: { delta?: number; newQuantity?: number }
-  ) => {
-    const key = 'productId' in target ? `p:${target.productId}` : `v:${target.variantId}`;
-    if (actingKey) return; // one flight at a time per page (simple + honest)
-    setActingKey(key);
-
-    const findQuantity = (list: ApiInventoryProduct[]): number | null => {
-      if ('productId' in target) {
-        return list.find((p) => p.id === target.productId)?.stockQuantity ?? null;
+  // Capture the revision when an absolute count draft is first entered.
+  // Live updates or refreshes must not rebase that draft onto a newer count.
+  const changeCountDraft=(key:string,value:string,revision:number)=>{
+    setSetValueInputs(prev=>({...prev,[key]:value}))
+    setCountRevisions(prev=>{
+      if(!value.trim()){const next={...prev};delete next[key];return next}
+      return {...prev,[key]:prev[key]??revision}
+    })
+  }
+  const clearCountDraft=(key:string)=>changeCountDraft(key,'',0)
+  const applyStockUpdate=async(target:{productId:string}|{variantId:string},change:{delta?:number;newQuantity?:number;expectedInventoryRevision?:number})=>{
+    const key='productId' in target?`p:${target.productId}`:`v:${target.variantId}`
+    if(actingKey||adjustment.busy)return
+    setActingKey(key)
+    try{
+      const result=await adjustment.submit([{...target,...change}])
+      if(result.ok){toast.success(result.message);if(change.newQuantity!==undefined)clearCountDraft(key)}
+      else{
+        toast.error(result.message)
+        if(result.status===409&&change.newQuantity!==undefined&&!result.message.includes('pending')&&!result.message.includes('intent'))clearCountDraft(key)
       }
-      for (const p of list) {
-        const v = p.variants.find((x) => x.id === target.variantId);
-        if (v) return v.stockQuantity;
-      }
-      return null;
-    };
-    const before = findQuantity(items);
-    if (before === null) return;
-
-    // Optimistic write
-    const optimistic = (list: ApiInventoryProduct[]): ApiInventoryProduct[] =>
-      change.newQuantity !== undefined
-        ? list.map((p) => {
-            if ('productId' in target) return p.id === target.productId ? { ...p, stockQuantity: change.newQuantity! } : p;
-            return { ...p, variants: p.variants.map((v) => (v.id === target.variantId ? { ...v, stockQuantity: change.newQuantity! } : v)) };
-          })
-        : list.map((p) => {
-            if ('productId' in target) return p.id === target.productId ? { ...p, stockQuantity: Math.max(0, p.stockQuantity + (change.delta ?? 0)) } : p;
-            return { ...p, variants: p.variants.map((v) => (v.id === target.variantId ? { ...v, stockQuantity: Math.max(0, v.stockQuantity + (change.delta ?? 0)) } : v)) };
-          });
-    setItems(optimistic);
-
-    try {
-      const res = await fetch('/api/supplier/inventory', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({ updates: [{ ...target, ...change }] }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        // Rollback to the REAL pre-change value, surface the verbatim error.
-        setItems((current) =>
-          current.map((p) => {
-            if ('productId' in target && p.id === target.productId) return { ...p, stockQuantity: before };
-            if ('variantId' in target) {
-              return { ...p, variants: p.variants.map((v) => (v.id === target.variantId ? { ...v, stockQuantity: before } : v)) };
-            }
-            return p;
-          })
-        );
-        const message = json?.error || `Stock update failed (HTTP ${res.status})`;
-        toast.error(message);
-        return;
-      }
-      // Apply the server's real before/after rows (source of truth).
-      const applied = Array.isArray(json.data?.results) ? json.data.results[0] : null;
-      if (applied) {
-        const after = applied.after as number | undefined;
-        const thresholdAfter = applied.thresholdAfter as number | null | undefined;
-        setItems((current) =>
-          current.map((p) => {
-            if ('productId' in applied && p.id === applied.productId) {
-              return {
-                ...p,
-                ...(typeof after === 'number' ? { stockQuantity: after } : {}),
-                ...(thresholdAfter !== undefined ? { stockAlertThreshold: thresholdAfter } : {}),
-              };
-            }
-            if ('variantId' in applied) {
-              return { ...p, variants: p.variants.map((v) => (v.id === applied.variantId ? { ...v, stockQuantity: after ?? v.stockQuantity } : v)) };
-            }
-            return p;
-          })
-        );
-      }
-    } catch {
-      setItems((current) =>
-        current.map((p) => {
-          if ('productId' in target && p.id === target.productId) return { ...p, stockQuantity: before };
-          if ('variantId' in target) {
-            return { ...p, variants: p.variants.map((v) => (v.id === target.variantId ? { ...v, stockQuantity: before } : v)) };
-          }
-          return p;
-        })
-      );
-      toast.error('Network error — stock change was not saved.');
-    } finally {
-      setActingKey('');
-    }
-  };
-
-  const submitSetValue = (target: { productId: string } | { variantId: string }) => {
-    const key = 'productId' in target ? `p:${target.productId}` : `v:${target.variantId}`;
-    const raw = (setValueInputs[key] ?? '').trim();
-    if (raw === '') return;
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < 0) {
-      toast.error('Enter a whole number ≥ 0.');
-      return;
-    }
-    applyStockUpdate(target, { newQuantity: n });
-    setSetValueInputs((prev) => ({ ...prev, [key]: '' }));
-  };
-
-  /**
-   * Task 79: the seller-tuned low-stock line, saved through the SAME audited
-   * PATCH (stockAlertThreshold on the product update). The response's real
-   * thresholdAfter is applied — no optimistic guess needed here.
-   */
-  const submitThresholdValue = async (productId: string, value: number | null) => {
-    const key = `p:${productId}`;
-    if (actingKey) return;
-    setActingKey(key);
-    try {
-      const res = await fetch('/api/supplier/inventory', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({ updates: [{ productId, stockAlertThreshold: value }] }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        toast.error(json?.error || `Alert update failed (HTTP ${res.status})`);
-        return;
-      }
-      const applied = Array.isArray(json.data?.results) ? json.data.results[0] : null;
-      const thresholdAfter = applied?.thresholdAfter;
-      if (thresholdAfter !== undefined) {
-        setItems((current) =>
-          current.map((p) => (p.id === productId ? { ...p, stockAlertThreshold: thresholdAfter as number | null } : p))
-        );
-      }
-      toast.success(json.message || 'Low-stock alert updated.');
-    } catch {
-      toast.error('Network error — alert threshold was not saved.');
-    } finally {
-      setActingKey('');
-    }
-  };
-
-  const submitThreshold = (productId: string) => {
-    const raw = (thresholdInputs[`p:${productId}`] ?? '').trim();
-    if (raw === '') return;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0) {
-      toast.error('Alert threshold must be a number ≥ 0.');
-      return;
-    }
-    submitThresholdValue(productId, n);
-    setThresholdInputs((prev) => ({ ...prev, [`p:${productId}`]: '' }));
-  };
+      // Always show the actually current stock rather than a guessed rollback
+      // or an old receipt's absolute count after subsequent sales.
+      await fetchInventory(true)
+    }finally{setActingKey('')}
+  }
+  const submitSetValue=(target:{productId:string}|{variantId:string})=>{
+    const key='productId' in target?`p:${target.productId}`:`v:${target.variantId}`
+    const n=explicitWholesaleHundredths(setValueInputs[key]??'',Number.MAX_SAFE_INTEGER/100)
+    const revision=countRevisions[key]
+    if(n===null){toast.error('Enter an exact nonnegative count with up to two decimal places.');return}
+    if(revision===undefined){toast.error('Reload and enter the observed count again.');return}
+    void applyStockUpdate(target,{newQuantity:n/100,expectedInventoryRevision:revision})
+  }
+  const submitThresholdValue=async(productId:string,value:number|null)=>{
+    if(actingKey||adjustment.busy)return
+    const key=`p:${productId}`;setActingKey(key)
+    try{
+      const result=await adjustment.submit([{productId,stockAlertThreshold:value}])
+      if(result.ok){toast.success(result.message);setThresholdInputs(prev=>({...prev,[key]:''}))}
+      else toast.error(result.message)
+      await fetchInventory(true)
+    }finally{setActingKey('')}
+  }
+  const submitThreshold=(productId:string)=>{
+    const n=explicitWholesaleHundredths(thresholdInputs[`p:${productId}`]??'',1_000_000)
+    if(n===null){toast.error('Enter an exact nonnegative alert threshold with up to two decimal places.');return}
+    void submitThresholdValue(productId,n/100)
+  }
+  const recoverAdjustment=async()=>{
+    const result=await adjustment.recover()
+    if(result.ok){toast.success(result.message);setSetValueInputs({});setCountRevisions({});setThresholdInputs({})}
+    else toast.error(result.message)
+    await fetchInventory(true)
+  }
 
   const totalUnits = summary?.totalInventoryUnits ?? items.reduce((acc, p) => acc + p.stockQuantity, 0);
   const lowStock = summary?.lowStockCount ?? items.filter(isLowStock).length;
@@ -425,6 +304,7 @@ export function InventoryManagementPage() {
       </div>
 
       <div className="p-4 md:max-w-5xl md:mx-auto md:p-6 md:pb-8">
+        <InventoryAdjustmentRecovery pending={adjustment.pending} busy={adjustment.busy} storageError={adjustment.storageError} onRecover={()=>void recoverAdjustment()} />
         <div className="hidden md:flex items-center justify-between mb-6">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Inventory Management</h1>
           <button
@@ -544,10 +424,10 @@ export function InventoryManagementPage() {
                                 {product.variants.length > 0 ? ` · ${product.variants.length} variant${product.variants.length === 1 ? '' : 's'}` : ''}
                               </p>
                               <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                                <StockChip quantity={product.stockQuantity} unit={product.unit} alertLine={alertLineFor(product)} />
+                                <StockChip quantity={product.stockQuantity} unit={inventoryPurchaseUnit(product)} alertLine={alertLineFor(product)} />
                                 {product.stockAlertThreshold != null && (
                                   <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-100" title="This product uses its own low-stock alert line">
-                                    Alert at ≤{product.stockAlertThreshold} {product.unit}
+                                    Alert at ≤{product.stockAlertThreshold} {inventoryPurchaseUnit(product)}
                                   </span>
                                 )}
                               </div>
@@ -561,7 +441,7 @@ export function InventoryManagementPage() {
                               <button
                                 type="button"
                                 aria-label={`Decrease stock of ${product.name} by 1`}
-                                disabled={actingKey === key}
+                                disabled={adjustment.busy || !!adjustment.pending || actingKey === key}
                                 onClick={() => applyStockUpdate({ productId: product.id }, { delta: -1 })}
                                 className="min-h-11 min-w-11 p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 disabled:opacity-50 flex items-center justify-center"
                               >
@@ -570,7 +450,7 @@ export function InventoryManagementPage() {
                               <button
                                 type="button"
                                 aria-label={`Increase stock of ${product.name} by 1`}
-                                disabled={actingKey === key}
+                                disabled={adjustment.busy || !!adjustment.pending || actingKey === key}
                                 onClick={() => applyStockUpdate({ productId: product.id }, { delta: 1 })}
                                 className="min-h-11 min-w-11 p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 disabled:opacity-50 flex items-center justify-center"
                               >
@@ -581,19 +461,17 @@ export function InventoryManagementPage() {
                         </div>
                         <div className="flex flex-wrap items-center gap-2 mt-3 pl-0 sm:pl-11">
                           <input
-                            type="number"
-                            min="0"
-                            step="1"
-                            inputMode="numeric"
+                            type="text"
+                            inputMode="decimal"
                             aria-label={`Set stock of ${product.name} to an exact value`}
                             placeholder="Set to value…"
                             value={setValueInputs[key] ?? ''}
-                            onChange={(e) => setSetValueInputs((prev) => ({ ...prev, [key]: e.target.value }))}
+                            onChange={(e) => changeCountDraft(key,e.target.value,product.inventoryRevision)}
                             className="min-h-11 w-32 px-3 py-2 border border-gray-300 rounded-lg text-sm"
                           />
                           <button
                             type="button"
-                            disabled={actingKey === key || (setValueInputs[key] ?? '').trim() === ''}
+                            disabled={adjustment.busy || !!adjustment.pending || actingKey === key || (setValueInputs[key] ?? '').trim() === ''}
                             onClick={() => submitSetValue({ productId: product.id })}
                             className="min-h-11 px-4 bg-primary hover:bg-primary/90 text-white rounded-lg text-sm font-medium disabled:opacity-50"
                           >
@@ -601,10 +479,8 @@ export function InventoryManagementPage() {
                           </button>
                           <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto sm:ml-1">
                             <input
-                              type="number"
-                              min="0"
-                              step="1"
-                              inputMode="numeric"
+                              type="text"
+                              inputMode="decimal"
                               aria-label={`Low-stock alert threshold for ${product.name} (empty = platform default ${LOW_STOCK_FALLBACK})`}
                               placeholder={`Alert at… (default ${LOW_STOCK_FALLBACK})`}
                               value={thresholdInputs[key] ?? ''}
@@ -616,7 +492,7 @@ export function InventoryManagementPage() {
                             />
                             <button
                               type="button"
-                              disabled={actingKey === key || (thresholdInputs[key] ?? '').trim() === ''}
+                              disabled={adjustment.busy || !!adjustment.pending || actingKey === key || (thresholdInputs[key] ?? '').trim() === ''}
                               onClick={() => submitThreshold(product.id)}
                               className="min-h-11 px-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 rounded-lg text-xs font-medium hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 disabled:opacity-50"
                             >
@@ -626,7 +502,7 @@ export function InventoryManagementPage() {
                               <button
                                 type="button"
                                 aria-label={`Reset ${product.name} to the platform default alert line (${LOW_STOCK_FALLBACK})`}
-                                disabled={actingKey === key}
+                                disabled={adjustment.busy || !!adjustment.pending || actingKey === key}
                                 onClick={() => submitThresholdValue(product.id, null)}
                                 className="min-h-11 px-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-500 dark:text-gray-400 dark:text-gray-500 rounded-lg text-xs font-medium hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 disabled:opacity-50"
                               >
@@ -658,14 +534,14 @@ export function InventoryManagementPage() {
                                       {variant.priceOverride != null ? `Price override ${variant.priceOverride} BDT` : 'Base price applies'}
                                     </p>
                                     <div className="mt-1.5">
-                                      <StockChip quantity={variant.stockQuantity} unit={product.unit} alertLine={alertLineFor(product)} />
+                                      <StockChip quantity={variant.stockQuantity} unit={inventoryPurchaseUnit(product)} alertLine={alertLineFor(product)} />
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-1.5 shrink-0">
                                     <button
                                       type="button"
                                       aria-label={`Decrease stock of ${variant.variantValue} by 1`}
-                                      disabled={actingKey === vKey}
+                                      disabled={adjustment.busy || !!adjustment.pending || actingKey === vKey}
                                       onClick={() => applyStockUpdate({ variantId: variant.id }, { delta: -1 })}
                                       className="min-h-11 min-w-11 p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 disabled:opacity-50 flex items-center justify-center"
                                     >
@@ -674,7 +550,7 @@ export function InventoryManagementPage() {
                                     <button
                                       type="button"
                                       aria-label={`Increase stock of ${variant.variantValue} by 1`}
-                                      disabled={actingKey === vKey}
+                                      disabled={adjustment.busy || !!adjustment.pending || actingKey === vKey}
                                       onClick={() => applyStockUpdate({ variantId: variant.id }, { delta: 1 })}
                                       className="min-h-11 min-w-11 p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 disabled:opacity-50 flex items-center justify-center"
                                     >
@@ -684,19 +560,17 @@ export function InventoryManagementPage() {
                                 </div>
                                 <div className="flex items-center gap-2 mt-3">
                                   <input
-                                    type="number"
-                                    min="0"
-                                    step="1"
-                                    inputMode="numeric"
+                                    type="text"
+                                    inputMode="decimal"
                                     aria-label={`Set stock of ${variant.variantValue} to an exact value`}
                                     placeholder="Set to value…"
                                     value={setValueInputs[vKey] ?? ''}
-                                    onChange={(e) => setSetValueInputs((prev) => ({ ...prev, [vKey]: e.target.value }))}
+                                    onChange={(e) => changeCountDraft(vKey,e.target.value,product.inventoryRevision)}
                                     className="min-h-11 w-32 px-3 py-2 border border-gray-300 rounded-lg text-sm"
                                   />
                                   <button
                                     type="button"
-                                    disabled={actingKey === vKey || (setValueInputs[vKey] ?? '').trim() === ''}
+                                    disabled={adjustment.busy || !!adjustment.pending || actingKey === vKey || (setValueInputs[vKey] ?? '').trim() === ''}
                                     onClick={() => submitSetValue({ variantId: variant.id })}
                                     className="min-h-11 px-4 bg-primary hover:bg-primary/90 text-white rounded-lg text-sm font-medium disabled:opacity-50"
                                   >
