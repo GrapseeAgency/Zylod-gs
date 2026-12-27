@@ -23,17 +23,19 @@ The disposable fixture produced 0, 0, 0, 0 before applying the schema. Also reco
 
 ## Run the local financial regression
 
-Use a disposable copy under `/tmp/`, make sure it has seeded fixture catalog/categories and generated Prisma client for current schema. Start the local Next server on 127.0.0.1:3193 with environment values below, using the isolated database only. Do **not** reuse a deployed server or production credentials.
+Use a newly created disposable SQLite database under a dedicated temporary directory, and generate the Prisma client for the current schema. The finance suite creates its own synthetic category, suppliers, listings and buyer. Each supplier’s required KYC documents are privately uploaded from a synthetic one-pixel PNG, read by the fixture administrator, reviewed and approved using the actual APIs. No seeded catalog is required. Start the local Next server with the environment values below, using the isolated database only. Do **not** reuse a deployed server or production credentials. On GitHub Actions the runner temporary directory is also permitted.
 
 ```sh
-export DATABASE_URL="file:$PWD/db/custom.db"
+export DATABASE_URL="file:$PWD/db/finance-fixture.db"
+export KYC_PRIVATE_DIR="$PWD/db/finance-private"
+export QA_BASE=http://127.0.0.1:3193
 export PAYMENT_WEBHOOK_SECRET='local-fixture-webhook-never-production'
 export ZYLOD_DISPOSABLE_FINANCE_TEST=1
-# In the disposable workspace, with seed data and the server running locally:
+# In the disposable workspace, after applying the current schema and starting the local server:
 node scripts/qa/backend-finance-regression.mjs
 ```
 
-The fixture test writes new synthetic accounts and ledger data to that database. It exits on non-loopback/disposable prerequisites and assertion failures. Actual external-provider tests remain separate and must use authorized sandbox accounts.
+The fixture test writes new synthetic accounts and ledger data to that database. It refuses a non-loopback endpoint, non-temporary canonical DB path, private storage outside the fixture DB directory, or missing explicit disposable-test flag/fixture signing secret. It exits on assertion failures. Actual external-provider tests remain separate and must use authorized sandbox accounts.
 
 ## Business/operations inputs still required
 
