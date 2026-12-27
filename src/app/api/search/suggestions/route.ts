@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
 
 /**
  * GET /api/search/suggestions?q=...
@@ -19,12 +20,13 @@ export async function GET(request: NextRequest) {
     }
 
     const contains = { contains: q }
+    const terms=catalogSearchTerms(q)
 
     const [products, categories, suppliers, popular] = await Promise.all([
       db.products.findMany({
         where: {
           isActive: true, isApproved: true,
-          OR: [{ name: contains }, { brand: contains }, { sku: contains }],
+          OR: terms.flatMap(term=>[{name:{contains:term}},{brand:{contains:term}},{sku:{contains:term}}]),
         },
         select: {
           id: true, name: true, basePrice: true, thumbnailUrl: true,
@@ -34,7 +36,7 @@ export async function GET(request: NextRequest) {
         take: limit,
       }),
       db.categories.findMany({
-        where: { name: contains },
+        where: { isActive:true, OR: terms.flatMap(term=>[{name:{contains:term}},{slug:{contains:term}}]) },
         select: { id: true, name: true, slug: true },
         take: 4,
       }),

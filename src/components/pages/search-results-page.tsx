@@ -1,6 +1,7 @@
 'use client'
 
 import { useWebLocale } from '@/lib/web-locale'
+import {catalogSearchParams,catalogFilterKeys,hasCatalogSearchIntent,parseWholesaleProductQuery,wholesaleNavigationParams} from '@/lib/wholesale-search-query'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
@@ -90,7 +91,11 @@ export function SearchResultsPage() {
   const paramQuery = pageParams.query || pageParams.search || ''
 
   const [query, setQuery] = useState(paramQuery)
-  const [activeSearch, setActiveSearch] = useState(paramQuery)
+  const activeSearch=paramQuery
+  const filterKey=catalogFilterKeys.map(key=>pageParams[key]||'').join('\u001f')
+  const searchFilters=useMemo(()=>Object.fromEntries(catalogFilterKeys.map(key=>[key,pageParams[key]])),[filterKey])
+  const searchIntent=hasCatalogSearchIntent(activeSearch,searchFilters)
+  const requestGeneration=useRef(0)
   const [products, setProducts] = useState<Product[]>([])
   const [categories, setCategories] = useState<CategoryChip[]>([])
   const [loading, setLoading] = useState(false)
@@ -114,12 +119,14 @@ export function SearchResultsPage() {
     }
     if (!hasMore) return
     setLoadingMore(true)
+    const generation=requestGeneration.current
     try {
       const nextPage = page + 1
-      const res = await fetch(`/api/products?search=${encodeURIComponent(activeSearch.trim())}&limit=20&page=${nextPage}`)
+      const res = await fetch('/api/products?'+catalogSearchParams(activeSearch,searchFilters,nextPage))
       if (res.ok) {
         const json = await res.json()
         const items = Array.isArray(json?.data) ? json.data.map(normalizeProduct) : []
+        if(generation!==requestGeneration.current)return
         setProducts((prev) => [...prev, ...items])
         setVisibleCount((c) => c + items.length)
         setPage(nextPage)
@@ -129,9 +136,9 @@ export function SearchResultsPage() {
     } catch {
       // best-effort — keep what we have
     } finally {
-      setLoadingMore(false)
+      if(generation===requestGeneration.current)setLoadingMore(false)
     }
-  }, [loadingMore, visibleCount, products.length, hasMore, page, activeSearch])
+  }, [loadingMore, visibleCount, products.length, hasMore, page, activeSearch,filterKey])
 
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null)
   const canLoadMore = !loading && !loadError && (visibleCount < products.length || hasMore)
@@ -149,40 +156,28 @@ export function SearchResultsPage() {
     return () => observer.disconnect()
   }, [canLoadMore, handleLoadMore])
 
-  // Deep-link / in-place navigation with a new query must re-run the search.
-  useEffect(() => {
-    if (paramQuery !== activeSearch) {
-      setQuery(paramQuery)
-      setActiveSearch(paramQuery)
-    }
-  }, [paramQuery])
+  // Search navigation can change query or only filters on this same page.
+  useEffect(()=>{setQuery(paramQuery)},[paramQuery,filterKey])
 
   useEffect(() => {
     let mounted = true
+    requestGeneration.current++
+    setLoadingMore(false);setHasMore(false);setPage(1);setVisibleCount(10);setProducts([])
     const fetchResults = async () => {
-      if (!activeSearch.trim()) {
+      if (!searchIntent) {
         // Honest state: an empty search box searches nothing — show the
         // prompt instead of pretending the whole catalog is "results".
         setProducts([])
         setLoadError(null)
         setErrorStatus(null)
+        setLoading(false)
         return
       }
       setLoading(true)
       setLoadError(null)
       setErrorStatus(null)
       try {
-        const searchUrl = new URLSearchParams({
-          search: activeSearch.trim(),
-          limit: '20',
-          page: '1',
-        })
-        if (pageParams.minPrice) searchUrl.set('minPrice', String(pageParams.minPrice))
-        if (pageParams.maxPrice) searchUrl.set('maxPrice', String(pageParams.maxPrice))
-        if (pageParams.moq) searchUrl.set('moq', String(pageParams.moq))
-        if (pageParams.sortBy) searchUrl.set('sortBy', String(pageParams.sortBy))
-        if (pageParams.sortOrder) searchUrl.set('sortOrder', String(pageParams.sortOrder))
-        if (pageParams.category) searchUrl.set('category', String(pageParams.category))
+        const searchUrl=catalogSearchParams(activeSearch,searchFilters)
 
         const [prodRes, catRes] = await Promise.all([
           fetch(`/api/products?${searchUrl.toString()}`),
@@ -264,11 +259,13 @@ export function SearchResultsPage() {
 
     fetchResults()
     return () => { mounted = false }
-  }, [activeSearch, retryToken])
+  }, [activeSearch, filterKey, retryToken])
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    setActiveSearch(query.trim())
+    const parsed=parseWholesaleProductQuery(query.trim())
+    navigate('search-results',wholesaleNavigationParams(parsed))
+    setRetryToken(t=>t+1)
   }
 
   const handleAddToCart = useCallback(async (e: React.MouseEvent, product: Product) => {
@@ -347,7 +344,7 @@ export function SearchResultsPage() {
 
   const visibleProducts = useMemo(() => products.slice(0, visibleCount), [products, visibleCount])
 
-  const hasQuery = activeSearch.trim().length > 0
+  const hasQuery = searchIntent
 
   return (
     <div className="min-h-screen bg-background pb-24 md:pb-10 text-slate-900 dark:text-neutral-100">
@@ -365,6 +362,11 @@ export function SearchResultsPage() {
         </form>
       </header>
 
+      {(pageParams.minPrice!==undefined||pageParams.maxPrice!==undefined||pageParams.moq!==undefined)&&<div className="px-4 md:px-6 py-2 flex flex-wrap gap-2 max-w-5xl mx-auto text-xs" aria-label={t('Applied filters')}>
+        {pageParams.minPrice!==undefined&&<span className="rounded-full border px-3 py-1.5">≥ ৳{pageParams.minPrice}</span>}
+        {pageParams.maxPrice!==undefined&&<span className="rounded-full border px-3 py-1.5">≤ ৳{pageParams.maxPrice}</span>}
+        {pageParams.moq!==undefined&&<span className="rounded-full border px-3 py-1.5">{t('MOQ')} ≤ {pageParams.moq}</span>}
+      </div>}
       {/* Related Categories — real counts from GET /api/categories */}
       {categories.length > 0 && (
         <section className="px-4 py-4 md:px-6 md:max-w-5xl mx-auto">
@@ -398,7 +400,7 @@ export function SearchResultsPage() {
               {t("Products (")}{products.length})
             </h2>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-              for &ldquo;<span className="font-semibold text-slate-800 dark:text-neutral-200">{activeSearch}</span>&rdquo;
+              {activeSearch.trim()?<>for &ldquo;<span className="font-semibold text-slate-800 dark:text-neutral-200">{activeSearch}</span>&rdquo;</>:t('Matching your filters')}
             </p>
           </div>
         )}
@@ -446,7 +448,7 @@ export function SearchResultsPage() {
             <Package className="h-12 w-12 mx-auto text-slate-300 mb-3" />
             <h3 className="text-base font-bold text-slate-800 dark:text-neutral-200">{t("No results found")}</h3>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 max-w-xs mx-auto">
-              We couldn&apos;t find any products matching &ldquo;{activeSearch}&rdquo;. Try another term or browse categories.
+              {activeSearch.trim()?<>We couldn&apos;t find any products matching &ldquo;{activeSearch}&rdquo;. Try another term or browse categories.</>:t('No products match these filters.')}
             </p>
             <Button
               variant="outline"

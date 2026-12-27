@@ -283,5 +283,9 @@ export const bnMessages: Record<string, string> = {
   "Select a payment method — wallet, bank transfer, mobile banking or cash on delivery.": "পেমেন্ট পদ্ধতি নির্বাচন করুন — ওয়ালেট, ব্যাংক ট্রান্সফার, মোবাইল ব্যাংকিং অথবা ক্যাশ অন ডেলিভারি।",
   "Review shipping and explicitly accept any shipping that is to be arranged separately.": "ডেলিভারির তথ্য দেখে আলাদা ডেলিভারি চার্জের শর্তে সম্মতি দিন।",
   "Insufficient wallet balance.": "ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।",
-  "Currency is stored on this device only (it is not part of your account settings).": "মুদ্রা নির্বাচন শুধু এই ডিভাইসে সংরক্ষিত থাকে; অ্যাকাউন্ট সেটিংসের অংশ নয়।"
+  "Currency is stored on this device only (it is not part of your account settings).": "মুদ্রা নির্বাচন শুধু এই ডিভাইসে সংরক্ষিত থাকে; অ্যাকাউন্ট সেটিংসের অংশ নয়।",
+
+  'Applied filters': 'প্রয়োগ করা ফিল্টার',
+  'Matching your filters': 'আপনার ফিল্টারের সঙ্গে মেলা',
+  'No products match these filters.': 'এই ফিল্টারের সঙ্গে কোনো পণ্য মেলেনি।',
 }

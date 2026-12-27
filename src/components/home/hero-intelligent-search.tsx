@@ -24,108 +24,9 @@ import { useToast } from '@/hooks/use-toast'
 const RED = '#E31C3D'
 const RECENT_SEARCHES_KEY = 'zylod_recent_product_searches'
 
-export interface ParsedProductQuery {
-  raw: string
-  cleanQuery: string
-  minPrice?: number
-  maxPrice?: number
-  moq?: number
-  sortBy?: 'basePrice' | 'ratingAvg' | 'createdAt' | 'soldCount'
-  sortOrder?: 'asc' | 'desc'
-  badges: Array<{ label: string; type: 'price' | 'moq' | 'sort' }>
-}
-
-/**
- * Intelligent wholesale natural language query parser.
- * Extracts constraints like 'under 500', 'moq 50', 'cheapest', 'top rated', '200 to 800 tk'.
- */
-export function parseWholesaleProductQuery(raw: string): ParsedProductQuery {
-  let text = raw.trim()
-  let maxPrice: number | undefined
-  let minPrice: number | undefined
-  let moq: number | undefined
-  let sortBy: 'basePrice' | 'ratingAvg' | 'createdAt' | 'soldCount' | undefined
-  let sortOrder: 'asc' | 'desc' | undefined
-  const badges: Array<{ label: string; type: 'price' | 'moq' | 'sort' }> = []
-
-  // 1. Price range: 'between 500 and 2000' or '500-2000' or '500 to 2000'
-  const rangeMatch = text.match(/(?:between\s+)?(\d+)\s*(?:-|to|and)\s*(\d+)(?:\s*(?:tk|bdt|৳))?/i)
-  if (rangeMatch) {
-    minPrice = parseInt(rangeMatch[1], 10)
-    maxPrice = parseInt(rangeMatch[2], 10)
-    text = text.replace(rangeMatch[0], ' ')
-    badges.push({ label: `৳${minPrice} - ৳${maxPrice}`, type: 'price' })
-  }
-
-  // 2. Max price: 'under 500', 'below 1000', '< 500', 'max 500', 'upto 500', '500 tk max'
-  const maxPriceMatch = text.match(
-    /(?:under|below|<|max|upto|up\s+to)\s*(\d+)(?:\s*(?:tk|bdt|৳))?|(\d+)\s*(?:tk|bdt|৳)?\s*(?:max|or\s+less)/i
-  )
-  if (maxPriceMatch && maxPrice === undefined) {
-    const val = parseInt(maxPriceMatch[1] || maxPriceMatch[2], 10)
-    maxPrice = val
-    text = text.replace(maxPriceMatch[0], ' ')
-    badges.push({ label: `≤ ৳${val}`, type: 'price' })
-  }
-
-  // 3. Min price: 'above 500', 'over 1000', '> 500', 'min 500'
-  const minPriceMatch = text.match(
-    /(?:above|over|>|min\s*price|from)\s*(\d+)(?:\s*(?:tk|bdt|৳))?|(\d+)\s*(?:tk|bdt|৳)?\s*(?:\+|or\s+more)/i
-  )
-  if (minPriceMatch && minPrice === undefined) {
-    const val = parseInt(minPriceMatch[1] || minPriceMatch[2], 10)
-    minPrice = val
-    text = text.replace(minPriceMatch[0], ' ')
-    badges.push({ label: `≥ ৳${val}`, type: 'price' })
-  }
-
-  // 4. MOQ: 'moq 50', 'moq < 100', 'min order 20', 'min 50 pcs', 'bulk 100'
-  const moqMatch = text.match(
-    /(?:moq|min\s*order|bulk|min)\s*<?=?\s*(\d+)(?:\s*(?:pcs|pieces|units|kg|yard|bag|set))?|(\d+)\s*(?:pcs|pieces|units)\s*moq/i
-  )
-  if (moqMatch) {
-    const val = parseInt(moqMatch[1] || moqMatch[2], 10)
-    moq = val
-    text = text.replace(moqMatch[0], ' ')
-    badges.push({ label: `MOQ ≤ ${val}`, type: 'moq' })
-  }
-
-  // 5. Sort intent with word boundaries
-  if (/\b(?:cheapest|cheap|lowest\s*price|low\s*price|budget|affordable)\b/i.test(text)) {
-    sortBy = 'basePrice'
-    sortOrder = 'asc'
-    text = text.replace(/\b(?:cheapest|cheap|lowest\s*price|low\s*price|budget|affordable)\b/gi, ' ')
-    badges.push({ label: 'Price: Low to High', type: 'sort' })
-  } else if (/\b(?:premium|luxury|highest\s*price)\b/i.test(text)) {
-    sortBy = 'basePrice'
-    sortOrder = 'desc'
-    text = text.replace(/\b(?:premium|luxury|highest\s*price)\b/gi, ' ')
-    badges.push({ label: 'Premium Tier', type: 'sort' })
-  } else if (/\b(?:best\s*rated|top\s*rated|top\s*quality|highest\s*rated|5\s*star|best)\b/i.test(text)) {
-    sortBy = 'ratingAvg'
-    sortOrder = 'desc'
-    text = text.replace(/\b(?:best\s*rated|top\s*rated|top\s*quality|highest\s*rated|5\s*star|best)\b/gi, ' ')
-    badges.push({ label: 'Top Rated', type: 'sort' })
-  } else if (/\b(?:latest|newest|new\s*arrivals?|recent)\b/i.test(text)) {
-    sortBy = 'createdAt'
-    sortOrder = 'desc'
-    text = text.replace(/\b(?:latest|newest|new\s*arrivals?|recent)\b/gi, ' ')
-    badges.push({ label: 'Newest', type: 'sort' })
-  }
-
-  const cleanQuery = text.replace(/\s+/g, ' ').trim()
-
-  return {
-    raw,
-    cleanQuery,
-    minPrice,
-    maxPrice,
-    moq,
-    sortBy,
-    sortOrder,
-    badges,
-  }
-}
+import { parseWholesaleProductQuery,wholesaleNavigationParams } from '@/lib/wholesale-search-query'
+export { parseWholesaleProductQuery } from '@/lib/wholesale-search-query'
+export type { ParsedProductQuery } from '@/lib/wholesale-search-query'
 
 // Suggestions are actual catalog rows, never hardcoded landing-page fixtures.
 interface SuggestedProduct {
@@ -295,15 +196,7 @@ export function HeroIntelligentSearch() {
       setIsOpen(false)
       setActiveIndex(-1)
 
-      const navParams: Record<string, string> = {
-        query: parsed.cleanQuery || trimmed,
-      }
-      if (parsed.minPrice) navParams.minPrice = String(parsed.minPrice)
-      if (parsed.maxPrice) navParams.maxPrice = String(parsed.maxPrice)
-      if (parsed.moq) navParams.moq = String(parsed.moq)
-      if (parsed.sortBy) navParams.sortBy = parsed.sortBy
-      if (parsed.sortOrder) navParams.sortOrder = parsed.sortOrder
-
+      const navParams=wholesaleNavigationParams(parsed)
       navigate('search-results', navParams)
     },
     [navigate, saveRecentSearch, toast]

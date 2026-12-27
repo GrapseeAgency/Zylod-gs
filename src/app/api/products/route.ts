@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { withApiCache } from '@/lib/api-cache'
+import {normalizeWholesaleNumber} from '@/lib/wholesale-search-query'
+import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
 
 /* ─── Allowed sort fields (must exist in Prisma schema) ─── */
 const ALLOWED_SORT_FIELDS = new Set([
@@ -13,9 +15,10 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams
     const category = searchParams.get('category')
     const search = searchParams.get('search')
-    const minPrice = searchParams.get('minPrice')
-    const maxPrice = searchParams.get('maxPrice')
-    const moq = searchParams.get('moq') || searchParams.get('maxMoq')
+    const minRaw=searchParams.get('minPrice'),maxRaw=searchParams.get('maxPrice'),moqRaw=searchParams.get('moq')??searchParams.get('maxMoq')
+    const minPrice=minRaw?.trim()?normalizeWholesaleNumber(minRaw):undefined
+    const maxPrice=maxRaw?.trim()?normalizeWholesaleNumber(maxRaw):undefined
+    const moq=moqRaw?.trim()?normalizeWholesaleNumber(moqRaw):undefined
     const certifications = searchParams.getAll('certification').map(s=>s.trim()).filter(Boolean).slice(0,10)
     const supplier = searchParams.get('supplier')
     const supplierId = searchParams.get('supplierId')
@@ -29,7 +32,7 @@ export async function GET(request: NextRequest) {
 
     // Validate sort field
     const safeSortBy = ALLOWED_SORT_FIELDS.has(sortBy) ? sortBy : 'createdAt'
-    if ([minPrice,maxPrice,moq].some(v=>v!==null && (!Number.isFinite(Number(v)) || Number(v)<0))) {
+    if ([[minRaw,minPrice],[maxRaw,maxPrice],[moqRaw,moq]].some(([raw,v])=>typeof raw==='string'&&!!raw.trim()&&v===undefined)) {
       return NextResponse.json({error:'Invalid price or minimum quantity filter'},{status:400})
     }
 
@@ -58,25 +61,22 @@ export async function GET(request: NextRequest) {
         }
 
         if (search) {
-          // Sanitize search input — case-insensitive so "COTTON", "cotton", "Cotton" all match
-          const sanitizedSearch = search.trim().slice(0, 200)
-          where.OR = [
-            { name: { contains: sanitizedSearch } },
-            { description: { contains: sanitizedSearch } },
-            { brand: { contains: sanitizedSearch } },
-            { sku: { contains: sanitizedSearch } },
-          ]
+          const terms=catalogSearchTerms(search)
+          if(terms.length)where.OR=terms.flatMap(term=>[
+            {name:{contains:term}},{description:{contains:term}},
+            {brand:{contains:term}},{sku:{contains:term}},
+          ])
         }
 
-        if (minPrice || maxPrice) {
+        if (minPrice!==undefined || maxPrice!==undefined) {
           const priceFilter: Record<string, number> = {}
-          if (minPrice) priceFilter.gte = parseFloat(minPrice)
-          if (maxPrice) priceFilter.lte = parseFloat(maxPrice)
+          if (minPrice!==undefined) priceFilter.gte = minPrice
+          if (maxPrice!==undefined) priceFilter.lte = maxPrice
           where.basePrice = priceFilter
         }
 
-        if (moq) {
-          where.moq = { lte: Number(moq) }
+        if (moq!==undefined) {
+          where.moq = { lte: moq }
         }
 
         if (certifications.length) {

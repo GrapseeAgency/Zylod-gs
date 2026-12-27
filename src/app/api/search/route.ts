@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import {normalizeWholesaleNumber} from '@/lib/wholesale-search-query'
+import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
 
 /**
  * GET /api/search?q=...&category=...&minPrice=...&maxPrice=...&moq=...&sort=...&page=...&limit=...
@@ -10,9 +12,11 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const q = (searchParams.get('q') || searchParams.get('query') || '').trim()
     const category = searchParams.get('category') || undefined
-    const minPrice = searchParams.get('minPrice') ? parseFloat(searchParams.get('minPrice')!) : undefined
-    const maxPrice = searchParams.get('maxPrice') ? parseFloat(searchParams.get('maxPrice')!) : undefined
-    const maxMoq = searchParams.get('maxMoq') || searchParams.get('moq') ? parseInt(searchParams.get('maxMoq') || searchParams.get('moq')!) : undefined
+    const minRaw=searchParams.get('minPrice'),maxRaw=searchParams.get('maxPrice'),moqRaw=searchParams.get('maxMoq')??searchParams.get('moq')
+    const minPrice=minRaw?.trim()?normalizeWholesaleNumber(minRaw):undefined
+    const maxPrice=maxRaw?.trim()?normalizeWholesaleNumber(maxRaw):undefined
+    const maxMoq=moqRaw?.trim()?normalizeWholesaleNumber(moqRaw):undefined
+    if([[minRaw,minPrice],[maxRaw,maxPrice],[moqRaw,maxMoq]].some(([raw,v])=>typeof raw==='string'&&!!raw.trim()&&v===undefined))return NextResponse.json({error:'Invalid price or minimum quantity filter'},{status:400})
     const sortBy = searchParams.get('sortBy') || searchParams.get('sort') || 'soldCount'
     const order = searchParams.get('order') === 'asc' ? 'asc' : 'desc'
     const page = Math.max(1, parseInt(searchParams.get('page') || '1'))
@@ -25,13 +29,10 @@ export async function GET(request: NextRequest) {
     }
 
     if (q) {
-      where.OR = [
-        { name: { contains: q } },
-        { description: { contains: q } },
-        { brand: { contains: q } },
-        { sku: { contains: q } },
-        { tags: { has: q } }
-      ]
+      where.OR=catalogSearchTerms(q).flatMap(term=>[
+        {name:{contains:term}},{description:{contains:term}},
+        {brand:{contains:term}},{sku:{contains:term}},
+      ])
     }
 
     if (category) {
