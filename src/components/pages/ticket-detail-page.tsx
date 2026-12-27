@@ -1,8 +1,9 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import {useState,useEffect,useRef,useCallback} from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {SupportThreadActions,supportMessageLabel,mergeSupportMessage,type SupportThreadState,type SupportThreadMessage} from '@/components/support/support-thread-actions'
 import {useWebLocale} from '@/lib/web-locale'
 import {Button} from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -10,14 +11,6 @@ import {
   ArrowLeft, Send, MessageSquare, Clock, CheckCircle2,
   AlertCircle, Star, ShieldCheck, User, RefreshCw
 } from 'lucide-react'
-
-interface TicketMessage {
-  id: string
-  senderId: string
-  senderType: 'user' | 'admin' | 'system'
-  message: string
-  createdAt: string
-}
 
 interface TicketData {
   id: string
@@ -31,99 +24,57 @@ interface TicketData {
   relatedOrderId?: string
   createdAt: string
   updatedAt: string
-  messages: TicketMessage[]
+  messages: SupportThreadMessage[]
 }
 
-export function TicketDetailPage() {
-  const { navigate, goBack, pageParams } = useNavigationStore()
+export function TicketDetailPage(){
+  const params=useNavigationStore(s=>s.pageParams)
+  const ticketId=params.id||params.ticketId||''
+  const owner=useAuthStore(s=>s.user?.userType==='buyer'?s.user.id:null)
+  return <TicketDetailContent key={String(owner)+':'+ticketId} owner={owner} ticketId={ticketId}/>
+}
+function TicketDetailContent({owner,ticketId}:{owner:string|null;ticketId:string}){
+  const {navigate,goBack}=useNavigationStore()
   const {t}=useWebLocale()
-  const ticketId = pageParams.id || pageParams.ticketId || ''
-  const [ticket, setTicket] = useState<TicketData | null>(null)
-  const [replyText, setReplyText] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [sending, setSending] = useState(false)
-  const [rating, setRating] = useState(0)
-  const [ratingComment, setRatingComment] = useState('')
-  const [rated, setRated] = useState(false)
-  const messagesEndRef = useRef<HTMLDivElement>(null)
-
-  async function fetchTicket() {
-    setLoading(true)
-    try {
-      const res = await fetch(`/api/support/tickets/${ticketId}`)
-      if (res.ok) {
-        const json = await res.json()
-        setTicket(json.data)
-        if (json.data.rating) {
-          setRating(json.data.rating)
-          setRated(true)
-        }
-      }
-    } catch {}
-    setLoading(false)
+  const [ticket,setTicket]=useState<TicketData|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [readError,setReadError]=useState('')
+  const [rating,setRating]=useState(0)
+  const [ratingComment,setRatingComment]=useState('')
+  const [rated,setRated]=useState(false)
+  const [rateBusy,setRateBusy]=useState(false)
+  const [rateError,setRateError]=useState('')
+  const sequence=useRef(0)
+  const fetchTicket=useCallback(async(background=false)=>{
+    const seq=++sequence.current
+    if(!background)setLoading(true)
+    setReadError('')
+    if(!ticketId){setLoading(false);setReadError('No ticket reference provided.');return}
+    try{
+      const res=await fetch('/api/support/tickets/'+encodeURIComponent(ticketId),{credentials:'include'})
+      const json=await res.json().catch(()=>null)
+      if(seq!==sequence.current)return
+      if(!res.ok||!json?.success||!json.data){setReadError(json?.error||'Could not load this support ticket.');if(!background)setTicket(null);return}
+      setTicket(json.data);setRated(!!json.data.rating)
+      if(json.data.rating)setRating(json.data.rating)
+    }catch{if(seq===sequence.current)setReadError('Could not load this support ticket. Refresh to retry.')}
+    finally{if(seq===sequence.current)setLoading(false)}
+  },[ticketId])
+  useEffect(()=>{void fetchTicket();return()=>{sequence.current++}},[fetchTicket])
+  const recorded=(state:SupportThreadState,message?:SupportThreadMessage)=>{
+    setTicket(prev=>prev?{...prev,...state,messages:message?mergeSupportMessage(prev.messages,message):prev.messages}:prev)
+    void fetchTicket(true)
   }
-
-  useEffect(() => {
-    if (ticketId) {
-      fetchTicket()
-    } else {
-      setLoading(false)
-    }
-  }, [ticketId])
-
-
-  async function handleSendReply(e: React.FormEvent) {
-    e.preventDefault()
-    if (!replyText.trim() || sending || !ticket) return
-
-    setSending(true)
-    try {
-      const res = await fetch(`/api/support/tickets/${ticket.id}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: replyText.trim() }),
-      })
-      if (res.ok) {
-        const json = await res.json()
-        setTicket(prev => prev ? {
-          ...prev,
-          messages: [...prev.messages, json.data],
-        } : prev)
-        setReplyText('')
-        setTimeout(() => {
-          messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-        }, 100)
-      }
-    } catch {}
-    setSending(false)
-  }
-
-  async function handleRateResolution() {
-    if (!rating || !ticket) return
-    try {
-      const res = await fetch(`/api/support/tickets/${ticket.id}/rate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rating, ratingComment }),
-      })
-      if (res.ok) {
-        setRated(true)
-      }
-    } catch {}
-  }
-
-  async function handleCloseTicket() {
-    if (!ticket) return
-    try {
-      const res = await fetch(`/api/support/tickets/${ticket.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'closed' }),
-      })
-      if (res.ok) {
-        setTicket(prev => prev ? { ...prev, status: 'closed' } : prev)
-      }
-    } catch {}
+  async function handleRateResolution(){
+    if(!rating||!ticket||!owner||rateBusy)return
+    setRateBusy(true);setRateError('')
+    try{
+      const res=await fetch('/api/support/tickets/'+encodeURIComponent(ticket.id)+'/rate',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({rating,ratingComment})})
+      const j=await res.json().catch(()=>null)
+      if(res.ok&&j?.success){await fetchTicket(true)}
+      else setRateError(j?.error||'Could not record this rating.')
+    }catch{setRateError('Could not verify the rating response. Refresh the actual ticket before trying again.')}
+    finally{setRateBusy(false)}
   }
 
   const statusColor: Record<string, string> = {
@@ -139,7 +90,7 @@ export function TicketDetailPage() {
       {/* Top Header */}
       <div className="sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-3.5 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-3">
-          <button onClick={goBack} className="md:hidden p-1.5 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
+          <button onClick={goBack} className="md:hidden min-h-11 min-w-11 flex items-center justify-center rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition" aria-label={t("Go back")}>
             <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
           </button>
           <div>
@@ -150,14 +101,7 @@ export function TicketDetailPage() {
           </div>
         </div>
 
-        {ticket && ticket.status !== 'closed' && (
-          <button
-            onClick={handleCloseTicket}
-            className="px-3 py-1 text-xs font-semibold text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:text-red-600 border border-gray-200 dark:border-gray-800 rounded-lg hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 transition"
-          >
-            Close Ticket
-          </button>
-        )}
+        <Button type="button" variant="outline" className="min-h-11" onClick={()=>void fetchTicket(!!ticket)} disabled={loading} aria-label={t('Refresh actual thread')}><RefreshCw className="h-4 w-4"/></Button>
       </div>
 
       <div className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full space-y-4 pb-24 md:px-6 md:py-8 md:space-y-6 md:pb-10">
@@ -169,22 +113,23 @@ export function TicketDetailPage() {
         ) : !ticket ? (
           <div className="text-center py-16 bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-100 dark:border-gray-800 space-y-3">
             <AlertCircle className="w-12 h-12 text-gray-300 mx-auto" />
-            <p className="text-sm font-bold text-gray-800 dark:text-gray-200">Ticket Not Found</p>
-            <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">The support ticket ID is invalid or has expired.</p>
+            <p className="text-sm font-bold text-gray-800 dark:text-gray-200" role="alert">{t(readError||'Could not load this support ticket.')}</p>
+            <Button variant="outline" className="min-h-11" onClick={()=>void fetchTicket()}>{t('Retry')}</Button>
             <button
-              onClick={() => navigate('help-center')}
+              onClick={() => navigate('support-tickets')}
               className="px-4 py-2 bg-red-600 text-white text-xs font-semibold rounded-xl"
             >
-              Back to Help Center
+              Back to support tickets
             </button>
           </div>
         ) : (
           <>
+            {readError&&<p role="alert" className="text-sm text-destructive">{t(readError)}</p>}
             {/* Ticket Summary Card */}
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full border capitalize ${statusColor[ticket.status] || 'bg-gray-100 dark:bg-gray-900'}`}>
-                  {ticket.status.replace('_', ' ')}
+                  {t(ticket.status.replace(/_/g,' '))}
                 </span>
                 <span className="text-[11px] text-gray-400 dark:text-gray-500 dark:text-gray-400">
                   {new Date(ticket.createdAt).toLocaleDateString()}
@@ -222,14 +167,14 @@ export function TicketDetailPage() {
               <div className="space-y-3">
                 {ticket.messages.length === 0 ? (
                   <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 text-center py-4">
-                    Your ticket is queued. A support agent will respond here shortly.
+                    {t("No replies have been recorded on this ticket yet.")}
                   </p>
                 ) : (
                   ticket.messages.map((m) => {
-                    const isAdmin = m.senderType === 'admin'
+                    const isAdmin=(m.senderType??m.senderRole)==='admin'
                     return (
                       <div
-                        key={m.id}
+                        key={m.id} data-support-message-id={m.id}
                         className={`p-3.5 rounded-2xl text-xs space-y-1.5 ${
                           isAdmin
                             ? 'bg-red-50/70 border border-red-100 text-gray-900 dark:text-gray-100 ml-4'
@@ -239,44 +184,24 @@ export function TicketDetailPage() {
                         <div className="flex items-center justify-between text-[10px]">
                           <span className={`font-bold flex items-center gap-1 ${isAdmin ? 'text-red-700' : 'text-gray-700 dark:text-gray-300'}`}>
                             {isAdmin ? <ShieldCheck className="w-3.5 h-3.5 text-red-600" /> : <User className="w-3.5 h-3.5" />}
-                            {isAdmin ? 'Zylod Dispute Specialist' : 'You (Buyer / Merchant)'}
+                            {t(supportMessageLabel(m,owner,'buyer'))}
                           </span>
                           <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">
                             {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
-                        <p className="leading-relaxed whitespace-pre-line text-gray-800 dark:text-gray-200">{m.message}</p>
+                        <p className="leading-relaxed whitespace-pre-wrap break-words text-gray-800 dark:text-gray-200">{m.message}</p>
                       </div>
                     )
                   })
                 )}
-                <div ref={messagesEndRef} />
               </div>
 
-              {/* Reply Form */}
-              {ticket.status !== 'closed' && (
-                <form onSubmit={handleSendReply} className="pt-3 border-t border-gray-100 dark:border-gray-800 space-y-2">
-                  <textarea
-                    rows={3}
-                    placeholder="Type your response or provide additional evidence..."
-                    value={replyText}
-                    onChange={e => setReplyText(e.target.value)}
-                    className="w-full border border-gray-200 dark:border-gray-800 rounded-2xl p-3 text-xs focus:outline-none focus:border-red-500 leading-relaxed"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!replyText.trim() || sending}
-                    className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-semibold shadow transition disabled:opacity-40 flex items-center gap-1.5 ml-auto"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    {sending ? 'Sending...' : 'Send Reply'}
-                  </button>
-                </form>
-              )}
+              {owner&&<SupportThreadActions owner={owner} rail="buyer" ticketId={ticket.id} currentStatus={ticket.status} canReply={ticket.status!=='closed'} statusOptions={['closed']} onRecorded={recorded} onRefresh={()=>void fetchTicket(true)}/>}
             </div>
 
             {/* Satisfaction Rating (if resolved/closed) */}
-            {(ticket.status === 'resolved' || ticket.status === 'closed') && (
+            {owner&&(ticket.status==='resolved'||ticket.status==='closed')&&(
               <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm text-center space-y-3">
                 <p className="text-xs font-bold text-gray-900 dark:text-gray-100">How was your dispute & support experience?</p>
                 {rated ? (
@@ -290,8 +215,11 @@ export function TicketDetailPage() {
                       {[1, 2, 3, 4, 5].map(star => (
                         <button
                           key={star}
-                          onClick={() => setRating(star)}
-                          className="p-1 hover:scale-110 transition"
+                          type="button"
+                          onClick={()=>{setRating(star);setRateError('')}}
+                          aria-label={t('Rate support')+' '+star+' / 5'}
+                          aria-pressed={rating===star}
+                          className="min-h-11 min-w-11 flex items-center justify-center hover:scale-110 transition"
                         >
                           <Star className={`w-6 h-6 ${star <= rating ? 'text-yellow-400 fill-yellow-400' : 'text-gray-200'}`} />
                         </button>
@@ -299,18 +227,13 @@ export function TicketDetailPage() {
                     </div>
                     <input
                       type="text"
-                      placeholder="Optional resolution feedback..."
+                      aria-label={t("Optional resolution feedback")} placeholder={t("Optional resolution feedback")}
                       value={ratingComment}
                       onChange={e => setRatingComment(e.target.value)}
                       className="w-full border border-gray-200 dark:border-gray-800 rounded-xl px-3 py-2 text-xs"
                     />
-                    <button
-                      onClick={handleRateResolution}
-                      disabled={!rating}
-                      className="px-5 py-2 bg-red-600 text-white text-xs font-bold rounded-xl disabled:opacity-40"
-                    >
-                      Submit Rating
-                    </button>
+                    {rateError&&<p role="alert" className="text-sm text-destructive">{t(rateError)}</p>}
+                    <Button type="button" onClick={()=>void handleRateResolution()} disabled={!rating||rateBusy} className="min-h-11">{t(rateBusy?'Submitting…':'Submit Rating')}</Button>
                   </div>
                 )}
               </div>

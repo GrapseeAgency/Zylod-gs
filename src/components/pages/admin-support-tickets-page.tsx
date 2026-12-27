@@ -4,6 +4,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {SupportThreadActions,supportMessageLabel,supportThreadPath,mergeSupportMessage,type SupportThreadState,type SupportThreadMessage,type SupportRail} from '@/components/support/support-thread-actions'
 import {
   ArrowLeft, RefreshCw, AlertTriangle, LifeBuoy, Send, CheckCircle2,
   XCircle, ChevronDown, ChevronUp, MessageSquare,
@@ -38,15 +40,6 @@ interface ApiTicket {
   resolvedAt?: string | null
 }
 
-interface ApiMessage {
-  id: string
-  senderId: string
-  senderType?: string
-  senderRole?: string
-  message: string
-  createdAt: string
-}
-
 const STATUS_LABELS: Record<string, string> = {
   open: 'Open',
   in_progress: 'In Progress',
@@ -72,7 +65,9 @@ const PRIORITY_STYLES: Record<string, string> = {
 
 export function AdminSupportTicketsPage() {
   const { goBack } = useNavigationStore()
-  const { token } = useAuthStore()
+  const {t:translate}=useWebLocale()
+  const {token,user}=useAuthStore()
+  const owner=user?.userType==='admin'?user.id:null
 
   const [tickets, setTickets] = useState<ApiTicket[]>([])
   const [loading, setLoading] = useState(true)
@@ -84,16 +79,10 @@ export function AdminSupportTicketsPage() {
   const [mode, setMode] = useState<'buyer' | 'seller'>('buyer')
 
   const [openId, setOpenId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<ApiMessage[]>([])
-  const [threadLoading, setThreadLoading] = useState(false)
-  const [reply, setReply] = useState('')
-  const [sending, setSending] = useState(false)
-  const [threadError, setThreadError] = useState('')
-  const [statusBusy, setStatusBusy] = useState(false)
-  const openIdRef = useRef<string | null>(null)
-  useEffect(() => { openIdRef.current = openId }, [openId])
-
+  const listSequence=useRef(0)
   const loadTickets = useCallback(async (background = false) => {
+    const seq=++listSequence.current
+    setNeedsAuth(false)
     if (background) setRefreshing(true)
     else setLoading(true)
     if (!background) setError('')
@@ -101,112 +90,32 @@ export function AdminSupportTicketsPage() {
       const headers: Record<string, string> = {}
       if (token) headers['Authorization'] = `Bearer ${token}`
       const endpoint = mode === 'buyer' ? '/api/support/tickets' : '/api/supplier/support'
-      const res = await fetch(endpoint, { headers })
-      if (res.status === 401) { setNeedsAuth(true); setTickets([]); return }
+      const res = await fetch(endpoint, { headers,credentials:'include' })
+      if(seq!==listSequence.current)return
+      if (res.status === 401||res.status===403) { setNeedsAuth(true); setTickets([]); return }
       const json = await res.json().catch(() => null)
+      if(seq!==listSequence.current)return
       if (!res.ok || !json?.success) {
         setError(json?.error || `Failed to load tickets (HTTP ${res.status})`)
         if (!background) setTickets([])
         return
       }
-      setTickets(Array.isArray(json.data) ? json.data : [])
+      setTickets(Array.isArray(json.data) ? json.data : []);setError('')
     } catch {
-      if (!background) setError('Network error while loading support threads.')
+      if(seq===listSequence.current&&!background)setError('Network error while loading support threads.')
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if(seq===listSequence.current){setLoading(false);setRefreshing(false)}
     }
   }, [token, mode])
 
-  useEffect(() => { loadTickets() }, [loadTickets])
+  useEffect(()=>{void loadTickets();return()=>{listSequence.current++}},[loadTickets])
 
-  const toggleThread = async (id: string) => {
-    if (openId === id) { setOpenId(null); return }
-    setOpenId(id)
-    setThreadLoading(true)
-    setThreadError('')
-    setMessages([])
-    try {
-      const headers: Record<string, string> = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
-      const endpoint = mode === 'buyer'
-        ? `/api/support/tickets/${encodeURIComponent(id)}`
-        : `/api/supplier/support/${encodeURIComponent(id)}`
-      const res = await fetch(endpoint, { headers })
-      if (res.status === 401) { setThreadError('Session expired — reload the page.'); return }
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        setThreadError(json?.error || `Failed to load thread (HTTP ${res.status})`)
-        return
-      }
-      setMessages(Array.isArray(json.data?.messages) ? json.data.messages : [])
-      if (openIdRef.current === id) setOpenId(id)
-    } catch {
-      setThreadError('Network error while loading the thread.')
-    } finally {
-      setThreadLoading(false)
-    }
+  const toggleThread=(id:string)=>setOpenId(previous=>previous===id?null:id)
+  const recorded=(id:string,state:SupportThreadState)=>{
+    setTickets(rows=>rows.map(row=>row.id===id?{...row,...state}:row))
+    void loadTickets(true)
   }
-
-  const sendReply = async (ticket: ApiTicket) => {
-    if (!reply.trim()) return
-    setSending(true)
-    setThreadError('')
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (token) headers['Authorization'] = `Bearer ${token}`
-      const endpoint = mode === 'buyer'
-        ? `/api/support/tickets/${encodeURIComponent(ticket.id)}/messages`
-        : `/api/supplier/support/${encodeURIComponent(ticket.id)}`
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ message: reply.trim() }),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        setThreadError(json?.error || `Reply failed (HTTP ${res.status})`)
-        return
-      }
-      setMessages((m) => [...m, json.data])
-      setReply('')
-      // The reply flips the ticket to in_progress server-side — refresh the list quietly.
-      void loadTickets(true)
-    } catch {
-      setThreadError('Network error while sending the reply.')
-    } finally {
-      setSending(false)
-    }
-  }
-
-  const setStatus = async (ticket: ApiTicket, status: string) => {
-    setStatusBusy(true)
-    setThreadError('')
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (token) headers['Authorization'] = `Bearer ${token}`
-      const endpoint = mode === 'buyer'
-        ? `/api/support/tickets/${encodeURIComponent(ticket.id)}`
-        : `/api/supplier/support/${encodeURIComponent(ticket.id)}`
-      const res = await fetch(endpoint, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ status }),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        setThreadError(json?.error || `Status change failed (HTTP ${res.status})`)
-        return
-      }
-      void loadTickets(true)
-    } catch {
-      setThreadError('Network error while changing the status.')
-    } finally {
-      setStatusBusy(false)
-    }
-  }
-
-  const filtered = statusFilter === 'all' ? tickets : tickets.filter((t) => t.status === statusFilter)
+  const filtered=statusFilter==='all'?tickets:tickets.filter(t=>t.status===statusFilter||t.id===openId)
   const count = (s: typeof statusFilter): number | null =>
     s === 'all' ? null : tickets.filter((t) => t.status === s).length
 
@@ -229,7 +138,7 @@ export function AdminSupportTicketsPage() {
                 <LifeBuoy className="h-5 w-5 text-primary" /> Support Threads
               </h1>
               <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                Reply as the platform. Every reply notifies the filer; status changes are yours to drive.
+                Record replies and status decisions in the actual support conversation.
               </p>
             </div>
           </div>
@@ -262,8 +171,10 @@ export function AdminSupportTicketsPage() {
           </div>
         ) : (
           <>
+            <p className="text-xs text-muted-foreground">{translate('Status counts for the displayed registry records.')}</p>
+            {error&&tickets.length>0&&<p role="alert" className="text-sm text-destructive">{error}</p>}
             <div className="flex flex-wrap items-center gap-2">
-              {(['all', 'open', 'in_progress', 'waiting_buyer', 'resolved', 'closed'] as const).map((s) => (
+              {(['all', 'open', 'in_progress', 'waiting_buyer', 'resolved', 'closed'] as const).filter(s=>mode==='buyer'||s!=='waiting_buyer').map((s) => (
                 <button
                   key={s}
                   onClick={() => setStatusFilter(s)}
@@ -283,7 +194,7 @@ export function AdminSupportTicketsPage() {
                   <div key={i} className="h-24 bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 animate-pulse" />
                 ))}
               </div>
-            ) : error ? (
+            ) : error&&tickets.length===0 ? (
               <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
                 <AlertTriangle className="h-6 w-6 text-amber-500 mx-auto" />
                 <p className="text-sm font-bold">{error}</p>
@@ -334,79 +245,11 @@ export function AdminSupportTicketsPage() {
                         <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1.5 line-clamp-2">{t.description}</p>
                       </button>
 
-                      {isOpen && (
+                      {isOpen&&statusFilter!=='all'&&t.status!==statusFilter&&<p className="text-xs text-muted-foreground px-5 pb-2">Opened thread is now outside the selected status filter.</p>}
+                      {isOpen&&(
                         <div className="border-t border-slate-100 dark:border-neutral-800 px-5 py-4 space-y-3 bg-slate-50/50 dark:bg-background/40">
-                          {threadLoading ? (
-                            <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-bold">Loading thread…</p>
-                          ) : (
-                            <>
-                              {threadError && (
-                                <p className="text-xs font-bold text-red-600 flex items-center gap-1.5" role="alert">
-                                  <AlertTriangle className="h-3.5 w-3.5" /> {threadError}
-                                </p>
-                              )}
-                              <div className="space-y-2 max-h-80 overflow-y-auto">
-                                <div className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-100 dark:border-neutral-800 p-3">
-                                  <span className="text-[9px] font-black uppercase text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Buyer · opened</span>
-                                  <p className="text-xs text-slate-700 dark:text-neutral-300 mt-1 whitespace-pre-wrap">{t.description}</p>
-                                </div>
-                                {messages.map((m) => {
-                                  const isAdminMsg = (m.senderType ?? m.senderRole) === 'admin'
-                                  return (
-                                    <div
-                                      key={m.id}
-                                      className={`rounded-2xl border p-3 ${isAdminMsg ? 'bg-primary/5 border-primary/20' : 'bg-white dark:bg-gray-900 border-slate-100 dark:border-neutral-800'}`}
-                                    >
-                                      <span className={`text-[9px] font-black uppercase ${isAdminMsg ? 'text-primary' : 'text-slate-400 dark:text-neutral-500'}`}>
-                                        {isAdminMsg ? 'Zylod Support' : mode === 'buyer' ? 'Buyer' : 'Seller'} · {new Date(m.createdAt).toLocaleString('en-GB')}
-                                      </span>
-                                      <p className="text-xs text-slate-700 dark:text-neutral-300 mt-1 whitespace-pre-wrap">{m.message}</p>
-                                    </div>
-                                  )
-                                })}
-                              </div>
+                          <AdminSupportThread key={mode+':'+t.id} ticket={t} rail={mode} token={token} owner={owner} onRecorded={state=>recorded(t.id,state)}/>
 
-                              <div className="flex gap-2">
-                                <input
-                                  value={reply}
-                                  onChange={(e) => setReply(e.target.value)}
-                                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendReply(t) } }}
-                                  placeholder="Reply as Zylod Support…"
-                                  aria-label="Reply to the buyer"
-                                  className="flex-1 h-11 rounded-2xl border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 bg-white dark:bg-gray-900 px-4 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30"
-                                />
-                                <Button
-                                  onClick={() => sendReply(t)}
-                                  disabled={sending || !reply.trim()}
-                                  className="h-11 px-4 rounded-2xl bg-primary hover:bg-primary/90 text-white font-bold text-xs gap-1.5"
-                                >
-                                  <Send className="h-3.5 w-3.5" /> {sending ? 'Sending…' : 'Reply'}
-                                </Button>
-                              </div>
-
-                              <div className="flex flex-wrap gap-2 pt-1">
-                                {(mode === 'buyer'
-                                  ? (['in_progress', 'waiting_buyer', 'resolved', 'closed'] as const)
-                                  : (['in_progress', 'resolved', 'closed'] as const)
-                                ).map((s) => (
-                                  <Button
-                                    key={s}
-                                    variant={s === 'resolved' ? 'default' : 'outline'}
-                                    disabled={statusBusy || t.status === s}
-                                    onClick={() => setStatus(t, s)}
-                                    className={`h-9 px-3 rounded-xl text-[11px] font-bold ${s === 'resolved' ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300'} ${t.status === s ? 'opacity-50' : ''}`}
-                                  >
-                                    {s === 'resolved' ? <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> : null}
-                                    {s === 'closed' ? <XCircle className="h-3.5 w-3.5 mr-1" /> : null}
-                                    {(mode === 'buyer' ? STATUS_LABELS[s] : SELLER_STATUS_LABELS[s]) ?? s}
-                                  </Button>
-                                ))}
-                              </div>
-                              {t.rating != null && (
-                                <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-bold">Buyer rated this thread: {t.rating}/5</p>
-                              )}
-                            </>
-                          )}
                         </div>
                       )}
                     </div>
@@ -419,6 +262,55 @@ export function AdminSupportTicketsPage() {
       </div>
     </div>
   )
+}
+
+function AdminSupportThread({ticket,rail,owner,token,onRecorded}:{ticket:ApiTicket;rail:SupportRail;owner:string|null;token:string|null;onRecorded:(state:SupportThreadState)=>void}){
+  const {t}=useWebLocale()
+  const [messages,setMessages]=useState<SupportThreadMessage[]>([])
+  const [actualStatus,setActualStatus]=useState(ticket.status)
+  const [hasRead,setHasRead]=useState(false)
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  const seq=useRef(0)
+  const id=ticket.id
+  const load=useCallback(async(background=false)=>{
+    const request=++seq.current
+    if(!background)setLoading(true)
+    setError('')
+    try{
+      const res=await fetch(supportThreadPath(rail,id),{credentials:'include',headers:token?{'Authorization':'Bearer '+token}:{}})
+      const j=await res.json().catch(()=>null)
+      if(request!==seq.current)return
+      if(!res.ok||!j?.success||!Array.isArray(j.data?.messages)){setError(j?.error||'Could not load this support ticket.');return}
+      setMessages(j.data.messages);setActualStatus(j.data.status);setHasRead(true)
+    }catch{if(request===seq.current)setError('Could not load this support ticket. Refresh to retry.')}
+    finally{if(request===seq.current)setLoading(false)}
+  },[rail,id,token])
+  useEffect(()=>{void load();return()=>{seq.current++}},[load])
+  const recorded=(state:SupportThreadState,message?:SupportThreadMessage)=>{
+    setActualStatus(state.status)
+    if(message)setMessages(prev=>mergeSupportMessage(prev,message))
+    onRecorded(state);void load(true)
+  }
+  return <div className="space-y-3 min-w-0" data-admin-thread={id}>
+    <p className="text-xs break-all text-muted-foreground">{t('Ticket reference')}: <span className="font-mono">{id}</span></p>
+    {loading?<p role="status" className="text-sm text-muted-foreground">{t('Loading thread…')}</p>:<>
+      {error&&<div role="alert" className="space-y-2 text-sm text-destructive"><p>{t(error)}</p><Button variant="outline" className="min-h-11" onClick={()=>void load()}>{t('Retry')}</Button></div>}
+      <div className="space-y-2 max-h-80 overflow-y-auto">
+        <div className="bg-background rounded-xl border p-3">
+          <p className="text-xs text-muted-foreground">{t(rail==='buyer'?'Buyer opened the ticket':'Seller opened the ticket')}</p>
+          <p className="text-sm whitespace-pre-wrap break-words">{ticket.description}</p>
+        </div>
+        {messages.map(m=><div data-support-message-id={m.id} key={m.id} className="rounded-xl border bg-background p-3">
+          <p className="text-xs text-muted-foreground">{t(supportMessageLabel(m,owner,rail))} · {new Date(m.createdAt).toLocaleString()}</p>
+          <p className="text-sm whitespace-pre-wrap break-words">{m.message}</p>
+        </div>)}
+      </div>
+      <p className="text-sm font-medium">{t('Current recorded status')}: {t((rail==='buyer'?STATUS_LABELS:SELLER_STATUS_LABELS)[actualStatus]??actualStatus)}</p>
+      {hasRead&&owner&&<SupportThreadActions owner={owner} rail={rail} token={token} ticketId={id} currentStatus={actualStatus} canReply statusOptions={rail==='buyer'?['in_progress','waiting_buyer','resolved','closed']:['in_progress','resolved','closed']} onRecorded={recorded} onRefresh={()=>void load(true)}/>}
+      {ticket.rating!=null&&<p className="text-xs text-muted-foreground">{t('Buyer rated this thread')}: {ticket.rating}/5</p>}
+    </>}
+  </div>
 }
 
 export default AdminSupportTicketsPage
