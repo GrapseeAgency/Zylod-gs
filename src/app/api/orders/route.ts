@@ -1,5 +1,7 @@
+import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { createHash } from 'node:crypto'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -92,6 +94,11 @@ const createOrderSchema = z.object({
   shippingAddressId: z.string().min(1, 'shippingAddressId is required'),
   couponCode: z.string().min(1).optional().nullable(),
   items: z.array(orderItemSchema).min(1, 'At least one item is required').max(50, 'Too many items per order'),
+  // Optional for legacy clients. Current web checkout always supplies
+  // actual cart-line IDs (not product IDs) and a unique retry key.
+  cartItemIds: z.array(z.string().min(1)).min(1).max(50).optional(),
+  acceptSeparateShipping: z.boolean().optional(),
+
   // Task 70: pay the (server-priced) total straight from the buyer's real
   // wallet balance — the order lands PAID in the same transaction that
   // decrements stock. Omitted/false keeps the classic UNPAID manual leg.
@@ -157,6 +164,8 @@ class CouponError extends Error {
  *  structurally wrong choices (no address / unknown supplier / unweighed
  *  product), 409 when the quoted book no longer covers the picked method
  *  (the buyer re-fetches the quote and re-picks). */
+class CheckoutSelectionError extends Error {}
+
 class ShippingChoiceError extends Error {
   status: number
   constructor(message: string, status: number) {
@@ -186,7 +195,7 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { shippingAddressId, couponCode, items, payWithWallet, paymentMethod, shippingChoices } = parsed.data
+    const { shippingAddressId, couponCode, items, payWithWallet, paymentMethod, shippingChoices, cartItemIds, acceptSeparateShipping } = parsed.data
 
     // t194: a payment intent is MANDATORY. payWithWallet=true is the legacy
     // spelling of method 'wallet'; anything else must name its method.
@@ -220,6 +229,39 @@ export async function POST(request: NextRequest) {
       item.quantity = roundQty(item.quantity)
     }
 
+    const lineKey = (item: { productId: string; variantId?: string | null }) => JSON.stringify([item.productId, item.variantId ?? null])
+    const itemKeys = new Set(items.map(lineKey))
+    if (itemKeys.size !== items.length) {
+      return NextResponse.json({ error: 'Duplicate product/variant lines: combine quantities before ordering.' }, { status: 400 })
+    }
+    if (cartItemIds && (new Set(cartItemIds).size !== cartItemIds.length || cartItemIds.length !== items.length)) {
+      return NextResponse.json({ error: 'Selected cart lines do not match the order.' }, { status: 400 })
+    }
+    const checkoutKey = request.headers.get('Idempotency-Key')
+    if (checkoutKey && !/^[A-Za-z0-9_-]{16,100}$/.test(checkoutKey)) {
+      return NextResponse.json({ error: 'Invalid checkout retry key' }, { status: 400 })
+    }
+    if (cartItemIds && !checkoutKey) {
+      return NextResponse.json({ error: 'A checkout retry key is required for selected cart lines.' }, { status: 400 })
+    }
+    const checkoutRequestHash = checkoutKey
+      ? createHash('sha256').update(JSON.stringify({ endpoint: 'orders', ...parsed.data })).digest('hex')
+      : null
+    // Replay is deliberately before address/cart lookups: a committed
+    // checkout consumed its cart lines and the address may since be edited.
+    const replay = async () => {
+      if (!checkoutKey) return null
+      const existing = await db.orders.findUnique({ where: { buyerId_checkoutKey: { buyerId, checkoutKey } },
+        select: { checkoutRequestHash: true, checkoutReceipt: true } })
+      if (!existing) return null
+      if (existing.checkoutRequestHash !== checkoutRequestHash || !existing.checkoutReceipt) {
+        return NextResponse.json({ error: 'This checkout retry key belongs to a different order intent.' }, { status: 409 })
+      }
+      return NextResponse.json(JSON.parse(existing.checkoutReceipt), { status: 200 })
+    }
+    const previous = await replay()
+    if (previous) return previous
+
     // Validate shipping address belongs to this buyer — and CAPTURE it for
     // the order's immutable snapshot (Task 87): addresses are user-deletable,
     // the FK is SetNull, so without this a deleted address would erase the
@@ -244,6 +286,21 @@ export async function POST(request: NextRequest) {
       // Atomic creation — pricing, stock and the order itself all resolve
       // inside ONE transaction, so nothing is ever half-written.
       const order = await db.$transaction(async (tx) => {
+        // Verify the exact selection against the authenticated buyer's
+        // current cart inside the order transaction; a stale line or change
+        // on another device cannot silently substitute another quantity.
+        if (cartItemIds) {
+          const selected = await tx.cartItems.findMany({
+            where: { id: { in: cartItemIds }, cart: { buyerId } },
+            select: { id: true, productId: true, variantId: true, quantity: true }
+          })
+          const requested = new Map(items.map(i => [lineKey(i), i.quantity]))
+          if (selected.length !== cartItemIds.length ||
+              selected.some(row => requested.get(lineKey(row)) !== roundQty(row.quantity)) ||
+              new Set(selected.map(lineKey)).size !== selected.length) {
+            throw new CheckoutSelectionError('Your selected cart lines changed. Return to the cart and review the latest items.')
+          }
+        }
         // Group items by the supplier recorded on each PRODUCT row (never a
         // client-sent supplierId — anti-manipulation) and price every line
         // with the canonical wholesale pricing rule.
@@ -606,6 +663,10 @@ export async function POST(request: NextRequest) {
             })
           }
         }
+        if (cartItemIds && Object.keys(supplierGroups).some(id => !shippingChoices?.some(choice => choice.supplierId === id)) && acceptSeparateShipping !== true) {
+          throw new ShippingChoiceError('Confirm that unquoted shipping will be arranged and paid separately with the supplier.', 400)
+        }
+
         // The ORDER total = goods after coupon + quoted shipping − any
         // free-delivery voucher discount. Every downstream payment math
         // (wallet-pay below, payment-submit default, seller/admin verify)
@@ -664,6 +725,8 @@ export async function POST(request: NextRequest) {
             paymentStatus: wantsWallet ? 'paid' : 'unpaid',
             shippingAddressId,
             shippingAddressSnapshot,
+            checkoutKey: checkoutKey || null,
+            checkoutRequestHash,
           },
         })
 
@@ -837,14 +900,16 @@ export async function POST(request: NextRequest) {
             // (never the pre-read row — another concurrent order could have
             // decremented between the findUnique and this write). Reads are
             // sequential, so the last write per product wins the map entry.
-            const updatedProduct = await tx.products.update({
-              where: { id: item.productId },
-              data: {
-                stockQuantity: { decrement: item.quantity },
-                soldCount: { increment: item.quantity },
-              },
-              select: { stockQuantity: true, soldCount: true },
+            const affectedProduct = await tx.products.updateMany({
+              where: { id: item.productId, stockQuantity: { gte: item.quantity } },
+              data: { stockQuantity: { decrement: item.quantity }, soldCount: { increment: item.quantity } },
             })
+            const updatedProduct = await tx.products.findUniqueOrThrow({
+              where: { id: item.productId }, select: { stockQuantity: true, soldCount: true },
+            })
+            if (affectedProduct.count !== 1) {
+              throw new VariantStockError('Insufficient remaining product stock', updatedProduct.stockQuantity)
+            }
             stockFeed.set(item.productId, {
               stockQuantity: updatedProduct.stockQuantity,
               unit: item.unit,
@@ -861,13 +926,59 @@ export async function POST(request: NextRequest) {
           await holdEscrowInTx(tx, newOrder.id, buyerId)
         }
 
-        // Clear cart
-        const cart = await tx.carts.findFirst({ where: { buyerId } })
-        if (cart) {
-          await tx.cartItems.deleteMany({ where: { cartId: cart.id } })
+        // Selected cart rows are consumed in the same transaction as stock
+        // and money. Legacy callers only consume matching purchased quantities
+        // and cannot erase the rest of the cart.
+        if (cartItemIds) {
+          const cleared = await tx.cartItems.deleteMany({ where: { id: { in: cartItemIds }, cart: { buyerId } } })
+          if (cleared.count !== cartItemIds.length) throw new CheckoutSelectionError('Cart changed during checkout. Review the cart.')
+        } else {
+          for (const item of items) {
+            const matching = await tx.cartItems.findFirst({
+              where: { cart: { buyerId }, productId: item.productId, variantId: item.variantId ?? null },
+            })
+            if (!matching) continue
+            if (matching.quantity <= item.quantity) await tx.cartItems.delete({ where: { id: matching.id } })
+            else await tx.cartItems.update({ where: { id: matching.id }, data: { quantity: roundQty(matching.quantity - item.quantity) } })
+          }
         }
 
-        return { order: newOrder, sellerFeed, stockFeed, walletPaymentId, manualPaymentId, paymentMethod: effectiveMethod, appliedCoupon, appliedPromotion, shippingLegs, shippingFee, poolSavingsTotal, shippingDiscount }
+        await snapshotOrderFinancials(tx, newOrder.id)
+
+        const receipt = {
+        success: true,
+        data: {
+          orderId: newOrder.id,
+          orderNumber: newOrder.orderNumber,
+          totalAmount: newOrder.totalAmount,
+          // Task 95: the honest receipt — what shipping was quoted, and the
+          // per-shipment legs the buyer picked.
+          shippingFee: shippingFee,
+          shippingLegs: shippingLegs,
+          paymentStatus: newOrder.paymentStatus,
+          subOrdersCount: sellerFeed.length,
+          walletPaymentId: walletPaymentId,
+          // t194: the honest receipt — WHICH payment method the buyer chose,
+          // and the pending payment row awaiting verification (manual legs).
+          paymentMethod: effectiveMethod,
+          manualPaymentId: manualPaymentId,
+          // Task 74: the honest receipt — what the coupon actually took off.
+          couponApplied: appliedCoupon,
+          // Task 144: the honest receipt — what the free-delivery voucher
+          // took off the quoted shipping.
+          shippingDiscount: shippingDiscount > 0 ? { amount: shippingDiscount } : null,
+          // Task 100: the honest receipt — the campaign that applied, and
+          // the ৳ it actually took off (buyer-paid truth).
+          promotionApplied: appliedPromotion,
+          // Task 141: the honest receipt — what the completed group pools
+          // actually took off this order.
+          groupPoolDiscount: poolSavingsTotal > 0 ? { amount: poolSavingsTotal } : null,
+        },
+      }
+        if (checkoutKey) {
+          await tx.orders.update({ where: { id: newOrder.id }, data: { checkoutReceipt: JSON.stringify(receipt) } })
+        }
+        return { order: newOrder, sellerFeed, stockFeed, walletPaymentId, manualPaymentId, paymentMethod: effectiveMethod, appliedCoupon, appliedPromotion, shippingLegs, shippingFee, poolSavingsTotal, shippingDiscount, receipt }
       })
 
       // Real-time (Task 51-a): every seller with a slice of this order gets a
@@ -975,37 +1086,16 @@ export async function POST(request: NextRequest) {
         )
       }
 
-      return NextResponse.json({
-        success: true,
-        data: {
-          orderId: order.order.id,
-          orderNumber: order.order.orderNumber,
-          totalAmount: order.order.totalAmount,
-          // Task 95: the honest receipt — what shipping was quoted, and the
-          // per-shipment legs the buyer picked.
-          shippingFee: order.shippingFee,
-          shippingLegs: order.shippingLegs,
-          paymentStatus: order.order.paymentStatus,
-          subOrdersCount: order.sellerFeed.length,
-          walletPaymentId: order.walletPaymentId,
-          // t194: the honest receipt — WHICH payment method the buyer chose,
-          // and the pending payment row awaiting verification (manual legs).
-          paymentMethod: order.paymentMethod,
-          manualPaymentId: order.manualPaymentId,
-          // Task 74: the honest receipt — what the coupon actually took off.
-          couponApplied: order.appliedCoupon,
-          // Task 144: the honest receipt — what the free-delivery voucher
-          // took off the quoted shipping.
-          shippingDiscount: order.shippingDiscount > 0 ? { amount: order.shippingDiscount } : null,
-          // Task 100: the honest receipt — the campaign that applied, and
-          // the ৳ it actually took off (buyer-paid truth).
-          promotionApplied: order.appliedPromotion,
-          // Task 141: the honest receipt — what the completed group pools
-          // actually took off this order.
-          groupPoolDiscount: order.poolSavingsTotal > 0 ? { amount: order.poolSavingsTotal } : null,
-        },
-      }, { status: 201 })
+      return NextResponse.json(order.receipt, { status: 201 })
     } catch (txError) {
+      // An overlapping retry might have committed while this transaction
+      // was waiting for a lock. A committed receipt also covers notification
+      // failures that happen *after* the transaction.
+      const committed = await replay()
+      if (committed) return committed
+      if (txError instanceof CheckoutSelectionError) {
+        return NextResponse.json({ error: txError.message }, { status: 409 })
+      }
       if (txError instanceof VariantStockError) {
         return NextResponse.json(
           { error: txError.message, available: txError.available },

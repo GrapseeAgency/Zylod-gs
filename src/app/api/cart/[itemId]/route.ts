@@ -2,6 +2,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
+import { roundQty } from '@/lib/product-contract'
 
 export async function PUT(
   request: NextRequest,
@@ -22,10 +23,10 @@ export async function PUT(
   try {
     itemId = (await params).itemId
     const body = await request.json()
-    const quantity = Number(body.quantity)
+    const quantity = roundQty(Number(body.quantity))
 
-    if (!Number.isFinite(quantity) || quantity < 1) {
-      return NextResponse.json({ error: 'quantity must be a number of at least 1' }, { status: 400 })
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return NextResponse.json({ error: 'quantity must be positive' }, { status: 400 })
     }
     if (quantity > 10000) {
       return NextResponse.json({ error: 'Quantity exceeds the 10,000 per-line limit' }, { status: 400 })
@@ -35,9 +36,21 @@ export async function PUT(
     // not-exists and not-yours — no cross-buyer probing).
     const cartItem = await db.cartItems.findFirst({
       where: { id: itemId, cart: { buyerId: authResult.user.id } },
+      include: { product: true, variant: true },
     })
     if (!cartItem) {
       return NextResponse.json({ error: 'Cart item not found' }, { status: 404 })
+    }
+
+    const { product, variant } = cartItem
+    if (!product.isActive || !product.isApproved) {
+      return NextResponse.json({ error: 'Product is not available' }, { status: 409 })
+    }
+    if (quantity < product.moq || (product.maxOrderQty != null && quantity > product.maxOrderQty)) {
+      return NextResponse.json({ error: 'Quantity is outside the wholesale order limits', moq: product.moq, maxOrderQty: product.maxOrderQty }, { status: 422 })
+    }
+    if (quantity > Math.min(product.stockQuantity, variant?.stockQuantity ?? product.stockQuantity)) {
+      return NextResponse.json({ error: 'Quantity exceeds current stock' }, { status: 409 })
     }
 
     const updated = await db.cartItems.update({

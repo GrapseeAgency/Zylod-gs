@@ -286,7 +286,7 @@ export function SearchResultsPage() {
         priceTiers: product.priceTiers,
         quantity: product.moq,
       })
-      addItem({
+      const added = await addItem({
         id: `cart-${product.id}-${Date.now()}`,
         productId: product.id,
         productName: product.name,
@@ -309,6 +309,7 @@ export function SearchResultsPage() {
         basePrice: product.basePrice,
         variantPriceOverride: null,
       })
+      if (!added) return
       // One server sync so authenticated buyers see the cart the API priced.
       const authStorage = typeof window !== 'undefined'
         ? JSON.parse(window.localStorage.getItem('b2b-auth-storage') || '{}')

@@ -569,7 +569,7 @@ function DesktopProductDetailPage() {
   const stockStatus = getStockStatus(currentVariantStock, maxStock, stockAlertThreshold)
   const deliveryDays = currentVariantStock === 0 ? 21 : currentVariantStock < maxStock * 0.2 ? 10 : 5
 
-  const handleAddToCart = () => {
+  const handleAddToCart = async () => {
     if (!product) return
     // t195 ACCOUNT WALL: the cart is account-scoped (server-synced, MOQ
     // enforcement, order history). A guest tapping Add to Cart gets the
@@ -584,7 +584,7 @@ function DesktopProductDetailPage() {
       ? product.variants.find(v => v.id === selectedVariantId)
       : null
 
-    addItem({
+    const added = await addItem({
       id: `cart-${product.id}-${selectedVariantId || 'default'}-${Date.now()}`,
       productId: product.id,
       productName: product.name,
@@ -613,6 +613,7 @@ function DesktopProductDetailPage() {
         pricePerUnit: t.pricePerUnit,
       })) || [],
     })
+    if (!added) return
     setAddedToCart(true)
     toast({ title: 'Added to Cart', description: `${quantity} ${unit} of ${productName} added` })
     setTimeout(() => setAddedToCart(false), 2000)
@@ -1075,7 +1076,7 @@ function DesktopProductDetailPage() {
                 className="flex-1 h-12 text-base font-semibold"
                 size="lg"
                 onClick={handleAddToCart}
-                disabled={currentVariantStock === 0 || quantity < moq}
+                disabled={currentVariantStock === 0 || quantity < moq || quantity > currentVariantStock || (product.maxOrderQty != null && quantity > product.maxOrderQty)}
                 style={{ backgroundColor: RED }}
               >
                 <ShoppingCart className="h-5 w-5 mr-2" />
@@ -1085,7 +1086,7 @@ function DesktopProductDetailPage() {
                 className="flex-1 h-14 text-base font-semibold text-white"
                 size="lg"
                 onClick={handleBuyNow}
-                disabled={currentVariantStock === 0 || quantity < moq}
+                disabled={currentVariantStock === 0 || quantity < moq || quantity > currentVariantStock || (product.maxOrderQty != null && quantity > product.maxOrderQty)}
                 style={{ backgroundColor: GREEN }}
               >
                 <Zap className="h-5 w-5 mr-2" />
@@ -1755,7 +1756,7 @@ function DesktopProductDetailPage() {
                 className="h-12 px-8 text-base font-bold text-white shrink-0"
                 size="lg"
                 onClick={handleBuyNow}
-                disabled={currentVariantStock === 0 || quantity < moq}
+                disabled={currentVariantStock === 0 || quantity < moq || quantity > currentVariantStock || (product.maxOrderQty != null && quantity > product.maxOrderQty)}
                 style={{ backgroundColor: GREEN }}
               >
                 <Zap className="h-5 w-5 mr-2" />

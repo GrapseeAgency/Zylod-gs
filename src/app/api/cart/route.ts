@@ -238,6 +238,9 @@ export async function POST(request: NextRequest) {
       // Update quantity — merged line re-checks stock so repeated adds can
       // never push a line past real availability.
       const newQty = roundQty(existingItem.quantity + safeQuantity)
+      if (newQty > 10000 || (product.maxOrderQty != null && newQty > product.maxOrderQty)) {
+        return NextResponse.json({ error: 'Merged quantity exceeds the maximum order quantity', maxOrderQty: product.maxOrderQty }, { status: 422 })
+      }
       if (newQty > availableStock) {
         return NextResponse.json(
           { error: 'Quantity exceeds available stock', stockAvailable: availableStock },

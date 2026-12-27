@@ -73,7 +73,14 @@ interface SupplierGroup {
 export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
-  const { items, clearCart } = useCartStore()
+  const { items: allItems, syncing, isSynced, syncError } = useCartStore()
+  const ids = useMemo(() => (_pageParams?.cartItems || '').split(',').filter(Boolean), [_pageParams?.cartItems])
+  const items = useMemo(() => allItems.filter(item => ids.includes(item.id)), [allItems, ids])
+  const selectionValid = ids.length > 0 && items.length === ids.length
+  const attempt = _pageParams?.attempt || ''
+  const submittingRef = useRef(false)
+  const [separateShippingAccepted, setSeparateShippingAccepted] = useState(false)
+  const [pendingIntent, setPendingIntent] = useState<{ key: string; body: string } | null>(null)
 
   const [submitting, setSubmitting] = useState(false)
   const [orderPlaced, setOrderPlaced] = useState(false)
@@ -106,6 +113,22 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   // phone). The server enforces the identical rule (403) — this only keeps
   // the UI honest instead of letting the buyer hit a wall after submitting.
   const { user } = useAuthStore()
+  const pendingStorageKey = user?.id && attempt ? 'zylod-checkout-pending:' + user.id + ':' + attempt : ''
+  useEffect(() => {
+    if (!user?.id) return
+    void useCartStore.getState().syncWithApi(user.id)
+    if (pendingStorageKey) {
+      try { setPendingIntent(JSON.parse(sessionStorage.getItem(pendingStorageKey) || 'null')) }
+      catch { setPendingIntent(null) }
+    }
+  }, [user?.id, pendingStorageKey])
+  useEffect(() => {
+    setSeparateShippingAccepted(false)
+  }, [ids, selectedAddressId])
+  const forgetIntent = () => {
+    if (pendingStorageKey) try { sessionStorage.removeItem(pendingStorageKey) } catch {}
+    setPendingIntent(null)
+  }
   const codLocked = user?.userType === 'buyer' && !user.isEmailVerified && !user.isPhoneVerified
 
   // Task 74: coupon application — the API honors couponCode and now refuses
@@ -288,6 +311,9 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     [supplierGroups, quotes, shippingChoices]
   )
   const hasShippingChoice = supplierGroups.some((g) => !!shippingChoices[g.supplierId])
+  const hasOpenShipping = supplierGroups.some(g => !shippingChoices[g.supplierId])
+  const waitingForQuotes = supplierGroups.some(g => g.weightKg != null &&
+    (!quotes[g.supplierId] || quotes[g.supplierId].loading))
   const orderTotal = subtotal + shippingFee
   // Task 131: the ONE payable number every money label on this page quotes —
   // goods + shipping − the validated coupon discount (server re-confirms at
@@ -350,55 +376,64 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
 
   const handlePlaceOrder = async () => {
     setError('')
-    if (items.length === 0) {
-      setError('Your cart is empty — add products before placing an order.')
+    if (submittingRef.current) return
+    if (!pendingIntent && (!selectionValid || !isSynced || syncing || !attempt)) {
+      setError('Your selected cart lines need to be reviewed again.')
       return
     }
-    if (!selectedAddress) {
+    if (!pendingIntent && !selectedAddress) {
       setError('Select a real shipping address before placing the order.')
       return
     }
     // t194: a payment method is MANDATORY — the zero-decision unpaid order
     // path is closed at the UI exactly as it is at the API.
-    if (!paymentMethod) {
+    if (!pendingIntent && !paymentMethod) {
       setError('Select a payment method — wallet, bank transfer, mobile banking or cash on delivery.')
       return
     }
     // t196: COD is verification-gated — the UI mirrors the server's 403.
-    if (paymentMethod === 'cod' && codLocked) {
+    if (!pendingIntent && paymentMethod === 'cod' && codLocked) {
       setError('Cash on Delivery requires a verified account — verify your email or phone in your profile first.')
       return
     }
+    if (!pendingIntent && (waitingForQuotes || (hasOpenShipping && !separateShippingAccepted))) {
+      setError('Review shipping and explicitly accept any shipping that is to be arranged separately.')
+      return
+    }
+    if (!pendingIntent && items.some(item => item.pricingIssue)) {
+      setError('One or more selected products are unavailable. Return to the cart.')
+      return
+    }
+    const intent = pendingIntent ?? {
+      key: crypto.randomUUID(),
+      body: JSON.stringify({
+        shippingAddressId: selectedAddress?.id,
+        paymentMethod,
+        couponCode: couponApplied?.code,
+        shippingChoices: Object.entries(shippingChoices).filter(([sid]) => supplierGroups.some(g => g.supplierId === sid)).map(([supplierId, methodId]) => ({ supplierId, methodId })),
+        acceptSeparateShipping: separateShippingAccepted,
+        cartItemIds: items.map(i => i.id),
+        items: items.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity })),
+      })
+    }
+    // Retain the exact request across a network error/reload. A retry never
+    // submits a changed basket, which could otherwise create two orders.
+    setPendingIntent(intent)
+    if (pendingStorageKey) try { sessionStorage.setItem(pendingStorageKey, JSON.stringify(intent)) } catch {}
+    submittingRef.current = true
     setSubmitting(true)
     try {
       const res = await fetch('/api/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': intent.key },
         credentials: 'include',
-        body: JSON.stringify({
-          shippingAddressId: selectedAddress.id,
-          paymentMethod,
-          couponCode: couponApplied?.code,
-          // Task 95: (supplierId, methodId) pairs only — never a price. The
-          // server re-quotes every shipment against the live rate book.
-          ...(hasShippingChoice
-            ? {
-                shippingChoices: Object.entries(shippingChoices).map(([supplierId, methodId]) => ({
-                  supplierId,
-                  methodId,
-                })),
-              }
-            : {}),
-          items: items.map((i) => ({
-            productId: i.productId,
-            variantId: i.variantId || null,
-            quantity: i.quantity,
-            supplierId: i.supplierId,
-          })),
-        }),
+        body: intent.body,
       })
       const data = await res.json().catch(() => null)
 
+      // Definitive domain rejection permits a new order attempt. Network
+      // failures/5xx/429 may have an ambiguous outcome; retain exact intent.
+      if (res.status >= 400 && res.status < 500 && ![401, 429].includes(res.status)) forgetIntent()
       if (res.status === 401) {
         setNeedsAuth(true)
         setError(data?.error || 'Your session has expired. Sign in again to place this order.')
@@ -437,7 +472,8 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       }
 
       // Real order created server-side — wallet-paid orders land PAID.
-      clearCart()
+      forgetIntent()
+      if (user?.id) await useCartStore.getState().syncWithApi(user.id)
       setPlacedOrder({
         orderNumber: data.data.orderNumber,
         paymentStatus: data.data.paymentStatus,
@@ -451,8 +487,9 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       })
       setOrderPlaced(true)
     } catch {
-      setError('Network error while placing the order. Check your connection and retry.')
+      setError('No order confirmation was received. Retry the same checkout attempt to avoid duplicate orders.')
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
@@ -558,6 +595,24 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         </div>
       </div>
     )
+  }
+
+  if (pendingIntent) {
+    return <main className="max-w-lg mx-auto p-6 space-y-4 text-center" aria-live="polite">
+      <h1 className="text-xl font-bold">Confirm your last checkout attempt</h1>
+      <p>The exact order request is saved in this browser. Retry it to recover the original receipt or finish that same order, without placing it twice.</p>
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      <Button disabled={submitting} onClick={handlePlaceOrder}>{submitting ? 'Checking order…' : 'Retry same order'}</Button>
+      <Button variant="outline" onClick={() => navigate('orders')}>View my orders</Button>
+    </main>
+  }
+  if (!isSynced || syncing) {
+    return <main className="max-w-lg mx-auto p-6 text-center space-y-4"><p>{syncError || 'Checking your selected cart lines…'}</p>
+      <Button disabled={syncing} onClick={() => user?.id && void useCartStore.getState().syncWithApi(user.id)}>Refresh selection</Button>
+      <Button variant="outline" onClick={() => navigate('cart')}>Back to cart</Button></main>
+  }
+  if (!selectionValid || !attempt) {
+    return <main className="max-w-lg mx-auto p-6 text-center space-y-4"><h1 className="text-xl font-bold">Choose the items to order</h1><p>Your selection is missing or changed. Review the latest cart before checking out.</p><Button onClick={() => navigate('cart')}>Back to cart</Button></main>
   }
 
   // ─── Empty cart — honest state, no fake product ───
@@ -998,14 +1053,14 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
             <div className="flex justify-between">
               <span>Shipping</span>
               <span className={`font-semibold ${hasShippingChoice && shippingFee === 0 ? 'text-emerald-600' : 'text-slate-800 dark:text-neutral-200'}`}>
-                {hasShippingChoice ? (shippingFee === 0 ? 'Free' : formatPrice(shippingFee)) : 'Settled with supplier'}
+                {hasOpenShipping ? (hasShippingChoice ? formatPrice(shippingFee) + ' + separate shipping' : 'To arrange separately') : (shippingFee === 0 ? 'Free' : formatPrice(shippingFee))}
               </span>
             </div>
           </div>
 
           <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 space-y-1.5">
             <div className="flex justify-between items-baseline">
-              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">{hasShippingChoice ? 'Total (goods + shipping)' : 'Goods total'}</span>
+              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">{hasOpenShipping ? 'Total excluding separate shipping' : 'Total (goods + shipping)'}</span>
               <div className="text-xl md:text-2xl font-black text-primary">
                 {formatPrice(payableTotal)}
               </div>
@@ -1069,6 +1124,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
               <p className="text-[10px] font-bold text-red-600 leading-relaxed" role="alert">{couponError}</p>
             )}
           </div>
+          {hasOpenShipping && (
+            <label className="flex gap-3 items-start text-sm leading-relaxed py-2 border-t border-border">
+              <input type="checkbox" className="h-5 w-5 mt-0.5 accent-primary shrink-0" checked={separateShippingAccepted} onChange={e => setSeparateShippingAccepted(e.target.checked)} />
+              I understand the total excludes some shipping charges. I agree to arrange and pay those shipping charges separately with the relevant suppliers.
+            </label>
+          )}
           <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
             Prices are recalculated from the live database when the order is placed. Stock and MOQ
             are enforced server-side.
@@ -1080,7 +1141,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         <div className="lg:col-span-2">
         <Button
           onClick={handlePlaceOrder}
-          disabled={submitting || addressesLoading || !selectedAddress}
+          disabled={submitting || addressesLoading || !selectedAddress || waitingForQuotes || (hasOpenShipping && !separateShippingAccepted) || items.some(i => i.pricingIssue)}
           className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md mt-2 lg:mt-0"
         >
           {submitting ? (

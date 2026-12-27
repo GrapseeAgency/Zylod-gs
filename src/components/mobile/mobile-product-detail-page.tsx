@@ -315,7 +315,7 @@ export function MobileProductDetailPage() {
   // The strip's urgency thresholds ride the product's own setting.
   const stockAlertThreshold = product?.stockAlertThreshold ?? LOW_STOCK_THRESHOLD_DEFAULT
 
-  const handleAddToCart = useCallback(() => {
+  const handleAddToCart = useCallback(async () => {
     if (!product) return
     // t195 ACCOUNT WALL: guests cannot build a cart. Sign-in nudge, no item
     // stored — the cart is account-scoped (server sync, MOQ, checkout).
@@ -361,7 +361,7 @@ export function MobileProductDetailPage() {
       weightKg: product.weightKg ?? null,
       priceTiers: product.priceTiers?.map(t => ({ minQty: t.minQty, maxQty: t.maxQty, pricePerUnit: t.pricePerUnit })) || [],
     }
-    addItem(item)
+    if (!await addItem(item)) return
     setJustAdded(true)
     setTimeout(() => setJustAdded(false), 2000)
     if (alreadyInCart) {

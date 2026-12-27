@@ -528,6 +528,11 @@ model orders {
   shippingAddressSnapshot String?
   // Immutable line prices and order-time document identities; null for legacy orders.
   financialSnapshot       String?
+  // Buyer-scoped checkout attempt. The fingerprint binds an attempt to
+  // the exact order intent; the immutable receipt supports safe retries.
+  checkoutKey             String?
+  checkoutRequestHash     String?
+  checkoutReceipt         String?
   placedAt                DateTime @default(now())
   createdAt               DateTime @default(now())
 
@@ -543,6 +548,7 @@ model orders {
   // Inspection
   inspectionRequests inspectionRequests[]
 
+  @@unique([buyerId, checkoutKey])
   @@index([buyerId])
   @@index([orderNumber])
   @@index([paymentStatus])

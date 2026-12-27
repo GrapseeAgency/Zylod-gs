@@ -24,7 +24,7 @@ import {
    ══════════════════════════════════════════════════════════════ */
 export function CartPage() {
   const { navigate, goBack } = useNavigationStore()
-  const { items, removeItem, updateQuantity } = useCartStore()
+  const { items, removeItem, updateQuantity, syncing, isSynced, syncError } = useCartStore()
   const { formatPrice } = useCurrencyStore()
 
   /* ─── Server-cart hydration on mount ───
@@ -48,14 +48,14 @@ export function CartPage() {
   const isAuthed = useAuthStore((s) => s.isAuthenticated)
 
   /* ─── Selection state: everything selected by default ─── */
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null)
 
   const isSelected = (id: string) =>
-    selectedIds.size === 0 ? true : selectedIds.has(id)
+    selectedIds === null || selectedIds.has(id)
 
   const toggleItem = (id: string) => {
     setSelectedIds((prev) => {
-      const next = new Set(prev.size === 0 ? items.map((i) => i.id) : prev)
+      const next = new Set(prev === null ? items.map((i) => i.id) : prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
@@ -65,7 +65,7 @@ export function CartPage() {
   const allSelected = items.length > 0 && items.every((i) => isSelected(i.id))
 
   const toggleAll = () => {
-    setSelectedIds(allSelected ? new Set() : new Set(items.map((i) => i.id)))
+    setSelectedIds(allSelected ? new Set() : null)
   }
 
   /* ─── Selected items drive the summary ───
@@ -98,22 +98,16 @@ export function CartPage() {
     if (!isNaN(parsed)) updateQuantity(item.id, Math.max(item.moq || 1, Math.round(parsed * 100) / 100))
   }
 
-  const handleRemove = (item: CartItemData) => {
-    removeItem(item.id)
-    toast.success('Removed from cart', { description: item.productName })
+  const handleRemove = async (item: CartItemData) => {
+    if (await removeItem(item.id)) toast.success('Removed from cart', { description: item.productName })
+  }
+  const beginCheckout = (lines: CartItemData[]) => {
+    if (!isSynced || syncing || !lines.length) return
+    navigate('checkout', { cartItems: lines.map(i => i.id).join(','), attempt: crypto.randomUUID() })
   }
 
   /* Buy a single product — bypasses everything else in the cart */
-  const buyThisOnly = (item: CartItemData) => {
-    navigate('buy-now', {
-      productId: item.productId,
-      productName: item.productName,
-      unitPrice: String(item.unitPrice),
-      quantity: String(item.quantity),
-      image: item.productImage || '',
-      supplierName: item.supplierName,
-    })
-  }
+  const buyThisOnly = (item: CartItemData) => beginCheckout([item])
 
   /* Task 55-c: bundle line label ONLY — '× N bundles (N×B pcs)' when the line
      carries bundleSize > 1. Display depth only: totals/pricing unchanged. */
@@ -164,6 +158,14 @@ export function CartPage() {
         </main>
       </div>
     )
+  }
+
+  if (!isSynced) {
+    return <div className="mx-auto max-w-lg p-8 text-center space-y-4" aria-live="polite">
+      <h1 className="text-lg font-bold">Your cart</h1>
+      <p>{syncing ? 'Loading your latest cart…' : syncError || 'Your cart needs to be refreshed.'}</p>
+      {!syncing && <Button onClick={() => { const id = useAuthStore.getState().user?.id; if (id) void useCartStore.getState().syncWithApi(id) }}>Refresh cart</Button>}
+    </div>
   }
 
   /* ─── Empty state ─── */
@@ -220,9 +222,9 @@ export function CartPage() {
           <p className="text-xs md:text-sm text-muted-foreground">
             {items.length} product{items.length !== 1 ? 's' : ''} · {selectedItems.length} selected
           </p>
-          {selectedIds.size > 0 && selectedItems.length < items.length && (
+          {selectedIds !== null && selectedItems.length < items.length && (
             <button
-              onClick={() => setSelectedIds(new Set())}
+              onClick={() => setSelectedIds(null)}
               className="text-[11px] font-semibold text-primary"
             >
               Select all for checkout
@@ -292,6 +294,7 @@ export function CartPage() {
                         {/* Stepper */}
                         <div className="flex items-center border border-border rounded-xl bg-background p-1">
                           <button
+                            disabled={syncing || item.quantity <= item.moq}
                             onClick={() => handleQtyChange(item, -1)}
                             className="w-7 h-7 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
                             aria-label="Decrease quantity"
@@ -299,13 +302,17 @@ export function CartPage() {
                             <Minus className="h-3 w-3" />
                           </button>
                           <input
-                            value={item.quantity}
-                            onChange={(e) => handleQtyInput(item, e.target.value)}
+                            defaultValue={item.quantity}
+                            key={item.id + ":" + item.quantity}
+                            disabled={syncing}
+                            onBlur={(e) => { if (Number(e.target.value) !== item.quantity) handleQtyInput(item, e.target.value) }}
+                            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }}
                             inputMode="decimal"
                             className="w-12 text-center text-xs font-bold tabular-nums bg-transparent outline-none"
                             aria-label="Quantity"
                           />
                           <button
+                            disabled={syncing || (item.maxOrderQty != null && item.quantity >= item.maxOrderQty)}
                             onClick={() => handleQtyChange(item, 1)}
                             className="w-7 h-7 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
                             aria-label="Increase quantity"
@@ -373,8 +380,8 @@ export function CartPage() {
                 <div className="text-lg font-black text-primary leading-none">{formatPrice(subtotal)}</div>
               </div>
               <Button
-                onClick={() => selectedItems.length > 0 ? navigate('checkout') : toast.error('Select at least one item')}
-                disabled={selectedItems.length === 0}
+                onClick={() => beginCheckout(selectedItems)}
+                disabled={selectedItems.length === 0 || syncing || !isSynced}
                 className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs flex items-center justify-center gap-2"
               >
                 <Lock className="h-4 w-4" />
@@ -416,8 +423,8 @@ export function CartPage() {
               <div className="text-lg font-black text-primary leading-none">{formatPrice(subtotal)}</div>
             </div>
             <Button
-              onClick={() => selectedItems.length > 0 ? navigate('checkout') : toast.error('Select at least one item')}
-              disabled={selectedItems.length === 0}
+              onClick={() => beginCheckout(selectedItems)}
+              disabled={selectedItems.length === 0 || syncing || !isSynced}
               className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-md"
             >
               <Lock className="h-4 w-4" />

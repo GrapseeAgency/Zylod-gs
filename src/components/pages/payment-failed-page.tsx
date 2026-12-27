@@ -142,7 +142,7 @@ export function PaymentFailedPage() {
 
                 <div className="flex gap-2">
                   <Button
-                    onClick={() => navigate('checkout', { orderId: item.orderId })}
+                    onClick={() => navigate('order-detail', { orderId: item.orderId })}
                     className="flex-1 bg-primary hover:bg-primary/90 text-white font-bold h-10 rounded-xl text-xs flex items-center justify-center gap-1.5"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
