@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 
-type Filters = { search: string; status: string; kind: 'buyer' | 'supplier' }
+type Filters = { search: string; status: string; kind: 'buyer' | 'supplier' | 'buyer_query' | 'supplier_query' }
 export type HistoryPaging = { page: number; limit: number; cursor: string | null }
 
 export function positivePageParam(raw: string | null, fallback: number, max: number) {
@@ -9,16 +9,20 @@ export function positivePageParam(raw: string | null, fallback: number, max: num
   return Number.isSafeInteger(value) && value > 0 ? Math.min(value, max) : fallback
 }
 
+function cursorVersion(kind: Filters['kind']) {
+  return kind === 'buyer' ? 1 : kind === 'supplier' ? 'supplier_quote_v1' : kind === 'buyer_query' ? 'buyer_query_v1' : 'supplier_query_v1'
+}
+
 function encodeCursor(id: string, { search, status, kind }: Filters) {
   // A position, not a credential. The row is resolved again within the
   // caller's current query/status selection before it can be used.
-  return Buffer.from(JSON.stringify([kind === 'buyer' ? 1 : 'supplier_quote_v1', id, search, status])).toString('base64url')
+  return Buffer.from(JSON.stringify([cursorVersion(kind), id, search, status])).toString('base64url')
 }
 function cursorId(token: string, { search, status, kind }: Filters) {
   try {
     if (!/^[A-Za-z0-9_-]+$/.test(token)) return null
     const value: unknown = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'))
-    return Array.isArray(value) && value.length === 4 && value[0] === (kind === 'buyer' ? 1 : 'supplier_quote_v1') &&
+    return Array.isArray(value) && value.length === 4 && value[0] === (cursorVersion(kind)) &&
       typeof value[1] === 'string' && value[1] && value[2] === search && value[3] === status ? value[1] as string : null
   } catch { return null }
 }

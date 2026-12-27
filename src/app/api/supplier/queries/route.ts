@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { privateInquiryPage } from '@/lib/private-inquiry-page'
 import { parseFiledQueryContext } from '@/lib/private-query-history'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -28,16 +29,17 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
     }
 
-    const status = request.nextUrl.searchParams.get('status')
-
-    // NOTE: sellerCustomerQueries has NO Prisma relation to users/products
-    // (only plain FK strings), so buyer + product names are resolved with
-    // two explicit lookups instead of an include.
-    const queries = await db.sellerCustomerQueries.findMany({
-      where: { supplierId: profile.id, ...(status ? { status } : {}) },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: 100,
-    })
+    const found = await db.$transaction(async tx => {
+      const window = await privateInquiryPage(tx, request.nextUrl.searchParams, { supplierId: profile.id })
+      if (!window) return null
+      const queries = await tx.sellerCustomerQueries.findMany({
+        where: { supplierId: profile.id, id: { in: window.ids } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      })
+      return { queries, pagination: window.pagination }
+    }, { maxWait: 5000, timeout: 10000 })
+    if (!found) return NextResponse.json({ error: 'This inquiry history position no longer matches. Restart from the first page.' }, { status: 400 })
+    const { queries } = found
 
     const buyerIds = Array.from(new Set(queries.map((q) => q.buyerId)))
     const productIds = Array.from(new Set(queries.map((q) => q.productId).filter((v): v is string => v != null)))
@@ -61,6 +63,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      pagination: found.pagination,
       data: queries.map((q) => {
         const filed = parseFiledQueryContext(q.requestSnapshot)
         const buyerProfile = buyerById.get(q.buyerId)?.buyerProfile

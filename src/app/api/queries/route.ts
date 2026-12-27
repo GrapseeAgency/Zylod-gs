@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { rfqSku, type RfqSku } from '@/lib/rfq-offer'
 import { parseFiledQueryContext, queryReplyHistory, replyHistoryInclude, replyWindow } from '@/lib/private-query-history'
+import { privateInquiryPage } from '@/lib/private-inquiry-page'
 import { positivePageParam } from '@/lib/procurement-history-page'
 import { PrivateQueryError, privateQueryError, recordQueryNotice, publishQueryNotice } from '@/lib/private-query-write'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
@@ -142,19 +143,23 @@ export async function GET(request: NextRequest) {
   try {
     const queryId = request.nextUrl.searchParams.get('queryId')
     const replyPage = queryId ? positivePageParam(request.nextUrl.searchParams.get('replyPage'), 1, 40_000_000) : 1
-    const rows = await db.sellerCustomerQueries.findMany({
-      where: { buyerId: auth.user.id, ...(queryId ? { id: queryId } : {}) },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: queryId ? 1 : 100,
-      include: {
-        supplier: { select: { companyName: true } },
-        replies: { ...replyHistoryInclude, skip: (replyPage - 1) * replyWindow },
-        _count: { select: { replies: true } },
-        // NOTE: sellerCustomerQueries carries productId but has NO product
-        // relation in the schema — names resolve in a second query below.
-      },
-    })
-
+    const buyerId = auth.user.id
+    const found = await db.$transaction(async tx => {
+      const window = queryId ? null : await privateInquiryPage(tx, request.nextUrl.searchParams, { buyerId })
+      if (!queryId && !window) return null
+      const rows = await tx.sellerCustomerQueries.findMany({
+        where: { buyerId, ...(queryId ? { id: queryId } : { id: { in: window!.ids } }) },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        include: {
+          supplier: { select: { companyName: true } },
+          replies: { ...replyHistoryInclude, skip: (replyPage - 1) * replyWindow },
+          _count: { select: { replies: true } },
+        },
+      })
+      return { rows, pagination: window?.pagination }
+    }, { maxWait: 5000, timeout: 10000 })
+    if (!found) return NextResponse.json({ error: 'This inquiry history position no longer matches. Restart from the first page.' }, { status: 400 })
+    const { rows } = found
     const productIds = rows.map((r) => r.productId).filter(Boolean) as string[]
     const productRows = productIds.length
       ? await db.products.findMany({ where: { id: { in: productIds } }, select: { id: true, name: true } })
@@ -163,6 +168,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      ...(found.pagination ? { pagination: found.pagination } : {}),
       data: {
         queries: rows.map((r) => {
           const filed = parseFiledQueryContext(r.requestSnapshot)
