@@ -1,3 +1,4 @@
+import { PayoutConflict, assertUniquePayoutReference } from '@/lib/payouts'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -59,10 +60,13 @@ export async function PATCH(
       const balanceBefore = walletNow?.balance ?? 0
 
       if (action === 'reject') {
-        const updated = await tx.buyerPayouts.update({
-          where: { id },
+        const changed = await tx.buyerPayouts.updateMany({
+          where: { id, status: { in: ['pending', 'processing'] } },
           data: { status: 'failed', processedAt: new Date() },
         })
+        if(changed.count !== 1) throw new PayoutConflict('Payout already decided')
+        const updated = await tx.buyerPayouts.findUniqueOrThrow({where:{id}})
+        await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'buyer_payout_rejected',entityType:'buyerPayouts',entityId:updated.id,metadata:JSON.stringify({amount:updated.amount,method:updated.method,note:note??null})}})
         return { payout: updated, balanceBefore, newBalance: null }
       }
 
@@ -71,8 +75,10 @@ export async function PATCH(
       if (walletNow.balance < payout.amount) {
         return { insufficient: true as const, payout }
       }
-      const newBalance = walletNow.balance - payout.amount
-      await tx.wallets.update({ where: { id: walletNow.id }, data: { balance: newBalance } })
+      await assertUniquePayoutReference(tx, reference!, payout.method)
+      const debited = await tx.wallets.updateMany({ where: { id: walletNow.id, balance: { gte: payout.amount } }, data: { balance: { decrement: payout.amount } } })
+      if (debited.count !== 1) throw new PayoutConflict('Wallet balance changed; recheck available funds')
+      const newBalance = (await tx.wallets.findUniqueOrThrow({where:{id:walletNow.id},select:{balance:true}})).balance
       await tx.walletTransactions.create({
         data: {
           walletId: walletNow.id,
@@ -82,10 +88,13 @@ export async function PATCH(
           description: `Withdrawal settled (${payout.method}) · ref ${reference}${note ? ` · ${note}` : ''}`,
         },
       })
-      const updated = await tx.buyerPayouts.update({
-        where: { id },
+      const changed = await tx.buyerPayouts.updateMany({
+        where: { id, status: { in: ['pending', 'processing'] } },
         data: { status: 'completed', reference: reference ?? null, processedAt: new Date() },
       })
+        if(changed.count !== 1) throw new PayoutConflict('Payout already decided')
+        const updated = await tx.buyerPayouts.findUniqueOrThrow({where:{id}})
+      await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'buyer_payout_completed',entityType:'buyerPayouts',entityId:updated.id,metadata:JSON.stringify({amount:updated.amount,method:updated.method,reference:updated.reference,note:note??null,balanceAfter:newBalance})}})
       return { payout: updated, newBalance, balanceBefore }
     })
 
@@ -109,24 +118,6 @@ export async function PATCH(
     }
 
     const payout = result.payout
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: action === 'complete' ? 'buyer_payout_completed' : 'buyer_payout_rejected',
-        entityType: 'buyerPayouts',
-        entityId: payout.id,
-        metadata: JSON.stringify({
-          actorType: 'admin',
-          amount: payout.amount,
-          method: payout.method,
-          reference: payout.reference,
-          note: note ?? null,
-          before: { walletBalance: result.balanceBefore },
-          after: { walletBalance: result.newBalance ?? result.balanceBefore },
-        }),
-      },
-    })
-
     // REAL notification row for the buyer either way.
     await db.notifications.create({
       data: {
@@ -164,6 +155,7 @@ export async function PATCH(
           : 'Withdrawal rejected — the hold is freed, no money moved',
     })
   } catch (error) {
+    if (error instanceof PayoutConflict) return NextResponse.json({error:error.message},{status:error.status})
     console.error('Admin buyer payout decision error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

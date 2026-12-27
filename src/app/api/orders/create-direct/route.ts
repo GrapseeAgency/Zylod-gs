@@ -1,3 +1,4 @@
+import { pendingBuyerHold } from '@/lib/payouts'
 import { holdEscrowInTx } from '@/lib/escrow'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
@@ -305,23 +306,26 @@ export async function POST(request: NextRequest) {
           }
         }
         // ORDER total = goods after promotion + quoted shipping — payment math reads this.
-        const orderTotal = totalPrice - (appliedPromotion?.discount ?? 0) + shippingFee
+        const orderTotal = Math.round((totalPrice - (appliedPromotion?.discount ?? 0) + shippingFee) * 100) / 100
 
         // t194: wallet leg — guarded debit inside the same tx (race-proof
         // conditional updateMany, identical doctrine to the cart checkout).
         let walletLeg: { walletId: string; balanceAfter: number } | null = null
+        if (orderTotal <= 0) throw new WalletInsufficientError(0)
         if (paymentMethod === 'wallet') {
           const wallet = await tx.wallets.findFirst({ where: { userId: buyerId } })
-          if (!wallet || wallet.balance < orderTotal) {
-            throw new WalletInsufficientError(wallet?.balance ?? 0)
+          const held = await pendingBuyerHold(tx, buyerId)
+          const available = Math.max(0, (wallet?.balance ?? 0) - held)
+          if (!wallet || available + 1e-8 < orderTotal) {
+            throw new WalletInsufficientError(available)
           }
           const debited = await tx.wallets.updateMany({
-            where: { id: wallet.id, balance: { gte: orderTotal } },
+            where: { id: wallet.id, balance: { gte: orderTotal + held } },
             data: { balance: { decrement: orderTotal } },
           })
           if (debited.count === 0) {
             const current = await tx.wallets.findFirst({ where: { userId: buyerId } })
-            throw new WalletInsufficientError(current?.balance ?? 0)
+            throw new WalletInsufficientError(Math.max(0, (current?.balance ?? 0) - held))
           }
           walletLeg = { walletId: wallet.id, balanceAfter: wallet.balance - orderTotal }
         }
@@ -376,7 +380,7 @@ export async function POST(request: NextRequest) {
         // the order is born awaiting payment verification, never a silent
         // free order. 'cod' leaves no row (cash collected on delivery).
         let manualPaymentId: string | null = null
-        if (paymentMethod === 'bank_transfer' || paymentMethod === 'mobile_banking') {
+        if (paymentMethod === 'bank_transfer' || paymentMethod === 'mobile_banking' || paymentMethod === 'cod') {
           const manualPayment = await tx.payments.create({
             data: {
               orderId: newOrder.id,

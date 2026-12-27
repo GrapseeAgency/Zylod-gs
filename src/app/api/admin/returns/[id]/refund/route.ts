@@ -1,3 +1,4 @@
+import { PayoutConflict, assertUniquePayoutReference } from '@/lib/payouts'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -150,8 +151,7 @@ export async function POST(
       }
 
       // Record each transfer once and cap all refunds by the order's confirmed receipts.
-      const duplicate = await tx.refunds.findFirst({ where: { method, reference }, select: { id: true } })
-      if (duplicate) throw new GuardError(409, 'That transfer reference has already been recorded')
+      await assertUniquePayoutReference(tx, reference, method)
       const order = await tx.orders.findUnique({ where: { id: current.orderId }, select: { totalAmount: true } })
       if (!order) throw new GuardError(409, 'Order is missing; reconcile before recording a refund')
       const [paid, priorOrderRefunds] = await Promise.all([
@@ -181,25 +181,8 @@ export async function POST(
         where: { id },
         data: { status: cents(amount) === cents(txRemaining) ? 'refunded' : 'approved' },
       })
+      await tx.auditLogs.create({ data: { actorId: adminId, action: 'refund_recorded', entityType: 'refunds', entityId: created.id, metadata: JSON.stringify({returnNumber:updatedRow.returnNumber,amount:created.amount,method:created.method,reference:created.reference,buyerId:created.buyerId}) } })
       return { refund: created, updated: updatedRow }
-    })
-
-    // Audit trail — same real pattern as the approve/reject decision.
-    await db.auditLogs.create({
-      data: {
-        actorId: adminId,
-        action: 'refund_recorded',
-        entityType: 'refunds',
-        entityId: refund.id,
-        metadata: JSON.stringify({
-          returnNumber: updated.returnNumber,
-          amount: refund.amount,
-          method: refund.method,
-          reference: refund.reference,
-          buyerId: refund.buyerId,
-          adminId,
-        }),
-      },
     })
 
     // Serialize the updated row exactly like GET so the UI can replace state.
@@ -245,7 +228,7 @@ export async function POST(
       message: updated.status === 'refunded' ? 'Refund recorded; approved amount is fully settled.' : 'Partial refund recorded; remaining amount stays open for settlement.',
     })
   } catch (error) {
-    if (error instanceof GuardError) {
+    if (error instanceof GuardError || error instanceof PayoutConflict) {
       return NextResponse.json({ error: error.message }, { status: error.status })
     }
     console.error('Admin return refund POST error:', error)

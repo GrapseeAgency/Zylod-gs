@@ -1,3 +1,4 @@
+import { PayoutConflict, assertUniquePayoutReference } from '@/lib/payouts'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -45,11 +46,14 @@ export async function PATCH(
       }
 
       if (action === 'reject') {
-        const updated = await tx.sellerPayouts.update({
-          where: { id },
+        const changed = await tx.sellerPayouts.updateMany({
+          where: { id, status: { in: ['pending', 'processing'] } },
           data: { status: 'failed', processedAt: new Date() },
         })
-        return { payout: updated }
+        if(changed.count !== 1) throw new PayoutConflict('Payout already decided')
+        const updated = await tx.sellerPayouts.findUniqueOrThrow({where:{id}})
+        await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'payout_rejected',entityType:'sellerPayouts',entityId:updated.id,metadata:JSON.stringify({amount:updated.amount,method:updated.method,note:note??null})}})
+      return { payout: updated }
       }
 
       // action === 'complete' — money leaves the ledger NOW, inside this tx.
@@ -63,8 +67,10 @@ export async function PATCH(
       if (wallet.balance < payout.amount) {
         return { insufficient: true as const, payout }
       }
-      const newBalance = wallet.balance - payout.amount
-      await tx.wallets.update({ where: { id: wallet.id }, data: { balance: newBalance } })
+      await assertUniquePayoutReference(tx, reference!, payout.method)
+      const debited = await tx.wallets.updateMany({ where: { id: wallet.id, balance: { gte: payout.amount } }, data: { balance: { decrement: payout.amount } } })
+      if (debited.count !== 1) throw new PayoutConflict('Wallet balance changed; recheck available funds')
+      const newBalance = (await tx.wallets.findUniqueOrThrow({where:{id:wallet.id},select:{balance:true}})).balance
       await tx.walletTransactions.create({
         data: {
           walletId: wallet.id,
@@ -74,10 +80,13 @@ export async function PATCH(
           description: `Payout settled (${payout.method}) · ref ${reference}${note ? ` · ${note}` : ''}`,
         },
       })
-      const updated = await tx.sellerPayouts.update({
-        where: { id },
+      const changed = await tx.sellerPayouts.updateMany({
+        where: { id, status: { in: ['pending', 'processing'] } },
         data: { status: 'completed', reference: reference ?? null, processedAt: new Date() },
       })
+        if(changed.count !== 1) throw new PayoutConflict('Payout already decided')
+        const updated = await tx.sellerPayouts.findUniqueOrThrow({where:{id}})
+      await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'payout_completed',entityType:'sellerPayouts',entityId:updated.id,metadata:JSON.stringify({amount:updated.amount,method:updated.method,reference:updated.reference,note:note??null,balanceAfter:newBalance})}})
       return { payout: updated }
     })
 
@@ -101,20 +110,6 @@ export async function PATCH(
     }
 
     const payout = result.payout
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: action === 'complete' ? 'payout_completed' : 'payout_rejected',
-        entityType: 'sellerPayouts',
-        entityId: payout.id,
-        metadata: JSON.stringify({
-          amount: payout.amount,
-          method: payout.method,
-          reference: payout.reference,
-          note: note ?? null,
-        }),
-      },
-    })
     await tapAllAdmins('payout:changed', {
       action,
       id: payout.id,
@@ -123,6 +118,7 @@ export async function PATCH(
     })
     return NextResponse.json({ success: true, data: shapeAdminPayout(payout, undefined), message: action === 'complete' ? 'Payout settled — wallet debited with the reference on record' : 'Payout rejected — the hold is freed, no money moved' })
   } catch (error) {
+    if (error instanceof PayoutConflict) return NextResponse.json({error:error.message},{status:error.status})
     console.error('Admin payout decision error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

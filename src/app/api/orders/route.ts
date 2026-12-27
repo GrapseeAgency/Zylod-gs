@@ -1,3 +1,4 @@
+import { pendingBuyerHold } from '@/lib/payouts'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -683,7 +684,7 @@ export async function POST(request: NextRequest) {
           }
           shippingDiscount = Math.min(shippingVoucher.savingsBDT, shippingFee)
         }
-        const orderTotal = totalAmount + shippingFee - shippingDiscount
+        const orderTotal = Math.round((totalAmount + shippingFee - shippingDiscount) * 100) / 100
 
         // Task 70: WALLET-PAY — debit the buyer's REAL balance inside the SAME
         // transaction that prices the order and decrements stock. A balance
@@ -692,18 +693,21 @@ export async function POST(request: NextRequest) {
         // overspend race impossible (balance >= total is re-checked AT the
         // write, not at the read).
         let walletLeg: { walletId: string; balanceAfter: number } | null = null
+        if (orderTotal <= 0) throw new WalletInsufficientError(0)
         if (wantsWallet) {
           const wallet = await tx.wallets.findFirst({ where: { userId: buyerId } })
-          if (!wallet || wallet.balance < orderTotal) {
-            throw new WalletInsufficientError(wallet?.balance ?? 0)
+          const held = await pendingBuyerHold(tx, buyerId)
+          const available = Math.max(0, (wallet?.balance ?? 0) - held)
+          if (!wallet || available + 1e-8 < orderTotal) {
+            throw new WalletInsufficientError(available)
           }
           const debited = await tx.wallets.updateMany({
-            where: { id: wallet.id, balance: { gte: orderTotal } },
+            where: { id: wallet.id, balance: { gte: orderTotal + held } },
             data: { balance: { decrement: orderTotal } },
           })
           if (debited.count === 0) {
             const current = await tx.wallets.findFirst({ where: { userId: buyerId } })
-            throw new WalletInsufficientError(current?.balance ?? 0)
+            throw new WalletInsufficientError(Math.max(0, (current?.balance ?? 0) - held))
           }
           walletLeg = { walletId: wallet.id, balanceAfter: wallet.balance - orderTotal }
         }
@@ -773,7 +777,7 @@ export async function POST(request: NextRequest) {
         // 'cod' intentionally leaves no row: the cash is collected on
         // delivery, and the buyer explicitly chose that at checkout.
         let manualPaymentId: string | null = null
-        if (effectiveMethod === 'bank_transfer' || effectiveMethod === 'mobile_banking') {
+        if (effectiveMethod === 'bank_transfer' || effectiveMethod === 'mobile_banking' || effectiveMethod === 'cod') {
           const manualPayment = await tx.payments.create({
             data: {
               orderId: newOrder.id,

@@ -1,3 +1,5 @@
+import { PayoutConflict } from '@/lib/payouts'
+import { maskAccount } from '@/lib/financial-audit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -46,25 +48,24 @@ export async function POST(request: NextRequest) {
     }
     const d = parsed.data
 
-    const wallet = await db.wallets.findFirst({ where: { userId: auth.user.id } })
+    const userId = auth.user.id
+    const { payout, available, onHold } = await db.$transaction(async tx => {
+    const wallet = await tx.wallets.findFirst({ where: { userId } })
     if (!wallet) {
-      return NextResponse.json({ error: 'No wallet found for this account' }, { status: 404 })
+      throw new PayoutConflict('No wallet found for this account',404)
     }
-    const openRows = await db.sellerPayouts.findMany({
+    const openRows = await tx.sellerPayouts.findMany({
       where: { supplierId: profile.id, status: { in: ['pending', 'processing'] } },
       select: { amount: true },
     })
     const onHold = holdsOn(openRows)
     const available = wallet.balance - onHold
     if (d.amount > available) {
-      return NextResponse.json(
-        { error: `Requested ৳${d.amount.toLocaleString()} exceeds the ৳${available.toLocaleString()} available (balance ৳${wallet.balance.toLocaleString()} minus ৳${onHold.toLocaleString()} already pending verification)` },
-        { status: 400 }
-      )
+      throw new PayoutConflict('Withdrawal exceeds available balance after existing holds',400)
     }
 
     const destination = `${d.method}${d.bankName ? ` · ${d.bankName}` : ''} · ${d.accountNumber} · ${d.holderName}`
-    const payout = await db.sellerPayouts.create({
+    const payout = await tx.sellerPayouts.create({
       data: {
         supplierId: profile.id,
         amount: d.amount,
@@ -74,14 +75,17 @@ export async function POST(request: NextRequest) {
       },
     })
 
-    await db.auditLogs.create({
+    await tx.auditLogs.create({
       data: {
-        actorId: auth.user.id,
+        actorId: userId,
         action: 'payout_requested',
         entityType: 'sellerPayouts',
         entityId: payout.id,
-        metadata: JSON.stringify({ amount: d.amount, method: payout.method, destination }),
+        metadata: JSON.stringify({ amount: d.amount, method: payout.method, destinationLast4: maskAccount(d.accountNumber) }),
       },
+    })
+
+    return { payout, available, onHold }
     })
 
     return NextResponse.json(
@@ -99,6 +103,7 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     )
   } catch (error) {
+    if (error instanceof PayoutConflict) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('Withdrawal request error:', error)
     return NextResponse.json({ error: 'Failed to submit withdrawal request' }, { status: 500 })
   }

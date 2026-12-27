@@ -58,7 +58,7 @@ const RATE_LIMIT = { limit: 10, windowMs: 60_000 }
 // here created payments that sat pending forever with no path to completion
 // (the exact half-fake surface the owner bans). The schema enum keeps 'card'
 // for a future gateway; the submit contract does not offer it until then.
-const PAYMENT_METHODS = ['bank_transfer', 'mobile_banking', 'cod', 'wallet'] as const
+const PAYMENT_METHODS = ['bank_transfer', 'mobile_banking', 'cod'] as const
 
 const submitSchema = z.object({
   method: z.enum(PAYMENT_METHODS),
@@ -127,6 +127,7 @@ export async function POST(
     const { method, brand, transactionId, senderNumber, note } = parsed.data
     // Server truth: an omitted amount means the FULL order total; a supplied
     // amount can never exceed the order total.
+    if (method === 'cod' && (!(await db.payments.findFirst({where:{orderId:order.id,method:'cod',status:'pending'},select:{id:true}})) || await db.subOrders.findFirst({where:{orderId:order.id,status:{notIn:['delivered','cancelled']}},select:{id:true}}))) return NextResponse.json({error:'Cash on delivery can be recorded only after the actual cash-on-delivery shipment is delivered.'},{status:409})
     const current = await outstanding(db, order.id)
     const amount = parsed.data.amount ?? (current.remaining / 100)
     if (!validAmount(amount) || Math.round(amount * 100) > current.remaining) {

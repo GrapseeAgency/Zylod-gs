@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 
 /**
@@ -22,6 +23,7 @@ export const withdrawSchema = z
   })
   .strict()
   .superRefine((d, ctx) => {
+    if (!Number.isFinite(d.amount) || Math.abs(d.amount - Math.round(d.amount * 100)/100) > 1e-8) ctx.addIssue({ code: 'custom', message: 'Withdrawal amount must be in whole poisha' })
     if (d.amount < 50) ctx.addIssue({ code: 'custom', message: 'Minimum withdrawal is ৳50' })
   })
 
@@ -114,4 +116,19 @@ export function shapeAdminBuyerPayout(
     processedAt: row.processedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   }
+}
+
+export class PayoutConflict extends Error {
+  constructor(message: string, public status = 409) { super(message) }
+}
+/** Funds committed to a pending withdrawal cannot be spent again. */
+export async function pendingBuyerHold(tx: Prisma.TransactionClient, userId: string): Promise<number> {
+  const held=await tx.buyerPayouts.aggregate({where:{userId,status:{in:['pending','processing']}},_sum:{amount:true}})
+  return Math.round((held._sum.amount??0)*100)/100
+}
+export async function assertUniquePayoutReference(tx: Prisma.TransactionClient, reference: string, method: string) {
+  if (await tx.buyerPayouts.findFirst({where:{reference,method,status:'completed'},select:{id:true}}) ||
+      await tx.sellerPayouts.findFirst({where:{reference,method,status:'completed'},select:{id:true}}) ||
+      await tx.refunds.findFirst({where:{reference,method,status:'processed'},select:{id:true}}))
+    throw new PayoutConflict('This transfer reference was already recorded for an outgoing payment')
 }

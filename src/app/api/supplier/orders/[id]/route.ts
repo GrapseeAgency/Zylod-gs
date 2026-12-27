@@ -212,7 +212,7 @@ export async function PATCH(
 
     const order = await db.orders.findUnique({
       where: { id },
-      select: { id: true, orderNumber: true, buyerId: true },
+      select: { id: true, orderNumber: true, buyerId: true, paymentStatus: true },
     })
     if (!order) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
@@ -246,6 +246,15 @@ export async function PATCH(
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     }
 
+    if (status) {
+      const next: Record<string,string> = { pending:'confirmed', confirmed:'packed', packed:'shipped', shipped:'delivered' }
+      if (targets.some(t => t.status !== status && next[t.status] !== status)) {
+        return NextResponse.json({error:'Shipment status must follow fulfillment milestones; use the dedicated cancellation or returns workflow.'},{status:409})
+      }
+      const codIntent=await db.payments.findFirst({where:{orderId:order.id,method:'cod',status:'pending'},select:{id:true}})
+      if (order.paymentStatus !== 'paid' && !codIntent) return NextResponse.json({error:'Verified payment is required before advancing shipment.'},{status:409})
+    }
+
     const data: { status?: string; trackingNumber?: string } = {}
     if (status !== undefined) data.status = status
     if (trackingNumber !== undefined) data.trackingNumber = trackingNumber
@@ -266,9 +275,10 @@ export async function PATCH(
         updatedAt: Date
       }> = []
       for (const t of targets) {
-        const row = await tx.subOrders.update({
+        const changed = await tx.subOrders.updateMany({ where: { id: t.id, status: t.status }, data })
+        if(changed.count !== 1) throw new Error('Shipment was concurrently updated; retry')
+        const row = await tx.subOrders.findUniqueOrThrow({
           where: { id: t.id },
-          data,
           select: { id: true, status: true, trackingNumber: true, updatedAt: true },
         })
         rows.push(row)

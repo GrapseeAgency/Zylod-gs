@@ -1,3 +1,5 @@
+import { PayoutConflict } from '@/lib/payouts'
+import { maskAccount } from '@/lib/financial-audit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -68,30 +70,29 @@ export async function POST(request: NextRequest) {
 
     // 4) A buyer with no wallet has nothing to withdraw — no auto-create
     // on a money-OUT path.
-    const wallet = await db.wallets.findFirst({ where: { userId: auth.user.id } })
+    const userId = auth.user.id
+    const { payout, available, onHold } = await db.$transaction(async tx => {
+    const wallet = await tx.wallets.findFirst({ where: { userId } })
     if (!wallet) {
-      return NextResponse.json({ error: 'No wallet found for this account' }, { status: 404 })
+      throw new PayoutConflict('No wallet found for this account',404)
     }
 
     // 5) Holds math — the request-time hold, honestly computed.
-    const openRows = await db.buyerPayouts.findMany({
-      where: { userId: auth.user.id, status: { in: ['pending', 'processing'] } },
+    const openRows = await tx.buyerPayouts.findMany({
+      where: { userId: userId, status: { in: ['pending', 'processing'] } },
       select: { amount: true },
     })
     const onHold = holdsOn(openRows)
     const available = wallet.balance - onHold
     if (d.amount > available) {
-      return NextResponse.json(
-        { error: `Requested ৳${d.amount.toLocaleString()} exceeds the ৳${available.toLocaleString()} available (balance ৳${wallet.balance.toLocaleString()} minus ৳${onHold.toLocaleString()} already pending verification)` },
-        { status: 400 }
-      )
+      throw new PayoutConflict('Withdrawal exceeds available balance after existing holds',400)
     }
 
     // 6) The pending request itself — wallet untouched.
     const destination = `${d.method}${d.bankName ? ` · ${d.bankName}` : ''} · ${d.accountNumber} · ${d.holderName}`
-    const payout = await db.buyerPayouts.create({
+    const payout = await tx.buyerPayouts.create({
       data: {
-        userId: auth.user.id,
+        userId: userId,
         amount: d.amount,
         method: normalizePayoutMethod(d.method),
         status: 'pending',
@@ -99,14 +100,17 @@ export async function POST(request: NextRequest) {
       },
     })
 
-    await db.auditLogs.create({
+    await tx.auditLogs.create({
       data: {
-        actorId: auth.user.id,
+        actorId: userId,
         action: 'buyer_payout_requested',
         entityType: 'buyerPayouts',
         entityId: payout.id,
-        metadata: JSON.stringify({ amount: d.amount, method: payout.method, destination }),
+        metadata: JSON.stringify({ amount: d.amount, method: payout.method, destinationLast4: maskAccount(d.accountNumber) }),
       },
+    })
+
+    return { payout, available, onHold }
     })
 
     // 7) Live tap on every admin's own room (fire-and-forget).
@@ -136,6 +140,7 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     )
   } catch (error) {
+    if (error instanceof PayoutConflict) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('Buyer withdrawal request error:', error)
     return NextResponse.json({ error: 'Failed to submit withdrawal request' }, { status: 500 })
   }
