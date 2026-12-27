@@ -145,7 +145,7 @@ export function AdminProfilePage() {
         totalUsers: d.platformOverview?.totalUsers,
         totalSellers: d.platformOverview?.activeSuppliers,
         totalOrders: d.platformOverview?.totalOrders,
-        totalRevenue: d.platformOverview?.totalRevenueBDT,
+        totalRevenue: d.platformOverview?.verifiedGrossOrderReceiptsBDT,
         pendingKyc: d.pendingApprovals?.supplierVerification,
         pendingProducts: d.pendingApprovals?.productApproval,
       })
@@ -390,12 +390,12 @@ export function AdminProfilePage() {
                         <AdminStatCard
                           icon={DollarSign}
                           value={stats.totalRevenue !== undefined ? formatPrice(stats.totalRevenue) : '—'}
-                          label="Paid Gross Volume"
+                          label="Verified order receipts"
                         />
                         <AdminStatCard
                           icon={Building2}
                           value={stats.totalSellers !== undefined ? String(stats.totalSellers) : '—'}
-                          label="Active Sellers"
+                          label="Approved active sellers"
                         />
                         <AdminStatCard
                           icon={Store}
@@ -573,7 +573,7 @@ export function AdminProfilePage() {
                   </h2>
                   <div className="space-y-2 text-xs">
                     <div className="flex justify-between py-2 border-b border-slate-200 dark:border-neutral-800">
-                      <span className="text-slate-600 dark:text-neutral-300">Paid gross volume</span>
+                      <span className="text-slate-600 dark:text-neutral-300">Verified order receipts</span>
                       <span className="font-bold text-gray-900 dark:text-white font-mono">{stats.totalRevenue !== undefined ? formatPrice(stats.totalRevenue) : '—'}</span>
                     </div>
                     <div className="flex justify-between py-2 border-b border-slate-200 dark:border-neutral-800">

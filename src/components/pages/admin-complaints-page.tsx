@@ -41,6 +41,7 @@ interface ApiAdminComplaint {
   description: string
   status: string
   resolutionNote: string | null
+  remedy?:null|{kind:'review_only'|'recorded_external_refunds';transfers:{id:string;rail:string;amount:number;reference:string;settledAt:string;scopeAmount:number|null}[]}
   resolvedById: string | null
   resolvedAt: string | null
   createdAt: string
@@ -108,6 +109,10 @@ export function AdminComplaintsPage() {
   const [dialog, setDialog] = useState<{ complaint: ApiAdminComplaint; action: 'resolve' | 'reject' } | null>(null)
   const [note, setNote] = useState('')
   const [dialogError, setDialogError] = useState('')
+  const [refundOptions,setRefundOptions]=useState<{id:string;rail:string;amount:number;reference:string;settledAt:string;scopeAmount:number|null}[]>([])
+  const [linkedRefunds,setLinkedRefunds]=useState<string[]>([])
+  const [remedyLoading,setRemedyLoading]=useState(false)
+  const remedySeq=useRef(0)
   const [submitting, setSubmitting] = useState(false)
 
   // Start-review single-flight
@@ -193,9 +198,22 @@ export function AdminComplaintsPage() {
     setDialog({ complaint, action })
     setNote('')
     setDialogError('')
+    setRefundOptions([])
+    setLinkedRefunds([])
+    const seq=++remedySeq.current
+    if(action==='resolve'){
+      setRemedyLoading(true)
+      void fetch(`/api/admin/complaints/${complaint.id}`,{credentials:'include'}).then(async r=>{
+        const j=await r.json()
+        if(remedySeq.current!==seq)return
+        if(!r.ok){setDialogError(j.error||'Unable to read existing refund records');return}
+        setRefundOptions(j.data??[])
+      }).catch(()=>{if(remedySeq.current===seq)setDialogError('Unable to read existing refund records')}).finally(()=>{if(remedySeq.current===seq)setRemedyLoading(false)})
+    }else setRemedyLoading(false)
   }
 
   const closeDialog = () => {
+    remedySeq.current++
     setDialog(null)
     setNote('')
     setDialogError('')
@@ -250,7 +268,7 @@ export function AdminComplaintsPage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ action, resolutionNote: trimmedNote }),
+        body: JSON.stringify({ action, resolutionNote: trimmedNote,...(action==='resolve'?{linkedTransferIds:linkedRefunds}:{}) }),
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || !json?.success) {
@@ -443,6 +461,13 @@ export function AdminComplaintsPage() {
               <EvidenceThumbs photos={Array.isArray(c.evidence) ? c.evidence : []} />
 
               {/* Resolution (shown only when a real decision exists) */}
+              {c.status==='resolved'&&(
+                <div className="rounded-xl border px-3 py-2 space-y-1 text-xs">
+                  {c.remedy?.kind==='recorded_external_refunds'? <><p className="font-semibold">Linked completed external refunds (no new transfer)</p>
+                    {c.remedy.transfers.map(t=><p key={t.id}>৳{t.amount.toLocaleString('en-BD',{maximumFractionDigits:2})} · {t.rail==='return_refund'?'Return refund':'Cancellation refund'} · ref {t.reference} · {new Date(t.settledAt).toLocaleString()}</p>)}
+                    </>:<p className="text-muted-foreground">Review decision recorded; no financial transfer linked.</p>}
+                </div>
+              )}
               {c.resolutionNote && (
                 <div className="flex items-start gap-2 rounded-xl bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 px-3 py-2">
                   <ScrollText className="h-3.5 w-3.5 text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 shrink-0" />
@@ -533,6 +558,13 @@ export function AdminComplaintsPage() {
                   <span className="font-black">{dialog.complaint.title}</span> · {dialog.complaint.categoryLabel} · buyer {dialog.complaint.buyerName ?? dialog.complaint.buyerId}
                 </div>
 
+                {dialog.action==='resolve'&&(
+                  <fieldset className="rounded-lg border p-3 space-y-2 text-xs">
+                    <legend className="font-semibold px-1">Link completed financial remedy (optional)</legend>
+                    <p className="text-muted-foreground">A note alone cannot certify money moved. Select existing reconciled refunds for this specific complaint. Leaving them unselected records a review-only decision, not a financial remedy.</p>
+                    {remedyLoading?<p>Checking eligible records…</p>:refundOptions.length===0?<p>No eligible completed refund recorded for this complaint.</p>:refundOptions.map(t=><label key={t.id} className="flex gap-2 items-start"><input type="checkbox" checked={linkedRefunds.includes(t.id)} onChange={e=>setLinkedRefunds(prev=>e.target.checked?[...prev,t.id]:prev.filter(id=>id!==t.id))}/><span>৳{t.amount.toLocaleString('en-BD',{maximumFractionDigits:2})} · {t.reference} · {new Date(t.settledAt).toLocaleString()}{t.scopeAmount!==null?` (supplier allocation ৳${t.scopeAmount})`:''}</span></label>)}
+                  </fieldset>
+                )}
                 <div className="space-y-1.5">
                   <Label htmlFor="resolution-note" className="text-xs font-bold">Resolution note (required, min 3 characters)</Label>
                   <Textarea
@@ -558,7 +590,7 @@ export function AdminComplaintsPage() {
                 </Button>
                 <Button
                   onClick={submitDecision}
-                  disabled={submitting || note.trim().length < 3}
+                  disabled={submitting || remedyLoading || note.trim().length < 3}
                   className={`min-h-11 rounded-xl text-xs font-bold text-white ${dialog.action === 'resolve' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'}`}
                 >
                   {submitting ? 'Saving…' : dialog.action === 'resolve' ? 'Confirm resolve' : 'Confirm reject'}

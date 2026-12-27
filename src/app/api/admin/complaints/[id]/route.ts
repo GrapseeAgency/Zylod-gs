@@ -1,3 +1,4 @@
+import { complaintRemedyOptions, ComplaintRemedyError, type ComplaintRemedy } from '@/lib/complaint-remedies'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -26,7 +27,8 @@ import { listEvidence } from '@/lib/evidence'
 const BodySchema = z.object({
   action: z.enum(['start_review', 'resolve', 'reject']),
   resolutionNote: z.string().max(5000).optional(),
-})
+  linkedTransferIds:z.array(z.string().min(1).max(100)).max(20).optional(),
+}).strict()
 
 export async function PATCH(
   request: NextRequest,
@@ -58,6 +60,8 @@ export async function PATCH(
       )
     }
     const { action } = parsed.data
+    const linkedIds=parsed.data.linkedTransferIds??[]
+    if((action!=='resolve'&&linkedIds.length)||new Set(linkedIds).size!==linkedIds.length) return NextResponse.json({error:'Only a resolution may link distinct recorded refund transfers'},{status:400})
     const trimmedNote = (parsed.data.resolutionNote ?? '').trim()
 
     // Resolving or rejecting requires a real, visible note (honest record).
@@ -102,6 +106,15 @@ export async function PATCH(
     // audit trail in the same transaction. A concurrent decision/withdrawal
     // must win at most once and cannot overwrite a terminal outcome.
     const updated = await db.$transaction(async tx => {
+      let remedy:ComplaintRemedy|null=null
+      if(action==='resolve'){
+        if(linkedIds.length){
+          const options=await complaintRemedyOptions(tx,existing)
+          const linked=options.filter(t=>linkedIds.includes(t.id))
+          if(linked.length!==linkedIds.length)throw new ComplaintRemedyError('Every selected transfer must be a recorded external refund for this complaint’s order and shipment scope')
+          remedy={kind:'recorded_external_refunds',transfers:linked}
+        }else remedy={kind:'review_only',transfers:[]}
+      }
       const change = await tx.complaints.updateMany({
         where: { id, status: existing.status },
         data: action === 'start_review'
@@ -124,10 +137,11 @@ export async function PATCH(
           metadata: JSON.stringify({
             action, before: existing.status, after: row.status, adminId,
             ...(trimmedNote ? { resolutionNote: row.resolutionNote } : {}),
+            ...(remedy?{remedy}:{}),
           }),
         },
       })
-      return row
+      return {row,remedy}
     })
     if (!updated) {
       return NextResponse.json({ error: 'Complaint status changed during review. Reload before deciding.' }, { status: 409 })
@@ -139,7 +153,7 @@ export async function PATCH(
     // (sendNotification broadcasts it). Awaited: the notification is part of
     // the decision, not decoration.
     await notifyComplaintDecided(
-      { ...existing, resolutionNote: updated.resolutionNote },
+      { ...existing, resolutionNote: updated.row.resolutionNote },
       action
     )
 
@@ -149,18 +163,39 @@ export async function PATCH(
       // replace state without losing the evidence section (same shape as the
       // list endpoint).
       data: {
-        ...serializeComplaint(updated),
-        evidence: await listEvidence('complaint', updated.id),
+        ...serializeComplaint(updated.row,updated.remedy),
+        evidence: await listEvidence('complaint', updated.row.id),
       },
       message:
         action === 'start_review'
           ? 'Complaint moved into review.'
           : action === 'resolve'
-            ? 'Complaint decision recorded as resolved. The buyer can see the note. This does not process a refund or release funds.'
+            ? updated.remedy?.kind==='recorded_external_refunds'?'Complaint decision recorded with links to existing completed external refunds. No new transfer is initiated.':'Complaint review decision recorded; no financial transfer is linked. This does not process a refund or release funds.'
             : 'Complaint decision recorded as rejected. The buyer can see the note. This does not process a refund or release funds.',
     })
   } catch (error) {
+    if(error instanceof ComplaintRemedyError)return NextResponse.json({error:error.message},{status:422})
     console.error('Admin complaints PATCH error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
+
+/** Read actual transaction links that a finance operator may associate with a
+ * reviewed grievance. No buyer-private source statement details are exposed. */
+export async function GET(request:NextRequest,{params}:{params:Promise<{id:string}>}){
+  const auth=await requireUserType(request,['admin'])
+  if(!auth.authenticated||!auth.user)return NextResponse.json({error:'Admin authentication required'},{status:401})
+  const rl=checkRateLimit(request,'admin-complaint-remedy-options',60,60000)
+  if(!rl.ok)return rateLimitResponse(rl)
+  try{
+    const {id}=await params
+    const complaint=await db.complaints.findUnique({where:{id}})
+    if(!complaint)return NextResponse.json({error:'Complaint not found'},{status:404})
+    if(complaint.status!=='in_review')return NextResponse.json({error:'Only a complaint under review may receive a remedy link'},{status:409})
+    const options=await db.$transaction(tx=>complaintRemedyOptions(tx,complaint))
+    return NextResponse.json({success:true,data:options})
+  }catch(error){
+    console.error('Complaint remedy options failed',error)
+    return NextResponse.json({error:'Unable to read reconciled complaint remedies'},{status:500})
   }
 }

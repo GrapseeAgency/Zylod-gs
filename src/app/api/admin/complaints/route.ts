@@ -1,3 +1,4 @@
+import { linkedComplaintRemedies } from '@/lib/complaint-remedies'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -103,11 +104,12 @@ export async function GET(request: NextRequest) {
     }
     for (const row of statusRows) counts[row.status] = row._count._all
 
+    const remedies=await linkedComplaintRemedies(complaints.map(c=>c.id))
     return NextResponse.json({
       success: true,
       data: {
         complaints: complaints.map((c) => ({
-          ...serializeComplaint(c),
+          ...serializeComplaint(c,remedies.get(c.id)??null),
           buyerName: nameByUserId.get(c.buyerId) ?? null,
           categoryLabel: complaintCategoryLabel(c.category),
           evidence: (evidenceByComplaint.get(c.id) ?? []).map((p) => ({

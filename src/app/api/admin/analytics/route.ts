@@ -1,3 +1,4 @@
+import { platformFinanceTotals } from '@/lib/platform-finance-totals'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -46,7 +47,8 @@ export async function GET(request: NextRequest) {
       subOrdersByStatusRaw,
       totalPayments,
       paymentsByStatusRaw,
-      revenueAgg,
+      financeTotals,
+      totalReturnRequests,totalDisputes,
       totalReviews,
       totalAuditLogs,
       totalWishlistItems,
@@ -75,7 +77,8 @@ export async function GET(request: NextRequest) {
       db.subOrders.groupBy({ by: ['status'], _count: { _all: true } }),
       db.payments.count(),
       db.payments.groupBy({ by: ['status'], _count: { _all: true } }),
-      db.payments.aggregate({ _sum: { amount: true }, where: { status: 'success' } }),
+      platformFinanceTotals(),
+      db.returnRequests.count(),db.complaints.count(),
       db.reviews.count(),
       db.auditLogs.count(),
       db.wishlists.count(), // wishlists rows ARE the wishlist items (buyer × product)
@@ -160,7 +163,7 @@ export async function GET(request: NextRequest) {
           paymentsByStatus,
           // Sum of payments.amount where status='success' — the platform's real
           // "paid" payment state (see file header note). 0 when none exist.
-          totalRevenue: revenueAgg._sum.amount || 0,
+          totalRevenue:null,...financeTotals,
           gmvSum: gmvAgg._sum.totalAmount || 0,
           totalReviews,
           totalAuditLogs,
@@ -171,8 +174,8 @@ export async function GET(request: NextRequest) {
           suppliersPendingKyc,
           // No returnRequests / disputes models exist in the Prisma schema yet —
           // reported honestly as null (never a fabricated 0).
-          totalReturnRequests: null,
-          totalDisputes: null,
+          totalReturnRequests,
+          totalDisputes,
         },
         recentAuditLogs: recentAuditLogs.map((l) => ({
           id: l.id,
@@ -182,8 +185,8 @@ export async function GET(request: NextRequest) {
         })),
         recentOrders,
         dataNotes: [
-          'totalRevenue sums payments.amount where status = success (the schema has no paid payment status; success rows carry paidAt and are created only by the HMAC webhook or admin verification).',
-          'totalReturnRequests and totalDisputes are null because no such tables exist in the database yet — the modules are not built.',
+          'Verified gross order receipts are successful payment records, not platform revenue. Net recorded order consideration deducts recorded external return/cancellation refunds. Platform revenue is not recorded by an approved fee ledger.',
+          'Return and complaint counts come from their actual tables.',
           'ordersByStatus is derived from subOrder statuses using the same rules as the admin payments queue (orders have no status column).',
         ],
       },

@@ -1,3 +1,4 @@
+import { linkedComplaintRemedies } from '@/lib/complaint-remedies'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -168,9 +169,10 @@ export async function GET(request: NextRequest) {
       take,
     })
 
+    const remedies=await linkedComplaintRemedies(complaints.map(c=>c.id))
     return NextResponse.json({
       success: true,
-      data: complaints.map(serializeComplaint),
+      data: complaints.map(c=>serializeComplaint(c,remedies.get(c.id)??null)),
     })
   } catch (error) {
     console.error('Complaints list error:', error)

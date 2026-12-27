@@ -25,6 +25,7 @@ interface ApiComplaint {
   description: string
   status: string
   resolutionNote: string | null
+  remedy?:null|{kind:'review_only'|'recorded_external_refunds';transfers:{id:string;rail:string;amount:number;reference:string;settledAt:string;scopeAmount:number|null}[]}
   resolvedById: string | null
   resolvedAt: string | null
   createdAt: string
@@ -292,6 +293,13 @@ export function BuyerComplaintsPage() {
               <p className="text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300 break-words whitespace-pre-wrap">{c.description}</p>
 
               {/* Resolution (shown only when a real decision exists) */}
+              {c.status==='resolved'&&(
+                <div className="rounded-xl border px-3 py-2 space-y-1 text-xs">
+                  {c.remedy?.kind==='recorded_external_refunds'? <><p className="font-semibold">Linked completed external refunds (no new transfer)</p>
+                    {c.remedy.transfers.map(t=><p key={t.id}>৳{t.amount.toLocaleString('en-BD',{maximumFractionDigits:2})} · {t.rail==='return_refund'?'Return refund':'Cancellation refund'} · ref {t.reference} · {new Date(t.settledAt).toLocaleString()}</p>)}
+                    </>:<p className="text-muted-foreground">Review decision recorded; no financial transfer linked.</p>}
+                </div>
+              )}
               {c.resolutionNote && (
                 <div className="flex items-start gap-2 rounded-xl bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 px-3 py-2">
                   <ScrollText className="h-3.5 w-3.5 text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 shrink-0" />

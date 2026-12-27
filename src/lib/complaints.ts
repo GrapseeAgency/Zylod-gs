@@ -1,3 +1,4 @@
+import type { ComplaintRemedy } from '@/lib/complaint-remedies'
 import type { complaints } from '@prisma/client'
 import { db } from '@/lib/db'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
@@ -46,13 +47,14 @@ export interface SerializedComplaint {
   description: string
   status: string
   resolutionNote: string | null
+  remedy:ComplaintRemedy|null
   resolvedById: string | null
   resolvedAt: string | null
   createdAt: string
   updatedAt: string
 }
 
-export function serializeComplaint(row: complaints): SerializedComplaint {
+export function serializeComplaint(row: complaints,remedy:ComplaintRemedy|null=null): SerializedComplaint {
   return {
     id: row.id,
     buyerId: row.buyerId,
@@ -63,6 +65,7 @@ export function serializeComplaint(row: complaints): SerializedComplaint {
     description: row.description,
     status: row.status,
     resolutionNote: row.resolutionNote,
+    remedy,
     resolvedById: row.resolvedById,
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),

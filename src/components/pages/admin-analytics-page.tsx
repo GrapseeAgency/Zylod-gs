@@ -24,7 +24,10 @@ interface AnalyticsCounts {
   subOrdersByStatus: Record<string, number>
   totalPayments: number
   paymentsByStatus: Record<string, number>
-  totalRevenue: number
+  totalRevenue:number|null
+  verifiedGrossOrderReceiptsBDT:number
+  netRecordedOrderConsiderationBDT:number
+  recordedRefundsBDT:number
   gmvSum: number
   totalReviews: number
   totalAuditLogs: number
@@ -265,11 +268,11 @@ export function AdminAnalyticsPage() {
             </div>
             <div className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 p-4">
               <div className="flex items-center justify-between">
-                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Revenue</p>
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Net order consideration</p>
                 <Wallet className="h-4 w-4 text-slate-300 dark:text-neutral-600 dark:text-neutral-400 dark:text-neutral-500" />
               </div>
-              <p className="text-2xl font-black tabular-nums text-primary mt-1">{formatPrice(c.totalRevenue)}</p>
-              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">verified (status success) payments</p>
+              <p className="text-2xl font-black tabular-nums text-primary mt-1">{formatPrice(c.netRecordedOrderConsiderationBDT)}</p>
+              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">Gross {formatPrice(c.verifiedGrossOrderReceiptsBDT)} · recorded refunds {formatPrice(c.recordedRefundsBDT)}</p>
             </div>
           </div>
 
@@ -284,8 +287,8 @@ export function AdminAnalyticsPage() {
             <MiniStat label="Coupons" value={c.totalCoupons} />
             <MiniStat label="Sessions" value={c.totalSessions} sub={`${c.activeSessions} active (not expired)`} />
             <MiniStat label="Suppliers pending KYC" value={c.suppliersPendingKyc} sub="awaiting admin review" />
-            <MiniStat label="Return requests" value={c.totalReturnRequests} sub="no module in DB yet" />
-            <MiniStat label="Disputes" value={c.totalDisputes} sub="no module in DB yet" />
+            <MiniStat label="Return requests" value={c.totalReturnRequests} sub="from recorded rows" />
+            <MiniStat label="Disputes" value={c.totalDisputes} sub="from recorded rows" />
           </div>
 
           {/* Breakdowns */}

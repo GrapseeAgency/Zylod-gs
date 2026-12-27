@@ -26,7 +26,10 @@ interface DashboardData {
     totalUsers: number
     activeSuppliers: number
     totalOrders: number
-    totalRevenueBDT: number
+    totalRevenueBDT: number|null
+    verifiedGrossOrderReceiptsBDT:number
+    netRecordedOrderConsiderationBDT:number
+    recordedRefundsBDT:number
     avgOrderValue: number
     totalProducts: number
     pendingApprovalsCount: number
@@ -36,10 +39,11 @@ interface DashboardData {
   recentActivity: { type: string; text: string; time: string }[]
   recentUsers: { id: string; label: string; userType: string; createdAt: string }[]
   recentOrders: { id: string; orderNumber: string; totalAmount: number; status: string; placedAt: string }[]
-  growthData: { month: string; registrations: number; orders: number; revenue: number }[]
+  growthData: { month: string; registrations: number; orders: number; revenue:number|null;verifiedReceipts:number }[]
   registrationsChart: { day: string; value: number }[]
   orderVolumeChart: { day: string; value: number }[]
   revenueChart: { day: string; value: number }[]
+  verifiedReceiptChart:{day:string;value:number}[]
   categoryBreakdown: { category: string; products: number }[]
   topRegions: { region: string; users: number; percentage: number }[]
 }
@@ -147,10 +151,10 @@ export function AdminDashboardPage() {
 
   const kpiCards = data ? [
     { title: 'Total Users', value: data.platformOverview.totalUsers, icon: Users, chartData: data.registrationsChart, chartType: 'line' as const },
-    { title: 'Active Suppliers', value: data.platformOverview.activeSuppliers, icon: TrendingUp, chartData: data.orderVolumeChart, chartType: 'bar' as const },
+    { title: 'Approved active suppliers', value: data.platformOverview.activeSuppliers, icon: TrendingUp, chartData: [], chartType: 'bar' as const },
     { title: 'Total Orders', value: data.platformOverview.totalOrders, icon: ShoppingCart, chartData: data.orderVolumeChart, chartType: 'line' as const },
-    { title: 'Platform Revenue', value: data.platformOverview.totalRevenueBDT, isCurrency: true, icon: DollarSign, chartData: data.revenueChart, chartType: 'bar' as const },
-    { title: 'Avg. Order Value', value: data.platformOverview.avgOrderValue, isCurrency: true, icon: BarChart3, chartData: data.revenueChart, chartType: 'line' as const },
+    { title: 'Verified order receipts', value: data.platformOverview.verifiedGrossOrderReceiptsBDT, isCurrency: true, icon: DollarSign, chartData: data.verifiedReceiptChart, chartType: 'bar' as const },
+    { title: 'Avg. booked order value', value: data.platformOverview.avgOrderValue, isCurrency: true, icon: BarChart3, chartData: [], chartType: 'line' as const },
   ] : []
 
   const activityIcon = (type: string) => {
@@ -165,7 +169,7 @@ export function AdminDashboardPage() {
     return (
       <AccountGate
         title="Sign in to view the admin dashboard"
-        message="Platform metrics, revenue, and approval queues belong to administrator accounts. Sign in to continue."
+        message="Platform metrics, order receipts, and approval queues belong to administrator accounts. Sign in to continue."
       />
     )
   }
@@ -232,7 +236,7 @@ export function AdminDashboardPage() {
                 </CardHeader>
                 <CardContent className="pb-2 pt-0">
                   <div className="h-[40px] w-full">
-                    <ResponsiveContainer width="100%" height="100%">
+                    {kpi.chartData.length>0 ? <ResponsiveContainer width="100%" height="100%">
                       {kpi.chartType === 'line' ? (
                         <LineChart data={kpi.chartData}>
                           <Line type="monotone" dataKey="value" stroke="#E53935" strokeWidth={2} dot={false} />
@@ -242,7 +246,7 @@ export function AdminDashboardPage() {
                           <Bar dataKey="value" fill="#E53935" radius={[2, 2, 0, 0]} />
                         </BarChart>
                       )}
-                    </ResponsiveContainer>
+                    </ResponsiveContainer> : <p className="text-xs text-muted-foreground">No dated series recorded</p>}
                   </div>
                 </CardContent>
               </Card>
@@ -322,15 +326,15 @@ export function AdminDashboardPage() {
                 </div>
               </div>
               <div>
-                <p className="text-xs font-semibold text-muted-foreground mb-2">Revenue Trends</p>
+                <p className="text-xs font-semibold text-muted-foreground mb-2">Verified receipt trends</p>
                 <div className="h-[160px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={data?.growthData ?? []}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                       <XAxis dataKey="month" stroke="#999" fontSize={11} />
                       <YAxis stroke="#999" fontSize={11} tickFormatter={(v) => formatPrice(v)} />
-                      <Tooltip formatter={(value: number) => [formatPrice(value), 'Revenue']} contentStyle={{ borderRadius: '8px' }} />
-                      <Bar dataKey="revenue" fill="#E53935" radius={[4, 4, 0, 0]} />
+                      <Tooltip formatter={(value: number) => [formatPrice(value), 'Verified receipts']} contentStyle={{ borderRadius: '8px' }} />
+                      <Bar dataKey="verifiedReceipts" fill="#E53935" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

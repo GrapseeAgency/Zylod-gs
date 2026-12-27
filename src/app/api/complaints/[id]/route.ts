@@ -1,3 +1,4 @@
+import { linkedComplaintRemedies } from '@/lib/complaint-remedies'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -42,10 +43,11 @@ export async function GET(
       )
     }
 
+    const remedies=await linkedComplaintRemedies([complaint.id])
     return NextResponse.json({
       success: true,
       data: {
-        ...serializeComplaint(complaint),
+        ...serializeComplaint(complaint,remedies.get(complaint.id)??null),
         evidencePhotos: await listEvidence('complaint', complaint.id),
       },
     })

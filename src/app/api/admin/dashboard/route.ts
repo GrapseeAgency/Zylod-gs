@@ -1,3 +1,4 @@
+import { platformFinanceTotals } from '@/lib/platform-finance-totals'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
@@ -26,7 +27,8 @@ export async function GET(request: NextRequest) {
       totalProducts,
       unverifiedSuppliers,
       pendingProducts,
-      revenueAgg,
+      bookedOrdersAgg,
+      financeTotals,
       recentUsers,
       recentOrders,
       // Growth data — last 6 months, grouped
@@ -43,12 +45,13 @@ export async function GET(request: NextRequest) {
       topRegionsRaw,
     ] = await Promise.all([
       db.users.count(),
-      db.supplierProfiles.count(),
+      db.supplierProfiles.count({where:{verificationStatus:'approved',user:{accountStatus:'active'}}}),
       db.orders.count(),
       db.products.count(),
       db.supplierProfiles.count({ where: { verificationStatus: 'pending' } }),
       db.products.count({ where: { isApproved: false } }),
       db.orders.aggregate({ _sum: { totalAmount: true } }),
+      platformFinanceTotals(),
       db.users.findMany({
         take: 8,
         orderBy: { createdAt: 'desc' },
@@ -70,10 +73,10 @@ export async function GET(request: NextRequest) {
         where: { placedAt: { gte: sixMonthsAgo } },
         _count: { _all: true },
       }),
-      db.orders.groupBy({
-        by: ['placedAt'],
-        where: { placedAt: { gte: sixMonthsAgo } },
-        _sum: { totalAmount: true },
+      db.payments.groupBy({
+        by: ['paidAt'],
+        where: {status:'success',paidAt: { gte: sixMonthsAgo } },
+        _sum: { amount: true },
       }),
       // 7-day charts
       db.users.findMany({
@@ -84,9 +87,9 @@ export async function GET(request: NextRequest) {
         where: { placedAt: { gte: sevenDaysAgo } },
         select: { placedAt: true },
       }),
-      db.orders.findMany({
-        where: { placedAt: { gte: sevenDaysAgo } },
-        select: { placedAt: true, totalAmount: true },
+      db.payments.findMany({
+        where: {status:'success',paidAt:{gte:sevenDaysAgo}},
+        select: {paidAt:true,amount:true},
       }),
       // Category counts
       db.categories.findMany({
@@ -128,8 +131,9 @@ export async function GET(request: NextRequest) {
       if (mIdx >= 0 && mIdx < 6) ordersByMonthTally[mIdx] += o._count._all
     }
     for (const r of revenueByMonth) {
-      const mIdx = (r.placedAt.getFullYear() - sixMonthsAgo.getFullYear()) * 12 + (r.placedAt.getMonth() - sixMonthsAgo.getMonth())
-      if (mIdx >= 0 && mIdx < 6) revenueByMonthTally[mIdx] += r._sum.totalAmount || 0
+      if(!r.paidAt) continue
+      const mIdx = (r.paidAt.getFullYear() - sixMonthsAgo.getFullYear()) * 12 + (r.paidAt.getMonth() - sixMonthsAgo.getMonth())
+      if (mIdx >= 0 && mIdx < 6) revenueByMonthTally[mIdx] += r._sum.amount || 0
     }
 
     // 7-day chart data
@@ -152,9 +156,10 @@ export async function GET(request: NextRequest) {
       if (idx >= 0 && idx < 7) ord7[idx]++
     }
     for (const o of last7DaysRevenue) {
-      const dayDiff = Math.floor((now.getTime() - o.placedAt.getTime()) / (24 * 60 * 60 * 1000))
+      if(!o.paidAt) continue
+      const dayDiff = Math.floor((now.getTime() - o.paidAt.getTime()) / (24 * 60 * 60 * 1000))
       const idx = 6 - dayDiff
-      if (idx >= 0 && idx < 7) rev7[idx] += o.totalAmount
+      if (idx >= 0 && idx < 7) rev7[idx] += o.amount
     }
 
     // Recent activity feed (combine users + orders)
@@ -197,11 +202,13 @@ export async function GET(request: NextRequest) {
           totalUsers,
           activeSuppliers: totalSuppliers,
           totalOrders,
-          totalRevenueBDT: revenueAgg._sum.totalAmount || 0,
-          avgOrderValue: totalOrders > 0 ? (revenueAgg._sum.totalAmount || 0) / totalOrders : 0,
+          totalRevenueBDT:null, // Legacy alias: platform revenue is not recorded.
+          ...financeTotals,
+          bookedOrderValueBDT:bookedOrdersAgg._sum.totalAmount||0,
+          avgOrderValue: totalOrders > 0 ? (bookedOrdersAgg._sum.totalAmount || 0) / totalOrders : 0,
           totalProducts,
           pendingApprovalsCount: unverifiedSuppliers + pendingProducts,
-          systemStatus: 'Optimal',
+          systemStatus: 'Not monitored',
         },
         pendingApprovals: {
           supplierVerification: unverifiedSuppliers,
@@ -226,11 +233,13 @@ export async function GET(request: NextRequest) {
           month,
           registrations: usersByMonthTally[i],
           orders: ordersByMonthTally[i],
-          revenue: Math.round(revenueByMonthTally[i]),
+          revenue:null,verifiedReceipts:Math.round(revenueByMonthTally[i]*100)/100,
         })),
         registrationsChart: dayLabels.map((day, i) => ({ day, value: reg7[i] })),
         orderVolumeChart: dayLabels.map((day, i) => ({ day, value: ord7[i] })),
-        revenueChart: dayLabels.map((day, i) => ({ day, value: Math.round(rev7[i]) })),
+        revenueChart:[], // Platform revenue time series is not available.
+        verifiedReceiptChart:dayLabels.map((day,i)=>({day,value:Math.round(rev7[i]*100)/100})),
+        financeNotes:['Order consideration is not platform revenue or cash available.','Dated receipt charts include successful payment records with actual paidAt timestamps. Historical undated receipts are not assigned a fictitious date.','Net recorded order consideration deducts recorded external buyer refunds; it is not platform profit.'],
         categoryBreakdown,
         topRegions,
       },

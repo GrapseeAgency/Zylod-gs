@@ -102,6 +102,9 @@ try{
  // actually completed operator-attested refund, preserving historic receipts.
  const partial=await direct(pa,5)
  const paidId=await payment(partial.orderId,20)
+ const cancelledShipment=sql('SELECT id FROM subOrders WHERE orderId=?',partial.orderId).id
+ const cancellationComplaint=(await call(buyer.token,'/api/complaints',{category:'payment',title:'Synthetic cancellation reconciliation issue',description:'Disposable fixture: reconcile a reviewed partial receipt and cancellation refund.',orderId:partial.orderId,subOrderId:cancelledShipment})).data
+ await call(admin,'/api/admin/complaints/'+cancellationComplaint.id,{action:'start_review'},'PATCH')
  await call(admin,'/api/admin/orders/'+partial.orderId+'/cancel',{reason:'Synthetic cancellation'},'POST',[409])
  const refundRef=ref()
  await call(admin,'/api/admin/orders/'+partial.orderId+'/cancel',{reason:'Synthetic cancellation',refund:{method:'bank_transfer',reference:refundRef,transferEvidence:proof(19)}},'POST',[422])
@@ -117,6 +120,16 @@ try{
  assert.equal(statement.netReceived,0);assert.equal(statement.balanceDue,0)
  assert.equal(statement.cancellationRefund.reference,refundRef)
  assert.equal(statement.cancellationRefund.statementLocator,undefined)
+ const cancellationOptions=(await call(admin,'/api/admin/complaints/'+cancellationComplaint.id)).data
+ assert.equal(cancellationOptions.length,1);assert.equal(cancellationOptions[0].rail,'cancellation_refund')
+ assert.equal(cancellationOptions[0].reference,refundRef);assert.equal(cancellationOptions[0].statementLocator,undefined)
+ await call(buyer.token,'/api/admin/complaints/'+cancellationComplaint.id,undefined,'GET',[401])
+ await call(admin,'/api/admin/complaints/'+cancellationComplaint.id,{action:'resolve',resolutionNote:'Attempted unrelated transfer',linkedTransferIds:['not-a-real-refund']},'PATCH',[422])
+ const cancelledRemedy=(await call(admin,'/api/admin/complaints/'+cancellationComplaint.id,{action:'resolve',resolutionNote:'Synthetic cancellation refund was recorded and reconciled',linkedTransferIds:[cancellationOptions[0].id]},'PATCH')).data
+ assert.equal(cancelledRemedy.remedy.kind,'recorded_external_refunds');assert.equal(cancelledRemedy.remedy.transfers[0].amount,20)
+ const buyerDecision=(await call(buyer.token,'/api/complaints/'+cancellationComplaint.id)).data
+ assert.equal(buyerDecision.remedy.transfers[0].reference,refundRef);assert.equal(buyerDecision.remedy.transfers[0].statementLocator,undefined)
+ await call(a.token,'/api/complaints/'+cancellationComplaint.id,undefined,'GET',[403])
  await call(admin,'/api/admin/orders/'+partial.orderId+'/cancel',{reason:'Synthetic duplicate',refund:{method:'bank_transfer',reference:refundRef,transferEvidence:proof(20)}},'POST',[409])
  assert.equal(sql("SELECT count(*) n FROM outboundTransferRecords WHERE rail='cancellation_refund' AND ledgerEntryId=?",partial.orderId).n,1)
  // Actual bundle variant snapshot, followed by two physical returns of which
@@ -130,6 +143,8 @@ try{
  await deliver(vp,bo.orderId)
  const via=sql('SELECT id FROM subOrders WHERE orderId=?',bo.orderId).id
  const item=sql('SELECT id FROM orderItems WHERE subOrderId=?',via).id
+ const returnComplaint=(await call(buyer.token,'/api/complaints',{category:'product_quality',title:'Synthetic returned goods quality issue',description:'Disposable fixture: verify physical inspection, refund evidence, and a scoped decision.',orderId:bo.orderId,subOrderId:via})).data
+ await call(admin,'/api/admin/complaints/'+returnComplaint.id,{action:'start_review'},'PATCH')
  const afterBuy=productStock(vp.id)
  for(const restockQty of [0,1]){
   const ret=(await call(buyer.token,'/api/orders/'+bo.orderId+'/return',{items:[{itemId:item,quantity:1,reason:'Local inspection'}],shippingMethod:'dropoff'})).data
@@ -153,9 +168,32 @@ try{
  assert.equal(productStock(vp.id).soldCount,0)
  assert.equal(productStock(vp.id).inventoryRevision,afterBuy.inventoryRevision+2)
  assert.equal(sql('SELECT stockQuantity FROM productVariants WHERE id=?',vp.variantId).stockQuantity,19)
+ await call(buyer.token,'/api/orders/'+bo.orderId+'/confirm-receipt',{subOrderId:via},'POST',[409])
+ const returnOptions=(await call(admin,'/api/admin/complaints/'+returnComplaint.id)).data
+ assert.equal(returnOptions.length,2);assert(returnOptions.every(o=>o.rail==='return_refund'&&o.scopeAmount===10&&o.statementLocator===undefined))
+ await call(admin,'/api/admin/complaints/'+returnComplaint.id,{action:'resolve',resolutionNote:'Unrelated order transfer is not a remedy',linkedTransferIds:[cancellationOptions[0].id]},'PATCH',[422])
+ await call(admin,'/api/admin/complaints/'+returnComplaint.id,{action:'resolve',resolutionNote:'Both synthetic returned-item refunds already reconciled',linkedTransferIds:returnOptions.map(o=>o.id)},'PATCH')
+ const buyerComplaints=(await call(buyer.token,'/api/complaints?status=resolved',undefined,'GET')).data
+ assert.equal(buyerComplaints.find(c=>c.id===returnComplaint.id).remedy.transfers.length,2)
  const settlement=(await call(buyer.token,'/api/orders/'+bo.orderId+'/confirm-receipt',{subOrderId:via})).data
  assert.equal(settlement.releasedAmount,0)
  const final=(await call(buyer.token,'/api/orders/'+bo.orderId+'/receipt')).data
  assert.equal(final.verifiedReceived,20);assert.equal(final.verifiedRefunded,20);assert.equal(final.netReceived,0)
- console.log(JSON.stringify({assertions:passes,concurrentPartialCancellation:true,pendingClaimProtection:true,shippedGuard:true,paidCancellationEvidence:true,bundleVariantSnapshot:true,inspectedReturnReceipt:true,cumulativeReturn:true,refundReconciliation:true}))
+ const dashboard=(await call(admin,'/api/admin/dashboard')).data
+ assert.equal(dashboard.platformOverview.verifiedGrossOrderReceiptsBDT,40)
+ assert.equal(dashboard.platformOverview.recordedRefundsBDT,40)
+ assert.equal(dashboard.platformOverview.netRecordedOrderConsiderationBDT,0)
+ assert.equal(dashboard.platformOverview.totalRevenueBDT,null)
+ assert.equal(dashboard.platformOverview.platformRevenueBDT,null)
+ assert.equal(dashboard.platformOverview.activeSuppliers,2)
+ assert.equal(dashboard.verifiedReceiptChart.reduce((n,x)=>n+x.value,0),40)
+ const analytics=(await call(admin,'/api/admin/analytics')).data.counts
+ assert.equal(analytics.verifiedGrossOrderReceiptsBDT,40)
+ assert.equal(analytics.recordedRefundsBDT,40)
+ assert.equal(analytics.netRecordedOrderConsiderationBDT,0)
+ assert.equal(analytics.totalRevenue,null)
+ assert.equal(analytics.totalReturnRequests,2)
+ assert.equal(analytics.totalDisputes,2)
+ await call(buyer.token,'/api/admin/dashboard',undefined,'GET',[403])
+ console.log(JSON.stringify({assertions:passes,scopedComplaintRemedy:true,noInventedPlatformRevenue:true,concurrentPartialCancellation:true,pendingClaimProtection:true,shippedGuard:true,paidCancellationEvidence:true,bundleVariantSnapshot:true,inspectedReturnReceipt:true,cumulativeReturn:true,refundReconciliation:true}))
 }finally{db.close();await prisma.$disconnect()}
