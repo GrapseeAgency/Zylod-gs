@@ -1,82 +1,21 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
+import { lookupBarcodeCatalog } from '@/lib/barcode-catalog'
 import ZAI from 'z-ai-web-dev-sdk'
 
-/**
- * GET /api/search/barcode?code=...
- * Finds a product by exact SKU, variant SKU, or product id.
- */
+const noStore = { headers: { 'Cache-Control': 'no-store' } }
 
-const PRODUCT_SELECT = {
-  id: true,
-  name: true,
-  sku: true,
-  brand: true,
-  basePrice: true,
-  currency: true,
-  unit: true,
-  moq: true,
-  stockQuantity: true,
-  thumbnailUrl: true,
-  supplier: {
-    select: {
-      id: true,
-      companyName: true,
-      verificationStatus: true
-    }
-  },
-  category: {
-    select: {
-      id: true,
-      name: true
-    }
-  }
-} as const
-
-/** Shared catalog lookup used by the GET endpoint and the image-scan path. */
-async function lookupProductByCode(code: string) {
-  // 1) Product SKU / id match
-  const product = await db.products.findFirst({
-    where: {
-      isActive: true,
-      OR: [
-        { sku: { equals: code } },
-        { sku: { contains: code } },
-        { id: { equals: code } }
-      ]
-    },
-    select: PRODUCT_SELECT
-  })
-  if (product) return product
-
-  // 2) Variant SKU match
-  const variant = await db.productVariants.findFirst({
-    where: { sku: { equals: code } },
-    include: { product: { select: PRODUCT_SELECT } }
-  })
-  return variant?.product ?? null
-}
-
+/** GET /api/search/barcode?code=... — exact, currently public catalog identity. */
 export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url)
-    const code = (searchParams.get('code') || '').trim()
-
-    if (!code) {
-      return NextResponse.json({ error: 'Code parameter is required' }, { status: 400 })
+    const code = (request.nextUrl.searchParams.get('code') || '').trim()
+    if (!code || code.length > 300) {
+      return NextResponse.json({ error: 'Enter a barcode or SKU of 1 to 300 characters.' }, { status: 400 })
     }
-
-    const product = await lookupProductByCode(code)
-
-    if (!product) {
-      return NextResponse.json({ success: true, data: null, message: 'No product matches this barcode' })
-    }
-
+    const result = await lookupBarcodeCatalog(code, request.nextUrl.origin)
     return NextResponse.json({
-      success: true,
-      data: product
-    })
+      success: true, data: result.product, state: result.state, match: result.match, message: result.message,
+    }, noStore)
   } catch (error) {
     console.error('Barcode search error:', error)
     return NextResponse.json({ error: 'Barcode lookup failed' }, { status: 500 })
@@ -141,8 +80,10 @@ export async function POST(request: NextRequest) {
 
     let raw = (vision.choices[0]?.message?.content || '').trim()
 
-    // Normalise the model output: strip wrapping quotes/backticks/whitespace.
-    raw = raw.replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, '')
+    // Trim presentation wrappers only. Internal whitespace, punctuation
+    // and case belong to the scanned identity and are never deleted.
+    const wrapper = raw[0]
+    if (raw.length > 1 && ['"', "'", '`'].includes(wrapper) && raw.at(-1) === wrapper) raw = raw.slice(1, -1).trim()
 
     if (!raw || /^NONE$/i.test(raw) || raw.length > 300) {
       return NextResponse.json({
@@ -152,26 +93,12 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    // A QR payload may be a full product link — pull the code out of it.
-    let code = raw
-    const urlMatch = raw.match(/[?&](?:code|sku)=([A-Za-z0-9._-]+)/i)
-    if (urlMatch) code = urlMatch[1]
-
-    const product = await lookupProductByCode(code)
-
-    if (!product) {
-      return NextResponse.json({
-        success: true,
-        data: null,
-        code,
-        message: `No product matches the scanned code: ${code}`
-      })
-    }
-
+    const result = await lookupBarcodeCatalog(raw, request.nextUrl.origin)
     return NextResponse.json({
       success: true,
-      data: { code, product }
-    })
+      data: result.product ? { code: result.code, product: result.product } : null,
+      code: result.code, state: result.state, match: result.match, message: result.message,
+    }, noStore)
   } catch (error) {
     console.error('Barcode image scan error:', error)
     return NextResponse.json({ error: 'Failed to process barcode image' }, { status: 500 })
