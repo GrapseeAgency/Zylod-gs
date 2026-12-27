@@ -1,3 +1,4 @@
+import { stockSteps } from './rfq-stock'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { parseRequestedSku, rfqSku, sameRfqSku, offerSchema } from './rfq-offer'
@@ -113,7 +114,7 @@ export async function priceBasket(tx:Prisma.TransactionClient,items:Item[],suppl
     totalCents+=lineCents
     const totalQty=(demand.get(product.id)??0)+qty100
     demand.set(product.id,totalQty)
-    if(totalQty>Math.round(product.stockQuantity*100)||(variant&&qty100>Math.round(variant.stockQuantity*100)))throw new RfqContractError('Insufficient stock for the requested basket. No lines were reserved.')
+    if(totalQty>stockSteps(product.stockQuantity)||(variant&&qty100>stockSteps(variant.stockQuantity)))throw new RfqContractError('Insufficient stock for the requested basket. No lines were reserved.')
     const offer={requestItemId:item.id,...sku,quantity:item.quantity,pricePerUnit,totalPrice:lineCents/100}
     return {offer,product,variant}
   })

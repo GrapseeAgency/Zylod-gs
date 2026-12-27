@@ -1,3 +1,4 @@
+import { stockChange } from '@/lib/rfq-stock'
 import { isBasketMode, resolveAcceptedBasket } from '@/lib/rfq-basket'
 import { roundQty } from '@/lib/product-contract'
 import { NextRequest, NextResponse } from 'next/server'
@@ -51,7 +52,8 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
         const group=parents.get(product.id)??{product,quantity:0,variantIds:[]}
         group.quantity=roundQty(group.quantity+offer.quantity)
         if(variant){
-          const updated=await tx.productVariants.updateMany({where:{id:variant.id,productId:product.id,variantName:variant.variantName,variantValue:variant.variantValue,sku:variant.sku,stockQuantity:{gte:offer.quantity}},data:{stockQuantity:{decrement:offer.quantity}}})
+          const stock=stockChange(variant.stockQuantity,-offer.quantity)
+          const updated=await tx.productVariants.updateMany({where:{id:variant.id,productId:product.id,variantName:variant.variantName,variantValue:variant.variantValue,sku:variant.sku,stockQuantity:stock.matches},data:{stockQuantity:stock.next}})
           if(updated.count!==1)throw new RfqContractError('Insufficient or changed stock for the exact quoted variant.',409)
           group.variantIds.push(variant.id)
         }
@@ -60,9 +62,10 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       // Reserve the shared catalog parent only once, even for two distinct
       // variants. A later failure rolls the other stock writes back.
       for(const {product,quantity,variantIds} of parents.values()){
-        const decremented=await tx.products.updateMany({where:{id:product.id,supplierId:quote.supplierId,isActive:true,isApproved:true,name:product.name,sku:product.sku,unit:product.unit,bundleSize:product.bundleSize,stockQuantity:{gte:quantity},
+        const stock=stockChange(product.stockQuantity,-quantity),sold=stockChange(product.soldCount,quantity)
+        const decremented=await tx.products.updateMany({where:{id:product.id,supplierId:quote.supplierId,isActive:true,isApproved:true,name:product.name,sku:product.sku,unit:product.unit,bundleSize:product.bundleSize,stockQuantity:stock.matches,soldCount:sold.matches,inventoryRevision:product.inventoryRevision,
           ...(variantIds.length?{AND:variantIds.map(v=>({variants:{some:{id:v}}}))}:{variants:{none:{}}})},
-          data:{stockQuantity:{decrement:quantity},soldCount:{increment:quantity},inventoryRevision:{increment:1}}})
+          data:{stockQuantity:stock.next,soldCount:sold.next,inventoryRevision:{increment:1}}})
         if(decremented.count!==1)throw new RfqContractError('Insufficient or changed stock for the exact quoted listing.',409)
       }
       const orderNumber='ORD-'+Date.now().toString(36).toUpperCase()+Math.random().toString(36).slice(2,6).toUpperCase()

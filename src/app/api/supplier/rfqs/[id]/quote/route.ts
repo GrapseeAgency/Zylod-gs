@@ -1,3 +1,4 @@
+import { stockBalance } from '@/lib/rfq-stock'
 import { revisionRequestView } from '@/lib/rfq-revision-request'
 import { isBasketMode, basketPrices, parseBasketOffer, priceBasket } from '@/lib/rfq-basket'
 import { NextRequest, NextResponse } from 'next/server'
@@ -76,7 +77,8 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
           if(!sku || sku.unit!==rfq.unit)throw new RfqContractError('The offered listing’s purchase unit must match the request — individual pieces and bundles are not interchangeable.')
           if(rfq.requestedVariantId && sku.variantId!==rfq.requestedVariantId)throw new RfqContractError('The offer must use the buyer’s exact requested variant.')
           if(requested && !matchesRequestedSku(requested,sku))throw new RfqContractError('The requested product/variant or packaging changed. Ask the buyer to make a new request.')
-          if(quantity>product.stockQuantity || (variant && quantity>variant.stockQuantity))throw new RfqContractError('Not enough sellable stock for this explicit SKU offer.',409,Math.min(product.stockQuantity,variant?.stockQuantity??product.stockQuantity))
+          const available=Math.min(stockBalance(product.stockQuantity),stockBalance(variant?.stockQuantity??product.stockQuantity))
+          if(quantity>available)throw new RfqContractError('Not enough sellable stock for this explicit SKU offer.',409,available)
           if(roundQty(input.pricePerUnit)!==input.pricePerUnit || roundQty(input.pricePerUnit)<=0)throw new RfqContractError('Enter a positive negotiated unit price with at most two decimal places.',400)
           offer=createRfqOffer(sku,quantity,input.pricePerUnit)
           if(!Number.isFinite(offer.totalPrice)||offer.totalPrice<=0)throw new RfqContractError('The quoted total must be finite and greater than zero.',400)

@@ -1,3 +1,4 @@
+import { stockBalance } from './rfq-stock'
 import type { Prisma } from '@prisma/client'
 import { legacyLinkedOffer, matchesRequestedSku, orderableRequestQuantity, parseRequestedSku, parseRfqOffer, rfqSku, sameRfqSku } from './rfq-offer'
 import { RfqContractError } from './rfq-write'
@@ -27,7 +28,7 @@ export async function resolveLiveRfqOffer(tx:Prisma.TransactionClient,rfq:Reques
   if(!live||!sameRfqSku(offer,live))throw new RfqContractError('The quoted product, variant or packaging changed. Request a revised quote.')
   const requested=parseRequestedSku(rfq.requestedSkuSnapshot)
   if((rfq.productId&&rfq.productId!==product.id)||(rfq.requestedVariantId&&rfq.requestedVariantId!==offer.variantId)||(rfq.requestedSkuSnapshot&&(!requested||!matchesRequestedSku(requested,offer))))throw new RfqContractError('The offered SKU no longer matches the buyer’s request. Request a revised quote.')
-  const available=Math.min(product.stockQuantity,variant?.stockQuantity??product.stockQuantity)
+  const available=Math.min(stockBalance(product.stockQuantity),stockBalance(variant?.stockQuantity??product.stockQuantity))
   if(offer.quantity>available)throw new RfqContractError('Insufficient stock of the exact quoted SKU.',409,available)
   return {offer,product,variant:variant??null}
 }
