@@ -1,7 +1,8 @@
 'use client'
 
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useLayoutEffect } from 'react'
 import { Button } from '@/components/ui/button'
+import {Input} from '@/components/ui/input'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import {useWebLocale} from '@/lib/web-locale'
@@ -29,6 +30,8 @@ interface ApiTicket {
   priority: string
   status: string
   relatedOrderId: string | null
+  relatedShipmentId?:string|null
+  relatedOrderNumber?:string|null
   rating: number | null
   createdAt: string
   updatedAt: string
@@ -64,61 +67,112 @@ const PRIORITY_STYLES: Record<string, string> = {
   urgent: 'bg-red-50 text-red-700 border-red-200',
 }
 
-export function AdminSupportTicketsPage() {
-  const { goBack } = useNavigationStore()
-  const {t:translate}=useWebLocale()
+type StatusFilter='all'|'open'|'in_progress'|'waiting_buyer'|'resolved'|'closed'
+type ReferenceFilters={ticketId:string;relatedOrderId:string;relatedShipmentId:string}
+type Pagination={page:number;limit:number;total:number;totalPages:number;hasMore:boolean;nextCursor:string|null}
+type Archive={key:string;rows:ApiTicket[];counts:Record<string,number>|null;pagination:Pagination|null;loading:boolean;loadingMore:boolean;refreshing:boolean;error:string;needsAuth:boolean}
+const blankReferences=():ReferenceFilters=>({ticketId:'',relatedOrderId:'',relatedShipmentId:''})
+const blankArchive=(key:string):Archive=>({key,rows:[],counts:null,pagination:null,loading:true,loadingMore:false,refreshing:false,error:'',needsAuth:false})
+const endpointFor=(mode:SupportRail)=>mode==='buyer'?'/api/support/tickets':'/api/supplier/support'
+const filterQuery=(mode:SupportRail,status:StatusFilter,filters:ReferenceFilters,limit=30)=>{
+  const query=new URLSearchParams({limit:String(limit)})
+  if(status!=='all')query.set('status',status)
+  if(filters.ticketId)query.set('ticketId',filters.ticketId)
+  if(filters.relatedOrderId)query.set('relatedOrderId',filters.relatedOrderId)
+  if(mode==='seller'&&filters.relatedShipmentId)query.set('relatedShipmentId',filters.relatedShipmentId)
+  return query
+}
+const matches=(row:ApiTicket,mode:SupportRail,status:StatusFilter,filters:ReferenceFilters)=>(status==='all'||row.status===status)&&(!filters.ticketId||row.id===filters.ticketId)&&(!filters.relatedOrderId||row.relatedOrderId===filters.relatedOrderId)&&(mode==='buyer'||!filters.relatedShipmentId||row.relatedShipmentId===filters.relatedShipmentId)
+const mergeTickets=(previous:ApiTicket[],next:ApiTicket[])=>{
+  const rows=new Map(previous.map(row=>[row.id,row]))
+  for(const row of next)rows.set(row.id,row)
+  return [...rows.values()].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||(a.id<b.id?1:a.id>b.id?-1:0))
+}
+export function AdminSupportTicketsPage(){
   const {token,user}=useAuthStore()
+  const params=useNavigationStore(s=>s.pageParams)
   const owner=user?.userType==='admin'?user.id:null
-
-  const [tickets, setTickets] = useState<ApiTicket[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
-  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'in_progress' | 'waiting_buyer' | 'resolved' | 'closed'>('all')
-  // Task 76: buyer tickets vs seller tickets — one page, two registries.
-  const [mode, setMode] = useState<'buyer' | 'seller'>('buyer')
-
-  const [openId, setOpenId] = useState<string | null>(null)
-  const listSequence=useRef(0)
-  const loadTickets = useCallback(async (background = false) => {
+  const mode:SupportRail=params.rail==='seller'?'seller':'buyer'
+  const seed={ticketId:params.ticketId??'',relatedOrderId:params.relatedOrderId??'',relatedShipmentId:mode==='seller'?params.relatedShipmentId??'':''}
+  return <AdminSupportRegistry key={JSON.stringify([owner,mode,seed])} owner={owner} token={token} seedMode={mode} seed={seed}/>
+}
+function AdminSupportRegistry({owner,token,seedMode,seed}:{owner:string|null;token:string|null;seedMode:SupportRail;seed:ReferenceFilters}){
+  const {goBack}=useNavigationStore()
+  const {t:translate}=useWebLocale()
+  const [mode,setMode]=useState<SupportRail>(seedMode)
+  const [statusFilter,setStatusFilter]=useState<StatusFilter>('all')
+  const [draft,setDraft]=useState<ReferenceFilters>(seed)
+  const [filters,setFilters]=useState<ReferenceFilters>(seed)
+  const [openTicket,setOpenTicket]=useState<ApiTicket|null>(null)
+  const openId=openTicket?.id??null
+  const key=JSON.stringify([owner,mode,statusFilter,filters])
+  const [archive,setArchive]=useState<Archive>(()=>blankArchive(key))
+  const state=archive.key===key?archive:blankArchive(key)
+  const active=useRef('')
+  const listSequence=useRef(0),metaSequence=useRef(0),busy=useRef(false)
+  useLayoutEffect(()=>{active.current=key;return()=>{if(active.current===key)active.current=''}},[key])
+  const getHeaders=useCallback(():Record<string,string>=>token?{'Authorization':'Bearer '+token}:{},[token])
+  const loadTickets=useCallback(async(kind:'reset'|'more'|'refresh'='reset',after?:Pagination|null)=>{
+    if(!owner||(kind==='more'&&(busy.current||!after?.hasMore||!after.nextCursor)))return
     const seq=++listSequence.current
-    setNeedsAuth(false)
-    if (background) setRefreshing(true)
-    else setLoading(true)
-    if (!background) setError('')
-    try {
-      const headers: Record<string, string> = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
-      const endpoint = mode === 'buyer' ? '/api/support/tickets' : '/api/supplier/support'
-      const res = await fetch(endpoint, { headers,credentials:'include' })
-      if(seq!==listSequence.current)return
-      if (res.status === 401||res.status===403) { setNeedsAuth(true); setTickets([]); return }
-      const json = await res.json().catch(() => null)
-      if(seq!==listSequence.current)return
-      if (!res.ok || !json?.success) {
-        setError(json?.error || `Failed to load tickets (HTTP ${res.status})`)
-        if (!background) setTickets([])
-        return
-      }
-      setTickets(Array.isArray(json.data) ? json.data : []);setError('')
-    } catch {
-      if(seq===listSequence.current&&!background)setError('Network error while loading support threads.')
-    } finally {
-      if(seq===listSequence.current){setLoading(false);setRefreshing(false)}
-    }
-  }, [token, mode])
-
-  useEffect(()=>{void loadTickets();return()=>{listSequence.current++}},[loadTickets])
-
-  const toggleThread=(id:string)=>setOpenId(previous=>previous===id?null:id)
-  const recorded=(id:string,state:SupportThreadState)=>{
-    setTickets(rows=>rows.map(row=>row.id===id?{...row,...state}:row))
-    void loadTickets(true)
+    metaSequence.current++
+    busy.current=true
+    if(kind==='reset')setArchive(blankArchive(key))
+    else setArchive(old=>({...old,loadingMore:kind==='more',refreshing:kind==='refresh',error:''}))
+    try{
+      const query=filterQuery(mode,statusFilter,filters)
+      if(kind==='more'&&after?.nextCursor)query.set('cursor',after.nextCursor)
+      const res=await fetch(endpointFor(mode)+'?'+query,{credentials:'include',headers:getHeaders()})
+      const j=await res.json().catch(()=>null)
+      if(seq!==listSequence.current||active.current!==key)return
+      if(res.status===401||res.status===403){setArchive({...blankArchive(key),loading:false,needsAuth:true});return}
+      if(!res.ok||!j?.success||!Array.isArray(j.data)||!j.pagination||!j.countsByStatus)throw Error(j?.error||'Could not load support ticket history.')
+      const next=j.data as ApiTicket[]
+      setArchive(old=>({key,rows:kind==='more'&&old.key===key?mergeTickets(old.rows,next):next,counts:j.countsByStatus,pagination:j.pagination,loading:false,loadingMore:false,refreshing:false,error:'',needsAuth:false}))
+      setOpenTicket(old=>old?(next.find(row=>row.id===old.id)??old):null)
+    }catch(e){if(seq===listSequence.current&&active.current===key)setArchive(old=>({...old,key,loading:false,loadingMore:false,refreshing:false,error:e instanceof Error?e.message:'Could not load support ticket history.'}))}
+    finally{if(seq===listSequence.current&&active.current===key)busy.current=false}
+  },[owner,mode,statusFilter,filters,key,getHeaders])
+  useEffect(()=>{busy.current=false;void loadTickets();return()=>{listSequence.current++;metaSequence.current++}},[loadTickets])
+  const changeMode=(next:SupportRail)=>{
+    if(next===mode)return
+    setMode(next);setStatusFilter('all');setOpenTicket(null)
+    setDraft(blankReferences());setFilters(blankReferences())
   }
-  const filtered=statusFilter==='all'?tickets:tickets.filter(t=>t.status===statusFilter||t.id===openId)
-  const count = (s: typeof statusFilter): number | null =>
-    s === 'all' ? null : tickets.filter((t) => t.status === s).length
+  const applyReferences=(event:React.FormEvent)=>{
+    event.preventDefault()
+    setOpenTicket(null)
+    setFilters({ticketId:draft.ticketId.trim(),relatedOrderId:draft.relatedOrderId.trim(),relatedShipmentId:mode==='seller'?draft.relatedShipmentId.trim():''})
+  }
+  const changeStatus=(status:StatusFilter)=>{setOpenTicket(null);setStatusFilter(status)}
+  const select=(row:ApiTicket)=>setOpenTicket(old=>old?.id===row.id?null:row)
+  async function recorded(id:string,actual:SupportThreadState){
+    if(active.current!==key)return
+    const update=(r:ApiTicket):ApiTicket=>({...r,...actual})
+    setOpenTicket(old=>old?.id===id?update(old):old)
+    setArchive(old=>({...old,rows:old.rows.map(row=>row.id===id?update(row):row).filter(row=>matches(row,mode,statusFilter,filters))}))
+    const seq=++metaSequence.current
+    try{
+      const exactQuery=new URLSearchParams({limit:'1',ticketId:id})
+      const summaryQuery=filterQuery(mode,statusFilter,filters,1)
+      const [exact,summary]=await Promise.all([fetch(endpointFor(mode)+'?'+exactQuery,{credentials:'include',headers:getHeaders()}),fetch(endpointFor(mode)+'?'+summaryQuery,{credentials:'include',headers:getHeaders()})])
+      const [a,b]=await Promise.all([exact.json().catch(()=>null),summary.json().catch(()=>null)])
+      if(seq!==metaSequence.current||active.current!==key)return
+      const row=exact.ok&&a?.success&&Array.isArray(a.data)?a.data.find((x:ApiTicket)=>x.id===id):null
+      if(row)setOpenTicket(old=>old?.id===id?row:old)
+      setArchive(old=>{
+        if(old.key!==key)return old
+        const rows=old.rows.filter(x=>x.id!==id)
+        const nextRows=row&&matches(row,mode,statusFilter,filters)&&old.rows.some(x=>x.id===id)?mergeTickets(rows,[row]):row?rows:old.rows
+        const exactMeta=summary.ok&&b?.success&&b.pagination&&b.countsByStatus
+        return {...old,rows:nextRows,counts:exactMeta?b.countsByStatus:old.counts,pagination:exactMeta&&old.pagination?{...old.pagination,total:b.pagination.total,totalPages:b.pagination.totalPages}:old.pagination,error:exactMeta&&row?'':'Could not refresh the actual registry summary. Refresh to retry.'}
+      })
+    }catch{if(seq===metaSequence.current&&active.current===key)setArchive(old=>({...old,error:'Could not refresh the actual registry summary. Refresh to retry.'}))}
+  }
+  const {rows,counts,pagination,loading,loadingMore,refreshing,error,needsAuth}=state
+  const pinned=openTicket&&!rows.some(row=>row.id===openTicket.id)?openTicket:null
+  const filtered=pinned?[pinned,...rows]:rows
+  const count=(status:StatusFilter)=>counts?(status==='all'?Object.values(counts).reduce((total,n)=>total+n,0):counts[status]??0):null
 
   return (
     <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-8">
@@ -129,7 +183,7 @@ export function AdminSupportTicketsPage() {
               variant="outline"
               size="icon"
               onClick={goBack}
-              className="h-10 w-10 rounded-xl border-slate-200 dark:border-neutral-800 dark:border-neutral-700"
+              className="h-11 w-11 rounded-xl border-slate-200 dark:border-neutral-800 dark:border-neutral-700"
               aria-label="Back"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -145,7 +199,7 @@ export function AdminSupportTicketsPage() {
           </div>
           <Button
             variant="outline"
-            onClick={() => loadTickets(true)}
+            onClick={()=>void loadTickets('refresh')}
             disabled={refreshing}
             className="min-h-11 px-3 rounded-xl text-xs font-bold gap-1.5 border-slate-200 dark:border-neutral-800 dark:border-neutral-700"
           >
@@ -158,7 +212,7 @@ export function AdminSupportTicketsPage() {
           {(['buyer', 'seller'] as const).map((m) => (
             <button
               key={m}
-              onClick={() => { setMode(m); setOpenId(null); setStatusFilter('all') }}
+              onClick={()=>changeMode(m)} aria-pressed={mode===m}
               className={`min-h-11 px-5 rounded-xl text-xs font-black uppercase tracking-wide transition ${mode === m ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-500 dark:text-neutral-400 hover:border-slate-300'}`}
             >
               {m === 'buyer' ? 'Buyer Threads' : 'Seller Threads'}
@@ -166,20 +220,29 @@ export function AdminSupportTicketsPage() {
           ))}
         </div>
 
-        {needsAuth ? (
+        {(!owner||needsAuth) ? (
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 text-center text-sm font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
             Admin access required — sign in as an admin to respond to support threads.
           </div>
         ) : (
           <>
-            <p className="text-xs text-muted-foreground">{translate('Status counts for the displayed registry records.')}</p>
-            {error&&tickets.length>0&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+            <section className="space-y-3 rounded-2xl border border-border bg-card p-4">
+              <p className="text-sm font-semibold">{translate('Find actual support tickets')}</p>
+              <form className="grid gap-3 sm:grid-cols-2" onSubmit={applyReferences}>
+                <div><label className="text-xs font-medium" htmlFor="admin-support-exact-id">{translate('Exact ticket reference')}</label><Input id="admin-support-exact-id" value={draft.ticketId} onChange={e=>setDraft(old=>({...old,ticketId:e.target.value}))} className="min-h-11 mt-1"/></div>
+                <div><label className="text-xs font-medium" htmlFor="admin-support-order-id">{translate('Exact related order reference')}</label><Input id="admin-support-order-id" value={draft.relatedOrderId} onChange={e=>setDraft(old=>({...old,relatedOrderId:e.target.value}))} className="min-h-11 mt-1"/></div>
+                {mode==='seller'&&<div className="sm:col-span-2"><label className="text-xs font-medium" htmlFor="admin-support-shipment-id">{translate('Exact related shipment reference')}</label><Input id="admin-support-shipment-id" value={draft.relatedShipmentId} onChange={e=>setDraft(old=>({...old,relatedShipmentId:e.target.value}))} className="min-h-11 mt-1"/></div>}
+                <div className="sm:col-span-2 flex flex-wrap gap-2"><Button type="submit" className="min-h-11">{translate('View matching tickets')}</Button><Button type="button" variant="outline" className="min-h-11" onClick={()=>{setDraft(blankReferences());setFilters(blankReferences());setOpenTicket(null)}}>{translate('Reset filters')}</Button></div>
+              </form>
+            </section>
+            <p className="text-xs text-muted-foreground">{translate('Counts cover the full recorded ticket history before current filters.')}</p>
+            {error&&rows.length>0&&<p role="alert" className="text-sm text-destructive">{error}</p>}
             <div className="flex flex-wrap items-center gap-2">
               {(['all', 'open', 'in_progress', 'waiting_buyer', 'resolved', 'closed'] as const).filter(s=>mode==='buyer'||s!=='waiting_buyer').map((s) => (
                 <button
                   key={s}
-                  onClick={() => setStatusFilter(s)}
-                  className={`min-h-9 px-3 rounded-xl text-xs font-bold transition ${statusFilter === s ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300 hover:border-slate-300'}`}
+                  onClick={()=>changeStatus(s)} aria-pressed={statusFilter===s}
+                  className={`min-h-11 px-3 rounded-xl text-xs font-bold transition ${statusFilter === s ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300 hover:border-slate-300'}`}
                 >
                   {s === 'all' ? 'All' : STATUS_LABELS[s]}
                   <span className={`ml-1 tabular-nums ${statusFilter === s ? 'text-white/80' : 'text-slate-400 dark:text-neutral-500'}`}>
@@ -189,31 +252,32 @@ export function AdminSupportTicketsPage() {
               ))}
             </div>
 
+            {pagination&&<p className="text-sm text-muted-foreground" role="status" data-admin-archive-loaded={rows.length} data-admin-archive-total={pagination.total}>{translate('Showing recorded tickets')}: {rows.length} / {pagination.total}</p>}
             {loading ? (
               <div className="space-y-3">
                 {[0, 1, 2].map((i) => (
                   <div key={i} className="h-24 bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 animate-pulse" />
                 ))}
               </div>
-            ) : error&&tickets.length===0 ? (
+            ) : error&&rows.length===0&&!pinned ? (
               <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
                 <AlertTriangle className="h-6 w-6 text-amber-500 mx-auto" />
                 <p className="text-sm font-bold">{error}</p>
-                <Button onClick={() => loadTickets()} variant="outline" className="rounded-xl text-xs font-bold">Retry</Button>
+                <Button onClick={()=>void loadTickets('reset')} variant="outline" className="rounded-xl text-xs font-bold">Retry</Button>
               </div>
             ) : filtered.length === 0 ? (
               <div className="bg-white dark:bg-gray-900 rounded-3xl p-10 border border-slate-200 dark:border-neutral-800 text-center text-sm text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium">
-                No support threads{statusFilter !== 'all' ? ` in "${STATUS_LABELS[statusFilter]}"` : ''} right now — honest zero.
+                {translate("No recorded tickets match current filters.")}
               </div>
             ) : (
               <div className="space-y-3">
                 {filtered.map((t) => {
                   const isOpen = openId === t.id
                   return (
-                    <div key={t.id} className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
+                    <div key={t.id} data-admin-ticket-id={t.id} className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
                       <button
                         type="button"
-                        onClick={() => toggleThread(t.id)}
+                        onClick={()=>select(t)}
                         className="w-full text-left px-5 py-4 hover:bg-slate-50 dark:bg-background dark:hover:bg-card/50 transition"
                         aria-expanded={isOpen}
                       >
@@ -230,7 +294,7 @@ export function AdminSupportTicketsPage() {
                                 ? (t.user ? `${t.user.buyerProfile?.fullName || t.user.email} · ${t.user.email}` : 'Buyer')
                                 : (t.supplier ? `${t.supplier.companyName} · ${t.supplier.email}` : 'Seller')}
                               {' · '}{t.category.replace(/_/g, ' ')}
-                              {mode === 'buyer' && t.relatedOrderId ? ` · order ${t.relatedOrderId.slice(-8)}` : ''}
+                              {t.relatedOrderNumber ? ` · ${t.relatedOrderNumber}` : ''}
                             </p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
@@ -243,13 +307,16 @@ export function AdminSupportTicketsPage() {
                             {isOpen ? <ChevronUp className="h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" /> : <ChevronDown className="h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />}
                           </div>
                         </div>
-                        <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1.5 line-clamp-2">{t.description}</p>
+                        <p className="text-xs text-muted-foreground mt-1 break-all">{translate('Ticket reference')}: {t.id}</p>
+                        {t.relatedOrderId&&<p className="text-xs text-muted-foreground break-all">{translate('Related order reference')}: {t.relatedOrderId}</p>}
+                        {t.relatedShipmentId&&<p className="text-xs text-muted-foreground break-all">{translate('Related shipment reference')}: {t.relatedShipmentId}</p>}
+                        <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1.5 line-clamp-2 break-words">{t.description}</p>
                       </button>
 
-                      {isOpen&&statusFilter!=='all'&&t.status!==statusFilter&&<p className="text-xs text-muted-foreground px-5 pb-2">Opened thread is now outside the selected status filter.</p>}
+                      {isOpen&&pinned?.id===t.id&&<p className="text-xs text-muted-foreground px-5 pb-2">{translate("Opened thread is outside the current loaded selection.")}</p>}
                       {isOpen&&(
                         <div className="border-t border-slate-100 dark:border-neutral-800 px-5 py-4 space-y-3 bg-slate-50/50 dark:bg-background/40">
-                          <AdminSupportThread key={mode+':'+t.id} ticket={t} rail={mode} token={token} owner={owner} onRecorded={state=>recorded(t.id,state)}/>
+                          <AdminSupportThread key={mode+':'+t.id} ticket={t} rail={mode} token={token} owner={owner} onRecorded={state=>void recorded(t.id,state)}/>
 
                         </div>
                       )}
@@ -258,6 +325,7 @@ export function AdminSupportTicketsPage() {
                 })}
               </div>
             )}
+            {pagination?.hasMore&&<Button type="button" variant="outline" className="min-h-11 w-full" disabled={loadingMore||refreshing} onClick={()=>void loadTickets('more',pagination)}>{translate(loadingMore?'Loading more tickets…':'Load more tickets')}</Button>}
           </>
         )}
       </div>

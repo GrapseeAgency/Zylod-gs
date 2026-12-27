@@ -26,6 +26,9 @@ interface ApiThread {
   createdAt: string
   messages: SupportThreadMessage[]
   messageCount?:number
+  relatedShipmentId?:string|null
+  relatedOrderId?:string|null
+  relatedOrderNumber?:string|null
 }
 
 export function SellerTicketDetailPage({pageParams:explicit}:{pageParams?:Record<string,string>}){
@@ -99,6 +102,9 @@ function SellerTicketContent({threadId,owner,token}:{threadId:string;owner:strin
                 <span className="text-[9px] font-bold uppercase text-slate-400 dark:text-neutral-500 dark:text-neutral-400">· {thread.category.replace(/_/g, ' ')}</span>
               </div>
               <p className="text-xs text-muted-foreground break-all mb-2">{t('Ticket reference')}: <span className="font-mono">{thread.id}</span></p>
+              {thread.relatedOrderNumber&&<p className="text-xs text-muted-foreground break-words">{t('Recorded order number')}: {thread.relatedOrderNumber}</p>}
+              {thread.relatedOrderId&&<p className="text-xs text-muted-foreground break-all">{t('Related order reference')}: {thread.relatedOrderId}</p>}
+              {thread.relatedShipmentId&&<p className="text-xs text-muted-foreground break-all">{t('Related shipment reference')}: {thread.relatedShipmentId}</p>}
               <p className="text-xs text-slate-700 dark:text-neutral-300 whitespace-pre-wrap break-words">{thread.description}</p>
               <Button variant="outline" className="min-h-11 mt-3 w-full rounded-xl whitespace-normal" onClick={()=>navigate('seller-support')}>{t('Seller support tickets')}</Button>
             </div>

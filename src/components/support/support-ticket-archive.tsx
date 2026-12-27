@@ -1,5 +1,5 @@
 'use client'
-import React,{useCallback,useEffect,useRef,useState} from 'react'
+import React,{useCallback,useEffect,useRef,useState,useLayoutEffect} from 'react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {PageLoader} from '@/components/ui/page-loader'
@@ -10,15 +10,15 @@ import {useWebLocale} from '@/lib/web-locale'
 import {ArrowLeft,ChevronRight,RefreshCw} from 'lucide-react'
 
 type Rail='buyer'|'seller'
-type Filters={ticketId:string;relatedOrderId:string;status:string}
-type Row={id:string;subject:string;status:string;category:string;priority:string;createdAt:string;relatedOrderId?:string|null;messageCount?:number;_count?:{messages:number};supplier?:{companyName?:string|null}|null}
+type Filters={ticketId:string;relatedOrderId:string;relatedShipmentId:string;status:string}
+type Row={id:string;subject:string;status:string;category:string;priority:string;createdAt:string;relatedOrderId?:string|null;relatedShipmentId?:string|null;relatedOrderNumber?:string|null;messageCount?:number;_count?:{messages:number};supplier?:{companyName?:string|null}|null}
 type Pagination={page:number;limit:number;total:number;totalPages:number;hasMore:boolean;nextCursor:string|null}
 type Archive={key:string;rows:Row[];counts:Record<string,number>|null;pagination:Pagination|null;loading:boolean;loadingMore:boolean;error:string}
 const empty=(key:string):Archive=>({key,rows:[],counts:null,pagination:null,loading:true,loadingMore:false,error:''})
 const card='rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-3'
 const action='min-h-11 rounded-xl text-sm font-semibold whitespace-normal'
 const field='w-full min-h-11 rounded-xl border border-input bg-background px-3 text-sm'
-const initialFilters=(ticketId='',relatedOrderId=''):Filters=>({ticketId,relatedOrderId,status:''})
+const initialFilters=(ticketId='',relatedOrderId='',relatedShipmentId=''):Filters=>({ticketId,relatedOrderId,relatedShipmentId,status:''})
 
 export function SupportTicketArchive({rail}:{rail:Rail}){
   const {t,language}=useWebLocale(),{navigate,goBack,pageParams}=useNavigationStore()
@@ -26,12 +26,13 @@ export function SupportTicketArchive({rail}:{rail:Rail}){
   const isAdmin=user?.userType==='admin'
   const allowed=Boolean(isAuthenticated&&user?.id&&(rail==='seller'?(user?.userType==='supplier'||isAdmin):!isAdmin))
   const seedTicket=typeof pageParams.ticketId==='string'?pageParams.ticketId:''
-  const seedOrder=rail==='buyer'&&typeof pageParams.relatedOrderId==='string'?pageParams.relatedOrderId:''
-  const [draft,setDraft]=useState<Filters>(()=>initialFilters(seedTicket,seedOrder))
-  const [filters,setFilters]=useState<Filters>(()=>initialFilters(seedTicket,seedOrder))
-  useEffect(()=>{const next=initialFilters(seedTicket,seedOrder);setDraft(old=>old.ticketId===next.ticketId&&old.relatedOrderId===next.relatedOrderId&&!old.status?old:next);setFilters(old=>old.ticketId===next.ticketId&&old.relatedOrderId===next.relatedOrderId&&!old.status?old:next)},[seedTicket,seedOrder])
+  const seedOrder=typeof pageParams.relatedOrderId==='string'?pageParams.relatedOrderId:''
+  const seedShipment=rail==='seller'&&typeof pageParams.relatedShipmentId==='string'?pageParams.relatedShipmentId:''
+  const [draft,setDraft]=useState<Filters>(()=>initialFilters(seedTicket,seedOrder,seedShipment))
+  const [filters,setFilters]=useState<Filters>(()=>initialFilters(seedTicket,seedOrder,seedShipment))
+  useEffect(()=>{const next=initialFilters(seedTicket,seedOrder,seedShipment);setDraft(old=>old.ticketId===next.ticketId&&old.relatedOrderId===next.relatedOrderId&&old.relatedShipmentId===next.relatedShipmentId&&!old.status?old:next);setFilters(old=>old.ticketId===next.ticketId&&old.relatedOrderId===next.relatedOrderId&&old.relatedShipmentId===next.relatedShipmentId&&!old.status?old:next)},[seedTicket,seedOrder,seedShipment])
   const key=JSON.stringify([rail,user?.id,filters])
-  const latest=useRef(key);latest.current=key
+  const latest=useRef('');useLayoutEffect(()=>{latest.current=key;return()=>{if(latest.current===key)latest.current=''}},[key])
   const [archive,setArchive]=useState<Archive>(()=>empty(key))
   const seq=useRef(0),busy=useRef(false)
   const state=archive.key===key?archive:empty(key)
@@ -44,7 +45,7 @@ export function SupportTicketArchive({rail}:{rail:Rail}){
     else setArchive(empty(key))
     try{
       const query=new URLSearchParams({limit:'30'})
-      for(const name of ['ticketId','relatedOrderId','status'] as const)if(filters[name]&&(name!=='relatedOrderId'||rail==='buyer'))query.set(name,filters[name])
+      for(const name of ['ticketId','relatedOrderId','relatedShipmentId','status'] as const)if(filters[name]&&(name!=='relatedShipmentId'||rail==='seller'))query.set(name,filters[name])
       if(append&&pagination?.nextCursor)query.set('cursor',pagination.nextCursor)
       else query.set('page',String(append?(pagination?.page??1)+1:1))
       const r=await fetch(endpoint+'?'+query,{credentials:'include'})
@@ -64,8 +65,8 @@ export function SupportTicketArchive({rail}:{rail:Rail}){
   const total=statuses.reduce((sum,[,n])=>sum+n,0)
   const options=Array.from(new Set([...statuses.map(([status])=>status),...(draft.status?[draft.status]:[])]))
   const dateLabel=(value:string)=>Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat(language==='bn'?'bn-BD':'en-GB',{day:'numeric',month:'short',year:'numeric'}).format(new Date(value)):t('Date not recorded')
-  const apply=(e:React.FormEvent)=>{e.preventDefault();setFilters({ticketId:draft.ticketId.trim(),relatedOrderId:rail==='buyer'?draft.relatedOrderId.trim():'',status:draft.status})}
-  if(rail==='buyer'&&isAuthenticated&&isAdmin)return <main className="max-w-xl mx-auto p-4 sm:p-8 min-h-[60vh] flex flex-col justify-center"><section className={card}><h1 className="font-bold text-lg">{t('Admin support registry')}</h1><p className="text-sm text-muted-foreground">{t('Use the existing admin support console to review buyer and seller threads.')}</p><Button className={'w-full '+action} onClick={()=>navigate('admin-support-tickets')}>{t('Open admin support console')}</Button></section></main>
+  const apply=(e:React.FormEvent)=>{e.preventDefault();setFilters({ticketId:draft.ticketId.trim(),relatedOrderId:draft.relatedOrderId.trim(),relatedShipmentId:rail==='seller'?draft.relatedShipmentId.trim():'',status:draft.status})}
+  if(rail==='buyer'&&isAuthenticated&&isAdmin)return <main className="max-w-xl mx-auto p-4 sm:p-8 min-h-[60vh] flex flex-col justify-center"><section className={card}><h1 className="font-bold text-lg">{t('Admin support registry')}</h1><p className="text-sm text-muted-foreground">{t('Use the existing admin support console to review buyer and seller threads.')}</p><Button className={'w-full '+action} onClick={()=>navigate('admin-support-tickets',{rail:'buyer',...(seedTicket?{ticketId:seedTicket}:{}),...(seedOrder?{relatedOrderId:seedOrder}:{})})}>{t('Open admin support console')}</Button></section></main>
   if(!allowed)return <AccountGate title={rail==='seller'?'Seller sign-in required':'Sign in to view your tickets'} message={rail==='seller'?'Support tickets are tied to your supplier account. Sign in with a supplier account to see and open tickets.':'Support ticket history is tied to the account that submitted the ticket.'}/>
   return <main className="w-full max-w-3xl mx-auto px-4 py-5 pb-24 sm:px-6 md:py-8 text-foreground space-y-4">
     <div className="flex gap-3 items-start">
@@ -88,7 +89,8 @@ export function SupportTicketArchive({rail}:{rail:Rail}){
     <form className={card} onSubmit={apply}>
       <div className="flex gap-2 items-center justify-between flex-wrap"><h2 className="font-bold">{t('Filter ticket history')}</h2><Button type="button" variant="outline" className={action} onClick={()=>{const next=initialFilters();setDraft(next);setFilters(next)}}>{t('Reset filters')}</Button></div>
       <div className="space-y-1.5"><label htmlFor="support-search-ticket-id" className="text-sm font-semibold">{t('Exact ticket reference')}</label><Input id="support-search-ticket-id" value={draft.ticketId} onChange={e=>setDraft(old=>({...old,ticketId:e.target.value}))} className={field}/></div>
-      {rail==='buyer'&&<div className="space-y-1.5"><label htmlFor="support-search-order-id" className="text-sm font-semibold">{t('Exact attached order ID (optional)')}</label><Input id="support-search-order-id" value={draft.relatedOrderId} onChange={e=>setDraft(old=>({...old,relatedOrderId:e.target.value}))} className={field}/><p className="text-xs text-muted-foreground">{t('Enter the order ID to find existing linked tickets. This does not change your order or ticket.')}</p></div>}
+      <div className="space-y-1.5"><label htmlFor="support-search-order-id" className="text-sm font-semibold">{t('Exact attached order ID (optional)')}</label><Input id="support-search-order-id" value={draft.relatedOrderId} onChange={e=>setDraft(old=>({...old,relatedOrderId:e.target.value}))} className={field}/><p className="text-xs text-muted-foreground">{t('Enter the order ID to find existing linked tickets. This does not change your order or ticket.')}</p></div>
+      {rail==='seller'&&<div className="space-y-1.5"><label htmlFor="support-search-shipment-id" className="text-sm font-semibold">{t('Exact related shipment reference')}</label><Input id="support-search-shipment-id" value={draft.relatedShipmentId} onChange={e=>setDraft(old=>({...old,relatedShipmentId:e.target.value}))} className={field}/></div>}
       <div className="space-y-1.5"><label htmlFor="support-ticket-status" className="text-sm font-semibold">{t('Ticket status')}</label><select id="support-ticket-status" value={draft.status} onChange={e=>setDraft(old=>({...old,status:e.target.value}))} className={field}>
         <option value="">{t('All statuses')}</option>{options.map(status=><option key={status} value={status}>{t(status)}</option>)}
       </select></div>
@@ -107,8 +109,10 @@ export function SupportTicketArchive({rail}:{rail:Rail}){
           {row.supplier?.companyName&&<p className="text-sm">{row.supplier.companyName}</p>}
           <div className="space-y-1 text-xs text-muted-foreground"><p>{t('Ticket reference')}: <span className="font-mono break-all text-foreground">{row.id}</span></p><p>{dateLabel(row.createdAt)}{typeof messages==='number'?' · '+t('Recorded messages')+': '+messages:''}</p>
             {row.relatedOrderId&&<p>{t('Related order reference')}: <span className="font-mono break-all">{row.relatedOrderId}</span></p>}
+            {row.relatedOrderNumber&&<p>{t('Recorded order number')}: {row.relatedOrderNumber}</p>}
+            {row.relatedShipmentId&&<p>{t('Related shipment reference')}: <span className="font-mono break-all">{row.relatedShipmentId}</span></p>}
           </div>
-          <Button className={'w-full '+action} variant="outline" aria-label={t('View ticket')+' '+row.id} onClick={()=>navigate(rail==='seller'?'seller-ticket-detail':'ticket-detail',{id:row.id})}>{t('View ticket')}<ChevronRight aria-hidden="true" className="w-4 h-4 ml-auto"/></Button>
+          <Button className={'w-full '+action} variant="outline" aria-label={t('View ticket')+' '+row.id} onClick={()=>isAdmin?navigate('admin-support-tickets',{rail,ticketId:row.id}):navigate(rail==='seller'?'seller-ticket-detail':'ticket-detail',{id:row.id})}>{t('View ticket')}<ChevronRight aria-hidden="true" className="w-4 h-4 ml-auto"/></Button>
         </article>
       })}
       {state.pagination?.hasMore&&<Button variant="outline" className={'w-full '+action} disabled={state.loadingMore} onClick={()=>void load(true,state.pagination)}>{t(state.loadingMore?'Loading more…':'Load more tickets')}</Button>}
