@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client'
+import { serviceHistoryRequested, serviceRequestHistoryPage, serviceHistoryRows, type ServiceHistoryWindow } from '@/lib/service-request-history'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { inspectionNoteViews } from '@/lib/inspection-notes'
@@ -36,41 +38,50 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const rows = await db.inspectionRequests.findMany({
-      where: parsed.data.status ? { status: parsed.data.status } : undefined,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      include: {
-        order: { select: { orderNumber: true, totalAmount: true } },
-        buyer: { select: { buyerProfile: { select: { fullName: true } } } },
-      },
-    })
+    const read=async(client:Prisma.TransactionClient,window:ServiceHistoryWindow|null)=>{
+      const loaded = await client.inspectionRequests.findMany({
+        where: { ...(parsed.data.status?{status:parsed.data.status}:{}),...(window?{id:{in:window.ids}}:{}) },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        include: {
+          order: { select: { orderNumber: true, totalAmount: true } },
+          buyer: { select: { buyerProfile: { select: { fullName: true } } } },
+        },
+      })
 
-    const noteViews = await inspectionNoteViews(rows)
-    const inspections = rows.map((r) => ({
-      id: r.id,
-      orderId: r.orderId,
-      orderNumber: r.order?.orderNumber ?? null,
-      orderTotal: r.order?.totalAmount ?? null,
-      buyerName: r.buyer?.buyerProfile?.fullName ?? null,
-      inspectorType: r.inspectorType,
-      status: r.status,
-      reportUrl: r.reportUrl,
-      ...noteViews.get(r.id),
-      scheduledAt: r.scheduledAt,
-      completedAt: r.completedAt,
-      createdAt: r.createdAt,
-    }))
+      const rows=serviceHistoryRows(window,loaded)
+      const noteViews=await inspectionNoteViews(rows,client)
+      const inspections = rows.map((r) => ({
+        id: r.id,
+        orderId: r.orderId,
+        orderNumber: r.order?.orderNumber ?? null,
+        orderTotal: r.order?.totalAmount ?? null,
+        buyerName: r.buyer?.buyerProfile?.fullName ?? null,
+        inspectorType: r.inspectorType,
+        status: r.status,
+        reportUrl: r.reportUrl,
+        ...noteViews.get(r.id),
+        scheduledAt: r.scheduledAt,
+        completedAt: r.completedAt,
+        createdAt: r.createdAt,
+      }))
 
-    const [statsRows, byStatus] = await Promise.all([
-      db.inspectionRequests.count(),
-      db.inspectionRequests.groupBy({ by: ['status'], _count: { _all: true } }),
-    ])
-    const stats = {
-      total: statsRows,
-      ...Object.fromEntries(byStatus.map((g) => [g.status, g._count._all])),
+      const [statsRows, byStatus] = await Promise.all([
+        client.inspectionRequests.count(),
+        client.inspectionRequests.groupBy({ by: ['status'], _count: { _all: true } }),
+      ])
+      const stats = {
+        total: statsRows,
+        ...Object.fromEntries(byStatus.map((g) => [g.status, g._count._all])),
+      }
+
+      return NextResponse.json({success:true,data:{inspections,stats},...(window?{pagination:window.pagination}:{})})
     }
-
-    return NextResponse.json({ success: true, data: { inspections, stats } })
+    if(!serviceHistoryRequested(searchParams,'admin_inspection'))return await read(db,null)
+    return await db.$transaction(async tx=>{
+      const window=await serviceRequestHistoryPage(tx,'admin_inspection',null,searchParams)
+      if(!window)return NextResponse.json({error:'Inspection history position changed; start a new page.'},{status:400})
+      return read(tx,window)
+    })
   } catch (err) {
     console.error('GET /api/admin/inspections error:', err)
     return NextResponse.json({ error: 'Failed to load inspections' }, { status: 500 })

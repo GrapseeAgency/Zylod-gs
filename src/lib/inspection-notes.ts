@@ -1,4 +1,5 @@
 import { db } from './db'
+import type { Prisma } from '@prisma/client'
 
 type Row = { id: string; orderId: string; buyerId: string; inspectorType: string; status: string;
   requestNote: string | null; scheduleNote: string | null; completionNote: string | null; failureReason: string | null;
@@ -12,9 +13,9 @@ const notes = (raw: string | null): Record<string, unknown> | null => {
 
 /** Stage notes are separate facts. Project only a corroborating unique
  * historical event if an earlier version stored a note solely in its audit. */
-export async function inspectionNoteViews(rows: Row[]) {
+export async function inspectionNoteViews(rows: Row[],client:Pick<Prisma.TransactionClient,'auditLogs'>=db) {
   const ids = rows.map(r => r.id)
-  const events = ids.length ? await db.auditLogs.findMany({ where: { entityType: 'inspectionRequests',
+  const events = ids.length ? await client.auditLogs.findMany({ where: { entityType: 'inspectionRequests',
     entityId: { in: ids }, action: { in: Object.values(stageAction) } },
     select: { entityId: true, actorId: true, action: true, metadata: true } }) : []
   const byRow = new Map<string, typeof events>()

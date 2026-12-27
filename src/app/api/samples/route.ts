@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client'
+import { serviceHistoryRequested, serviceRequestHistoryPage, serviceHistoryRows, type ServiceHistoryWindow } from '@/lib/service-request-history'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -163,75 +165,85 @@ export async function GET(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const rows = await db.sampleOrders.findMany({
-      where: { buyerId: auth.user.id },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      include: {
-        supplier: { select: { companyName: true } },
-        product: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            thumbnailUrl: true,
-            unit: true,
+    const buyerId=auth.user.id,query=request.nextUrl.searchParams
+    const read=async(client:Prisma.TransactionClient,window:ServiceHistoryWindow|null)=>{
+      const loaded = await client.sampleOrders.findMany({
+        where: { buyerId, ...(window?{id:{in:window.ids}}:{}) },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        include: {
+          supplier: { select: { companyName: true } },
+          product: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              thumbnailUrl: true,
+              unit: true,
 
+            },
           },
         },
-      },
+      })
+
+      const rows=serviceHistoryRows(window,loaded)
+      // A historical shipment uses its recorded address, not later address-book edits.
+      const addressIds = rows.filter(r => !parseAddressSnapshot(r.shippingAddressSnapshot)).map(r => r.shippingAddressId).filter((id): id is string => Boolean(id))
+      const liveAddresses = addressIds.length
+        ? await client.addresses.findMany({ where: { id: { in: addressIds }, userId:buyerId } })
+        : []
+      const addressById = new Map(liveAddresses.map((a) => [a.id, a]))
+
+      const samples = rows.map((s) => {
+        const liveAddr = s.shippingAddressId ? addressById.get(s.shippingAddressId) : undefined
+        const snapshot = parseAddressSnapshot(s.shippingAddressSnapshot)
+        const requestedItem = parseSampleItem(s.requestedItemSnapshot)
+        return {
+          id: s.id,
+          quantity: s.quantity,
+          status: s.status,
+          samplePrice: s.samplePrice,
+          declaredValueStatus: sampleValueStatus(s),
+          valueDeclarationEvidence: sampleValueEvidence(s),
+          valueDeclaredAt: s.valueDeclaredAt,
+          requestedItem,
+          itemEvidence: requestedItem ? 'request_snapshot' : 'legacy_unknown',
+          createdAt: s.createdAt,
+          updatedAt: s.updatedAt,
+          product: s.product
+            ? {
+                id: s.product.id,
+                name: requestedItem?.productName ?? s.product.name,
+                slug: s.product.slug,
+                thumbnail: s.product.thumbnailUrl,
+                unit: requestedItem?.unit ?? s.product.unit,
+                supplierName: s.supplier.companyName ?? null,
+              }
+            : null,
+          shippingAddress: snapshot ? { live: false, ...snapshot } : liveAddr
+            ? {
+                live: true,
+                label: liveAddr.label,
+                contactName: liveAddr.contactName,
+                contactPhone: liveAddr.contactPhone,
+                addressLine1: liveAddr.addressLine1,
+                addressLine2: liveAddr.addressLine2,
+                city: liveAddr.city,
+                postalCode: liveAddr.postalCode,
+              }
+            : null,
+          fromSnapshot: Boolean(snapshot),
+          addressEvidence: snapshot ? 'request_snapshot' : liveAddr ? 'live_unverified' : 'not_recorded',
+        }
+      })
+
+      return NextResponse.json({ success:true,data:{samples},...(window?{pagination:window.pagination}:{}) })
+    }
+    if(!serviceHistoryRequested(query,'buyer_sample'))return await read(db,null)
+    return await db.$transaction(async tx=>{
+      const window=await serviceRequestHistoryPage(tx,'buyer_sample',buyerId,query)
+      if(!window)return NextResponse.json({error:'Sample history position changed; start a new page.'},{status:400})
+      return read(tx,window)
     })
-
-    // A historical shipment uses its recorded address, not later address-book edits.
-    const addressIds = rows.filter(r => !parseAddressSnapshot(r.shippingAddressSnapshot)).map(r => r.shippingAddressId).filter((id): id is string => Boolean(id))
-    const liveAddresses = addressIds.length
-      ? await db.addresses.findMany({ where: { id: { in: addressIds }, userId: auth.user.id } })
-      : []
-    const addressById = new Map(liveAddresses.map((a) => [a.id, a]))
-
-    const samples = rows.map((s) => {
-      const liveAddr = s.shippingAddressId ? addressById.get(s.shippingAddressId) : undefined
-      const snapshot = parseAddressSnapshot(s.shippingAddressSnapshot)
-      const requestedItem = parseSampleItem(s.requestedItemSnapshot)
-      return {
-        id: s.id,
-        quantity: s.quantity,
-        status: s.status,
-        samplePrice: s.samplePrice,
-        declaredValueStatus: sampleValueStatus(s),
-        valueDeclarationEvidence: sampleValueEvidence(s),
-        valueDeclaredAt: s.valueDeclaredAt,
-        requestedItem,
-        itemEvidence: requestedItem ? 'request_snapshot' : 'legacy_unknown',
-        createdAt: s.createdAt,
-        updatedAt: s.updatedAt,
-        product: s.product
-          ? {
-              id: s.product.id,
-              name: requestedItem?.productName ?? s.product.name,
-              slug: s.product.slug,
-              thumbnail: s.product.thumbnailUrl,
-              unit: requestedItem?.unit ?? s.product.unit,
-              supplierName: s.supplier.companyName ?? null,
-            }
-          : null,
-        shippingAddress: snapshot ? { live: false, ...snapshot } : liveAddr
-          ? {
-              live: true,
-              label: liveAddr.label,
-              contactName: liveAddr.contactName,
-              contactPhone: liveAddr.contactPhone,
-              addressLine1: liveAddr.addressLine1,
-              addressLine2: liveAddr.addressLine2,
-              city: liveAddr.city,
-              postalCode: liveAddr.postalCode,
-            }
-          : null,
-        fromSnapshot: Boolean(snapshot),
-        addressEvidence: snapshot ? 'request_snapshot' : liveAddr ? 'live_unverified' : 'not_recorded',
-      }
-    })
-
-    return NextResponse.json({ success: true, data: { samples } })
   } catch (err) {
     console.error('GET /api/samples error:', err)
     return NextResponse.json({ error: 'Failed to load samples' }, { status: 500 })
