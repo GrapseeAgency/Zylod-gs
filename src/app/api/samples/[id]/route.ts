@@ -6,6 +6,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { checkoutTransaction } from '@/lib/checkout-write'
 import { parseSampleItem, sampleValueStatus, sampleValueEvidence } from '@/lib/sample-request-terms'
 import { SampleRequestError, sampleRequestError } from '@/lib/sample-request-error'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactNonNegativePurchaseQuantity } from '@/lib/purchase-quantity'
 import { sendNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
@@ -48,11 +49,16 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   try {
     const { id } = await params
-    const parsed = SampleActionSchema.safeParse(await request.json().catch(() => null))
+    const submitted = await readPurchaseInputJson(request).catch(() => null)
+    const parsed = SampleActionSchema.safeParse(submitted?.body)
     if (!parsed.success) return NextResponse.json({ error: 'Invalid sample action', details: parsed.error.flatten().fieldErrors }, { status: 400 })
-    const { action, samplePrice } = parsed.data
-    if (samplePrice !== undefined && action !== 'ship') return NextResponse.json({ error: 'Declare a sample value only when recording shipment.' }, { status: 400 })
-    if (samplePrice !== undefined && exactNonNegativePurchaseQuantity(samplePrice) === null)
+    const { action } = parsed.data
+    if (parsed.data.samplePrice !== undefined && action !== 'ship') return NextResponse.json({ error: 'Declare a sample value only when recording shipment.' }, { status: 400 })
+    // Check the actual numeric token, not a Number rounded by JSON.parse.
+    // A tiny nonzero amount is not a declaration of zero.
+    const samplePrice = parsed.data.samplePrice === undefined ? undefined
+      : exactNonNegativePurchaseQuantity(submitted?.samplePrice ?? parsed.data.samplePrice)
+    if (samplePrice === null || (samplePrice !== undefined && samplePrice > 100_000))
       return NextResponse.json({ error: 'Declare an exact non-negative BDT amount with up to two decimal places.' }, { status: 400 })
     const actorId = auth.user.id
     const { sample, updated, role, supplierUserId, isBuyer, isSupplier, nextStatus } = await checkoutTransaction(true, async tx => {
