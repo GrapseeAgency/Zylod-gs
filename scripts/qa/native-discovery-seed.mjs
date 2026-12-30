@@ -43,5 +43,13 @@ try {
   }
   await db.products.create({data:{...base,id:'qa-discovery-unapproved',name:'QA Discovery Unapproved',slug:'qa-discovery-unapproved',
     unit:'pcs',moq:1,basePrice:1,stockQuantity:100,isApproved:false,isClearance:true,isSeasonal:true,soldCount:1000}})
+  // Extra product-scoped read-only design fixtures (same original catalog rows).
+  const buyer=await db.users.create({data:{id:'qa-discovery-asker',userType:'buyer',authProvider:'email',email:'qa-discovery-buyer@example.invalid'}})
+  await db.productQas.create({data:{id:'qa-discovery-question',productId:'qa-discovery-bundle',userId:buyer.id,
+    question:'QA exact bundle question',answer:'QA recorded bundle answer',answeredBy:'qa-discovery-user',answeredAt:new Date('2026-02-01T12:00:00Z')}})
+  await db.productSpecifications.create({data:{id:'qa-discovery-spec',productId:'qa-discovery-bundle',specName:'Material',specValue:'QA recorded cotton'}})
+  await db.productCertifications.create({data:{id:'qa-discovery-cert',productId:'qa-discovery-bundle',certName:'QA recorded certificate',issuedBy:'Synthetic issuer',
+    issuedAt:new Date('2020-01-01T00:00:00Z'),expiresAt:new Date('2021-01-01T00:00:00Z')}})
+  await db.productVariants.create({data:{id:'qa-discovery-size-m',productId:'qa-discovery-new-5',variantName:'Size',variantValue:'QA M',sku:'QA-SIZE-M',stockQuantity:4}})
   console.log('Prepared isolated native discovery catalog: one flagged bundle and one seasonal item, 22 ordinary new listings, and one unpublished product.')
 } finally { await db.$disconnect() }

@@ -1,6 +1,7 @@
 package com.zylod.wholesale.ui.screens
 
 import androidx.compose.runtime.Composable
+import com.zylod.wholesale.ui.finance.RouteQueryHelper
 import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
@@ -53,5 +54,7 @@ fun SupplierProductsScreen(
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
-    SharedSupplierProductsScreen(pageId = "supplier-products", onBack = onBack, openPage = openPage, query = query)
+    val profileId=RouteQueryHelper.queryParam(query,"supplierId")
+    if(profileId.isNotBlank())PublicSupplierCatalog(false,profileId,onBack,openPage)
+    else SharedSupplierProductsScreen(pageId = "supplier-products", onBack = onBack, openPage = openPage, query = query)
 }
