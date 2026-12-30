@@ -1,6 +1,7 @@
 package com.zylod.wholesale.ui.orderdetail
 
 import com.zylod.wholesale.data.api.OrderDetailItem
+import com.zylod.wholesale.data.api.OrderDetailReceipt
 import com.zylod.wholesale.data.api.OrderDetailOrder
 import com.zylod.wholesale.data.api.OrderDetailProcurement
 import com.zylod.wholesale.data.api.OrderDetailPurchaseBasis
@@ -157,4 +158,33 @@ internal fun OrderDetailItem.readLine(verifiedOffer: RfqOfferDto?): OrderReadLin
         basis?.quantity(quantity) ?: recordedNumber(quantity.takeIf { it.positive() }),
         if(basis!=null) "${recordedMoney(unitPrice)} / ${basis.unit}" else "${recordedMoney(unitPrice)} / original unit unknown",
         sku)
+}
+
+// Keep the server's charged, collected, refunded, and remaining amounts
+// independent. A label is never a client-side recomputation of the balance.
+internal fun OrderDetailReceipt.statementRows(order: OrderDetailOrder?): List<Pair<String,String>> = buildList {
+    add("Goods subtotal" to recordedMoney(subtotal))
+    val freight = order?.takeIf { documentType == "order_statement" && id != null && it.id == id }?.freightSummary()
+    val freightMatches = shipping != null && shipping.isFinite() && freight != null &&
+        freight.recorded.compareTo(BigDecimal.valueOf(shipping)) == 0
+    when {
+        shipping == null || !shipping.isFinite() -> add("Marketplace freight" to "Not recorded")
+        shipping == 0.0 && freightMatches && freight!!.zeroFullyRecorded -> add("Quoted marketplace freight" to "৳0")
+        shipping == 0.0 -> add("Marketplace freight" to "No recorded freight charge")
+        else -> add("Recorded marketplace freight" to recordedMoney(shipping))
+    }
+    if (freightMatches) freight!!.notes.forEach { add("Delivery" to it) }
+    if (discount != null && discount > 0) add("Recorded discount" to "−${recordedMoney(discount)}")
+    if (otherCharge != null && otherCharge > 0) add("Other recorded charge" to recordedMoney(otherCharge))
+    if (tax != null && tax > 0) add("Recorded tax" to recordedMoney(tax))
+    add("Recorded order charge" to recordedMoney(total))
+    if (documentType == "order_statement") {
+        add("Verified received" to recordedMoney(verifiedReceived))
+        if (verifiedRefunded != null && verifiedRefunded > 0) {
+            add("Verified refunded" to recordedMoney(verifiedRefunded))
+            add("Net received" to recordedMoney(netReceived))
+        }
+        if (netCharge != null && netCharge != total) add("Net order charge" to recordedMoney(netCharge))
+        add("Balance due" to recordedMoney(balanceDue))
+    }
 }

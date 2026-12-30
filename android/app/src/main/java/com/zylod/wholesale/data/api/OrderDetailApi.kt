@@ -36,8 +36,7 @@ import retrofit2.http.Path
  *    mobile_banking). Reuses an existing pending payment for the method, so
  *    repeated opens never stack rows; 503 = unset env accounts, shown
  *    verbatim.
- *  - GET api/orders/{orderId}/receipt — the money-moved receipt (Task 128-c),
- *    gated behind paymentStatus paid|partial.
+ *  - GET api/orders/{orderId}/receipt — the scoped commercial statement, including unpaid orders; balances are server-recorded.
  *
  * Every route rides the shared OkHttp client (Bearer header attached
  * dynamically + the 401-refresh chain) — never attach Authorization here.
@@ -364,15 +363,25 @@ data class OrderDetailInitiateEnvelope(
 @Immutable
 @Serializable
 data class OrderDetailReceipt(
+    val id: String? = null,
+    val documentType: String? = null,
+    val purchasePackMetadata: String? = null,
     val orderNumber: String? = null,
     val orderDate: String? = null,
     val paymentMethod: String? = null,
     val paymentStatus: String? = null,
     val items: List<OrderDetailReceiptItem> = emptyList(),
-    val subtotal: Double = 0.0,
-    val shipping: Double = 0.0,
-    val tax: Double = 0.0,
-    val total: Double = 0.0,
+    val subtotal: Double? = null,
+    val shipping: Double? = null,
+    val tax: Double? = null,
+    val total: Double? = null,
+    val discount: Double? = null,
+    val otherCharge: Double? = null,
+    val verifiedReceived: Double? = null,
+    val verifiedRefunded: Double? = null,
+    val netReceived: Double? = null,
+    val netCharge: Double? = null,
+    val balanceDue: Double? = null,
     val currency: String? = null,
     val buyer: OrderDetailReceiptBuyer? = null,
     val shippingAddress: OrderDetailReceiptAddress? = null,
@@ -383,9 +392,13 @@ data class OrderDetailReceipt(
 data class OrderDetailReceiptItem(
     val productName: String? = null,
     val sku: String? = null,
-    val quantity: Double = 0.0,
-    val unitPrice: Double = 0.0,
-    val total: Double = 0.0,
+    val quantity: Double? = null,
+    val unitPrice: Double? = null,
+    val total: Double? = null,
+    val unit: String? = null,
+    val baseUnit: String? = null,
+    val bundleSize: Double? = null,
+    val variant: String? = null,
 )
 
 @Immutable

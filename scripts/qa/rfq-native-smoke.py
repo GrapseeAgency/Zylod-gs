@@ -447,6 +447,34 @@ def native_linked_order(b,receipt,quoted,label_name):
     screenshot(label_name+"-native-separate-freight")
     record("PASS native linked order displays verified original negotiated revision, exact per-line purchase basis and separate delivery")
     adb("shell","input","keyevent","4");has_text("My RFQs")
+def check_partial_statement(b,single):
+    # Disposable local bookkeeping only. No real transfer, courier or provider.
+    home();local_endpoint()
+    receipt=detail(b,single["id"]);oid=receipt["convertedOrderId"]
+    def open_statement():
+        adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://orders/"+oid,"-n",ACTIVITY,timeout=90)
+        has_text(receipt["convertedOrderNumber"]);tap(find_tag("view-recorded-receipt","order-detail-scroll"))
+    def shown(key):return label(find_tag("statement-"+key,"order-statement-scroll"))
+    def money(x):return "৳"+format(d(x).normalize(),"f")
+    def validate(statement):
+        assert "No recorded freight charge" in shown("marketplace-freight") and "arranged separately" in shown("delivery")
+        for field,key in (("subtotal","goods-subtotal"),("total","recorded-order-charge"),("verifiedReceived","verified-received"),("balanceDue","balance-due")):
+            assert shown(key).strip()==money(statement[field]),"Incorrect statement value for "+field
+    unpaid=api("/api/orders/"+oid+"/receipt",b)["data"]
+    assert unpaid["paymentStatus"]=="unpaid" and d(unpaid["verifiedReceived"])==0 and d(unpaid["balanceDue"])==d(unpaid["total"])
+    open_statement();validate(unpaid)
+    tap(has_text("Close"));adb("shell","input","keyevent","4");home()
+    admin=login("market@zylod.bd")["token"]
+    pending=api("/api/orders/"+oid+"/payment-submit",b,{"method":"bank_transfer","transactionId":"QA-STATEMENT-"+oid,"amount":10},status=201)["data"]
+    api("/api/admin/payments/"+pending["paymentId"]+"/verify",admin,{"action":"verify"})
+    statement=api("/api/orders/"+oid+"/receipt",b)["data"]
+    assert statement["paymentStatus"]=="partial" and d(statement["verifiedReceived"])==10
+    assert d(statement["balanceDue"])==d(statement["total"])-10 and statement["shipping"]==0
+    open_statement();validate(statement)
+    screenshot("13-real-partial-order-statement")
+    tap(has_text("Close"));adb("shell","input","keyevent","4");home()
+    record("PASS actual separate-freight native statement shows server-recorded charge, synthetic partial receipt and remaining balance")
+
 def check_bell_handoffs(buyer,s,address,single,q):
     b=buyer["token"]; pid=q["offer"]["productId"]; vid=q["offer"]["variantId"]
     admin=login("market@zylod.bd")["token"]
@@ -539,7 +567,8 @@ def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     link,receipt=review_and_convert(b,sourcing,sq,address,before,"11-sourcing-pack")
     tap(link);native_linked_order(b,receipt,sq,"12-sourcing-pack")
     record("PASS actual native RFQ buyer device flow, no payment or real order")
-    tap(by_tag("tab-home")); check_bell_handoffs(buyer,s,address,single,q)
+    tap(by_tag("tab-home")); check_partial_statement(b,single)
+    check_bell_handoffs(buyer,s,address,single,q)
 
 try:
     buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq=prepare()

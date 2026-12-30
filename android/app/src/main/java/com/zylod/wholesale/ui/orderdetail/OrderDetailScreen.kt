@@ -1048,17 +1048,16 @@ private fun OrderDetailPaymentCard(
                     Text("Reschedule Delivery", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            if (order.paymentStatus == "paid" || order.paymentStatus == "partial") {
-                OutlinedButton(
+            // The authenticated endpoint returns a commercial statement even when nothing has been collected.
+            OutlinedButton(
                     onClick = { vm.openReceipt() },
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp).testTag("view-recorded-receipt"),
                 ) {
                     Icon(Icons.Outlined.ReceiptLong, null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("View Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("View Order Statement", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
-            }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1144,10 +1143,10 @@ private fun OrderDetailPaymentRow(payment: OrderDetailPayment) {
 }
 
 @Composable
-private fun OrderDetailMoneyRow(label: String, value: String) {
+private fun OrderDetailMoneyRow(label: String, value: String, valueTag: String? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Text(value, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        Text(value, modifier = if (valueTag == null) Modifier else Modifier.testTag(valueTag), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -1459,7 +1458,7 @@ private fun OrderDetailReceiptDialog(state: OrderDetailUiState, vm: OrderDetailV
         onDismissRequest = { vm.dismissReceipt() },
         title = {
             Text(
-                "Receipt — order #${state.receipt?.orderNumber ?: state.order?.orderNumber ?: "--"}",
+                "Statement · order #${state.receipt?.orderNumber ?: state.order?.orderNumber ?: "--"}",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Black,
             )
@@ -1474,7 +1473,7 @@ private fun OrderDetailReceiptDialog(state: OrderDetailUiState, vm: OrderDetailV
                     }
                     state.receiptError.isNotEmpty() ->
                         Text(state.receiptError, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
-                    state.receipt != null -> OrderDetailReceiptBody(state.receipt)
+                    state.receipt != null -> OrderDetailReceiptBody(state.receipt, state.order)
                     else -> Text("No receipt data.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -1486,8 +1485,8 @@ private fun OrderDetailReceiptDialog(state: OrderDetailUiState, vm: OrderDetailV
 }
 
 @Composable
-private fun OrderDetailReceiptBody(receipt: OrderDetailReceipt) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun OrderDetailReceiptBody(receipt: OrderDetailReceipt, order: OrderDetailOrder?) {
+    Column(Modifier.verticalScroll(rememberScrollState()).testTag("order-statement-scroll"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Order date: ${com.zylod.wholesale.ui.logistics.logisticsDateLabel(receipt.orderDate) ?: "--"}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Payment: ${(receipt.paymentMethod ?: "--").replace('_', ' ')} · ${(receipt.paymentStatus ?: "--").uppercase(Locale.US)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(6.dp))
@@ -1495,20 +1494,21 @@ private fun OrderDetailReceiptBody(receipt: OrderDetailReceipt) {
             Row(Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text(item.productName ?: "--", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Text("Qty ${item.quantity.apiQty()} · ${formatTaka(item.unitPrice)} each", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val basis = if (receipt.purchasePackMetadata == "order_time") recordedBasis(item.unit,item.baseUnit,item.bundleSize) else null
+                    val qty = if (basis != null && item.quantity != null) basis.quantity(item.quantity) else recordedNumber(item.quantity)
+                    Text("Qty $qty · ${recordedMoney(item.unitPrice)} / ${basis?.unit ?: "original unit unknown"}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (basis?.bundleSize != null) Text(basis.description, fontSize = 10.sp)
+                    item.variant?.let { Text(it, fontSize = 10.sp) }
                 }
-                Text(formatTaka(item.total), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Text(recordedMoney(item.total), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             }
         }
         Spacer(Modifier.height(8.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-        OrderDetailMoneyRow("Subtotal", formatTaka(receipt.subtotal))
-        OrderDetailMoneyRow("Shipping", formatTaka(receipt.shipping))
-        if (receipt.tax > 0.0) OrderDetailMoneyRow("Tax", formatTaka(receipt.tax))
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            Text("Total", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-            Text(formatTaka(receipt.total), fontSize = 15.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+        receipt.statementRows(order).forEach { (label,value) ->
+            OrderDetailMoneyRow(label,value,"statement-" + label.lowercase(Locale.ROOT).replace(' ', '-'))
         }
+        Text("Commercial order statement, not a tax invoice.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

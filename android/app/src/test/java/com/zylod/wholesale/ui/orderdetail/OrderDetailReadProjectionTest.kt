@@ -66,4 +66,20 @@ class OrderDetailReadProjectionTest {
         assertFalse(order.copy(procurement=procurement.copy(quote=procurement.quote!!.copy(revision=null))).readProcurement()!!.verified)
         assertNull(order.copy(procurement=null).readProcurement())
     }
+    @Test fun statementUsesRecordedDiscountCollectionsAndFreightObligation() {
+        val input="""{"id":"order","documentType":"order_statement","subtotal":1000,"shipping":0,"discount":100,"total":900,"verifiedReceived":400,"verifiedRefunded":0,"netReceived":400,"netCharge":900,"balanceDue":500}"""
+        val receipt=json.decodeFromString(OrderDetailReceipt.serializer(),input)
+        val rows=receipt.statementRows(order).toMap()
+        assertEquals("৳1000",rows["Goods subtotal"]);assertEquals("−৳100",rows["Recorded discount"])
+        assertEquals("No recorded freight charge",rows["Marketplace freight"]);assertTrue(rows["Delivery"]!!.contains("separately"))
+        assertEquals("৳900",rows["Recorded order charge"]);assertEquals("৳400",rows["Verified received"]);assertEquals("৳500",rows["Balance due"])
+        val zero=order.copy(subOrders=order.subOrders.map { it.copy(shippingCost=0.0) })
+        assertEquals("৳0",receipt.statementRows(zero).toMap()["Quoted marketplace freight"])
+        assertFalse(receipt.statementRows(order.copy(id="other")).toMap().containsKey("Delivery"))
+        assertFalse(receipt.copy(documentType="supplier_order_statement").statementRows(order).toMap().containsKey("Verified received"))
+        assertEquals("—",receipt.copy(balanceDue=null).statementRows(order).toMap()["Balance due"])
+        val adjusted=receipt.copy(discount=0.0,otherCharge=25.0,total=1025.0,verifiedReceived=700.0,verifiedRefunded=100.0,netReceived=600.0,netCharge=925.0,balanceDue=325.0).statementRows(order).toMap()
+        assertEquals("৳25",adjusted["Other recorded charge"]);assertEquals("৳100",adjusted["Verified refunded"])
+        assertEquals("৳600",adjusted["Net received"]);assertEquals("৳925",adjusted["Net order charge"]);assertEquals("৳325",adjusted["Balance due"])
+    }
 }

@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths:
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/nav/ZylodRoot.kt'
+      - 'src/lib/order-statement-detail.ts'
+      - 'src/lib/order-financials.ts'
       # The native acceptance screen consumes the server quote/conversion
       # contract. A backend-only change there still merits this focused run.
       - 'src/app/api/rfq/**'
