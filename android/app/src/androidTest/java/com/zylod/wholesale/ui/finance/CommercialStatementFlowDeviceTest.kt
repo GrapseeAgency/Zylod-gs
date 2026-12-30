@@ -1,0 +1,116 @@
+package com.zylod.wholesale.ui.finance
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zylod.wholesale.BuildConfig
+import com.zylod.wholesale.NativeMainActivity
+import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.ui.welcome.markOnboardingSeen
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Exercises the actual registered native pages and the real Android system
+ * document picker. Requires a disposable, offline emulator with adb reverse.
+ * The test refuses a regular debug or release build. No provider or inbox is used. */
+@RunWith(AndroidJUnit4::class)
+class CommercialStatementFlowDeviceTest{
+    private val inst=InstrumentationRegistry.getInstrumentation()
+    private val ctx get()=inst.targetContext
+    private val ui get()=inst.uiAutomation
+    private fun nodes(text:String)=ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.filter{it.isVisibleToUser}.orEmpty()
+    private fun waitFor(description:String,timeout:Int=24_000,test:()->Boolean){
+        val end=SystemClock.elapsedRealtime()+timeout
+        do{if(test())return;SystemClock.sleep(180)}while(SystemClock.elapsedRealtime()<end)
+        fail("Timed out: $description")
+    }
+    private fun shows(text:String)=waitFor("visible $text"){nodes(text).isNotEmpty()}
+    private fun click(text:String){
+        waitFor("clickable $text"){
+            nodes(text).any { n->
+                var a:AccessibilityNodeInfo?=n
+                var hit=false
+                for(i in 0..5){val current=a?:break;if(current.isClickable && current.isEnabled){hit=current.performAction(AccessibilityNodeInfo.ACTION_CLICK);break};a=current.parent}
+                hit
+            }
+        }
+        SystemClock.sleep(180)
+    }
+    private fun capture(name:String){
+        inst.waitForIdleSync()
+        val bitmap=ui.takeScreenshot()?:error("No emulator screenshot")
+        val dir=File(ctx.cacheDir,"qa-statement-images").apply{mkdirs()}
+        try{File(dir,"$name.png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}}finally{bitmap.recycle()}
+    }
+    private fun scrollTo(text:String){
+        fun scrollable(n:AccessibilityNodeInfo?):AccessibilityNodeInfo?{
+            if(n==null)return null
+            if(n.isScrollable && n.isVisibleToUser)return n
+            for(i in 0 until n.childCount){val found=scrollable(n.getChild(i));if(found!=null)return found}
+            return null
+        }
+        repeat(15){if(nodes(text).isNotEmpty())return;scrollable(ui.rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);SystemClock.sleep(280)}
+        shows(text)
+    }
+    private fun chooser()=ui.rootInActiveWindow?.packageName?.toString().orEmpty()
+    private fun filePicker()=chooser().let{it=="com.android.documentsui" || it=="com.google.android.documentsui"}
+    @Test fun archiveFilterRecordReceiptsAndActualChosenPdf(){
+        assertEquals(listOf("http://127.0.0.1:3000"),BuildConfig.SERVER_ENDPOINTS.toList())
+        val evidence=File(ctx.cacheDir,"qa-statement-images")
+        listOf("118-archive","118-01-filter","118-02-record","056-invoice","056-reconciliation","070-download","070-saved").forEach{File(evidence,"$it.png").delete()}
+        val con=URL("http://127.0.0.1:3000/api/auth/login").openConnection() as HttpURLConnection
+        try{
+            con.requestMethod="POST";con.doOutput=true;con.connectTimeout=5000;con.readTimeout=5000
+            con.setRequestProperty("Content-Type","application/json")
+            val payload=JSONObject().put("email","statement-buyer@example.invalid").put("password","DisposableStatementOnly-9!")
+            con.outputStream.use{it.write(payload.toString().toByteArray(Charsets.UTF_8))}
+            assertEquals(200,con.responseCode)
+            val login=JSONObject(con.inputStream.bufferedReader().use{it.readText()})
+            assertTrue(login.getBoolean("success"));SessionManager.setSession(login.getString("token"),login.getJSONObject("user").toString())
+        }finally{con.disconnect()}
+        markOnboardingSeen(ctx)
+        val intent=Intent(ctx,NativeMainActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .setData(Uri.parse("https://zylod.com/?page=invoice-management")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<NativeMainActivity>(intent).use{
+            shows("ইনভয়েস পরিচালনা");shows("INV-QA-045");capture("118-archive")
+            click("অন্যান্য");shows("ইনভয়েস ফিল্টার");click("আংশিক পরিশোধিত");capture("118-01-filter")
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("INV-QA-045")
+            click("অন্যান্য");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
+            click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");capture("118-02-record")
+            click("বিবরণী দেখুন");shows("পাইকারি অর্ডারের চালান");capture("056-invoice")
+            scrollTo("৳৩২.২৫");shows("সফল প্রাপ্তি");shows("৳১০.০০");capture("056-reconciliation")
+            click("ইনভয়েস ডাউনলোড");shows("ফাইলের ধরন");capture("070-download")
+            click("পিডিএফ সংরক্ষণ");waitFor("system create-document picker"){filePicker()}
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("ফাইলের ধরন")
+            assertTrue(nodes("পিডিএফ সংরক্ষিত হয়েছে").isEmpty())
+            click("পিডিএফ সংরক্ষণ");waitFor("system create-document picker after cancel"){filePicker()}
+            waitFor("enabled document picker Save action"){
+                val root=ui.rootInActiveWindow?:return@waitFor false
+                val pkg=root.packageName?.toString()?:return@waitFor false
+                val controls=root.findAccessibilityNodeInfosByViewId("$pkg:id/action_menu_select")+
+                    root.findAccessibilityNodeInfosByText("SAVE")+root.findAccessibilityNodeInfosByText("Save")
+                controls.any{it.isVisibleToUser && it.isEnabled && it.performAction(AccessibilityNodeInfo.ACTION_CLICK)}
+            }
+            // On a second viewport run SAF may ask to replace only this exact
+            // synthetic fixture created by the first run on the disposable device.
+            SystemClock.sleep(600)
+            if(filePicker() && nodes("INV-QA-003.pdf").isNotEmpty() && nodes("Replace").isNotEmpty())click("Replace")
+            shows("পিডিএফ সংরক্ষিত হয়েছে");capture("070-saved")
+            click("শেয়ার করুন");waitFor("Android share chooser (no recipient selected)"){
+                chooser().let{it=="android"||it.contains("intentresolver")||it.contains("resolver")}
+            }
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        }
+    }
+}

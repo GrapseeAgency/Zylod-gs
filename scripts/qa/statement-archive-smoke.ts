@@ -5,13 +5,18 @@ import {mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
+const emulator=process.argv.includes('--emulator')
+let ready=false
 const scratch=mkdtempSync(join(tmpdir(),'zylod-statement-archive-'))
 process.env.DATABASE_URL='file:'+join(scratch,'records.sqlite')
 execFileSync('node',['node_modules/prisma/build/index.js','db','push','--skip-generate'],{stdio:'pipe',env:{...process.env,DATABASE_URL:'file:'+join(scratch,'records.sqlite')}})
 const [{db},{createSession},{NextRequest},archive,detail,{snapshotOrderFinancials},language,receipt]=await Promise.all([
   import('../../src/lib/db'),import('../../src/lib/auth'),import('next/server'),import('../../src/app/api/invoices/route'),import('../../src/app/api/orders/[id]/invoice/route'),import('../../src/lib/order-financials'),import('../../src/app/api/profile/language/route'),import('../../src/app/api/orders/[id]/receipt/route')])
-const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){
+const server=Bun.serve({hostname:'127.0.0.1',port:emulator?3187:0,async fetch(req){
   const path=new URL(req.url).pathname,request=new NextRequest(req)
+  if(emulator && path==='/health/statement-fixture')return new Response(ready?'ready':'seeding',{status:ready?200:503})
+  if(emulator && path==='/api/auth/login' && req.method==='POST')return (await import('../../src/app/api/auth/login/route')).POST(request)
+  if(emulator && path==='/api/profile/me')return (await import('../../src/app/api/profile/me/route')).GET(request)
   if(path==='/api/profile/language')return language.GET(request)
   if(path==='/api/invoices')return archive.GET(request)
   const match=path.match(/^\/api\/orders\/([^/]+)\/(invoice|receipt)$/)
@@ -100,6 +105,14 @@ try{
   const fingerprint=()=>db.orders.findUniqueOrThrow({where:{id:label(1)},select:{financialSnapshot:true,checkoutReceipt:true,totalAmount:true}})
   const before=await fingerprint();await read('/api/orders/QA-001/invoice?scope=supplier');await read(src+'&status=paid');assert.deepEqual(await fingerprint(),before);assert.deepEqual(await db.payments.findMany({orderBy:{id:'asc'}}),paymentsBefore)
   console.log('PASS: 46 tied-date statements; removed anchor; both unpaid statuses; whole-order paid with zero seller released; owned detail; immutable records; legacy 40 row shape.')
+  if(emulator){
+    const hash=await (await import('bcryptjs')).default.hash('DisposableStatementOnly-9!',10)
+    await db.users.update({where:{id:buyer.id},data:{email:'statement-buyer@example.invalid',passwordHash:hash,isEmailVerified:true}})
+    await db.users.update({where:{id:s.user.id},data:{email:'statement-supplier@example.invalid',passwordHash:hash,isEmailVerified:true}})
+    ready=true
+    console.log('Disposable loopback statement fixture ready. No external connections or provider credentials.')
+    await new Promise<void>(done=>{const timer=setTimeout(done,20*60_000);process.once('SIGTERM',()=>{clearTimeout(timer);done()})})
+  }
   if (process.argv.includes('--browser')) {
     // Optional local browser rehearsal is intentionally not a production endpoint.
     const fn=await import('./statement-archive-browser')

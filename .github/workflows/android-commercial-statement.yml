@@ -8,7 +8,8 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/Statement*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/CommercialStatementReads.kt'
       - 'android/app/src/test/java/com/zylod/wholesale/ui/finance/CommercialStatementTest.kt'
-      - 'android/app/src/androidTest/java/com/zylod/wholesale/ui/finance/CommercialStatementPdfDeviceTest.kt'
+      - 'android/app/src/androidTest/java/com/zylod/wholesale/ui/finance/CommercialStatement*DeviceTest.kt'
+      - 'scripts/qa/native-commercial-pdf-device.sh'
       - '.github/workflows/android-commercial-statement.yml'
 permissions:
   contents: read
@@ -21,9 +22,15 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: '1.3.14' }
+      - name: Install pinned disposable fixture dependencies
+        run: bun install --frozen-lockfile
       - name: Compile actual application and statement Android test APKs
         working-directory: android
-        run: bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests 'com.zylod.wholesale.ui.finance.CommercialStatementTest'
+        run: bash gradlew --no-daemon -PstatementQaLoopback=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests 'com.zylod.wholesale.ui.finance.CommercialStatementTest'
       - name: Enable emulator KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -42,4 +49,5 @@ jobs:
           name: commercial-statement-test-results-${{ github.sha }}
           path: |
             android/app/build/test-results/testDebugUnitTest/TEST-*CommercialStatementTest*.xml
-            android/app/build/outputs/statement-pdf-verdict.txt
+            android/app/build/outputs/statement-*verdict*.txt
+            android/app/build/outputs/statement-device-evidence/

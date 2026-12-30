@@ -94,7 +94,7 @@ android {
             buildConfigField(
                 "String[]",
                 "SERVER_ENDPOINTS",
-                if (providers.gradleProperty("designQaLoopbackOnly").orNull == "true") "new String[]{\"http://10.0.2.2:3000\"}" else
+                if (findProperty("statementQaLoopback") == "true") "new String[]{\"http://127.0.0.1:3000\"}" else
                 "new String[]{\"http://10.0.2.2:3000\", \"https://preview-chat-a71d16fe-4230-4770-8de5-4a51e638e6e8.space-z.ai\", \"http://192.168.2.100:3000\", \"http://192.168.2.101:3000\", \"http://192.168.43.79:3000\", \"http://localhost:3000\", \"https://jugular-winnings-backfield.ngrok-free.dev\", \"https://zylodbd.ngrok.dev\", \"https://zylod.com\"}"
             )
             manifestPlaceholders["usesCleartextTraffic"] = "true"

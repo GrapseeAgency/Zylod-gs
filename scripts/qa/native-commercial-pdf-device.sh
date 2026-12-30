@@ -1,11 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# No provider, account or network is necessary for Android PDF rendering.
+# The APK built by this job only permits the emulator localhost fixture.
+# Screenshots, reports and files below contain generated synthetic data only.
+out=android/app/build/outputs
+mkdir -p "$out/statement-device-evidence"
+bun scripts/qa/statement-archive-smoke.ts --emulator > "${RUNNER_TEMP:-/tmp}/statement-loopback.log" 2>&1 &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+for _ in $(seq 1 180); do
+  if curl --fail --silent http://127.0.0.1:3187/health/statement-fixture | grep -q ready; then break; fi
+  kill -0 "$server"; sleep 1
+done
+curl --fail --silent http://127.0.0.1:3187/health/statement-fixture | grep -q ready
+adb reverse tcp:3000 tcp:3187
 adb shell svc wifi disable
 adb shell svc data disable
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb install -r "$out/apk/debug/app-debug.apk"
+adb install -r -t "$out/apk/androidTest/debug/app-debug-androidTest.apk"
 runner=$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*androidx.test.runner.AndroidJUnitRunner\).*/\1/p' | head -1)
 test -n "$runner"
-adb shell am instrument -w -r -e class com.zylod.wholesale.ui.finance.CommercialStatementPdfDeviceTest "$runner" | tee android/app/build/outputs/statement-pdf-verdict.txt
-grep -Eq 'OK \(1 test\)' android/app/build/outputs/statement-pdf-verdict.txt
+adb shell am instrument -w -r -e class com.zylod.wholesale.ui.finance.CommercialStatementPdfDeviceTest "$runner" | tee "$out/statement-pdf-verdict.txt"
+grep -Eq 'OK \(1 test\)' "$out/statement-pdf-verdict.txt"
+for h in 1920 2400; do
+  adb shell wm size "1080x$h"
+  adb shell wm density 420
+  target="$out/statement-device-evidence/1080x$h"
+  mkdir -p "$target"
+  adb shell am instrument -w -r -e class com.zylod.wholesale.ui.finance.CommercialStatementFlowDeviceTest "$runner" | tee "$out/statement-flow-verdict-$h.txt"
+  for label in 118-archive 118-01-filter 118-02-record 056-invoice 056-reconciliation 070-download 070-saved; do
+    if adb shell run-as com.zylod.wholesale.debug test -f "cache/qa-statement-images/$label.png"; then
+      adb exec-out run-as com.zylod.wholesale.debug cat "cache/qa-statement-images/$label.png" > "$target/$label.png"
+    fi
+  done
+  grep -Eq 'OK \(1 test\)' "$out/statement-flow-verdict-$h.txt"
+  test "$(find "$target" -name '*.png' -size +0c | wc -l)" -eq 7
+done
