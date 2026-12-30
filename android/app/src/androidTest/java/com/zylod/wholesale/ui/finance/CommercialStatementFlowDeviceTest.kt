@@ -68,6 +68,7 @@ class CommercialStatementFlowDeviceTest{
         }
         SystemClock.sleep(180)
     }
+    private fun menu(label:String){click("আরও বিকল্প");click(label)}
     private fun capture(name:String){
         inst.waitForIdleSync()
         val bitmap=ui.takeScreenshot()?:error("No emulator screenshot")
@@ -114,19 +115,19 @@ class CommercialStatementFlowDeviceTest{
             click("ফিল্টার");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
             click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");capture("118-02-record")
             scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ");capture("069-receipt")
-            scrollTo("রসিদের পেমেন্ট অবস্থা");click("রসিদের পেমেন্ট অবস্থা")
+            menu("রসিদের পেমেন্ট অবস্থা")
             shows("রসিদের পেমেন্ট অবস্থা");scrollTo("৳৩২.২৫");shows("৳১০.০০");capture("069-01-payment")
-            click("ফিরে যান");scrollTo("রসিদ শেয়ার");click("রসিদ শেয়ার")
+            click("ফিরে যান");menu("রসিদ শেয়ার")
             shows("ব্যক্তিগত তথ্য");shows("পর্যালোচনা শেষ");capture("069-02-privacy")
             // No chooser or external recipient is opened just by reading a receipt.
             click("পর্যালোচনা শেষ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ")
             click("ইনভয়েস দেখুন");shows("পাইকারি অর্ডারের চালান");capture("056-invoice")
-            scrollTo("ইনভয়েসের পূর্ণ বিবরণ");click("ইনভয়েসের পূর্ণ বিবরণ");shows("INV-QA-003");capture("056-01-details")
+            menu("ইনভয়েসের পূর্ণ বিবরণ");shows("INV-QA-003");capture("056-01-details")
             scrollTo("৳৩২.২৫");shows("সফল প্রাপ্তি");shows("৳১০.০০");capture("056-reconciliation")
-            click("ফিরে যান");scrollTo("ইনভয়েস প্রিভিউ ও শেয়ার");click("ইনভয়েস প্রিভিউ ও শেয়ার")
+            click("ফিরে যান");menu("ইনভয়েস প্রিভিউ ও শেয়ার")
             shows("গোপনীয়তা");capture("056-02-share-review");click("ফিরে যান")
             click("ইনভয়েস ডাউনলোড");shows("ফাইলের ধরন");capture("070-download")
-            click("ডাউনলোড প্রিভিউ");shows("INV-QA-003.pdf");scrollTo("পরের পৃষ্ঠা")
+            menu("ডাউনলোড প্রিভিউ");shows("INV-QA-003.pdf");scrollTo("পরের পৃষ্ঠা")
             shows("আগের পৃষ্ঠা");capture("070-01-preview");click("ফিরে যান")
             click("পিডিএফ সংরক্ষণ");waitFor("system create-document picker"){filePicker()}
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("ফাইলের ধরন")
@@ -167,7 +168,7 @@ class CommercialStatementFlowDeviceTest{
         ActivityScenario.launch<NativeMainActivity>(pageIntent("seller-tax-invoices")).use{
             shows("INV-QA-045-SUP");click("INV-QA-046-SUP");click("ইনভয়েস দেখুন")
             shows("৳১২.২৫");scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ")
-            shows("goods-A");scrollTo("রসিদের পেমেন্ট অবস্থা");click("রসিদের পেমেন্ট অবস্থা")
+            shows("goods-A");menu("রসিদের পেমেন্ট অবস্থা")
             scrollTo("আপনার এসক্রো থেকে ছাড়া");assertTrue(nodes("সফল প্রাপ্তি").isEmpty())
             capture("118-wholesaler-sale")
         }

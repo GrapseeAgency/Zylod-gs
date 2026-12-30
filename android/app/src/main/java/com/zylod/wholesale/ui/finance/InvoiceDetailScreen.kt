@@ -19,8 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zylod.wholesale.ui.home.ZylodMark
-import com.zylod.wholesale.data.api.CommercialDocument
 import com.zylod.wholesale.data.session.SessionManager
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
@@ -110,7 +108,11 @@ import kotlinx.coroutines.withContext
     val failurePanel=actualReadFailure || panel=="failure"
     val back:(()->Unit)?=if(panel=="main"||actualReadFailure)onBack else {{panel="main"}}
     BackHandler(panel!="main" && !actualReadFailure){panel="main"}
-    Scaffold(topBar={StatementHeader(title,l,back)},bottomBar={
+    val actions:List<Pair<String,()->Unit>> = if(doc==null || failurePanel || panel!="main") emptyList()
+        else if(download && prepared!=null) listOf(previewTitle to {panel="preview"})
+        else if(download) emptyList()
+        else listOf(detailsTitle to {panel="details"},reviewTitle to {panel="share"})
+    Scaffold(topBar={StatementHeader(title,l,back,actions=actions)},bottomBar={
         if(doc!=null && !failurePanel)Surface{Box(Modifier.fillMaxWidth().padding(14.dp)){
             val main=panel=="main"
             val label=when{!main->l.t("ফিরে যান","Go back");download->l.t("পিডিএফ সংরক্ষণ","Save PDF");else->l.t("ইনভয়েস ডাউনলোড","Download invoice")}
@@ -160,14 +162,14 @@ import kotlinx.coroutines.withContext
                         prepared?.let{pdf->item{StatementPdfPreview(pdf,l){fail(l.t("পিডিএফের পৃষ্ঠা দেখানো যায়নি।","Could not render the requested PDF page."))}}}
                     }
                     download->{
-                        item{InvoiceBrand(l.t("চালানের ফাইল প্রস্তুত করুন","Prepare the statement file"))}
+                        item{StatementDownloadMark(l.t("চালানের ফাইল প্রস্তুত","Prepare the statement file"))}
                         item{StatementSection{
                             StatementFact(l.t("ফাইলের ধরন","File format"),"PDF")
                             StatementFact(l.t("ফাইল","File"),doc.invoiceNumber+".pdf")
                             StatementFact(l.t("অর্ডার","Order"),doc.orderNumber)
                             prepared?.let{StatementFact(l.t("পৃষ্ঠা","Pages"),l.qty(it.pages.toDouble()))}
                         }}
-                        item{OutlinedButton(onClick={panel="preview"},enabled=prepared!=null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(previewTitle)}}
+
                         item{OutlinedButton(enabled=saved!=null && !writing,onClick={
                             saved?.let{uri->try{
                                 val send=Intent(Intent.ACTION_SEND).apply{
@@ -181,20 +183,9 @@ import kotlinx.coroutines.withContext
                         message?.let{item{Text(it,Modifier.testTag("statement-export-result"))}}
                     }
                     else->{
-                        item{InvoiceBrand(heading)}
-                        item{StatementSection{
-                            StatementFact(l.t("ইনভয়েস","Statement"),doc.invoiceNumber)
-                            StatementFact(l.t("অর্ডার","Order"),doc.orderNumber)
-                        }}
-                        items(doc.items.size){i->val line=doc.items[i];StatementFact(line.originalItem?.productName?:line.productName?:line.name?:l.t("অর্ডার লাইন","Order line"),l.money(line.total))}
-                        item{StatementSection{
-                            StatementFact(l.t("অন্তর্ভুক্ত পরিবহন খরচ","Included freight"),l.money(doc.freightEvidence?.includedAmount?:doc.shipping))
-                            if((doc.freightEvidence?.separateShipments?:0)>0)StatementFact(l.t("আলাদা পরিবহন, মোটে নেই","Separate freight, excluded"),l.qty(doc.freightEvidence?.separateShipments?.toDouble())+l.t(" চালান"," shipment(s)"))
-                            StatementFact(l.t("নথিভুক্ত মোট","Recorded total"),l.money(doc.grandTotal))
-                        }}
-                        item{InvoiceAction(detailsTitle){panel="details"}}
-                        item{InvoiceAction(reviewTitle){panel="share"}}
-                        item{Text(notice,style=MaterialTheme.typography.bodySmall)}
+                        item{StatementBrand(heading)}
+                        item{StatementDocumentCard(doc,l,false){panel="details"}}
+                        item{StatementNotice(notice)}
                     }
                 }
             }
@@ -204,13 +195,4 @@ import kotlinx.coroutines.withContext
 
 @Composable private fun InvoiceAction(label:String,action:()->Unit){
     OutlinedButton(onClick=action,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(label)}
-}
-@Composable private fun InvoiceBrand(subtitle:String){
-    StatementSection{
-        Column(Modifier.fillMaxWidth().padding(14.dp),horizontalAlignment=Alignment.CenterHorizontally){
-            ZylodMark(Modifier.size(40.dp))
-            Text("Zylod",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.Black)
-            Text(subtitle,style=MaterialTheme.typography.bodyMedium)
-        }
-    }
 }

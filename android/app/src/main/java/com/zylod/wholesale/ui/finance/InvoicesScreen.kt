@@ -33,11 +33,18 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
     val bn=LocalZylodLanguage.current.code=="bn"
     return remember(bn){StatementLabels(bn)}
 }
-@Composable internal fun StatementHeader(title:String,l:StatementLabels,back:(()->Unit)?,more:(()->Unit)?=null){
+@Composable internal fun StatementHeader(title:String,l:StatementLabels,back:(()->Unit)?,more:(()->Unit)?=null,actions:List<Pair<String,()->Unit>> = emptyList()){
+    var menu by remember(title){mutableStateOf(false)}
     Column{
         Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
             if(back!=null)IconButton(onClick=back){Icon(Icons.AutoMirrored.Outlined.ArrowBack,l.t("ফিরুন","Back"))}
             Text(title,Modifier.weight(1f).padding(horizontal=8.dp),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+            if(actions.isNotEmpty())Box{
+                IconButton(onClick={menu=true}){Icon(Icons.Outlined.MoreHoriz,l.t("আরও বিকল্প","More options"))}
+                DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                    actions.forEach{(label,action)->DropdownMenuItem(text={Text(label)},onClick={menu=false;action()})}
+                }
+            }
             if(more!=null)IconButton(onClick=more){Icon(Icons.Outlined.MoreHoriz,l.t("ফিল্টার","Filters"))}
         }
         HorizontalDivider()
