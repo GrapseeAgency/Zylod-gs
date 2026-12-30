@@ -51,6 +51,12 @@ interface SaveForLaterApi {
     @GET("api/save-for-later")
     suspend fun list(): Response<SaveForLaterEnvelope>
 
+    @retrofit2.http.POST("api/save-for-later/{itemId}/move-to-cart")
+    suspend fun reviewMove(@Path("itemId") itemId:String,@retrofit2.http.Body body:SavedMoveBody):Response<SavedMoveReviewEnvelope>
+
+    @retrofit2.http.POST("api/save-for-later/{itemId}/move-to-cart")
+    suspend fun confirmMove(@Path("itemId") itemId:String,@retrofit2.http.Body body:SavedMoveBody):Response<SavedMoveReceiptEnvelope>
+
     /** DELETE api/save-for-later/{itemId} — remove one row by ROW id. */
     @DELETE("api/save-for-later/{itemId}")
     suspend fun remove(@Path("itemId") itemId: String): Response<WishlistMessageEnvelope>
@@ -85,7 +91,7 @@ data class SaveForLaterRowDto(
     val userId: String? = null,
     val productId: String? = null,
     val variantId: String? = null,
-    val quantity: Double = 1.0,
+    val quantity: Double? = null,
     val movedFrom: String? = null,
     val createdAt: String? = null,
     val updatedAt: String? = null,
@@ -101,15 +107,7 @@ data class SaveForLaterRowDto(
     val effectiveProductId: String?
         get() = productId?.takeIf(String::isNotBlank) ?: product?.id?.takeIf(String::isNotBlank)
 
-    /**
-     * The quantity Move-to-Cart sends: the saved qty, never below the
-     * product's MOQ (the cart route validates MOQ on the write).
-     */
-    val moveQty: Double
-        get() {
-            val moq = product?.moq?.takeIf { it > 0.0 } ?: 1.0
-            return if (quantity >= moq) quantity else moq
-        }
+
 }
 
 /** The product select the save-for-later list nests on every row. */
@@ -119,10 +117,10 @@ data class SaveForLaterProductDto(
     val id: String? = null,
     val name: String? = null,
     val slug: String? = null,
-    val basePrice: Double = 0.0,
+    val basePrice: Double? = null,
     val currency: String? = null,
     val unit: String? = null,
-    val moq: Double = 1.0,
+    val moq: Double? = null,
     val stockQuantity: Double = 0.0,
     val ratingAvg: Double = 0.0,
     val reviewCount: Int = 0,
@@ -146,3 +144,21 @@ data class SaveForLaterSupplierDto(
     val isVerified: Boolean
         get() = verificationStatus == "APPROVED" || verificationStatus == "VERIFIED"
 }
+
+@Serializable data class SavedMoveBody(val action:String,val quantity:String?=null,val reviewKey:String?=null)
+@Serializable data class SavedMoveReviewEnvelope(val success:Boolean=false,val data:SavedMoveReview?=null)
+@Serializable data class SavedMoveReceiptEnvelope(val success:Boolean=false,val replayed:Boolean=false,val data:SavedMoveReceipt?=null)
+@Serializable data class SavedMoveReview(
+    val savedItemId:String?=null,val productId:String?=null,val productName:String?=null,val productSku:String?=null,
+    val variantId:String?=null,val variantName:String?=null,val variantValue:String?=null,val variantSku:String?=null,
+    val savedQuantity:Double?=null,val requestedQuantity:Double?=null,val unit:String?=null,val bundleSize:Double?=null,
+    val purchasingUnit:String?=null,val currency:String?=null,val moq:Double?=null,val maxOrderQty:Double?=null,
+    val availableStock:Double?=null,val previousCartQuantity:Double?=null,val cartQuantity:Double?=null,
+    val currentUnitPrice:Double?=null,val cartLineGoods:Double?=null,val ready:Boolean=false,val reason:String?=null,val reviewKey:String?=null,
+)
+@Serializable data class SavedMoveReceipt(
+    val savedItemId:String?=null,val productId:String?=null,val variantId:String?=null,val savedQuantity:Double?=null,
+    val addedQuantity:Double?=null,val previousCartQuantity:Double?=null,val cartQuantity:Double?=null,
+    val currentUnitPrice:Double?=null,val cartLineGoods:Double?=null,val cartId:String?=null,val cartItemId:String?=null,
+    val unit:String?=null,val bundleSize:Double?=null,val reviewKey:String?=null,
+)

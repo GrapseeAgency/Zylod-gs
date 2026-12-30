@@ -527,6 +527,40 @@ def check_partial_statement(b,single):
     close_statement()
     record("PASS actual separate-freight native statement shows server-recorded charge, synthetic partial receipt and remaining balance")
 
+def check_saved_cart_move(b):
+    """Real buyer reviews a saved measured option, changes quantity consciously and verifies one cart line."""
+    home();local_endpoint()
+    prod=find_product("Native QA Fractional Rice")
+    v=next(v for v in prod["variants"] if v["sku"]=="NATIVE-QA-NATURAL")
+    pid,vid=prod["id"],v["id"]
+    saved=api("/api/save-for-later",b,{"productId":pid,"variantId":vid,"quantity":"0.12","movedFrom":"product"})["data"]
+    sid=saved["id"];path="/api/save-for-later/"+sid+"/move-to-cart"
+    def cart():
+        return [r for supplier in api("/api/cart",b)["data"]["suppliers"] for r in supplier["items"]]
+    def facts(rows):return sorted((r["id"],r["productId"],r.get("variantId") or "",str(d(r["quantity"])),str(d(r["unitPrice"]))) for r in rows)
+    before=cart();old_orders=order_ids(b)
+    initial=api(path,b,{"action":"preview"})["data"];assert not initial["ready"] and d(initial["savedQuantity"])==Decimal(".12") and d(initial["moq"])==Decimal(".25")
+    intended=api(path,b,{"action":"preview","quantity":"0.25"})["data"];assert intended["ready"] and intended["variantSku"]=="NATIVE-QA-NATURAL"
+    adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://save-for-later","-n",ACTIVITY,timeout=90)
+    by_tag("saved-list");has_text("Saved quantity: 0.12")
+    tap(await_enabled_tag("saved-review-"+sid,"saved-list"));by_tag("saved-move-scroll")
+    has_text("below the current minimum");assert not enabled(by_tag("saved-confirm-move"))
+    field=find_tag("saved-move-quantity","saved-move-scroll");tap(field);adb("shell","input","text","0.25")
+    ime=adb("shell","dumpsys","input_method").decode(errors="replace")
+    if "mInputShown=true" in ime or "mIsInputViewShown=true" in ime:adb("shell","input","keyevent","4")
+    tap(find_tag("saved-move-preview","saved-move-scroll"));has_text("SKU NATIVE-QA-NATURAL")
+    has_text("Requested: 0.25 kg");find_tag("saved-reviewed-total","saved-move-scroll")
+    assert facts(cart())==facts(before) and order_ids(b)==old_orders
+    confirm=by_tag("saved-confirm-move");assert enabled(confirm);tap(confirm)
+    receipt=find_tag("saved-move-receipt","saved-move-scroll");line_id=label(receipt).split("Cart item: ",1)[1].strip()
+    after=cart();line=next(r for r in after if r["id"]==line_id)
+    assert line["productId"]==pid and line["variantId"]==vid and d(line["quantity"])==d(intended["cartQuantity"]) and d(line["unitPrice"])==d(intended["currentUnitPrice"])
+    assert facts([r for r in before if r["id"]!=line_id])==facts([r for r in after if r["id"]!=line_id])
+    assert not any(r["id"]==sid for r in api("/api/save-for-later",b)["data"]) and order_ids(b)==old_orders
+    screenshot("13b-native-saved-move-receipt")
+    tap(has_text("Close"));by_tag("saved-list");tap(by_tag("tab-home"));home()
+    record("PASS native saved 0.12 kg stayed below MOQ; explicit 0.25 kg exact SKU review made no mutation, atomic receipt matched resulting cart, unrelated rows and orders unchanged")
+
 def check_bell_handoffs(buyer,s,address,single,q):
     b=buyer["token"]
     # The Standard option was correctly decremented from 0.30 to 0.05 by the
@@ -744,6 +778,7 @@ def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
         api("/api/rfq/"+single["id"]+"/convert-order",b,{"shippingAddressId":address,"shippingAgreedSeparately":True},status=201)
         check_order(b,single,updated,address,before)
         check_partial_statement(b,single)
+        check_saved_cart_move(b)
         check_bell_handoffs(buyer,s,address,single,q)
         record("PASS independent native order records and commercial services; not a full app or RFQ sign-off")
         return
