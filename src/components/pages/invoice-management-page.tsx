@@ -1,4 +1,5 @@
 'use client'
+import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
 import React, { useState, useEffect, useCallback } from 'react'
 import { motion } from 'framer-motion'
@@ -44,6 +45,7 @@ interface MushakDoc {
   subtotal: number
   vatRate: string | null
   discount: number
+  lineRoundingAdjustment?: number | null
   otherCharge: number
   vatAmount: number
   shippingCost: number
@@ -402,8 +404,7 @@ export function InvoiceManagementPage() {
                 <div className="flex justify-between"><span>Subtotal</span><span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(mushakDoc.subtotal)}</span></div>
                 <div className="flex justify-between"><span>Shipping</span><span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(mushakDoc.shippingCost)}</span></div>
                 <div className="flex justify-between"><span>VAT</span><span>Not separately recorded</span></div>
-                {mushakDoc.discount > 0 && <div className="flex justify-between"><span>Discounts</span><span>− {formatPrice(mushakDoc.discount)}</span></div>}
-                {mushakDoc.otherCharge > 0 && <div className="flex justify-between"><span>Other recorded charge</span><span>{formatPrice(mushakDoc.otherCharge)}</span></div>}
+                <StatementAdjustments statement={mushakDoc}/>
                 <div className="flex justify-between items-baseline pt-1.5 border-t border-slate-200 dark:border-neutral-800">
                   <span className="font-bold text-slate-900 dark:text-neutral-100">{mushakDoc.documentType === "supplier_order_statement" ? "Shipment statement total (BDT)" : "Recorded charge (BDT)"}</span>
                   <span className="text-lg font-black text-primary">{formatPrice(mushakDoc.grandTotal)}</span>

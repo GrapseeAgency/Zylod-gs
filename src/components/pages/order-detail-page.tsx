@@ -1,4 +1,5 @@
 'use client'
+import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 import type {OrderPickingIdentity} from '@/lib/order-picking-identity'
 import {SellerPickingLabel} from '@/components/shared/seller-picking-label'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
@@ -88,6 +89,7 @@ interface ReceiptData {
   shipping: number
   tax: number
   discount: number
+  lineRoundingAdjustment?: number | null
   otherCharge: number
   total: number
   currency: string
@@ -1284,8 +1286,7 @@ function OrderDetailBody({pageParams}:{pageParams:Record<string,string>}) {
                   <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>Subtotal</span><span className="font-bold">{formatSettlementBdt(receipt.subtotal)}</span></div>
                   <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>Shipping</span><span className="font-bold">{formatSettlementBdt(receipt.shipping)}</span></div>
                   <div className="flex justify-between text-slate-500 dark:text-neutral-400 dark:text-neutral-500"><span>VAT</span><span>Not separately recorded</span></div>
-                  {receipt.discount > 0 && <div className="flex justify-between"><span>Discounts</span><span>− {formatSettlementBdt(receipt.discount)}</span></div>}
-                  {receipt.otherCharge > 0 && <div className="flex justify-between"><span>Other charge</span><span>{formatSettlementBdt(receipt.otherCharge)}</span></div>}
+                  <StatementAdjustments statement={receipt}/>
                   <div className="flex justify-between text-slate-900 dark:text-neutral-100 font-black pt-1 border-t border-slate-200 dark:border-neutral-800">
                     <span>Recorded charge (BDT)</span><span>{formatSettlementBdt(receipt.total)}</span>
                   </div>

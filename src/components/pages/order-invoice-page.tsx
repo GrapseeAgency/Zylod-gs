@@ -1,4 +1,5 @@
 'use client'
+import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
 import React, { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -52,6 +53,7 @@ interface InvoiceApiData {
   subtotal: number
   shipping: number
   tax: number
+  lineRoundingAdjustment?: number | null
   otherCharge: number
   documentType: string
   currency: string
@@ -326,13 +328,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
               <span>Shipping &amp; Handling</span>
               <span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(invoice.shipping)}</span>
             </div>
-            {invoice.otherCharge > 0 && <div className="flex justify-between"><span>Other recorded charge</span><span>{formatPrice(invoice.otherCharge)}</span></div>}
-            {invoice.discount > 0 && (
-              <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
-                <span>Discounts applied</span>
-                <span className="font-semibold">− {formatPrice(invoice.discount)}</span>
-              </div>
-            )}
+            <StatementAdjustments statement={invoice}/>
 
             <div className="pt-2 border-t border-slate-200 dark:border-neutral-800 dark:border-neutral-700 flex justify-between items-baseline">
               <span className="text-sm font-bold text-slate-900 dark:text-neutral-100">{invoice.documentType === "supplier_order_statement" ? "Supplier shipment statement total (BDT)" : "Total recorded charge (BDT)"}</span>

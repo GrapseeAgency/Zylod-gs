@@ -1,3 +1,4 @@
+import { recordedStatementLineRounding } from './statement-line-rounding'
 import { Prisma } from '@prisma/client'
 import type { AuthUser } from '@/lib/auth'
 import { db } from '@/lib/db'
@@ -119,8 +120,11 @@ export async function buildFinancialStatement(order: FinancialOrder, supplierId:
   const shipping = money(activeRows.reduce((acc, x) => acc + (x.shippingCost ?? 0), 0))
   const sellerGoods = money(activeRows.reduce((acc, x) => acc + x.subtotal, 0))
   const total = supplierId ? money(sellerGoods + shipping) : money(order.totalAmount)
-  const discount = Math.max(0, money(subtotal + shipping - total))
-  const otherCharge = Math.max(0, money(total - subtotal - shipping))
+  const lineRoundingAdjustment = stored ? recordedStatementLineRounding(selected,activeRows) : null
+  const adjustedGoodsCents = cent(subtotal) + cent(lineRoundingAdjustment ?? 0)
+  const unexplained = cent(total) - adjustedGoodsCents - cent(shipping)
+  const discount = Math.max(0,-unexplained) / 100
+  const otherCharge = Math.max(0,unexplained) / 100
   const methods = [...new Set(order.payments.filter(p => p.status !== 'failed').map(p => p.method))]
   const verifiedReceived = supplierId ? null : money(order.payments.filter(p => p.status === 'success').reduce((s, p) => s + p.amount, 0))
   const verifiedRefunded=supplierId?null:reconciliation.verifiedRefunded
@@ -144,7 +148,7 @@ export async function buildFinancialStatement(order: FinancialOrder, supplierId:
     billTo: snapshot.buyer, shipTo: snapshot.buyer,
     shippingAddress: snapshot.buyer.address ? snapshot.buyer : null,
     items, itemsCount: items.length, buyerName: snapshot.buyer.businessName || snapshot.buyer.name,
-    subtotal, sellerGoods, shipping, shippingCost: shipping, shippingFee: shipping, discount, otherCharge,
+    subtotal, sellerGoods, shipping, shippingCost: shipping, shippingFee: shipping, discount, otherCharge, lineRoundingAdjustment,
     grandTotal: total, total, currency: 'BDT',
     status: order.paymentStatus, paymentStatus: order.paymentStatus,
     paymentStatusScope: 'order',

@@ -1,4 +1,5 @@
 'use client'
+import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
 import React, { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -23,6 +24,7 @@ interface ApiReceipt {
   shipping: number
   tax: number
   discount: number
+  lineRoundingAdjustment?: number | null
   otherCharge: number
   documentType: string
   total: number
@@ -285,8 +287,7 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
                 {receipt.shipping > 0 ? formatPrice(receipt.shipping) : 'No recorded freight charge'}
               </span>
             </div>
-            {receipt.discount > 0 && <div className="flex justify-between"><span>Discounts applied</span><span>− {formatPrice(receipt.discount)}</span></div>}
-            {receipt.otherCharge > 0 && <div className="flex justify-between"><span>Other recorded charge</span><span>{formatPrice(receipt.otherCharge)}</span></div>}
+            <StatementAdjustments statement={receipt}/>
             <div className="pt-2 border-t border-slate-200 dark:border-neutral-800 flex justify-between items-baseline">
               <span className="text-base font-bold text-slate-900 dark:text-neutral-100">{receipt.documentType === "supplier_order_statement" ? "Supplier shipment statement total (BDT)" : "Total recorded charge (BDT)"}</span>
               <span className="text-2xl font-black text-primary">{formatPrice(receipt.total)}</span>
