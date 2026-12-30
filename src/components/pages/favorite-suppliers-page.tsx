@@ -1,255 +1,68 @@
-'use client';
+'use client'
+import {useEffect,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {SupplierFollowControl} from '@/components/supplier/supplier-follow-control'
 
-import React, { useState, useEffect } from 'react';
-import { useNavigationStore } from '@/store/navigation-store';
-import { ArrowLeft, Building2, MapPin, Star, Heart, CheckCircle2, ChevronDown, Filter } from 'lucide-react';
-import { motion } from 'framer-motion';
-import { toast } from 'sonner';
-import { useAuthStore } from '@/store/auth-store';
-import { AccountGate } from '@/components/shared/account-gate';
-
-// Types — mapped from the real /api/buyer/favorite-suppliers response shape:
-//   { id, buyerId, supplierId, createdAt, supplier: { id, companyName, verificationStatus, ratingAvg, ratingCount, createdAt } }
-interface Supplier {
-  id: string;
-  name: string;
-  location: string;
-  country: string;
-  rating: number;
-  reviewCount: number;
-  categories: string[];
-  isVerified: boolean;
-  productsCount: number;
+type Row={relationshipId:string;id:string;name:string;available:boolean;verified:boolean;city:string;district:string;followedAt:string;published:number|null;rating:number|null;reviews:number|null;orderCount:number}
+type Result={total:number;items:Row[];nextCursor:string|null}
+export function FavoriteSuppliersPage(){
+  const {t}=useWebLocale(),navigate=useNavigationStore(s=>s.navigate),user=useAuthStore(s=>s.isAuthenticated?s.user:null)
+  if(!user||user.userType!=='buyer')return <main className="mx-auto max-w-2xl space-y-3 px-4 py-10"><h1 className="text-xl font-bold">{t('Saved suppliers')}</h1>
+    <p>{t('Sign in as a buyer to see the suppliers you saved.')}</p>{!user&&<Button onClick={()=>navigate('login')}>{t('Sign in')}</Button>}</main>
+  return <Archive key={user.id}/>
 }
-
-export function FavoriteSuppliersPage() {
-  const { goBack, navigate } = useNavigationStore();
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  // Filters and Sort
-  const [sortBy, setSortBy] = useState<'Recently Added' | 'Top Rated' | 'Most Products'>('Recently Added');
-
-  // Guests have no followed suppliers — stop the spinner honestly; the gate
-  // below explains what this page is.
-  useEffect(() => {
-    if (isAuthenticated) return;
-    const t = setTimeout(() => setLoading(false), 1500);
-    return () => clearTimeout(t);
-  }, [isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    const fetchSuppliers = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        // Real endpoint — returns only suppliers the buyer actually follows.
-        const res = await fetch('/api/buyer/favorite-suppliers');
-        if (!res.ok) throw new Error(`Could not load your followed suppliers (HTTP ${res.status})`);
-        const data = await res.json();
-        const raw: any[] = Array.isArray(data?.data) ? data.data : [];
-        const mapped: Supplier[] = raw.map((r: any) => {
-          const s = r.supplier || {};
-          return {
-            id: s.id || r.supplierId,
-            name: s.companyName || 'Unknown supplier',
-            location: 'Bangladesh',
-            country: 'BD',
-            rating: Number(s.ratingAvg ?? 0),
-            reviewCount: Number(s.ratingCount ?? 0),
-            categories: [],
-            isVerified: s.verificationStatus === 'APPROVED' || s.verificationStatus === 'VERIFIED',
-            productsCount: 0,
-          };
-        });
-        setSuppliers(mapped);
-      } catch (err: any) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchSuppliers();
-  }, [isAuthenticated]);
-
-  // Sort the in-memory list whenever sortBy changes
-  const sortedSuppliers = React.useMemo(() => {
-    const arr = [...suppliers];
-    if (sortBy === 'Top Rated') arr.sort((a, b) => b.rating - a.rating);
-    else if (sortBy === 'Most Products') arr.sort((a, b) => b.productsCount - a.productsCount);
-    return arr;
-  }, [suppliers, sortBy]);
-
-  // Honest gate — followed suppliers are account-scoped.
-  if (!loading && !isAuthenticated) {
-    return (
-      <AccountGate
-        title="Sign in to view your favorite suppliers"
-        message="The suppliers you follow are saved to your account. Sign in to see the real list."
-      />
-    );
-  }
-
-  const handleRemoveFavorite = async (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    // Optimistic update
-    setSuppliers((prev) => prev.filter((s) => s.id !== id));
-    try {
-      const res = await fetch(`/api/suppliers/${id}/favorite`, { method: 'DELETE' });
-      if (!res.ok) throw new Error();
-      toast.success('Removed from favorite suppliers');
-    } catch (err) {
-      // Re-fetch to restore honest state on failure
-      toast.error('Could not remove — please try again');
-      const restore = await fetch('/api/buyer/favorite-suppliers');
-      if (restore.ok) {
-        const data = await restore.json();
-        const raw: any[] = Array.isArray(data?.data) ? data.data : [];
-        setSuppliers(raw.map((r: any) => {
-          const s = r.supplier || {};
-          return {
-            id: s.id || r.supplierId,
-            name: s.companyName || 'Unknown supplier',
-            location: 'Bangladesh',
-            country: 'BD',
-            rating: Number(s.ratingAvg ?? 0),
-            reviewCount: Number(s.ratingCount ?? 0),
-            categories: [],
-            isVerified: s.verificationStatus === 'APPROVED' || s.verificationStatus === 'VERIFIED',
-            productsCount: 0,
-          };
-        }));
-      }
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col">
-      {/* Header */}
-      <header className="bg-white dark:bg-gray-900 border-b sticky top-0 z-10">
-        <div className="flex items-center justify-between p-4">
-          <button onClick={() => goBack()} className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 md:hidden" aria-label="Go back">
-            <ArrowLeft className="w-6 h-6 text-gray-800 dark:text-gray-200" />
-          </button>
-          <h1 className="text-lg font-semibold flex-1 ml-2">Favorite Suppliers</h1>
-        </div>
-      </header>
-
-      {/* Sort & Filter */}
-      <div className="bg-white dark:bg-gray-900 border-b px-4 py-3 flex items-center justify-between shadow-sm">
-        <button
-          onClick={() => {
-            const opts: Array<'Recently Added' | 'Top Rated' | 'Most Products'> = ['Recently Added', 'Top Rated', 'Most Products']
-            const idx = opts.indexOf(sortBy)
-            setSortBy(opts[(idx + 1) % opts.length])
-          }}
-          className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 px-3 py-1.5 rounded-full min-h-11"
-          aria-label={`Sort by ${sortBy}, tap to change`}
-        >
-          Sort: {sortBy} <ChevronDown className="w-4 h-4 ml-1" />
-        </button>
-        <button
-          onClick={() => navigate('category-list')}
-          className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 px-3 py-1.5 rounded-full min-h-11"
-          aria-label="Open filter page"
-        >
-          <Filter className="w-4 h-4 mr-1" /> Filter
-        </button>
-      </div>
-
-      {/* Content */}
-      <main className="flex-1 p-4 md:p-6 md:max-w-6xl md:mx-auto w-full">
-        {loading ? (
-          <div className="space-y-4">
-            {[1, 2, 3].map((n) => (
-              <div key={n} className="bg-white dark:bg-gray-900 p-4 rounded-xl shadow-sm animate-pulse flex gap-4">
-                <div className="w-16 h-16 bg-gray-200 dark:bg-gray-800 rounded-lg"></div>
-                <div className="flex-1 space-y-2">
-                  <div className="h-4 bg-gray-200 dark:bg-gray-800 rounded w-3/4"></div>
-                  <div className="h-3 bg-gray-200 dark:bg-gray-800 rounded w-1/2"></div>
-                  <div className="h-8 bg-gray-200 dark:bg-gray-800 rounded mt-2"></div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <div className="text-center text-red-500 py-10">{error}</div>
-        ) : sortedSuppliers.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-gray-500 dark:text-gray-400">
-            <Building2 className="w-16 h-16 mb-4 text-gray-300" />
-            <h2 className="text-lg font-semibold text-gray-700 dark:text-gray-300">No favorite suppliers yet</h2>
-            <p className="text-sm mt-1 max-w-xs text-center">Tap the Follow button on any supplier profile to add them here.</p>
-            <button
-              onClick={() => navigate('suppliers')}
-              className="mt-4 bg-primary text-white px-5 py-2 rounded-full font-medium text-sm"
-            >
-              Browse Suppliers
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {sortedSuppliers.map((supplier) => (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                key={supplier.id}
-                onClick={() => navigate('seller-profile', { supplierId: supplier.id })}
-                className="bg-white dark:bg-gray-900 rounded-xl p-4 shadow-sm border border-gray-100 dark:border-gray-800 cursor-pointer active:scale-[0.98] transition-transform"
-              >
-                <div className="flex items-start gap-4">
-                  <div className="w-16 h-16 rounded-lg bg-primary/10 flex items-center justify-center text-primary font-bold text-xl flex-shrink-0">
-                    {supplier.name.substring(0, 2).toUpperCase()}
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex justify-between items-start gap-2">
-                      <h3 className="font-semibold text-gray-900 dark:text-gray-100 line-clamp-1">{supplier.name}</h3>
-                      <button
-                        onClick={(e) => handleRemoveFavorite(e, supplier.id)}
-                        className="p-1.5 -mr-1 -mt-1 text-primary shrink-0 min-w-11 min-h-11 flex items-center justify-center"
-                        aria-label={`Unfollow ${supplier.name}`}
-                      >
-                        <Heart className="w-5 h-5 fill-current" />
-                      </button>
-                    </div>
-
-                    <div className="flex items-center text-xs text-gray-500 dark:text-gray-400 mt-1 gap-2 flex-wrap">
-                      <span className="flex items-center"><MapPin className="w-3 h-3 mr-0.5" /> {supplier.location}</span>
-                      {supplier.isVerified && (
-                        <span className="flex items-center text-green-600 font-medium">
-                          <CheckCircle2 className="w-3 h-3 mr-0.5" /> Verified
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center mt-2 gap-1 text-sm">
-                      <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />
-                      <span className="font-medium">{supplier.rating.toFixed(1)}</span>
-                      <span className="text-gray-400 dark:text-gray-500 text-xs">({supplier.reviewCount})</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-gray-50 dark:border-gray-800">
-                  <button
-                    onClick={(e) => { e.stopPropagation(); navigate('seller-storefront', { supplierId: supplier.id }) }}
-                    className="w-full text-center text-primary font-medium text-sm py-2 min-h-11"
-                    aria-label={`View ${supplier.name} catalog`}
-                  >
-                    View Catalog
-                  </button>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        )}
-      </main>
+function Archive(){
+  const {t,language}=useWebLocale(),navigate=useNavigationStore(s=>s.navigate),fmt=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD')
+  const [input,setInput]=useState(''),[sort,setSort]=useState('recent'),[trail,setTrail]=useState(['']),[attempt,setAttempt]=useState(0)
+  const q=input.trim(),after=trail.at(-1)||'',key=JSON.stringify([q,sort,after,attempt])
+  const [state,setState]=useState<{key:string;data?:Result;error?:true}|null>(null),view=state?.key===key?state:null,data=view?.data
+  useEffect(()=>{
+    const ctl=new AbortController()
+    const timer=setTimeout(async()=>{
+      const qp=new URLSearchParams({q,sort});if(after)qp.set('after',after)
+      try{
+        const r=await fetch('/api/buyer/favorite-suppliers/window?'+qp,{signal:ctl.signal,credentials:'include',cache:'no-store'});const j=await r.json()
+        if(!r.ok||!j.success||!Array.isArray(j.data?.items))throw Error()
+        if(!ctl.signal.aborted)setState({key,data:j.data})
+      }catch{if(!ctl.signal.aborted)setState({key,error:true})}
+    },q&&!after?220:0)
+    return ()=>{clearTimeout(timer);ctl.abort()}
+  },[q,sort,after,key])
+  return <main className="mx-auto min-h-screen max-w-5xl space-y-4 px-4 pb-24 pt-6">
+    <header className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold">{t('Saved suppliers')}</h1>
+      <p className="mt-1 text-sm text-muted-foreground">{t('Only suppliers you chose to save appear here. Placing an order does not follow a supplier.')}</p></div>
+      <Button variant="outline" onClick={()=>navigate('suppliers')}>{t('Find verified suppliers')}</Button></header>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label htmlFor="saved-supplier-search" className="text-sm font-semibold">{t('Company, city or district')}
+        <input type="search" maxLength={160} id="saved-supplier-search" value={input} onChange={e=>{setInput(e.target.value);setTrail([''])}} className="mt-1 h-11 w-full rounded-lg border bg-card px-2"/></label>
+      <label htmlFor="saved-supplier-sort" className="text-sm font-semibold">{t('Sort saved suppliers')}
+        <select id="saved-supplier-sort" value={sort} onChange={e=>{setSort(e.target.value);setTrail([''])}} className="mt-1 h-11 w-full rounded-lg border bg-card px-2">
+          <option value="recent">{t('Recently saved')}</option><option value="rating">{t('Highest recorded rating')}</option><option value="listings">{t('Most published listings')}</option></select></label>
     </div>
-  );
+    {!view?<p role="status">{t('Loading saved suppliers…')}</p>:view.error?<div role="alert"><p>{t('Could not read saved suppliers.')}</p><Button variant="outline" onClick={()=>setAttempt(i=>i+1)}>{t('Try again')}</Button></div>:null}
+    {data&&<><p role="status">{t('Matching suppliers')}: {fmt(data.total)}</p>
+      {!data.items.length&&<p>{t(q?'No saved suppliers match this search.':after?'No more suppliers at this position.':'You have not saved a supplier yet.')}</p>}
+      <ul className="grid gap-3 md:grid-cols-2">{data.items.map(s=>{
+        const place=[...new Set([s.city,s.district].filter(Boolean))].join(', ')
+        return <li key={s.relationshipId} className="min-w-0 space-y-2 rounded-xl border bg-card p-4">
+          <h2 className="break-words font-semibold">{s.available?<a href={'/?'+new URLSearchParams({page:'seller-storefront',supplierId:s.id})} className="text-primary underline" onClick={e=>{
+            if(e.button===0&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();navigate('seller-storefront',{supplierId:s.id})}
+          }}>{s.name}</a>:s.name}</h2>
+          {s.available?<><p className="break-words text-sm">{[s.verified?t('Verified supplier'):'',place].filter(Boolean).join(' · ')}</p>
+            <p className="text-sm">{t('Published listings')}: {fmt(s.published??0)} · {s.rating===null?t('No recorded reviews'):t('Rating')+': '+fmt(s.rating)+' / '+fmt(5)+' ('+fmt(s.reviews??0)+')'}</p></>:
+            <p className="text-sm text-muted-foreground">{t('This storefront is unavailable. Your saved relationship remains until you remove it.')}</p>}
+          <p className="text-xs text-muted-foreground">{t('Your orders with this supplier')}: {fmt(s.orderCount)}</p>
+          <SupplierFollowControl supplierId={s.id} relationship={s.relationshipId} allowCreate={false} onChanged={()=>setAttempt(i=>i+1)}/>
+        </li>
+      })}</ul></>}
+    {(trail.length>1||data?.nextCursor)&&<nav aria-label={t('Saved supplier pages')} className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" disabled={trail.length===1} onClick={()=>setTrail(old=>old.slice(0,-1))}>{t('Previous suppliers')}</Button>
+      <span>{t('Page')} {fmt(trail.length)}</span>
+      <Button variant="outline" disabled={!data?.nextCursor} onClick={()=>{if(data?.nextCursor)setTrail(old=>[...old,data.nextCursor!])}}>{t('Next suppliers')}</Button>
+    </nav>}
+  </main>
 }
-
-export default FavoriteSuppliersPage;
-
+export default FavoriteSuppliersPage

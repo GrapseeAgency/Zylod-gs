@@ -1,3 +1,4 @@
+import { followedSupplierWindow } from '@/lib/followed-supplier-window'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -78,18 +79,7 @@ export async function GET(request: NextRequest) {
           },
         },
       }),
-      db.orderItems.findMany({
-        where: { subOrder: { order: { buyerId: userId } } },
-        select: {
-          product: {
-            select: {
-              supplierId: true,
-              supplier: { select: { id: true, companyName: true, ratingAvg: true } },
-            },
-          },
-        },
-        take: 200,
-      }),
+      followedSupplierWindow(userId,'','recent',null,5),
       db.searchHistory.findMany({
         where: { userId },
         orderBy: { createdAt: 'desc' },
@@ -115,27 +105,10 @@ export async function GET(request: NextRequest) {
       }),
     ])
 
-    // Favorite suppliers
-    const supplierMap = new Map<string, { id: string; name: string; location: string; rating: number; orderCount: number }>()
-    for (const item of favoriteSuppliersRaw) {
-      const s = item.product.supplier
-      if (!s) continue
-      const existing = supplierMap.get(s.id)
-      if (existing) {
-        existing.orderCount++
-      } else {
-        supplierMap.set(s.id, {
-          id: s.id,
-          name: s.companyName,
-          location: 'Bangladesh',
-          rating: s.ratingAvg || 0,
-          orderCount: 1,
-        })
-      }
-    }
-    const favoriteSuppliers = Array.from(supplierMap.values())
-      .sort((a, b) => b.orderCount - a.orderCount)
-      .slice(0, 5)
+    // Who the buyer follows is an explicit relationship, not a guess based on orders.
+    const favoriteSuppliers=favoriteSuppliersRaw.items.map(s=>({id:s.id,name:s.name,
+      location:[...new Set([s.city,s.district].filter(Boolean))].join(', '),rating:s.rating??0,
+      orderCount:s.orderCount,available:s.available}))
 
     // Spending chart (6 months)
     const monthLabels: string[] = []

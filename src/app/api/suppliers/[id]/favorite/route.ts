@@ -24,7 +24,7 @@ export async function GET(
 
   return NextResponse.json({
     success: true,
-    data: { following: !!existing, followedAt: existing?.createdAt ?? null },
+    data: { following: !!existing, relationshipId:existing?.id??null, followedAt: existing?.createdAt ?? null },
   })
 }
 
@@ -45,7 +45,7 @@ export async function POST(
     return NextResponse.json({ error: 'supplier id is required' }, { status: 400 })
   }
 
-  const supplier = await db.supplierProfiles.findUnique({ where: { id: supplierId }, select: { id: true } })
+  const supplier = await db.supplierProfiles.findFirst({ where: { id:supplierId,user:{accountStatus:'active'} }, select:{id:true} })
   if (!supplier) {
     return NextResponse.json({ error: 'Supplier not found' }, { status: 404 })
   }
@@ -80,9 +80,17 @@ export async function DELETE(
     return NextResponse.json({ error: 'supplier id is required' }, { status: 400 })
   }
 
-  await db.favoriteSuppliers.deleteMany({
-    where: { buyerId: auth.user.id, supplierId },
+  // Bind a reviewed removal to its relationship; a stale tab cannot remove
+  // the follow the same buyer created later. Older clients can omit this key.
+  const expected=request.nextUrl.searchParams.get('relationshipId')
+  if(expected!==null&&(!expected||expected.length>200))return NextResponse.json({error:'Invalid follow reference.'},{status:400})
+  const changed=await db.$transaction(async tx=>{
+    const current=await tx.favoriteSuppliers.findUnique({where:{buyerId_supplierId:{buyerId:auth.user!.id,supplierId}},select:{id:true}})
+    if(!current)return false
+    if(expected!==null&&current.id!==expected)return true
+    await tx.favoriteSuppliers.delete({where:{id:current.id}});return false
   })
+  if(changed)return NextResponse.json({error:'A newer follow was not removed.'},{status:409})
 
   return NextResponse.json({
     success: true,

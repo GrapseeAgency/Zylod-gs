@@ -25,7 +25,7 @@ interface DashboardData {
   stats: { totalOrders: number; totalSpentBDT: number; activeOrders: number; wishlistCount: number; totalSavingsBDT: number }
   recentOrders: { id: string; orderNumber: string; date: string; status: string; paymentStatus: string; totalAmount: number; itemCount: number; summary: string; supplier: string; thumbnailUrl: string | null }[]
   spendingData: { month: string; amount: number }[]
-  favoriteSuppliers: { id: string; name: string; location: string; rating: number; orderCount: number }[]
+  favoriteSuppliers: { id: string; name: string; location: string; rating: number; orderCount: number; available?:boolean }[]
   wishlistItems: { id: string; productId: string; name: string; price: number; moq: number; supplier: string; thumbnailUrl: string | null }[]
   recentSearches: { id: string; query: string; date: string }[]
   couponSavings: number
@@ -321,14 +321,14 @@ export default function BuyerDashboardPage() {
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="flex items-center gap-2"><Star className="h-5 w-5 text-primary" />{" "}{t("Favorite Suppliers")}</CardTitle>
-              <Button size="sm" variant="outline" className="min-h-11 border-primary text-primary hover:bg-red-50" onClick={() => navigate('buyer-favorites')}>{t("View All")}</Button>
+              <Button size="sm" variant="outline" className="min-h-11 border-primary text-primary hover:bg-red-50" onClick={() => navigate('favorite-suppliers')}>{t("View All")}</Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-3 max-h-[400px] overflow-y-auto">
             {loading ? (
               <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-14 rounded-lg" />)}</div>
             ) : data?.favoriteSuppliers.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">{t("No suppliers yet. Place an order to build favorites.")}</p>
+              <p className="text-sm text-muted-foreground text-center py-8">{t("You have not saved a supplier yet.")}</p>
             ) : (
               data?.favoriteSuppliers.map((supplier) => (
                 <motion.button
@@ -337,14 +337,14 @@ export default function BuyerDashboardPage() {
                   initial={{ opacity: 0, x: -10 }}
                   animate={{ opacity: 1, x: 0 }}
                   className="w-full text-left flex items-center gap-3 p-3 rounded-lg border hover:border-primary/30 hover:bg-red-50/20 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                  onClick={() => navigate('seller-storefront', { supplierId: supplier.id })}
+                  disabled={supplier.available===false} onClick={() => navigate('seller-storefront', { supplierId: supplier.id })}
                 >
                   <Avatar className="h-10 w-10 bg-gradient-to-br from-[#E53935] to-[#C62828]">
                     <AvatarFallback className="text-white text-sm font-bold">{supplier.name.charAt(0)}</AvatarFallback>
                   </Avatar>
                   <div className="flex-1 min-w-0">
                     <p className="font-medium text-sm truncate">{supplier.name}</p>
-                    <p className="text-xs text-muted-foreground flex items-center gap-1"><MapPin className="h-3 w-3" /> {supplier.location}</p>
+                    <p className="text-xs text-muted-foreground flex items-center gap-1">{supplier.location&&<MapPin className="h-3 w-3" />} {supplier.available===false?t('This supplier is unavailable.'):supplier.location}</p>
                   </div>
                   <div className="text-right shrink-0">
                     <div className="flex items-center gap-1">

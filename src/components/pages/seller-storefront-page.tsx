@@ -1,5 +1,6 @@
 'use client';
 import {PublicListingCard,supplierCardData} from '@/components/supplier/public-listing-card'
+import {SupplierFollowControl} from '@/components/supplier/supplier-follow-control'
 import {useWebLocale} from '@/lib/web-locale'
 import {PublicCompanyStory} from '@/components/supplier/store-company-story'
 import {StoreInquiryAction} from '@/components/supplier/store-inquiry-action'
@@ -215,7 +216,7 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
                 <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase">{t('Reviews')}</div>
               </div>
               {viewedSupplierId && !loading && data?.id && companyName && (
-                <StoreInquiryAction key={data.id} supplierId={data.id} supplierName={companyName}/>
+                <><StoreInquiryAction key={data.id} supplierId={data.id} supplierName={companyName}/><SupplierFollowControl supplierId={data.id}/></>
               )}
             </div>
           </div>
