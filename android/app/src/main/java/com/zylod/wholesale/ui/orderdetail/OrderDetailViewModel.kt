@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zylod.wholesale.data.api.ApiClient
-import com.zylod.wholesale.data.api.OrderDetailInitiatePayload
 import com.zylod.wholesale.data.api.OrderDetailOrder
 import com.zylod.wholesale.data.api.OrderDetailPaymentSubmitPayload
 import com.zylod.wholesale.data.api.OrderDetailReceipt
@@ -47,15 +46,9 @@ import java.util.Locale
  *  - CANCEL (Task 57-a/58): whole-order when subOrderIds is null, scoped to
  *    one shipment otherwise; success reloads (the honest counts land in the
  *    notice banner exactly as the web toast renders them).
- *  - PAYMENT SUBMIT (Task 56-b): the web's own regexes run client-side
- *    first (TRXID ^[A-Za-z0-9\-_]{6,64}$, SENDER ^\+?[0-9]{6,20}$); on a
- *    PARTIAL order the body carries amount = remainingDue (server truth
- *    caps it at the total). A success reloads — the new payments row
- *    renders as "verification pending" (the same honest state the web
- *    shows until a seller/admin verifies).
- *  - INSTRUCTIONS (Task 128-a): fetched for the two transfer methods when
- *    the submit dialog opens; the 503 (unset env accounts) surfaces
- *    verbatim. Receipt (Task 128-c) fetches on demand once money moved.
+ *  - Proof is evidence of an already-made payment. Always send the buyer's
+ *    exact entered amount and reconcile the recorded row on the owned order.
+ *    Never initiate a payment merely because the buyer opened a form.
  */
 data class OrderDetailUiState(
     /** Resolving / fetching the order (skeleton while empty). */
@@ -89,18 +82,11 @@ data class OrderDetailUiState(
     /** Index into the shared PAYMENT_METHOD_OPTIONS table. */
     val payMethodIdx: Int = 0,
     val payTrxId: String = "",
+    val payAmount: String = "",
     val paySender: String = "",
     val payNote: String = "",
     val paySubmitting: Boolean = false,
     val payError: String = "",
-    /** Task 128-a receiving-account instructions for the transfer methods. */
-    val payInstructions: Map<String, String>? = null,
-    val payInstructionsLoading: Boolean = false,
-    val payInstructionsError: String = "",
-    /** t277-1a: which transfer method the cached instructions belong to —
-     *  the rail MUST never render account details of a method the buyer
-     *  already switched away from (money misdirection). */
-    val payInstructionsMethod: String? = null,
     /** Success feedback line — surfaced as a banner (sonner parity). */
     val payNotice: String = "",
 
@@ -313,36 +299,25 @@ class OrderDetailViewModel(
 
     /* ─── submit payment (Task 56-b) ─── */
 
-    /** t277-1a: switching method invalidates the instruction rail — the old
-     *  cached rail (previous method's receiving account) must not survive. */
     fun updatePayMethod(idx: Int) = _state.update {
-        val changed = it.payMethodIdx != idx
-        it.copy(
-            payMethodIdx = idx,
-            payError = "",
-            payInstructions = if (changed) null else it.payInstructions,
-            payInstructionsLoading = if (changed) false else it.payInstructionsLoading,
-            payInstructionsError = if (changed) "" else it.payInstructionsError,
-            payInstructionsMethod = if (changed) null else it.payInstructionsMethod,
-        )
+        if (it.paySubmitting || idx !in PAYMENT_METHOD_OPTIONS.indices) it else it.copy(payMethodIdx=idx,payError="")
     }
+    fun updatePayAmount(v:String)=_state.update {it.copy(payAmount=v.take(48),payError="")}
     fun updatePayTrxId(v: String) = _state.update { it.copy(payTrxId = v) }
     fun updatePaySender(v: String) = _state.update { it.copy(paySender = v) }
     fun updatePayNote(v: String) = _state.update { it.copy(payNote = v) }
 
-    /** Opens the manual-payment dialog (Task 56-b). Instructions load in a
-     *  dialog-open LaunchedEffect via [fetchPayInstructions]. */
+    /** Opening the proof form is read-only; it does not initiate a payment. */
     fun openPayDialog() {
         _state.update {
             it.copy(
                 payDialogOpen = true,
                 payMethodIdx = 0,
+                payAmount = "",
                 payTrxId = "",
                 paySender = "",
                 payNote = "",
                 payError = "",
-                payInstructions = null,
-                payInstructionsError = "",
             )
         }
     }
@@ -350,129 +325,56 @@ class OrderDetailViewModel(
     fun dismissPayDialog() {
         if (_state.value.paySubmitting) return
         _state.update {
-            it.copy(payDialogOpen = false, payError = "", payTrxId = "", paySender = "", payNote = "", payInstructions = null, payInstructionsError = "")
+            it.copy(payDialogOpen = false, payError = "", payTrxId = "", payAmount = "", paySender = "", payNote = "")
         }
     }
 
-    /**
-     * The web's own client-side gates, verbatim, before the POST: required
-     * trx reference, TRXID pattern, optional sender pattern. On a PARTIAL
-     * order the body carries amount = remainingDue.
-     */
+    /** Submit the entered receipt, then verify that the exact row exists on this order. */
     fun submitPayment() {
-        val snapshot = _state.value
-        val order = snapshot.order ?: return
-        if (snapshot.paySubmitting) return
-        val trimmedTrx = snapshot.payTrxId.trim()
-        if (trimmedTrx.isEmpty()) {
-            _state.update { it.copy(payError = "Transaction reference is required — enter the ID from your payment receipt.") }
-            return
-        }
-        if (!TRXID_PATTERN.matches(trimmedTrx)) {
-            _state.update { it.copy(payError = "Transaction reference must be 6-64 letters, numbers, dashes or underscores.") }
-            return
-        }
-        val trimmedSender = snapshot.paySender.trim()
-        if (trimmedSender.isNotEmpty() && !SENDER_PATTERN.matches(trimmedSender)) {
-            _state.update { it.copy(payError = "Sender number must be 6-20 digits, optionally starting with +.") }
-            return
-        }
-        val method = PAYMENT_METHOD_OPTIONS[snapshot.payMethodIdx]
-        val partial = order.paymentStatus == "partial"
-        val payload = OrderDetailPaymentSubmitPayload(
-            method = method.value,
-            transactionId = trimmedTrx,
-            brand = method.brand,
-            senderNumber = trimmedSender.ifEmpty { null },
-            note = snapshot.payNote.trim().ifEmpty { null },
-            amount = if (partial) remainingDue(order) else null,
-        )
-        _state.update { it.copy(paySubmitting = true, payError = "") }
+        val snapshot=_state.value;val order=snapshot.order ?: return
+        if(snapshot.paySubmitting || !snapshot.payDialogOpen) return
+        val owner=parseBuyerId(SessionManager.userJson())?.takeIf(String::isNotBlank)
+        val token=SessionManager.token()
+        val origin=ServerConfig.cached(appContext)?.trimEnd('/')
+        fun same()=owner!=null && token!=null && origin!=null && SessionManager.token()==token && parseBuyerId(SessionManager.userJson())==owner &&
+            ServerConfig.cached(appContext)?.trimEnd('/')==origin && _state.value.order?.id==order.id
+        if(!same() || owner!=order.buyerId){_state.update {it.copy(payError="Reopen this order with its buyer account.")};return}
+        val amount=proofAmount(snapshot.payAmount,order.proofBalance())
+        if(amount==null){_state.update {it.copy(payError="Enter the exact amount on your receipt, in BDT, up to the recorded outstanding balance.")};return}
+        val reference=snapshot.payTrxId.trim();val sender=snapshot.paySender.trim()
+        if(!TRXID_PATTERN.matches(reference)){_state.update {it.copy(payError="Enter the receipt reference: 6–64 letters, numbers, dashes or underscores.")};return}
+        if(sender.isNotEmpty() && !SENDER_PATTERN.matches(sender)){_state.update {it.copy(payError="Sender number must be 6–20 digits, optionally starting with +.")};return}
+        if(snapshot.payNote.trim().length>500){_state.update {it.copy(payError="Keep the note within 500 characters.")};return}
+        val method=PAYMENT_METHOD_OPTIONS.getOrNull(snapshot.payMethodIdx) ?: return
+        if(method.value=="cod" && !order.codProofEligible()){_state.update {it.copy(payError="Cash collection requires the recorded COD intent and delivered shipments.")};return}
+        val payload=OrderDetailPaymentSubmitPayload(method=method.value,brand=method.brand,transactionId=reference,amount=amount,
+            senderNumber=sender.ifBlank {null},note=snapshot.payNote.trim().ifBlank {null})
+        _state.update {it.copy(paySubmitting=true,payError="")}
         viewModelScope.launch {
             try {
-                val base = resolveBase()
-                val response = ApiClient.orderDetailApi(base).submitPayment(order.id, payload)
-                val code = response.code()
-                if (code == 401) {
-                    Log.w(TAG, "payment-submit 401")
-                    _state.update { it.copy(paySubmitting = false, payDialogOpen = false, needsAuth = true) }
+                val base=resolveBase()
+                if(base.trimEnd('/')!=origin || !same()){_state.update {it.copy(paySubmitting=false,payDialogOpen=false)};return@launch}
+                val api=ApiClient.orderDetailApi(base)
+                val sent=try {api.submitPayment(order.id,payload)} catch(c:CancellationException){throw c} catch(_:Exception){null}
+                if(!same()){_state.update {if(it.order?.id==order.id) it.copy(paySubmitting=false,payDialogOpen=false) else it};return@launch}
+                if(sent!=null && !sent.isSuccessful && sent.code()!=409 && sent.code()<500){
+                    _state.update {it.copy(paySubmitting=false,payError=parseOrderDetailError(sent.errorBody()?.string()) ?: "Proof was not accepted (HTTP "+sent.code()+").")}
                     return@launch
                 }
-                if (!response.isSuccessful) {
-                    val message = parseOrderDetailError(response.errorBody()?.string())
-                        ?: "Submission failed (HTTP ${code})."
-                    Log.w(TAG, "payment-submit failed http=$code: $message")
-                    _state.update { it.copy(paySubmitting = false, payError = message) }
-                    return@launch
-                }
-                Log.i(TAG, "payment submitted ref=$trimmedTrx method=${method.value}")
-                _state.update {
-                    it.copy(
-                        paySubmitting = false,
-                        payDialogOpen = false,
-                        payTrxId = "",
-                        paySender = "",
-                        payNote = "",
-                        payInstructions = null,
-                        payNotice = "Payment submitted for verification — reference ${trimmedTrx}. The seller verifies it shortly.",
-                        loading = true,
-                    )
-                }
-                fetchOrder()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "payment-submit network error", e)
-                _state.update {
-                    it.copy(paySubmitting = false, payError = "Network error while submitting your payment. Check your connection and retry.")
-                }
-            }
-        }
-    }
-
-    /** Task 128-a: the receiving-account rail for the two transfer methods. */
-    fun fetchPayInstructions() {
-        val snapshot = _state.value
-        val order = snapshot.order ?: return
-        val selected = PAYMENT_METHOD_OPTIONS.getOrNull(snapshot.payMethodIdx) ?: return
-        if (selected.value != "bank_transfer" && selected.value != "mobile_banking") {
-            _state.update { it.copy(payInstructions = null, payInstructionsError = "") }
-            return
-        }
-        if (snapshot.payInstructionsLoading) return
-        // t277-1a: only short-circuit when the cached rail belongs to the
-        // CURRENTLY selected method; a stale rail for another method must
-        // trigger a refetch, not render.
-        if (snapshot.payInstructions != null && snapshot.payInstructionsMethod == selected.value) return
-        _state.update { it.copy(payInstructionsLoading = true, payInstructionsError = "") }
-        viewModelScope.launch {
-            try {
-                val base = resolveBase()
-                val response = ApiClient.orderDetailApi(base)
-                    .initiate(order.id, OrderDetailInitiatePayload(method = selected.value))
-                val code = response.code()
-                if (!response.isSuccessful) {
-                    val message = parseOrderDetailError(response.errorBody()?.string())
-                        ?: "Could not load payment details (HTTP ${code})."
-                    Log.w(TAG, "initiate failed http=$code: $message")
-                    _state.update { it.copy(payInstructionsLoading = false, payInstructions = null, payInstructionsError = message) }
-                    return@launch
-                }
-                val instructions = response.body()?.data?.instructions
-                if (instructions == null) {
-                    _state.update {
-                        it.copy(payInstructionsLoading = false, payInstructionsError = "Payment details response was malformed — try again.")
-                    }
-                    return@launch
-                }
-                _state.update { it.copy(payInstructionsLoading = false, payInstructions = instructions, payInstructionsError = "", payInstructionsMethod = selected.value) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "initiate network error", e)
-                _state.update {
-                    it.copy(payInstructionsLoading = false, payInstructionsError = "Network error while loading payment details. Check your connection and retry.")
-                }
+                val response=sent?.takeIf {it.isSuccessful}?.body()?.takeIf {it.success}?.data
+                val ack=response?.takeIf {it.orderNumber==order.orderNumber && it.status=="pending" && !it.paymentId.isNullOrBlank()}
+                // A lost response or already-used reference is not success by itself. Read the actual
+                // buyer order and match the exact stored reference, method and amount before reporting.
+                val check=api.order(order.id)
+                val actual=check.body()?.takeIf {check.isSuccessful && it.success}?.data?.takeIf {it.id==order.id && it.buyerId==owner}
+                val matched=actual?.matchProof(reference,amount,method.value,ack?.paymentId)
+                if(!same()){_state.update {if(it.order?.id==order.id) it.copy(paySubmitting=false,payDialogOpen=false) else it};return@launch}
+                if(matched==null || actual==null){_state.update {it.copy(paySubmitting=false,payError="Could not verify that exact reference and amount. Refresh the order before retrying the same reference.")};return@launch}
+                val note=if(ack==null) "A matching reference, method and amount are already recorded; no new submission is confirmed."
+                    else if(matched.status=="success") "The recorded payment was verified." else "Payment proof recorded for verification. It has not been counted as received."
+                _state.update {it.copy(order=actual,paySubmitting=false,payDialogOpen=false,payTrxId="",payAmount="",paySender="",payNote="",payNotice=note)}
+            } catch(c:CancellationException){throw c} catch(_:Exception){
+                _state.update {it.copy(paySubmitting=false,payError="No confirmed receipt. Refresh the order before retrying the same reference.")}
             }
         }
     }
@@ -539,8 +441,6 @@ class OrderDetailViewModel(
             OrderDetailMethodOption("mobile_banking", "Rocket", "Rocket (mobile banking)"),
             OrderDetailMethodOption("bank_transfer", null, "Bank transfer"),
             OrderDetailMethodOption("cod", null, "Cash on Delivery"),
-            OrderDetailMethodOption("wallet", null, "Wallet"),
-            OrderDetailMethodOption("card", null, "Card"),
         )
     }
 }

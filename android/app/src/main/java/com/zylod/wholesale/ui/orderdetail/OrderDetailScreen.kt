@@ -370,7 +370,7 @@ private fun OrderDetailStatusCard(
         .mapNotNull { it.estimatedDelivery }
         .filter { it.isNotBlank() }
         .minOrNull()
-    val hasPendingVerification = order.payments.any { it.status == "pending" }
+    val hasPendingVerification = order.payments.any { it.isSubmittedProof() }
     val paymentStatusLabel = (order.paymentStatus ?: "unpaid").uppercase(Locale.US)
 
     OrderDetailCard {
@@ -885,12 +885,9 @@ private fun OrderDetailPaymentCard(
         .mapNotNull { it.shippingMethodName }
         .filter { it.isNotBlank() }
         .distinct()
-    val verifiedPaid = vm.verifiedPaid(order)
-    val remainingDue = vm.remainingDue(order)
-    val canSubmit = buyerId == order.buyerId &&
-        (order.paymentStatus == "unpaid" || order.paymentStatus == "partial")
+    val canSubmit = !buyerId.isNullOrBlank() && buyerId == order.buyerId && order.proofBalance() != null
     val canCancel = vm.canCancelOrder(order)
-    val hasPendingVerification = order.payments.any { it.status == "pending" }
+    val hasPendingVerification = order.payments.any { it.isSubmittedProof() }
 
     OrderDetailCard {
         Text(
@@ -961,23 +958,19 @@ private fun OrderDetailPaymentCard(
                 onClick = { vm.openPayDialog() },
                 enabled = !state.paySubmitting,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(44.dp),
+                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("proof-open"),
             ) {
                 Icon(Icons.Outlined.Wallet, null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (order.paymentStatus == "partial") {
-                        "Submit payment for remaining ${formatTaka(remainingDue)}"
-                    } else {
-                        "Submit payment"
-                    },
+                    "Record payment proof",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Paid outside the app? Send money to the seller's bKash / bank, then submit the transaction reference here. The seller verifies it before the order is marked paid.",
+                "Already paid? Record the amount and reference on your receipt. This does not send money or mark the order paid.",
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 14.sp,
@@ -1015,7 +1008,7 @@ private fun OrderDetailPaymentCard(
         Spacer(Modifier.height(10.dp))
         if (order.payments.isEmpty()) {
             Text(
-                "No payments recorded yet. Orders start UNPAID — payment is confirmed only after verification.",
+                "No payment records on this order. Only verified amounts count as received.",
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 14.sp,
@@ -1142,7 +1135,7 @@ private fun OrderDetailPaymentRow(payment: OrderDetailPayment) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                if (payment.status == "pending") "verification pending" else (payment.status ?: "--"),
+                when { payment.isSubmittedProof() -> "proof submitted · not verified"; payment.status == "pending" -> "intent only · no payment proof"; else -> payment.status ?: "--" },
                 fontSize = 9.sp,
                 color = if (payment.status == "pending") {
                     androidx.compose.ui.graphics.Color(0xFF0284C7)
@@ -1292,150 +1285,52 @@ private fun OrderDetailCancelDialog(state: OrderDetailUiState, vm: OrderDetailVi
 
 /* ─── submit-payment dialog (Task 56-b) ──────────────────────────────────── */
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun OrderDetailPayDialog(state: OrderDetailUiState, vm: OrderDetailViewModel) {
     val order = state.order ?: return
-    // Dialog-open side effect + t277-1a: keyed on the SELECTED method so a
-    // method switch refires the instructions fetch for that method (the VM
-    // clears the stale rail in updatePayMethod).
-    LaunchedEffect(state.payMethodIdx) { vm.fetchPayInstructions() }
+    val balance = order.proofBalance()
+    val amount = proofAmount(state.payAmount, balance)
+    // This is an evidence form, not payment initiation. Opening, editing or
+    // switching methods must never create payment records or direct a transfer.
     AlertDialog(
-        onDismissRequest = { vm.dismissPayDialog() },
-        title = {
-            Text(
-                "Submit payment for order #${order.orderNumber ?: "--"}",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Black,
-            )
-        },
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+        onDismissRequest = { if (!state.paySubmitting) vm.dismissPayDialog() },
+        title = { Text("Record payment proof · #${order.orderNumber ?: "--"}", fontSize = 14.sp, fontWeight = FontWeight.Black) },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            ) {
-                Text(
-                    "Record how you paid outside the app. The seller verifies the reference before the order is marked paid — false references are rejected and audited.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 15.sp,
-                )
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (order.paymentStatus == "partial") "Remaining due" else "Order total",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            formatTaka(
-                                if (order.paymentStatus == "partial") vm.remainingDue(order) else order.totalAmount
-                            ),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("Method *", fontSize = 9.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.6.sp)
-                Spacer(Modifier.height(6.dp))
-                OrderDetailMethodChips(state = state, vm = vm)
-                Spacer(Modifier.height(8.dp))
+            Column(Modifier.testTag("proof-dialog-scroll").verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Use the receipt for a payment you already made. Submitting proof does not transfer money or confirm receipt.", fontSize = 12.sp)
+                Text("Current outstanding balance: ${recordedMoney(balance?.toDouble())}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
-                    value = state.payTrxId,
-                    onValueChange = { vm.updatePayTrxId(it) },
-                    label = { Text("Transaction reference *", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                    value = state.payAmount, onValueChange = vm::updatePayAmount,
+                    label = { Text("Amount already paid (BDT) *") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                    singleLine = true, isError = state.payAmount.isNotEmpty() && amount == null,
+                    modifier = Modifier.fillMaxWidth().testTag("proof-amount"),
                 )
-                Spacer(Modifier.height(8.dp))
+                if (state.payAmount.isNotEmpty() && amount == null) Text("Enter a positive amount up to the balance in taka and poisha.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                Text("Method shown on receipt *", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                OrderDetailMethodChips(state, vm)
                 OutlinedTextField(
-                    value = state.paySender,
-                    onValueChange = { vm.updatePaySender(it) },
-                    label = { Text("Sender number (optional)", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                    value = state.payTrxId, onValueChange = vm::updatePayTrxId,
+                    label = { Text("Transaction reference *") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("proof-reference"),
                 )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = state.payNote,
-                    onValueChange = { vm.updatePayNote(it) },
-                    label = { Text("Note (optional)", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
-                )
-                state.payInstructions?.let { instructions ->
-                    if (instructions.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    "Send the money to",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    letterSpacing = 0.6.sp,
-                                )
-                                instructions.forEach { (k, v) ->
-                                    Row {
-                                        Text(
-                                            "$k: ",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(v, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (state.payInstructionsLoading) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Loading payment details…", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                if (state.payInstructionsError.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(state.payInstructionsError, fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
-                }
-                if (state.payError.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(state.payError, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
-                }
+                OutlinedTextField(value = state.paySender, onValueChange = vm::updatePaySender,
+                    label = { Text("Sender number (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = state.payNote, onValueChange = vm::updatePayNote,
+                    label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (state.payError.isNotEmpty()) Text(state.payError, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.submitPayment() }, enabled = !state.paySubmitting) {
-                if (state.paySubmitting) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                } else {
-                    Text("Submit", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
+            TextButton(onClick = vm::submitPayment, modifier = Modifier.testTag("proof-confirm"),
+                enabled = !state.paySubmitting && amount != null && OrderDetailViewModel.TRXID_PATTERN.matches(state.payTrxId.trim())) {
+                if (state.paySubmitting) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                else Text("Submit proof for verification")
             }
         },
-        dismissButton = {
-            TextButton(onClick = { vm.dismissPayDialog() }, enabled = !state.paySubmitting) {
-                Text("Close", fontSize = 12.sp)
-            }
-        },
+        dismissButton = { TextButton(onClick = vm::dismissPayDialog, enabled = !state.paySubmitting) { Text("Close") } },
     )
 }
 
@@ -1445,6 +1340,7 @@ private fun OrderDetailMethodChips(state: OrderDetailUiState, vm: OrderDetailVie
         OrderDetailViewModel.PAYMENT_METHOD_OPTIONS.forEachIndexed { idx, option ->
             FilterChip(
                 selected = state.payMethodIdx == idx,
+                enabled = !state.paySubmitting && (option.value != "cod" || state.order?.codProofEligible() == true),
                 onClick = { vm.updatePayMethod(idx) },
                 label = {
                     Text(
@@ -1457,7 +1353,7 @@ private fun OrderDetailMethodChips(state: OrderDetailUiState, vm: OrderDetailVie
                     selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                     selectedLabelColor = MaterialTheme.colorScheme.primary,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("proof-method-" + (option.brand ?: option.value)),
             )
         }
     }

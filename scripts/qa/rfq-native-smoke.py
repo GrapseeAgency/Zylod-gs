@@ -472,9 +472,42 @@ def check_partial_statement(b,single):
     open_statement();validate(unpaid)
     record("PASS unpaid commercial statement separately shows goods, freight, actual zero received and full balance")
     close_statement()
+    payments=lambda:api("/api/orders/"+oid,b)["data"]["payments"]
+    old={p["id"]:(p.get("transactionId"),p["method"],p["amount"],p["status"]) for p in payments()}
+    ref="QA-STATEMENT-"+oid
+    adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://orders/"+oid,"-n",ACTIVITY,timeout=90)
+    has_text(receipt["convertedOrderNumber"]);tap(await_enabled_tag("proof-open","order-detail-scroll"))
+    by_tag("proof-dialog-scroll")
+    def form(name):return find_tag(name,"proof-dialog-scroll")
+    def put(name,value):
+        tap(form(name));adb("shell","input","keyevent","123");adb("shell","input","keyevent",*["67"]*12)
+        adb("shell","input","text",value)
+        ime=adb("shell","dumpsys","input_method").decode(errors="replace")
+        if "mInputShown=true" in ime or "mIsInputViewShown=true" in ime:adb("shell","input","keyevent","4")
+    assert not enabled(by_tag("proof-confirm"))
+    tap(form("proof-method-bank_transfer"));assert not enabled(form("proof-method-cod"))
+    put("proof-reference",ref);put("proof-amount","10.001")
+    assert not enabled(by_tag("proof-confirm")),"Meaningful third decimal incorrectly accepted"
+    assert {p["id"]:(p.get("transactionId"),p["method"],p["amount"],p["status"]) for p in payments()}==old,"Inspecting or editing proof created a payment intent"
+    put("proof-amount","10.00");button=by_tag("proof-confirm");assert enabled(button);tap(button)
+    by_tag("order-detail-scroll")
+    def confirmed_row():
+        for _ in range(30):
+            now=payments()
+            match=[p for p in now if p.get("transactionId")==ref]
+            if match:
+                assert len(match)==1 and len(now)==len(old)+1 and match[0]["status"]=="pending" and match[0]["method"]=="bank_transfer" and d(match[0]["amount"])==10
+                return match[0]
+            time.sleep(1)
+        raise AssertionError("No submitted receipt was recorded")
+    pending=confirmed_row()
+    assert not any(tag(n)=="proof-dialog-scroll" for n in ui()),"Native proof form did not confirm stored receipt"
+    awaiting=api("/api/orders/"+oid+"/receipt",b)["data"]
+    assert awaiting["paymentStatus"]=="unpaid" and d(awaiting["verifiedReceived"])==0 and d(awaiting["balanceDue"])==d(unpaid["total"])
+    record("PASS native exact BDT 10 pending proof (not full 29.05); form browsing made no intent and unverified amount did not reduce balance")
+    tap(by_tag("tab-home"));home()
     admin=login("market@zylod.bd")["token"]
-    pending=api("/api/orders/"+oid+"/payment-submit",b,{"method":"bank_transfer","transactionId":"QA-STATEMENT-"+oid,"amount":10},status=201)["data"]
-    api("/api/admin/payments/"+pending["paymentId"]+"/verify",admin,{"action":"verify"})
+    api("/api/admin/payments/"+pending["id"]+"/verify",admin,{"action":"verify"})
     statement=api("/api/orders/"+oid+"/receipt",b)["data"]
     assert statement["paymentStatus"]=="partial" and d(statement["verifiedReceived"])==10
     assert d(statement["balanceDue"])==d(statement["total"])-10 and statement["shipping"]==0
