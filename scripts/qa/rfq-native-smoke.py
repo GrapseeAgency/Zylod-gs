@@ -420,7 +420,7 @@ def native_linked_order(b,receipt,quoted,label_name):
     has_text(receipt["convertedOrderNumber"],120)
     local_endpoint()
     order=api("/api/orders/"+receipt["convertedOrderId"],b)["data"]
-    assert find_tag("order-procurement-verified","order-detail-scroll")
+    assert find_tag("order-procurement-verified","order-detail-scroll") is not None
     revision=find_tag("order-procurement-revision","order-detail-scroll")
     assert "revision "+str(quoted["revision"]) in label(revision)
     screenshot(label_name+"-native-recorded-quote")
