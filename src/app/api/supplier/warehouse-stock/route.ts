@@ -1,3 +1,6 @@
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { exactNonNegativePurchaseQuantity } from '@/lib/purchase-quantity'
+import { inventorySteps } from '@/lib/inventory-quantity-grid'
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -17,8 +20,10 @@ class StockConflict extends Error {
 }
 const maxQty = 1_000_000_000
 const ticks = (quantity: number) => Math.round(quantity * 100)
-const precise = (quantity: number) => Number.isFinite(quantity) && quantity >= 0 && quantity <= maxQty &&
-  Math.abs(quantity - roundQty(quantity)) < 0.000001
+const precise = (quantity: number) => {
+  if (!Number.isFinite(quantity) || quantity < 0 || quantity > maxQty) return false
+  try { inventorySteps(quantity); return true } catch { return false }
+}
 const quantitySchema = z.number().min(0).max(maxQty).refine(precise, 'Use a nonnegative quantity with at most two decimal places')
 const idSchema = z.string().trim().min(1).max(255)
 const versionSchema = z.number().int().min(0).max(2_147_483_646)
@@ -167,7 +172,23 @@ export async function PATCH(request: NextRequest) {
   const actor = auth.user
   try {
     const supplierId = await scope(actor, request)
-    const parsed = bodySchema.safeParse(await request.json().catch(() => null))
+    const raw=await readPurchaseInputJson(request).catch(()=>null)
+    const body=raw?.body
+    // Normalize only new measurements, from their original decimal digits.
+    // Count scope, revisions, keys and historical declarations are unchanged.
+    if(Array.isArray(body?.updates)&&raw) for(const [i,u] of body.updates.entries()){
+      if(!u||typeof u!=='object'||!Array.isArray(u.locations))continue
+      const input=raw.warehouseCounts[i],unallocated=exactNonNegativePurchaseQuantity(input?.unallocated)
+      if(unallocated===null)return NextResponse.json({error:'Enter an exact nonnegative unallocated quantity with at most two decimal places.'},{status:400})
+      u.unallocatedQuantity=unallocated
+      for(const [j,l] of u.locations.entries()){
+        if(!l||typeof l!=='object')continue
+        const quantity=exactNonNegativePurchaseQuantity(input?.locations[j])
+        if(quantity===null)return NextResponse.json({error:'Enter each location quantity exactly, with at most two decimal places.'},{status:400})
+        l.quantity=quantity
+      }
+    }
+    const parsed = bodySchema.safeParse(body)
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid reconciliation request' }, { status: 400 })
     const { reason, updates } = parsed.data
     const seen = new Set<string>()

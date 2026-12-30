@@ -4,14 +4,14 @@
  * and historical idempotency fingerprints. */
 export function parsePurchaseInputJson(text: string) {
   const digits = new WeakMap<object, string>()
-  const reviewedDigits = new WeakMap<object, Partial<Record<"expectedPrice"|"expectedShippingPrice"|"expectedUnitPrice"|"bundleSize"|"samplePrice"|"pricePerUnit"|"rating"|"targetPrice"|"targetPricePerUnit",string>>>()
+  const reviewedDigits = new WeakMap<object, Partial<Record<"unallocatedQuantity"|"expectedPrice"|"expectedShippingPrice"|"expectedUnitPrice"|"bundleSize"|"samplePrice"|"pricePerUnit"|"rating"|"targetPrice"|"targetPricePerUnit",string>>>()
   let needsFallback = false
   const body = JSON.parse(text, function (this: object, key: string, value: unknown, context?: { source?: string }) {
     if (key === 'quantity' && typeof value === 'number') {
       if (typeof context?.source === 'string') digits.set(this, context.source)
       else needsFallback = true
     }
-    if ((key === 'expectedPrice' || key === 'expectedShippingPrice' || key === 'expectedUnitPrice' || key === 'bundleSize' || key === 'samplePrice' || key === 'pricePerUnit' || key === 'rating' || key === 'targetPrice' || key === 'targetPricePerUnit') && typeof value === 'number') {
+    if ((key === 'unallocatedQuantity' || key === 'expectedPrice' || key === 'expectedShippingPrice' || key === 'expectedUnitPrice' || key === 'bundleSize' || key === 'samplePrice' || key === 'pricePerUnit' || key === 'rating' || key === 'targetPrice' || key === 'targetPricePerUnit') && typeof value === 'number') {
       if (typeof context?.source === 'string') {
         const existing = reviewedDigits.get(this) ?? {}
         existing[key]=context.source
@@ -30,11 +30,15 @@ export function parsePurchaseInputJson(text: string) {
   )) : body
   const original = (row: unknown): unknown => row && typeof row === 'object'
     ? digits.get(row) ?? (row as { quantity?: unknown }).quantity : undefined
-  const originalReviewedPrice=(row:unknown,key:'expectedPrice'|'expectedShippingPrice'|'expectedUnitPrice'|'bundleSize'|'samplePrice'|'pricePerUnit'|'rating'|'targetPrice'|'targetPricePerUnit'):unknown=>row&&typeof row==='object'
+  const originalReviewedPrice=(row:unknown,key:'unallocatedQuantity'|'expectedPrice'|'expectedShippingPrice'|'expectedUnitPrice'|'bundleSize'|'samplePrice'|'pricePerUnit'|'rating'|'targetPrice'|'targetPricePerUnit'):unknown=>row&&typeof row==='object'
     ? reviewedDigits.get(row)?.[key] ?? (row as Record<string,unknown>)[key] : undefined
   const originalBasisBundle=(row:unknown)=>row&&typeof row==='object'
     ? originalReviewedPrice((row as {expectedPurchaseBasis?:unknown}).expectedPurchaseBasis,'bundleSize'):undefined
-  return { body, quantity: original(sourceBody),
+  const warehouseCounts=Array.isArray(sourceBody?.updates)?sourceBody.updates.map((row:unknown)=>{
+    const item=row&&typeof row==='object'?row as Record<string,unknown>:null
+    return {unallocated:originalReviewedPrice(row,'unallocatedQuantity'),locations:Array.isArray(item?.locations)?item.locations.map(original):[]}
+  }) as Array<{unallocated:unknown;locations:unknown[]}>:[]
+  return { body, warehouseCounts, quantity: original(sourceBody),
     itemQuantities: Array.isArray(sourceBody?.items) ? sourceBody.items.map(original) as unknown[] : [] as unknown[],
     restockItemQuantities: Array.isArray(sourceBody?.restockItems) ? sourceBody.restockItems.map(original) as unknown[] : [] as unknown[],
     expectedShippingPrice: originalReviewedPrice(sourceBody,'expectedShippingPrice'),
