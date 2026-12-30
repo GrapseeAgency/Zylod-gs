@@ -222,7 +222,7 @@ fun ZylodRoot() {
         in FULLSCREEN_ROUTES, PDP_ROUTE -> ""
         else -> RouteOwnership.activeTabFor(webPageId)
     }
-    val showBottomBar = route !in FULLSCREEN_ROUTES
+    val showBottomBar = route !in FULLSCREEN_ROUTES && !(route?.startsWith("native/")==true && webPageId in setOf("onboarding-guide","product-quick-view"))
 
     // ── Navigation contract (round-4: ONE navigation authority) ────────────
     //
@@ -561,6 +561,7 @@ fun ZylodRoot() {
             // ── Auth suite (web FULLSCREEN_PAGES) ──
             composable("welcome") {
                 WelcomeScreen(
+                    onHelp = { openPage("help-center","") },
                     onCreateBuyerAccount = { navController.navigate("register-buyer") { launchSingleTop = true } },
                     onSignIn = { navController.navigate("login") { launchSingleTop = true } },
                     onContinueAsGuest = {

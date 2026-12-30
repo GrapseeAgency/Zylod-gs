@@ -415,7 +415,10 @@ private fun FeaturedCard(product: ProductDto, catalogOrigin: String?, wished: Bo
         modifier = modifier.testTag("home-product-" + product.id).clickable(role = Role.Button, onClickLabel = zText("পণ্য দেখুন: ","View ") + product.name, onClick = open)) {
         Box {
             Column(Modifier.padding(4.dp)) {
-                Box(Modifier.fillMaxWidth().aspectRatio(2.10f).clip(RoundedCornerShape(9.dp)).background(p.photo), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().aspectRatio(2.10f).clip(RoundedCornerShape(9.dp)).background(p.photo)
+                    .testTag("home-preview-"+product.id).clickable(role=Role.Button,onClickLabel=zText("দ্রুত প্রিভিউ: ","Quick preview: ")+product.name) {
+                        openPage("product-quick-view","productId="+Uri.encode(product.id))
+                    }, contentAlignment = Alignment.Center) {
                     if (url != null) AsyncImage(model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(true).build() },
                         contentDescription = product.name, placeholder = ColorPainter(p.photo), error = ColorPainter(p.photo), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     else Icon(ZylodIcons.glyph("Package"), zText("পণ্যের ছবি নেই","No product image"), tint = p.muted.copy(alpha = .6f), modifier = Modifier.size(35.dp))

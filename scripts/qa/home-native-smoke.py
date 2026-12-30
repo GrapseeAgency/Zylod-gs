@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real debug APK + isolated disposable marketplace. Unpaid synthetic checkout only; no live payment or release."""
 import json, os, pathlib, re, shlex, struct, subprocess, sys, time
+import urllib.parse
 from decimal import Decimal
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -896,6 +897,23 @@ try:
     assert screenshot(name)==(VIEW_W,VIEW_H), "Physical screenshot does not match requested phone viewport"
     pid_in_fold=first_fold_purchase_terms()
     assert_reference_home_targets(pid_in_fold)
+    # 011-03 uses the image entry, not a direct launcher or unrelated list.
+    # Compare the independently fetched real listing, current Home terms, and
+    # exact detail/Back path. No cart addition or order is needed.
+    selection=api("/api/products/"+urllib.parse.quote(pid_in_fold,safe=""))["data"]
+    assert selection["id"]==pid_in_fold
+    before_min=by_tag("home-moq-"+pid_in_fold).get("text","")
+    assert before_min
+    tap(by_tag("home-preview-"+pid_in_fold))
+    preview=by_tag("preview-record-"+pid_in_fold)
+    has_text(selection["name"])
+    assert before_min in label(by_tag("preview-minimum")), "Preview did not retain real pack MOQ"
+    screenshot("011-03-native-preview-"+VIEWPORT)
+    tap(by_tag("preview-action"));scroll_to_tag("pdp-quantity-input")
+    adb("shell","input","keyevent",4);by_tag("preview-record-"+pid_in_fold)
+    adb("shell","input","keyevent",4);home()
+    record("PASS exact Home image -> selected item preview -> live PDP -> preview -> Home")
+
     if VIEWPORT=="compact":
         record("PASS guest compact Home: complete live price/MOQ visible in original fold, local backend")
         open_home_scanner()

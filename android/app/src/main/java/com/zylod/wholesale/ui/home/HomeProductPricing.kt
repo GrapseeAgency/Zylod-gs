@@ -4,6 +4,7 @@ import com.zylod.wholesale.data.api.ProductDto
 import com.zylod.wholesale.data.api.exactQuantityText
 import com.zylod.wholesale.data.api.parseWholesaleQuantity
 import com.zylod.wholesale.data.api.wholesaleUnitPrice
+import com.zylod.wholesale.data.api.validRecordedVariantIdentity
 
 /**
  * Display the real price for a purchasable minimum order, not a misleading
@@ -41,7 +42,7 @@ internal fun homeOffer(product: ProductDto): HomeOffer {
     else {
         val tierPrice = wholesaleUnitPrice(product.basePrice, null, tiers, moq)
         if (variants.isEmpty()) listOf(tierPrice)
-        else variants.filter { minOf(product.stockQuantity, it.stockQuantity) >= moq }.map { wholesaleUnitPrice(product.basePrice, it.priceOverride, tiers, moq) }
+        else variants.filter { validRecordedVariantIdentity(it.variantName,it.variantValue,it.skuWire) && minOf(product.stockQuantity, it.stockQuantity) >= moq }.map { wholesaleUnitPrice(product.basePrice, it.priceOverride, tiers, moq) }
     }
     // If a variant has a malformed price, do not manufacture an affordable
     // "from" claim from it; only finite positive amounts are displayable.

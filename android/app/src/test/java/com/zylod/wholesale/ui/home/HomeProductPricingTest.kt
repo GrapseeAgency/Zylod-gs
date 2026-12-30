@@ -21,9 +21,10 @@ class HomeProductPricingTest {
 
     @Test fun minimumQuantityVariantPricesExcludeUnbuyableStock() {
         val offer = homeOffer(basic.copy(variants = listOf(
-            ProductVariantDto(id = "unavailable", stockQuantity = 2.0, priceOverride = 1.0),
-            ProductVariantDto(id = "a", stockQuantity = 20.0, priceOverride = 90.0),
-            ProductVariantDto(id = "b", stockQuantity = 20.0, priceOverride = 110.0),
+            ProductVariantDto(id = "incomplete-brief", stockQuantity=50.0, priceOverride=0.5),
+            ProductVariantDto(id = "unavailable", variantName="Size", variantValue="S", skuWire=kotlinx.serialization.json.JsonNull, stockQuantity = 2.0, priceOverride = 1.0),
+            ProductVariantDto(id = "a", variantName="Size", variantValue="M", skuWire=kotlinx.serialization.json.JsonNull, stockQuantity = 20.0, priceOverride = 90.0),
+            ProductVariantDto(id = "b", variantName="Size", variantValue="L", skuWire=kotlinx.serialization.json.JsonNull, stockQuantity = 20.0, priceOverride = 110.0),
         )))
         assertEquals(90.0, offer.price!!, 0.001)
         assertTrue(offer.from)
