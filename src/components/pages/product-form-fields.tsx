@@ -6,9 +6,7 @@
  *  - basic info / pricing / stock inputs (real products schema fields only)
  *  - the tier editor (minQty/maxQty/pricePerUnit with ≤basePrice inline errors)
  *  - the variant editor (variantName/variantValue/sku/stockQuantity/priceOverride)
- *  - REAL media upload: files POST to /api/uploads/product-media immediately on
- *    select; returned URLs live in form state and go into the canonical contract.
- *    The old decorative dropzone (no <input type=file>) is gone.
+ *  - Photos upload on selection; video files upload and attach after the listing saves.
  *
  * Fields with NO schema backing were deleted: hsCode, sampleAvailable/
  * samplePrice, weight, leadTimeDays — products has no such columns (verified
@@ -20,13 +18,7 @@ import { ImagePlus, Link2, Loader2, Plus, Trash2, Video as VideoIcon, X } from '
 import { parseCatalogInput } from '@/lib/catalog-precision';
 import { PRODUCT_UNITS, PRODUCT_UNIT_LABELS, type ProductUnit } from '@/lib/product-contract';
 
-/**
- * Video upload limits mirror POST /api/upload/video (server authority):
- * mp4 / webm / quicktime, VIDEO_MAX_MB default 50. The client pre-check is a
- * convenience — a server-side rejection is always surfaced verbatim.
- */
-const VIDEO_ACCEPT = ['video/mp4', 'video/webm', 'video/quicktime'] as const;
-const VIDEO_MAX_MB_DEFAULT = 50;
+import { PRODUCT_IMAGE_TYPES, PRODUCT_VIDEO_TYPES, PRODUCT_IMAGE_MAX_MB, PRODUCT_VIDEO_MAX_MB, PRODUCT_VIDEO_LIMIT } from '@/lib/product-media-contract';
 
 export interface CategoryOption {
   id: string;
@@ -363,12 +355,12 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
     if (!files || files.length === 0) return;
     const accepted: File[] = [];
     for (const file of Array.from(files)) {
-      if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      if (!PRODUCT_IMAGE_TYPES.includes(file.type)) {
         toast.error(`${file.name}: only PNG, JPEG, or WebP images are accepted`);
         continue;
       }
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error(`${file.name}: ${(file.size / 1024 / 1024).toFixed(1)}MB exceeds the 5MB image limit`);
+      if (file.size > PRODUCT_IMAGE_MAX_MB * 1024 * 1024) {
+        toast.error(`${file.name}: ${(file.size / 1024 / 1024).toFixed(1)}MB exceeds the ${PRODUCT_IMAGE_MAX_MB}MB image limit`);
         continue;
       }
       accepted.push(file);
@@ -395,25 +387,30 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
   /**
    * Task 55-c: videos are NO LONGER uploaded on pick. The file is held in
    * form state and uploaded+attached right AFTER the product write succeeds
-   * (POST /api/upload/video → POST /api/supplier/products/[id]/videos), so a
+   * (POST /api/uploads/product-media → POST /api/supplier/products/[id]/videos), so a
    * mid-upload failure can never orphan a product or fake success.
    */
   const handleVideoSelected = (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    if (!(VIDEO_ACCEPT as readonly string[]).includes(file.type)) {
-      toast.error(`${file.name}: only MP4, WebM, or QuickTime (MOV) videos are accepted`);
+    // Reset even after rejection so selecting the same file shows feedback again.
+    if (videoInputRef.current) videoInputRef.current.value = '';
+    if (videos.length >= PRODUCT_VIDEO_LIMIT) {
+      toast.error(`Remove a video before adding another (maximum ${PRODUCT_VIDEO_LIMIT}).`);
       return;
     }
-    if (file.size > VIDEO_MAX_MB_DEFAULT * 1024 * 1024) {
-      toast.error(`${file.name}: ${(file.size / 1024 / 1024).toFixed(1)}MB exceeds the ${VIDEO_MAX_MB_DEFAULT}MB video limit`);
+    if (!PRODUCT_VIDEO_TYPES.includes(file.type)) {
+      toast.error(`${file.name}: choose an MP4 or WebM video`);
+      return;
+    }
+    if (file.size > PRODUCT_VIDEO_MAX_MB * 1024 * 1024) {
+      toast.error(`${file.name}: ${(file.size / 1024 / 1024).toFixed(1)}MB exceeds the ${PRODUCT_VIDEO_MAX_MB}MB video limit`);
       return;
     }
     onVideosChange((current) => [
       ...current,
       { url: '', title: '', fileName: file.name, status: 'ready' as const, file },
     ]);
-    if (videoInputRef.current) videoInputRef.current.value = '';
   };
 
   /**
@@ -427,6 +424,10 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
   const handleAddVideoLink = () => {
     const url = videoLink.trim();
     if (!url) return;
+    if (videos.length >= PRODUCT_VIDEO_LIMIT) {
+      toast.error(`Remove a video before adding another (maximum ${PRODUCT_VIDEO_LIMIT}).`);
+      return;
+    }
     if (!url.startsWith('https://')) {
       toast.error('Only secure https:// video links are accepted');
       return;
@@ -910,9 +911,7 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
       <section className="bg-white dark:bg-gray-900 p-4 rounded-xl border border-gray-100 dark:border-gray-800 shadow-sm space-y-4">
         <h2 className="font-semibold text-gray-900 dark:text-gray-100">Media</h2>
         <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-950 border border-gray-100 dark:border-gray-800 rounded-lg px-3 py-2">
-          Files upload immediately to the Zylod server and are served from <code className="font-mono">/uploads/…</code>.
-          Self-hosting note: the container disk is ephemeral — point <code className="font-mono">PRODUCT_MEDIA_UPLOAD_DIR</code>{" "}
-          and <code className="font-mono">VIDEO_UPLOAD_DIR</code> at a mounted volume so your media survives redeploys.
+          Photos upload when selected. Video files upload after the listing is saved. If a video fails to upload, the listing stays saved.
         </p>
 
         <div className="space-y-3">
@@ -920,7 +919,7 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
             <input
               ref={imageInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              accept={PRODUCT_IMAGE_TYPES.join(',')}
               multiple
               className="sr-only"
               id="pf-image-input"
@@ -933,7 +932,7 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
             >
               <ImagePlus className="w-4 h-4" /> Add images
             </button>
-            <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">PNG, JPG, WebP up to 5MB each — the first image becomes the thumbnail</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">PNG, JPG, WebP up to {PRODUCT_IMAGE_MAX_MB}MB each — the first image becomes the thumbnail</span>
           </div>
 
           {images.length === 0 ? (
@@ -977,7 +976,7 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
             <input
               ref={videoInputRef}
               type="file"
-              accept="video/mp4,video/webm,video/quicktime"
+              accept={PRODUCT_VIDEO_TYPES.join(',')}
               className="sr-only"
               id="pf-video-input"
               onChange={(e) => handleVideoSelected(e.target.files)}
@@ -990,7 +989,7 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
               <VideoIcon className="w-4 h-4" /> Add video
             </button>
             <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-              MP4, WebM, or MOV up to {VIDEO_MAX_MB_DEFAULT}MB — uploads and attaches right after you publish (max 5 per product)
+              MP4 or WebM up to {PRODUCT_VIDEO_MAX_MB}MB each. Up to {PRODUCT_VIDEO_LIMIT} videos per listing, including links.
             </span>
           </div>
 

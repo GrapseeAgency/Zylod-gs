@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { z } from 'zod'
+import { PRODUCT_VIDEO_LIMIT } from '@/lib/product-media-contract'
 
 /**
  * POST /api/supplier/products/[id]/videos — attach a video row to a product
@@ -23,8 +24,6 @@ import { z } from 'zod'
  *
  * 201 → { success: true, data: video }
  */
-
-const VIDEOS_PER_PRODUCT_CAP = 5
 
 const attachVideoSchema = z
   .object({
@@ -95,10 +94,10 @@ export async function POST(
     const payload = parsed.data
 
     const existingCount = await db.productVideos.count({ where: { productId: id } })
-    if (existingCount >= VIDEOS_PER_PRODUCT_CAP) {
+    if (existingCount >= PRODUCT_VIDEO_LIMIT) {
       return NextResponse.json(
         {
-          error: `This product already has ${VIDEOS_PER_PRODUCT_CAP} videos — the maximum allowed. Delete one before adding another.`,
+          error: `This product already has ${PRODUCT_VIDEO_LIMIT} videos — the maximum allowed. Delete one before adding another.`,
         },
         { status: 409 }
       )

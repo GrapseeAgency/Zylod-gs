@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { writeFile, mkdir } from 'fs/promises'
 import path from 'path'
 import crypto from 'crypto'
+import { PRODUCT_IMAGE_TYPES, PRODUCT_VIDEO_TYPES, PRODUCT_IMAGE_MAX_MB, PRODUCT_VIDEO_MAX_MB } from '@/lib/product-media-contract'
 import { productMediaDirectory } from '@/lib/product-media-storage'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -24,12 +25,6 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
  *   files survive deploys — the container FS alone is ephemeral).
  * Returned `url` is the publicly served path (/uploads/products/<file>).
  */
-
-const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const
-const VIDEO_TYPES = ['video/mp4', 'video/webm'] as const
-
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // 5MB
-const MAX_VIDEO_BYTES = 50 * 1024 * 1024 // 50MB
 
 const EXT_BY_TYPE: Record<string, string> = {
   'image/png': 'png',
@@ -104,15 +99,15 @@ export async function POST(request: NextRequest) {
     const declared = file.type
     const sizeBytes = file.size
 
-    if (!(IMAGE_TYPES as readonly string[]).includes(declared) && !(VIDEO_TYPES as readonly string[]).includes(declared)) {
+    if (!PRODUCT_IMAGE_TYPES.includes(declared) && !PRODUCT_VIDEO_TYPES.includes(declared)) {
       return NextResponse.json(
         { error: `Unsupported file type "${declared || 'unknown'}" — allowed: PNG, JPEG, WebP images and MP4, WebM videos` },
         { status: 400 }
       )
     }
 
-    const isVideo = (VIDEO_TYPES as readonly string[]).includes(declared)
-    const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES
+    const isVideo = PRODUCT_VIDEO_TYPES.includes(declared)
+    const maxBytes = (isVideo ? PRODUCT_VIDEO_MAX_MB : PRODUCT_IMAGE_MAX_MB) * 1024 * 1024
     if (sizeBytes > maxBytes) {
       return NextResponse.json(
         {
