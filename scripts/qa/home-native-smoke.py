@@ -896,6 +896,36 @@ def search_product(product, term):
     tap(by_tag("home-suggestion-product-"+product["id"]))
     scroll_to_tag("pdp-quantity-input")
 
+def reprice_disposable_pdp_bundle(product,old,new):
+    local_endpoint()
+    assert product["name"]=="Native QA Bundle Lot" and product["bundleSize"]==50
+    seller=api("/api/auth/login",body={"email":"green.jute@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})["token"]
+    if os.environ.get("GITHUB_ACTIONS")=="true":print("::add-mask::"+seller,flush=True)
+    path="/api/supplier/products/"+quote(product["id"])
+    listing=api(path,seller)["data"]
+    assert listing.get("isApproved") and not listing.get("variants") and listing["bundleSize"]==50
+    body={k:listing[k] for k in ("name","categoryId","description","unit","moq","basePrice","stockQuantity","currency","bundleSize","weightKg","maxOrderQty","stockAlertThreshold","isCustomizable","isActive","thumbnailUrl") if k in listing}
+    for k in ("brand","sku"):
+        if listing.get(k) is not None:body[k]=listing[k]
+    body.update(expectedInventoryRevision=listing["inventoryRevision"],expectedUpdatedAt=listing["updatedAt"],
+        images=[{"imageUrl":x["imageUrl"],"sortOrder":x["sortOrder"]} for x in listing.get("images",[])],
+        variants=[],videos=[{**{"url":x["videoUrl"],"sortOrder":x["sortOrder"]},**({"title":x["title"]} if x.get("title") is not None else {})} for x in listing.get("videos",[])])
+    tiers=[]
+    changed=0
+    for t in listing["priceTiers"]:
+        row={"minQty":t["minQty"],"maxQty":t.get("maxQty"),"pricePerUnit":t["pricePerUnit"]}
+        if row["minQty"]<=2 and (row["maxQty"] is None or 2<=row["maxQty"]):
+            assert row["pricePerUnit"]==old
+            row["pricePerUnit"]=new;changed+=1
+        tiers.append(row)
+    assert changed==1
+    body["priceTiers"]=tiers
+    req=Request(BASE+path,method="PATCH",headers={"Content-Type":"application/json","Authorization":"Bearer "+seller},data=json.dumps(body).encode())
+    with urlopen(req,timeout=30) as r:
+        reply=json.load(r);assert reply.get("success") and reply["data"]["isApproved"]
+    current=api("/api/products/"+product["id"])["data"]
+    assert any(t["minQty"]<=2 and (t.get("maxQty") is None or 2<=t["maxQty"]) and t["pricePerUnit"]==new for t in current["priceTiers"])
+
 def verify_pdp_media_surface(product):
     # Called from the real quick-preview -> exact listing route, before
     # scrolling away from the initial hero. Actual seed product has media.
@@ -947,7 +977,7 @@ def verify_pdp_video_fixture(product):
     button=scroll_to_tag("pdp-video-play-"+clip["id"])
     assert not any(tag(n)=="pdp-video-playback-evidence" for n in ui()),"Media played without user action"
     tap(button)
-    by_tag("pdp-video-playback-evidence",60)
+    scroll_to_tag("pdp-video-playback-evidence",attempts=12)
     screenshot("021-05-real-native-video")
     tap(scroll_to_tag("pdp-video-close"))
     assert not any(tag(n)=="pdp-native-video-player" for n in ui()),"Closed media player remained visible"
@@ -1196,13 +1226,33 @@ try:
     bundle=fixture_product("Native QA Bundle Lot")
     assert bundle["bundleSize"]==50 and bundle["moq"]==2
     search_product(bundle,"Native QA Bundle")
-    if not any("Bundle of 50" in label(n) for n in ui()):
-        swipe("up")
-        has_text("Bundle of 50",30)
+    basis=scroll_to_tag("pdp-bundle-basis")
+    assert "৫০" in label(basis) and "পিস" in label(basis),"Actual bundle basis lost or mislabeled"
     qty=scroll_to_tag("pdp-quantity-input")
     assert "2" in label(qty),"Bundle MOQ not shown in purchasing units"
     screenshot("12-bundle-buying-options")
-    tap(scroll_to_tag("pdp-add-to-cart"))
+    # Actual 021-04: server tier changes AFTER PDP was reviewed, before a
+    # single device tap. No cart line until the new quote is explicitly seen.
+    assert not any(x.get("productId")==bundle["id"] for x in cart_lines(token))
+    def ids():return {x["id"] for x in api("/api/orders?limit=50",token)["data"]}
+    before_orders=ids()
+    reprice_disposable_pdp_bundle(bundle,100,101)
+    tap(by_tag("pdp-add-to-cart"))
+    by_tag("design-021-04-price-review")
+    assert "১০০" in label(by_tag("pdp-old-reviewed-price-value"))
+    assert "১০১" in label(by_tag("pdp-current-reviewed-price-value"))
+    assert not any(x.get("productId")==bundle["id"] for x in cart_lines(token)) and ids()==before_orders
+    screenshot("021-04-real-price-changed")
+    tap(by_tag("pdp-panel-confirm"))
+    # Restore the original fixture terms, requiring another explicit review.
+    reprice_disposable_pdp_bundle(bundle,101,100)
+    tap(by_tag("pdp-add-to-cart"))
+    by_tag("design-021-04-price-review")
+    assert "১০১" in label(by_tag("pdp-old-reviewed-price-value")) and "১০০" in label(by_tag("pdp-current-reviewed-price-value"))
+    assert not any(x.get("productId")==bundle["id"] for x in cart_lines(token)) and ids()==before_orders
+    tap(by_tag("pdp-panel-confirm"))
+    tap(by_tag("pdp-add-to-cart"))
+    record("PASS native PDP real reviewed-price drift rejected without cart/order changes, twice explicitly reviewed current pack price")
     def bundle_ok():
         return any(x.get("productId")==bundle["id"] and x.get("quantity")==2 and x.get("unitPrice")==100 and not x.get("pricingIssue") for x in cart_lines(token))
     wait_server(bundle_ok,"Two purchase bundles were not added at their applicable tier")

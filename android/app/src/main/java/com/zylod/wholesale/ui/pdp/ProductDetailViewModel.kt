@@ -4,10 +4,19 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zylod.wholesale.data.api.ApiClient
-import com.zylod.wholesale.data.api.AddCartRequest
 import com.zylod.wholesale.data.api.PriceTierDto
 import com.zylod.wholesale.data.api.ProductDetailApi
 import com.zylod.wholesale.data.api.ProductDetailDto
+import com.zylod.wholesale.data.api.NativeSampleFilingApi
+import com.zylod.wholesale.data.api.NativePdpCartApi
+import com.zylod.wholesale.data.api.PdpCartAttempt
+import com.zylod.wholesale.data.api.PdpCartLine
+import com.zylod.wholesale.data.api.PdpCartRequest
+import com.zylod.wholesale.data.api.PdpCartReviewChange
+import com.zylod.wholesale.data.api.checkedResult
+import com.zylod.wholesale.data.api.reviewedPdpLine
+import com.zylod.wholesale.data.api.sameReview
+import com.zylod.wholesale.data.api.wireText
 import com.zylod.wholesale.data.api.ProductQaAskRequest
 import com.zylod.wholesale.data.api.ProductQaItemDto
 import com.zylod.wholesale.data.api.ProductVariantDto
@@ -16,7 +25,6 @@ import com.zylod.wholesale.data.api.ServerConfig
 import com.zylod.wholesale.data.api.SpecificationsDto
 import com.zylod.wholesale.data.api.WishlistAddRequest
 import com.zylod.wholesale.data.api.apiQty
-import com.zylod.wholesale.data.api.CartItemData
 import com.zylod.wholesale.data.api.adjustedWholesaleQuantity
 import com.zylod.wholesale.data.api.coveringPriceTier
 import com.zylod.wholesale.data.api.exactQuantityText
@@ -30,10 +38,6 @@ import com.zylod.wholesale.data.api.toCartItemData
 import com.zylod.wholesale.data.api.wholesaleQuantityCap
 import com.zylod.wholesale.data.api.wholesaleUnitPrice
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import com.zylod.wholesale.data.session.SessionManager
 import com.zylod.wholesale.ui.cart.CartStore
 import kotlinx.coroutines.CancellationException
@@ -44,11 +48,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
+import java.util.UUID
 
 /**
  * Product detail VM — GET /api/products/{id} (+ optional /specifications),
- * wishlist toggle via /api/wishlist, add-to-cart through CartStore + POST
- * /api/cart when authenticated. Buy Now places NO inline order: the t190
+ * wishlist toggle via /api/wishlist, durable exact reviewed add using
+ * POST /api/cart/bulk, and fresh server CartStore projection when authenticated. Buy Now places NO inline order: the t190
  * server contract makes /api/orders/create-direct REQUIRE a buyer-owned
  * shippingAddressId (400 otherwise), so authed buyers are routed to the
  * WebView buy-now flow (auth + shipping address + payment enforced there) —
@@ -86,13 +91,25 @@ data class PdpUiState(
     /** t209: the REAL product Q&A rail (public GET /api/products/{id}/qa). */
     val qa: List<ProductQaItemDto> = emptyList(),
     val qaLoading: Boolean = false,
+    val qaUnavailable:Boolean = false,
+    val specsLoading:Boolean = false,
+    val specsUnavailable:Boolean = false,
     /** t209: in-flight ask POST (dialog button disabled while true). */
     val askingQuestion: Boolean = false,
     /** t209: guest tried to ask a question — one-shot sign-in nudge. */
     val qaNeedsLogin: Boolean = false,
+    val catalogWire: JsonObject? = null,
+    val cartRecoveryChecking: Boolean = false,
+    val pendingCartAttempt: PdpCartAttempt? = null,
+    val cartNotFound: Boolean = false,
+    val cartJournalError: Boolean = false,
+    val reviewChange: PdpCartReviewChange? = null,
 ) {
     val purchaseReady: Boolean get() = product != null && !loading && !checkingListing && !staleListing && error == null
     val quantity: Double? get() = parseWholesaleQuantity(quantityInput)
+    val purchaseActionsReady:Boolean get() = purchaseReady && !cartRecoveryChecking && pendingCartAttempt==null &&
+        !cartJournalError && reviewChange==null && product?.currency=="BDT" &&
+        product?.bundleSize?.let{it.isFinite()&&it>=1}!=false
 }
 
 /** Only a temporary failure can leave an existing draft on screen. A
@@ -117,6 +134,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
     private var loadJob: kotlinx.coroutines.Job? = null
     private var api: ProductDetailApi? = null
     private var baseUrl: String? = null
+    private val cartJournal=PdpCartJournal(appContext)
 
     private suspend fun client(): ProductDetailApi {
         val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
@@ -143,26 +161,48 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 checkingListing = true,
                 error = null,
                 authed = SessionManager.token() != null,
-                qa = emptyList(),
+                qa = if(alreadyLoaded)prior.qa else emptyList(),
                 qaLoading = true,
+                qaUnavailable = false,
+                specsLoading = true,
+                specsUnavailable = false,
+                cartRecoveryChecking = SessionManager.token()!=null,
+                cartNotFound = false,
+                cartJournalError = false,
             )
         }
         loadJob = viewModelScope.launch {
             try {
                 val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
                 val client = client()
-                val productResponse = client.product(productId)
-                if (!productResponse.isSuccessful) {
-                    _state.update { it.refreshFailed(productId, productResponse.code()) }
+                val scope=pdpCartScope(base)
+                var journalError=false
+                val pending=if(scope!=null)try{cartJournal.stored(scope)}catch(e:CancellationException){throw e}
+                    catch(_:Exception){journalError=true;null}else null
+                if(scope!=null && !pdpCartScopeCurrent(appContext,scope)){
+                    _state.value=PdpUiState(loading=false,error="Your account changed. Reopen this listing.")
                     return@launch
                 }
-                val product = productResponse.body()?.takeIf { it.success }?.data
-                if (product == null || !product.matchesListingKey(productId)) {
-                    _state.update { it.refreshFailed(productId, 400) }
+                _state.update{it.copy(cartRecoveryChecking=false,pendingCartAttempt=pending,cartJournalError=journalError)}
+                // One public response supplies both UI DTO and exact reviewed
+                // commercial identity. Never silently mix different snapshots.
+                val productResponse=ApiClient.retrofit(base).create(NativeSampleFilingApi::class.java).listing(productId)
+                val raw=productResponse.body()?.takeIf{productResponse.isSuccessful && it.success}?.data
+                val product=raw?.let{wire->runCatching{ApiClient.json.decodeFromJsonElement(ProductDetailDto.serializer(),wire)}.getOrNull()}
+                if(product==null || !product.matchesListingKey(productId)) {
+                    _state.update { prior->prior.refreshFailed(productId,if(!productResponse.isSuccessful)productResponse.code() else 400)
+                        .copy(pendingCartAttempt=prior.pendingCartAttempt,cartRecoveryChecking=false,cartJournalError=prior.cartJournalError,serverUrl=base) }
                     return@launch
                 }
                 _state.update {
+                    val selected=(if(alreadyLoaded)it.selectedVariantId else initialVariantId)?.takeIf{id->product.selectedVariant(id)!=null}
+                    val input=if(alreadyLoaded)it.quantityInput else exactQuantityText(product.moq)
+                    val before=if(alreadyLoaded)it.product?.let{p->reviewedPdpLine(p,it.catalogWire,it.quantityInput,it.selectedVariantId)}else null
+                    val after=reviewedPdpLine(product,raw,input,selected)
+                    val changed=before?.takeIf{after==null || !it.sameReview(after)}?.let{PdpCartReviewChange(it,after)}
                     it.copy(
+                        catalogWire = raw,
+                        reviewChange = changed ?: it.reviewChange,
                         loading = false,
                         serverUrl = base,
                         staleListing = false,
@@ -185,12 +225,13 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 // Optional sub-fetch: specifications (mobile PDP L83-95).
                 try {
                     val specResponse = client.specifications(product.id)
-                    val spec = specResponse.body()?.takeIf { it.success }?.data
-                    _state.update { s ->
-                        s.copy(specifications = flattenSpecifications(spec))
+                    val spec = specResponse.body()?.takeIf { specResponse.isSuccessful && it.success }?.data
+                    _state.update { st ->
+                        st.copy(specifications = spec?.let(::flattenSpecifications) ?: st.specifications,
+                            specsLoading=false,specsUnavailable=spec==null)
                     }
                 } catch (ce: CancellationException) { throw ce } catch (_: Exception) {
-                    // specs optional
+                    _state.update{it.copy(specsLoading=false,specsUnavailable=true)}
                 }
                 // t282 — THE recently-viewed recording (single fire — the
                 // t297 dedup: recordView() below was a byte-identical twin
@@ -206,10 +247,10 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 // honest empty state, same policy as the specs sub-fetch.
                 try {
                     val qaResponse = client.qa(product.id)
-                    val qa = qaResponse.body()?.takeIf { it.success }?.data
-                    _state.update { s -> s.copy(qa = qa.orEmpty(), qaLoading = false) }
+                    val qa = qaResponse.body()?.takeIf { qaResponse.isSuccessful && it.success }?.data
+                    _state.update { st -> st.copy(qa = qa ?: st.qa, qaLoading = false,qaUnavailable=qa==null) }
                 } catch (ce: CancellationException) { throw ce } catch (_: Exception) {
-                    _state.update { s -> s.copy(qaLoading = false) }
+                    _state.update { st -> st.copy(qaLoading=false,qaUnavailable=true) }
                 }
                 if (SessionManager.token() != null) {
                     checkWishlist(client, product.id)
@@ -223,7 +264,8 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                _state.update { it.refreshFailed(productId, null) }
+                _state.update { prior->prior.refreshFailed(productId,null).copy(
+                    pendingCartAttempt=prior.pendingCartAttempt,cartRecoveryChecking=false,cartJournalError=prior.cartJournalError,serverUrl=prior.serverUrl) }
             }
         }
     }
@@ -313,9 +355,15 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
         val state = _state.value
         val product = state.product ?: return null
         val quantity = state.quantity ?: return null
-        if (product.purchaseIssue(state.quantityInput, state.selectedVariantId) != null) return null
+        if (product.currency!="BDT" || product.bundleSize?.let{!it.isFinite()||it<1}==true ||
+            product.purchaseIssue(state.quantityInput, state.selectedVariantId) != null) return null
         return wholesaleUnitPrice(product.basePrice, selectedVariant()?.priceOverride, product.priceTiers, quantity)
             .takeIf { it.isFinite() && it > 0 }
+    }
+
+    fun canPurchaseReviewed():Boolean {
+        val st=_state.value;val product=st.product?:return false
+        return st.purchaseActionsReady && reviewedPdpLine(product,st.catalogWire,st.quantityInput,st.selectedVariantId)!=null
     }
 
     fun toggleWishlist() {
@@ -392,20 +440,21 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                     _state.update {
                         it.copy(
                             askingQuestion = false,
-                            qa = refreshed.orEmpty(),
-                            toast = "Question posted — the supplier has been notified",
+                            qa = refreshed ?: it.qa,
+                            qaUnavailable = refreshed == null,
+                            toast = "Question posted",
                         )
                     }
                 } catch (_: Exception) {
                     _state.update {
-                        it.copy(askingQuestion = false, toast = "Question posted — the supplier has been notified")
+                        it.copy(askingQuestion = false, qaUnavailable=true, toast = "Question posted")
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(askingQuestion = false, toast = "Network error — your question was not posted")
+                    it.copy(askingQuestion = false, toast = "Could not confirm the question. Refresh before trying again.")
                 }
             }
         }
@@ -415,111 +464,131 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
         _state.update { it.copy(cartNeedsLogin = false) }
     }
 
-    /** Confirm the additive server write before adopting any local cart row.
-     * A rejected or unconfirmed request never creates a pending duplicate.
-     */
+    /** One explicit native add uses the existing authoritative reviewed bulk
+     * contract. Persist before dispatch; only an exact receipt clears it. */
     fun addToCart() {
-        val state = _state.value
-        val product = state.product ?: return
-        if (state.addingToCart || !state.purchaseReady) return
-        val startToken = SessionManager.token()
-        if (startToken == null) {
-            _state.update { it.copy(cartNeedsLogin = true, toast = "Sign in to add products to your cart") }
-            return
+        val st=_state.value;val product=st.product?:return
+        if(st.addingToCart || !st.purchaseActionsReady)return
+        if(SessionManager.token()==null){
+            _state.update{it.copy(cartNeedsLogin=true,toast="Sign in to add products to your cart")};return
         }
-        val issue = product.purchaseIssue(state.quantityInput, state.selectedVariantId)
-        if (issue != null) {
-            _state.update { it.copy(toast = issue) }
-            return
-        }
-        val quantity = state.quantity ?: return
-        val variant = product.selectedVariant(state.selectedVariantId)
-        val unitPrice = wholesaleUnitPrice(product.basePrice, variant?.priceOverride, product.priceTiers, quantity)
-        if (!unitPrice.isFinite() || unitPrice <= 0) {
-            _state.update { it.copy(toast = "This selection has no valid price") }
-            return
-        }
-        val mergeKeyValue = product.id + "::" + (variant?.id ?: "null")
-        if (!CartStore.serverAddInFlight.add(mergeKeyValue)) {
-            _state.update { it.copy(toast = "This cart line is already syncing") }
-            return
-        }
-        val buyerId = currentBuyerId()
-        fun sameAccount(): Boolean {
-            val token = SessionManager.token() ?: return false
-            return if (buyerId != null) currentBuyerId() == buyerId else token == startToken
-        }
-        _state.update { it.copy(addingToCart = true, justAdded = false) }
+        val base=baseUrl ?: return
+        val scope=pdpCartScope(base)
+        if(scope==null){_state.update{it.copy(toast="Sign in with a buyer account to add products.")};return}
+        val line=reviewedPdpLine(product,st.catalogWire,st.quantityInput,st.selectedVariantId)
+        if(line==null){_state.update{it.copy(toast="Review the current exact product, option and price before adding.")};return}
+        runCartAction(scope,PdpCartAttempt(UUID.randomUUID().toString(),line),recoverOnly=false,retryOriginal=false)
+    }
+
+    fun recoverCart() {
+        val st=_state.value;val attempt=st.pendingCartAttempt?:return
+        val base=baseUrl ?: st.serverUrl.takeIf(String::isNotBlank) ?:return
+        val scope=pdpCartScope(base) ?:return
+        runCartAction(scope,attempt,recoverOnly=true,retryOriginal=true)
+    }
+
+    /** Only after an explicit read-only "filing not found" may the person
+     * retry the identical key and frozen terms. Never automatically re-add. */
+    fun retryOriginalCart() {
+        val st=_state.value;val attempt=st.pendingCartAttempt?:return
+        if(!st.cartNotFound)return
+        val base=baseUrl ?: st.serverUrl.takeIf(String::isNotBlank) ?:return
+        val scope=pdpCartScope(base) ?:return
+        runCartAction(scope,attempt,recoverOnly=false,retryOriginal=true)
+    }
+
+    fun acknowledgeReviewChange(){_state.update{it.copy(reviewChange=null)}}
+
+    private fun runCartAction(scope:PdpCartScope,proposed:PdpCartAttempt,recoverOnly:Boolean,retryOriginal:Boolean) {
+        if(_state.value.addingToCart || !pdpCartScopeCurrent(appContext,scope))return
+        val mergeKey=proposed.line.productId+"::"+(proposed.line.variantId?:"null")
+        if(!CartStore.serverAddInFlight.add(mergeKey)){_state.update{it.copy(toast="This cart line is already syncing.")};return}
+        _state.update{it.copy(addingToCart=true,justAdded=false,cartNotFound=false)}
         viewModelScope.launch {
-            try {
-                val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-                val cartApi = ApiClient.cartApi(base)
-                val response = cartApi.addItem(AddCartRequest(
-                    buyerId = buyerId, productId = product.id, variantId = variant?.id,
-                    quantity = quantity, supplierId = product.supplier?.id.orEmpty(),
-                ))
-                val envelope = response.body()
-                if (!response.isSuccessful || envelope?.success != true) {
-                    val err = com.zylod.wholesale.data.api.parseErrorBody(response.errorBody())
-                    _state.update { it.copy(toast = err.error ?: envelope?.error ?: "Cart addition was not accepted") }
+            try{
+                // An existing journal entry is never overwritten by a new tap.
+                val known=if(retryOriginal)cartJournal.stored(scope) else cartJournal.reserve(scope,proposed)
+                if(!pdpCartScopeCurrent(appContext,scope))return@launch
+                if(known==null || known.key!=proposed.key){
+                    _state.update{it.copy(pendingCartAttempt=known,toast="Check the original cart addition first.")}
                     return@launch
                 }
-                if (!sameAccount()) return@launch
-                // The accepted POST is additive and returns the new TOTAL and
-                // real cartItem id — not a guessed local line or the delta.
-                val data = envelope.data as? JsonObject
-                val storedId = (data?.get("id") as? JsonPrimitive)?.contentOrNull
-                val storedQty = (data?.get("quantity") as? JsonPrimitive)?.doubleOrNull
-                if (!storedId.isNullOrBlank() && storedQty != null && storedQty.isFinite() && storedQty > 0) {
-                    val pricedUnit = wholesaleUnitPrice(product.basePrice, variant?.priceOverride, product.priceTiers, storedQty)
-                    CartStore.upsertServerLine(CartItemData(
-                        id = storedId, productId = product.id, productName = product.name,
-                        productSlug = product.slug.orEmpty(), productImage = product.thumbnailUrl ?: product.galleryImages.firstOrNull(),
-                        variantId = variant?.id, variantName = variant?.variantName, variantValue = variant?.variantValue,
-                        variantSku = com.zylod.wholesale.data.api.recordedSku(variant?.skuWire),
-                        variantIdentityAvailable = variant == null || com.zylod.wholesale.data.api.validRecordedVariantIdentity(variant.variantName, variant.variantValue, variant.skuWire),
-                        quantity = storedQty, unitPrice = pricedUnit, totalPrice = pricedUnit * storedQty,
-                        moq = product.moq, maxOrderQty = product.maxOrderQty, supplierId = product.supplier?.id.orEmpty(),
-                        supplierName = product.supplier?.companyName.orEmpty(), supplierSlug = product.supplier?.slug.orEmpty(),
-                        unit = product.unit.orEmpty(), priceTiers = product.priceTiers, weightKg = product.weightKg,
-                        bundleSize = product.bundleSize, baseUnitPrice = product.basePrice,
-                        variantUnitPrice = variant?.priceOverride, stockQuantity = product.purchaseStock(variant?.id),
-                    ))
+                _state.update{it.copy(pendingCartAttempt=known)}
+                val service=ApiClient.retrofit(scope.base).create(NativePdpCartApi::class.java)
+                val response=service.submit(known.key,PdpCartRequest(listOf(known.line),recoverOnly=if(recoverOnly)true else null))
+                if(!pdpCartScopeCurrent(appContext,scope))return@launch
+                if(!response.isSuccessful) {
+                    val error=com.zylod.wholesale.data.api.parseErrorBody(response.errorBody())
+                    val absent=recoverOnly && response.code()==409 && error.code=="bulk_cart_filing_not_found"
+                    _state.update{it.copy(cartNotFound=absent,toast=if(absent) "No original cart action was recorded. Retry only this exact action if you still want it." else "Could not confirm the original cart action. Check its receipt before trying again.")}
+                    return@launch
                 }
-                // Read back the server's authoritative unit/total, including
-                // the actual merged variant line. A transient GET failure does
-                // not turn a documented POST receipt into a pending add.
-                val confirmed = try {
-                    val cart = cartApi.getCart().body()?.takeIf { it.success }?.data
-                    cart?.suppliers?.flatMap { supplier ->
-                        supplier.items.mapNotNull { it.toCartItemData(supplier.supplierName.orEmpty()) }
-                    }?.firstOrNull { it.mergeKey == mergeKeyValue }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Exception) { null }
-                if (!sameAccount()) return@launch
-                if (confirmed != null) CartStore.upsertServerLine(confirmed)
-                val identifiable = confirmed != null || (!storedId.isNullOrBlank() && storedQty != null && storedQty > 0)
-                _state.update { it.copy(justAdded = identifiable, toast = if (identifiable) "Added to cart — " + product.name else "Cart accepted the request. Open your cart to confirm the quantity.") }
-                if (identifiable) viewModelScope.launch {
+                val result=response.body()?.checkedResult(known)
+                if(result==null){_state.update{it.copy(toast="No verified cart receipt. Recover this original action.")};return@launch}
+                val cleared=cartJournal.clear(scope,known.key)
+                if(!pdpCartScopeCurrent(appContext,scope))return@launch
+                _state.update{it.copy(pendingCartAttempt=if(cleared)null else known)}
+                if(result.status=="rejected"){
+                    // Recorded rejection creates no line. Price/pack/option
+                    // change requires an actual fresh listing and new review.
+                    val changed=result.details?.wireText("code")=="cart_review_changed"
+                    if(changed && _state.value.product?.id==known.line.productId && cleared){
+                        refreshChangedReview(scope,known.line)
+                    }else _state.update{it.copy(toast=result.reason ?: "Cart addition was not accepted.")}
+                    return@launch
+                }
+                // Immutable receipt verifies the action, not current cart
+                // pricing. Only an owned fresh GET may populate CartStore.
+                val actual=try{
+                    ApiClient.cartApi(scope.base).getCart().body()?.takeIf{it.success}?.data?.suppliers
+                        ?.flatMap{supplier->supplier.items.mapNotNull{it.toCartItemData(supplier.supplierName.orEmpty())}}
+                        ?.firstOrNull{it.mergeKey==mergeKey}
+                }catch(e:CancellationException){throw e}catch(_:Exception){null}
+                if(!pdpCartScopeCurrent(appContext,scope))return@launch
+                if(actual!=null)CartStore.upsertServerLine(actual)
+                _state.update{it.copy(justAdded=true,toast=if(recoverOnly)
+                    "Recovered the original cart action. Nothing added again."
+                    else if(actual!=null)"Added to cart"
+                    else "Cart addition recorded. Open your cart to refresh the current quantity.")}
+                viewModelScope.launch{
                     kotlinx.coroutines.delay(2000)
-                    _state.update { it.copy(justAdded = false) }
+                    _state.update{it.copy(justAdded=false)}
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                // An additive POST may have reached the server before a
-                // connection failed. Never silently replay it or claim failure.
-                _state.update { it.copy(toast = "Could not confirm the cart addition. Check your cart before trying again.") }
-            } finally {
-                CartStore.serverAddInFlight.remove(mergeKeyValue)
-                _state.update { it.copy(addingToCart = false) }
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){
+                if(pdpCartScopeCurrent(appContext,scope)){
+                    // Transport/read failure is not proof that the write failed.
+                    var journalError=false
+                    val stored=try{cartJournal.stored(scope)}catch(e:CancellationException){throw e}
+                        catch(_:Exception){journalError=true;null}
+                    _state.update{it.copy(pendingCartAttempt=stored,cartJournalError=journalError,
+                        toast=if(stored!=null)"Could not confirm the original cart action. Recover its receipt."
+                        else "Could not prepare the cart action. Refresh before trying again.")}
+                }
+            }finally{
+                CartStore.serverAddInFlight.remove(mergeKey)
+                if(pdpCartScopeCurrent(appContext,scope))_state.update{it.copy(addingToCart=false)}
+                else _state.value=PdpUiState(loading=false,error="Your account changed. Reopen this listing.")
             }
         }
     }
 
-    private fun currentBuyerId(): String? = SessionManager.userJson()?.let { raw ->
-        runCatching { ApiClient.json.decodeFromString(com.zylod.wholesale.data.api.UserProfileSeed.serializer(), raw).id }.getOrNull()
+    private suspend fun refreshChangedReview(scope:PdpCartScope,old:PdpCartLine){
+        val response=try{ApiClient.retrofit(scope.base).create(NativeSampleFilingApi::class.java).listing(old.productId)}
+            catch(e:CancellationException){throw e}catch(_:Exception){null}
+        if(!pdpCartScopeCurrent(appContext,scope))return
+        val raw=response?.body()?.takeIf{response.isSuccessful&&it.success}?.data
+        val product=raw?.let{runCatching{ApiClient.json.decodeFromJsonElement(ProductDetailDto.serializer(),it)}.getOrNull()}
+            ?.takeIf{it.id==old.productId}
+        if(product==null){
+            _state.update{it.copy(staleListing=true,reviewChange=PdpCartReviewChange(old,null))}
+            return
+        }
+        val variant=old.variantId?.takeIf{product.selectedVariant(it)!=null}
+        val input=exactQuantityText(old.quantity)
+        val current=reviewedPdpLine(product,raw,input,variant)
+        _state.update{it.copy(product=product,catalogWire=raw,selectedVariantId=variant,quantityInput=input,
+            staleListing=false,checkingListing=false,error=null,reviewChange=PdpCartReviewChange(old,current))}
     }
 
     /**
@@ -541,7 +610,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
      */
     fun buyNow() {
         val state = _state.value
-        if (!state.purchaseReady) return
+        if (!state.purchaseActionsReady) return
         val product = state.product ?: return
         if (SessionManager.token() == null) {
             _state.update { it.copy(cartNeedsLogin = true, toast = "Sign in required — You need a buyer account to place an order.") }
@@ -558,6 +627,9 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
         if (!price.isFinite() || price <= 0) {
             _state.update { it.copy(toast = "This selection has no valid price") }
             return
+        }
+        if(reviewedPdpLine(product,state.catalogWire,state.quantityInput,state.selectedVariantId)==null){
+            _state.update{it.copy(toast="Review the current exact product and price before buying.")};return
         }
         val query = "productId=" + product.id + "&quantity=" + exactQuantityText(quantity) +
             (variant?.let { "&variantId=" + it.id } ?: "")

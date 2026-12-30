@@ -249,13 +249,12 @@ fun ProductDetailScreen(
     }
 
     val listState = rememberLazyListState()
-    // Sticky buy bar mirrors product-detail-page.tsx:258 — visible once the
-    // main action row (LazyColumn item index 2) has scrolled out of view.
-    val showStickyBar by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > ACTION_ITEM_INDEX }
-    }
     val product = state.product
     val currentPanel = panel
+    if(state.reviewChange!=null && state.pendingCartAttempt==null && !state.addingToCart){
+        PdpChangedTermsPanel(state.reviewChange!!,onAcknowledge={vm.acknowledgeReviewChange();panel=null})
+        return
+    }
     if (product != null && currentPanel != null) {
         when (currentPanel) {
             PdpReferencePanel.Images -> PdpImagePanel(product,state.serverUrl,imageIndex,onBack={panel=null})
@@ -285,6 +284,8 @@ fun ProductDetailScreen(
                 onMedia = product?.let { p -> { openPage("quick-view","productId="+android.net.Uri.encode(p.id)) } },
             )
 
+            PdpCartRecoveryBanner(state,onRecover=vm::recoverCart,onRetry=vm::retryOriginalCart,
+                onRefresh={vm.load(productId,initialVariantId)})
             if (state.staleListing && product != null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Showing saved listing details. Refresh to check price and availability.", modifier = Modifier.weight(1f), fontSize = 12.sp)
@@ -296,7 +297,7 @@ fun ProductDetailScreen(
                 state.error != null -> PdpError(state.error.orEmpty()) { vm.load(productId, initialVariantId) }
                 product != null -> LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().testTag("native-pdp-scroll"),
+                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("native-pdp-scroll"),
                 ) {
                     item(key = "gallery") {
                         Gallery(product,state.serverUrl,state.wishlisted,vm::toggleWishlist) { index ->
@@ -321,15 +322,6 @@ fun ProductDetailScreen(
                             openVariantReview={panel=PdpReferencePanel.Variants},
                         )
                     }
-                    item(key = "actions") {
-                        ActionRow(
-                            canPurchase = state.purchaseReady && product.purchaseIssue(state.quantityInput, state.selectedVariantId) == null && vm.applicablePrice() != null,
-                            adding = state.addingToCart,
-                            justAdded = state.justAdded,
-                            onAddToCart = vm::addToCart,
-                            onBuyNow = vm::buyNow,
-                        )
-                    }
                     item(key = "sample") {
                         OutlinedButton(enabled=state.purchaseReady,onClick={
                             if(!state.authed) openPage("login","") else openPage("my-samples","requestProductId="+android.net.Uri.encode(product.id)+
@@ -344,6 +336,9 @@ fun ProductDetailScreen(
                             specifications = state.specifications,
                             qa = state.qa,
                             qaLoading = state.qaLoading,
+                            qaUnavailable=state.qaUnavailable,
+                            specsLoading=state.specsLoading,
+                            specsUnavailable=state.specsUnavailable,
                             askingQuestion = state.askingQuestion,
                             vm = vm,
                         )
@@ -352,20 +347,14 @@ fun ProductDetailScreen(
                     item { Spacer(Modifier.height(20.dp)) }
                 }
             }
-        }
-
-        // Sticky buy bar (desktop product-detail-page.tsx:1628-1668).
-        AnimatedVisibility(
-            visible = showStickyBar && state.purchaseReady,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            // t229e: product + quantity only (was the whole state) — a toast
-            // or qa refresh no longer recomposes the sticky buy bar. let
-            // keeps the old `state.product ?: return` null contract.
-            product?.let { nonNull ->
-                StickyBuyBar(product = nonNull, quantity = state.quantity, price = vm.applicablePrice(), adding = state.addingToCart, vm = vm)
+            if(product != null && state.error == null && !state.loading) {
+                Surface(color=MaterialTheme.colorScheme.surfaceContainer,modifier=Modifier.fillMaxWidth()) {
+                    Column {
+                        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                        ActionRow(canPurchase=vm.canPurchaseReviewed(),adding=state.addingToCart,
+                            justAdded=state.justAdded,onAddToCart=vm::addToCart,onBuyNow=vm::buyNow)
+                    }
+                }
             }
         }
 
@@ -373,7 +362,7 @@ fun ProductDetailScreen(
             hostState = snackbar,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (showStickyBar) 84.dp else 16.dp),
+                .padding(bottom = if (product != null) 84.dp else 16.dp),
         )
     }
 
@@ -385,9 +374,6 @@ fun ProductDetailScreen(
         )
     }
 }
-
-/** LazyColumn item index of the main Add/Buy row (sticky-bar threshold). */
-private const val ACTION_ITEM_INDEX = 2
 
 internal fun productShareText(name: String, listingUrl: String): String = "$name\n$listingUrl"
 
@@ -564,7 +550,7 @@ private fun ProductInfo(
             val selectedIdentityKnown = selected?.let { validRecordedVariantIdentity(it.variantName, it.variantValue, it.skuWire) } == true
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 10.dp)) {
                 Text(
-                    applicablePrice?.let{lang.digits(formatBdt(it))} ?: if (product.variants.isNotEmpty() && selected == null) zText("ভ্যারিয়েন্ট বাছুন","Choose a variant") else if (selected != null && !selectedIdentityKnown) zText("ভ্যারিয়েন্ট পাওয়া যাচ্ছে না","Option unavailable") else zText("পরিমাণ যাচাই করুন","Check quantity"),
+                    applicablePrice?.let{lang.digits(pdpExactBdt(it))} ?: if (product.variants.isNotEmpty() && selected == null) zText("ভ্যারিয়েন্ট বাছুন","Choose a variant") else if (selected != null && !selectedIdentityKnown) zText("ভ্যারিয়েন্ট পাওয়া যাচ্ছে না","Option unavailable") else zText("পরিমাণ যাচাই করুন","Check quantity"),
                     fontSize = if (applicablePrice != null) 22.sp else 16.sp,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.primary,
@@ -574,8 +560,19 @@ private fun ProductInfo(
                     Text("/ " + displayUnit, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if(product.currency!="BDT") {
+                Text(zText("এই পণ্যের মূল্য "+(product.currency?: "অজানা")+" মুদ্রায় দেওয়া হয়েছে। BDT রূপান্তর করা হয়নি।",
+                    "This listing uses "+(product.currency?: "an unknown currency")+". No conversion to BDT was made."),
+                    color=MaterialTheme.colorScheme.error,fontSize=12.sp,modifier=Modifier.testTag("pdp-unsupported-currency"))
+            }
+            if(product.bundleSize?.let{!it.isFinite()||it<1}==true)
+                Text(zText("ক্রয়ের প্যাকের তথ্য যাচাই করা যায়নি।","The recorded purchase pack is not usable."),
+                    color=MaterialTheme.colorScheme.error,fontSize=12.sp,modifier=Modifier.testTag("pdp-invalid-basis"))
             wholesaleBundleLabel(product.unit, product.bundleSize)?.let {
-                Text(it, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                val count=product.bundleSize
+                val label=if(count!=null)zText("প্রতি প্যাকে "+lang.digits(exactQuantityText(count))+" "+pdpUnit(product.unit.orEmpty()),it) else it
+                Text(label,fontSize=12.sp,fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier=Modifier.padding(top=4.dp).testTag("pdp-bundle-basis"))
             }
             OutlinedButton(onClick=openVariantReview,modifier=Modifier.fillMaxWidth().padding(top=10.dp).heightIn(min=56.dp).testTag("pdp-open-variant-review")){
                 Column(Modifier.fillMaxWidth()){
@@ -585,14 +582,14 @@ private fun ProductInfo(
                 }
             }
             if (selected?.priceOverride != null) {
-                Text("Selected variant has its own unit price.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                Text(zText("নির্বাচিত ভ্যারিয়েন্টের নিজস্ব মূল্য রয়েছে।","Selected variant has its own unit price."), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             } else if (product.priceTiers.isNotEmpty()) {
-                TierTable(tiers = product.priceTiers, quantity = quantity, basePrice = product.basePrice, unit = orderUnit)
+                TierTable(tiers = product.priceTiers, quantity = quantity, unit = displayUnit)
             }
 
             if (product.variants.isNotEmpty()) {
                 Text(
-                    "Variants",
+                    zText("ভ্যারিয়েন্ট","Variants"),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -657,8 +654,8 @@ private fun ProductInfo(
             val selectedValid = product.variants.isEmpty() || selectedIdentityKnown
             Column(Modifier.fillMaxWidth().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Quantity (MOQ: " + exactQuantityText(product.moq) + ")", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                    Text(orderUnit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(zText("পরিমাণ (ন্যূনতম: "+lang.digits(exactQuantityText(product.moq))+")","Quantity (MOQ: "+exactQuantityText(product.moq)+")"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Text(displayUnit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 QuantityStepper(
                     quantityInput = quantityInput,
@@ -667,7 +664,7 @@ private fun ProductInfo(
                     onInputChange = vm::setQuantityInput,
                     onAdjust = vm::adjustQuantity,
                 )
-                if (selectedValid && cap >= product.moq) Text("Available up to " + exactQuantityText(cap) + " " + orderUnit, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (selectedValid && cap >= product.moq) Text(zText("সর্বোচ্চ "+lang.digits(exactQuantityText(cap))+" "+displayUnit,"Available up to "+exactQuantityText(cap)+" "+orderUnit), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (issue != null) Text(issue, fontSize = 11.sp, color = if (selectedValid || selected != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("pdp-quantity-issue"))
             }
         }
@@ -701,91 +698,22 @@ private fun WishlistHeart(wishlisted: Boolean, onToggle: () -> Unit) {
 
 /** Tier table with the active row highlighted (mobile-product-detail-page.tsx:296-333). */
 @Composable
-private fun TierTable(tiers: List<PriceTierDto>, quantity: Double?, basePrice: Double, unit: String) {
-    val extra = LocalZylodExtra.current
-    Column(Modifier.padding(top = 14.dp)) {
-        Text(
-            "TIERED PRICING",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-        ) {
-            Column {
-                Row(
-                    Modifier
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .fillMaxWidth(),
-                ) {
-                    Text(
-                        "Quantity",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .weight(1f),
-                    )
-                    Text(
-                        "Price / $unit",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-                tiers.forEachIndexed { index, tier ->
-                    val active = quantity != null && quantity >= tier.minQty && (tier.maxQty == null || quantity <= tier.maxQty)
-                    val discount = if (basePrice > 0) ((1 - tier.pricePerUnit / basePrice) * 100).toInt() else 0
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                if (active) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
-                                } else {
-                                    Color.Transparent
-                                },
-                            ),
-                    ) {
-                        Text(
-                            "${tier.minQty.apiQty()}${tier.maxQty?.let { "-${it.apiQty()}" } ?: "+"} $unit",
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .weight(1f),
-                        )
-                        Text(
-                            formatBdt(tier.pricePerUnit),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (discount > 0) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "$discount% OFF",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = extra.success,
-                                modifier = Modifier
-                                    .background(extra.success.copy(alpha = 0.08f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
+private fun TierTable(tiers: List<PriceTierDto>, quantity: Double?, unit: String) {
+    val lang=LocalZylodLanguage.current
+    Column(Modifier.padding(top=14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text(zText("পরিমাণভিত্তিক মূল্য","Tiered pricing"),fontSize=16.sp,fontWeight=FontWeight.Bold)
+        OutlinedCard(Modifier.fillMaxWidth().testTag("pdp-tier-table")){
+            Column(Modifier.padding(horizontal=12.dp)){
+                tiers.forEachIndexed{index,tier->
+                    val active=quantity!=null && quantity>=tier.minQty && (tier.maxQty==null || quantity<=tier.maxQty)
+                    Row(Modifier.fillMaxWidth().heightIn(min=40.dp).background(if(active)MaterialTheme.colorScheme.primary.copy(alpha=.06f) else Color.Transparent)
+                        .padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        val range=exactQuantityText(tier.minQty)+(tier.maxQty?.let{"–"+exactQuantityText(it)}?:"+")
+                        Text(lang.digits(range)+" "+unit,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.weight(1f))
+                        Text(lang.digits(pdpExactBdt(tier.pricePerUnit)),fontSize=14.sp,fontWeight=FontWeight.Bold,
+                            modifier=Modifier.testTag("pdp-tier-price-$index"))
                     }
-                    if (index != tiers.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                    }
+                    if(index!=tiers.lastIndex)HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -821,145 +749,98 @@ private fun QuantityStepper(
 }
 
 @Composable
-private fun ActionRow(
-    canPurchase: Boolean,
-    adding: Boolean,
-    justAdded: Boolean,
-    onAddToCart: () -> Unit,
-    onBuyNow: () -> Unit,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Button(
-            onClick = onAddToCart,
-            enabled = canPurchase && !adding,
-            shape = MaterialTheme.shapes.small,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-            modifier = Modifier
-                .weight(1f)
-                .height(44.dp).testTag("pdp-add-to-cart"),
-        ) {
-            if (adding) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(5.dp))
-                Text("Adding…", fontSize = 12.sp)
-            } else if (justAdded) {
-                Icon(Icons.Filled.CheckCircle, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("In Cart ✓", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            } else {
-                Icon(Icons.Outlined.ShoppingCart, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Add to Cart", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
+private fun ActionRow(canPurchase:Boolean,adding:Boolean,justAdded:Boolean,onAddToCart:()->Unit,onBuyNow:()->Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=9.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        OutlinedButton(onClick=onBuyNow,enabled=canPurchase&&!adding,shape=RoundedCornerShape(12.dp),
+            modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("pdp-buy-now")){
+            Text(zText("এখনই কিনুন","Buy now"),fontSize=14.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)
         }
-        Button(
-            onClick = onBuyNow,
-            enabled = canPurchase && !adding,
-            shape = MaterialTheme.shapes.small,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            modifier = Modifier
-                .weight(1.5f)
-                .height(44.dp).testTag("pdp-buy-now"),
-        ) {
-            Text(
-                "Buy Now",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+        Button(onClick=onAddToCart,enabled=canPurchase&&!adding,shape=RoundedCornerShape(12.dp),
+            modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("pdp-add-to-cart")){
+            if(adding){CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp);Spacer(Modifier.width(5.dp))}
+            Text(when{adding->zText("যোগ হচ্ছে…","Adding…");justAdded->zText("কার্টে যোগ হয়েছে","Added to cart");else->zText("কার্টে যোগ করুন","Add to Cart")},
+                fontSize=14.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)
         }
     }
 }
 
-private enum class PdpTab(val label: String) {
-    DETAILS("Details"),
-    SPECS("Specs"),
-    REVIEWS("Reviews"),
-    QA("Q&A"),
+private enum class PdpTab { DETAILS, SPECS, REVIEWS, QA }
+
+@Composable
+private fun TabsSection(product:ProductDetailDto,specifications:Map<String,String>,qa:List<ProductQaItemDto>,
+    qaLoading:Boolean,qaUnavailable:Boolean,specsLoading:Boolean,specsUnavailable:Boolean,askingQuestion:Boolean,vm:ProductDetailViewModel) {
+    var selected by rememberSaveable(product.id){mutableStateOf<PdpTab?>(null)}
+    val details=selected==PdpTab.DETAILS||selected==PdpTab.SPECS
+    val reviews=selected==PdpTab.REVIEWS||selected==PdpTab.QA
+    Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        PdpReferenceRow(zText("পণ্যের বিবরণ ও মাপ","Product description and sizes"),"pdp-details-section",details){
+            selected=if(details)null else PdpTab.DETAILS
+        }
+        if(details)OutlinedCard(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    OutlinedButton(onClick={selected=PdpTab.DETAILS},modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                        Text(zText("বিবরণ","Details"))
+                    }
+                    OutlinedButton(onClick={selected=PdpTab.SPECS},modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                        Text(zText("মাপ/তথ্য","Specs"))
+                    }
+                }
+                if(selected==PdpTab.DETAILS)DetailsTab(product) else {
+                    if(specsLoading)CircularProgressIndicator(Modifier.size(24.dp),strokeWidth=2.dp)
+                    else if(specsUnavailable){
+                        Text(zText("পণ্যের অতিরিক্ত তথ্য লোড করা যায়নি।","Additional product specifications could not be loaded."),color=MaterialTheme.colorScheme.error)
+                        TextButton(onClick={vm.load(product.id)}){Text(zText("আবার চেষ্টা করুন","Retry"))}
+                    }
+                    if(!specsLoading&&(!specsUnavailable||specifications.isNotEmpty()))SpecsTab(specifications)
+                }
+            }
+        }
+        PdpReferenceRow(zText("পর্যালোচনা ও প্রশ্নোত্তর","Reviews and questions"),"pdp-reviews-section",reviews){
+            selected=if(reviews)null else PdpTab.REVIEWS
+        }
+        if(reviews)OutlinedCard(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    OutlinedButton(onClick={selected=PdpTab.REVIEWS},modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                        Text(zText("পর্যালোচনা","Reviews"))
+                    }
+                    OutlinedButton(onClick={selected=PdpTab.QA},modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                        Text(zText("প্রশ্নোত্তর","Q&A"))
+                    }
+                }
+                if(selected==PdpTab.REVIEWS)ReviewsTab(product) else {
+                    if(qaUnavailable && !qaLoading){
+                        Text(zText("বর্তমান প্রশ্নোত্তর লোড হয়নি।","Current questions could not be loaded."),color=MaterialTheme.colorScheme.error)
+                        TextButton(onClick={vm.load(product.id)}){Text(zText("আবার চেষ্টা করুন","Retry"))}
+                    }
+                    if(!qaUnavailable||qa.isNotEmpty()||qaLoading)QaTab(qa,qaLoading,askingQuestion,vm)
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun TabsSection(
-    product: ProductDetailDto,
-    specifications: Map<String, String>,
-    qa: List<ProductQaItemDto>,
-    qaLoading: Boolean,
-    askingQuestion: Boolean,
-    vm: ProductDetailViewModel,
-) {
-    var selected by remember { mutableIntStateOf(0) }
-    val tabs = PdpTab.entries
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-    ) {
-        Column {
-            TabRow(
-                selectedTabIndex = selected,
-                containerColor = Color.Transparent,
-                // Underline indicator — the web's framer-motion layoutId bar.
-                indicator = { tabPositions ->
-                    Box(
-                        Modifier
-                            .tabIndicatorOffset(tabPositions[selected])
-                            .padding(horizontal = 12.dp)
-                            .height(2.dp)
-                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50)),
-                    )
-                },
-                divider = {},
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    Tab(
-                        selected = selected == index,
-                        onClick = { selected = index },
-                        text = {
-                            Text(
-                                tab.label + if (tab == PdpTab.REVIEWS) " (${product.reviewCount})" else "",
-                                fontSize = 12.sp,
-                                fontWeight = if (selected == index) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected == index) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        },
-                    )
-                }
+private fun PdpReferenceRow(title:String,tag:String,expanded:Boolean,onClick:()->Unit){
+    OutlinedCard(Modifier.fillMaxWidth().heightIn(min=56.dp).testTag(tag).clickable(role=Role.Button,onClick=onClick)){
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+            Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.secondaryContainer,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){
+                Icon(ZylodIcons.glyph("Package"),null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(20.dp))
             }
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                when (tabs[selected]) {
-                    PdpTab.DETAILS -> DetailsTab(product)
-                    PdpTab.SPECS -> SpecsTab(specifications)
-                    PdpTab.REVIEWS -> ReviewsTab(product)
-                    PdpTab.QA -> QaTab(
-                        qa = qa,
-                        qaLoading = qaLoading,
-                        askingQuestion = askingQuestion,
-                        vm = vm,
-                    )
-                }
-            }
+            Spacer(Modifier.width(10.dp));Text(title,modifier=Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.Bold)
+            Icon(ZylodIcons.glyph(if(expanded)"ExpandMore" else "KeyboardArrowRight"),null,modifier=Modifier.size(20.dp))
         }
     }
 }
 
 @Composable
 private fun DetailsTab(product: ProductDetailDto) {
+    val lang=LocalZylodLanguage.current
+    val unit=pdpUnit(wholesaleOrderUnit(product.unit,product.bundleSize))
     Column {
         Text(
-            product.description ?: "No description available.",
+            product.description?.takeIf(String::isNotBlank) ?: zText("পণ্যের বিবরণ দেওয়া হয়নি।","No description available."),
             fontSize = 13.sp,
             lineHeight = 20.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -969,11 +850,11 @@ private fun DetailsTab(product: ProductDetailDto) {
             modifier = Modifier.padding(top = 16.dp),
         ) {
             InfoTile(
-                "In Stock",
-                "${NumberFormat.getIntegerInstance().format(product.stockQuantity)} ${product.unit ?: "piece"}",
+                zText("স্টকে আছে","In stock"),
+                lang.digits(exactQuantityText(product.stockQuantity))+" "+unit,
                 Modifier.weight(1f),
             )
-            InfoTile("Min. Order", "${product.moq.apiQty()} ${product.unit ?: "piece"}", Modifier.weight(1f))
+            InfoTile(zText("ন্যূনতম অর্ডার","Minimum order"),lang.digits(exactQuantityText(product.moq))+" "+unit,Modifier.weight(1f))
         }
         product.brand?.takeIf { it.isNotBlank() }?.let { brand ->
             InfoTile("Brand", brand, Modifier.fillMaxWidth().padding(top = 12.dp))
@@ -984,7 +865,7 @@ private fun DetailsTab(product: ProductDetailDto) {
 @Composable
 private fun SpecsTab(specifications: Map<String, String>) {
     if (specifications.isEmpty()) {
-        EmptyTabText("No specifications available.")
+        EmptyTabText(zText("পণ্যের অতিরিক্ত তথ্য দেওয়া হয়নি।","No specifications available."))
         return
     }
     Column {
@@ -1032,7 +913,7 @@ private fun ReviewsTab(product: ProductDetailDto) {
             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
         )
         if (product.reviews.isEmpty()) {
-            EmptyTabText("No reviews yet. Be the first to review this product!")
+            EmptyTabText(zText("এখনও কোনো পর্যালোচনা নেই।","No reviews yet."))
             return
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1378,24 +1259,6 @@ private fun SupplierCard(product: ProductDetailDto, openPage: (String, String) -
                 InfoTile("Reviews", supplier.ratingCount.toString(), Modifier.weight(1f))
                 InfoTile("Product reviews", product.reviewCount.toString(), Modifier.weight(1f))
             }
-        }
-    }
-}
-
-/** Sticky bar (product-detail-page.tsx:1628-1668): total + Buy Now. */
-@Composable
-private fun StickyBuyBar(product: ProductDetailDto, quantity: Double?, price: Double?, adding: Boolean, vm: ProductDetailViewModel) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f), shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(if (price != null && quantity != null) formatBdt(price * quantity) else "Check buying options",
-                    fontSize = 18.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
-                if (price != null && quantity != null) Text(exactQuantityText(quantity) + " " + wholesaleOrderUnit(product.unit, product.bundleSize) + " × " + formatBdt(price),
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(onClick = vm::buyNow, enabled = price != null && quantity != null && !adding, shape = MaterialTheme.shapes.small,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                modifier = Modifier.height(44.dp)) { Text("Buy Now", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }

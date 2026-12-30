@@ -127,7 +127,7 @@ internal fun PdpPanelRow(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(label, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        Text(value, modifier = Modifier.weight(1f), textAlign = TextAlign.End, fontSize = 14.sp,
+        Text(value, modifier = Modifier.weight(1f).testTag(tag+"-value"), textAlign = TextAlign.End, fontSize = 14.sp,
             fontWeight = FontWeight.Bold, color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
 }

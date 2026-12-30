@@ -2102,7 +2102,7 @@ elif [ -n "$PRODUCT_ID" ]; then
     # same as the others, but is visible without scrolling.
     for i in 1 2 3 4 5 6 7 8; do
       sleep 5
-      if any_text_on_screen "MOQ" "Add to Cart" "In Stock" "reviews"; then
+      if any_text_on_screen "ন্যূনতম" "কার্টে যোগ করুন" "MOQ" "Add to Cart" "In Stock" "reviews"; then
         PDP_SETTLED=1
         break
       fi
@@ -2360,7 +2360,7 @@ except Exception:
         # line above the fold proves state.product != null)
         for i in 1 2 3 4 5 6; do
           sleep 5
-          if any_text_on_screen "Add to Cart"; then
+          if any_text_on_screen "কার্টে যোগ করুন" "Add to Cart"; then
             PDP_T273_SETTLED=1
             break
           fi
@@ -2375,7 +2375,7 @@ except Exception:
           adbt 15 am start -a android.intent.action.VIEW -d "zylod://product/$T273_PRODUCT_ID" com.zylod.wholesale.debug >/dev/null 2>&1
           for i in 1 2 3; do
             sleep 5
-            if any_text_on_screen "Add to Cart"; then
+            if any_text_on_screen "কার্টে যোগ করুন" "Add to Cart"; then
               PDP_T273_SETTLED=1
               break
             fi
@@ -2404,7 +2404,7 @@ except Exception:
           adbt 15 am start -a android.intent.action.VIEW -d "zylod://product/$T273_PRODUCT_ID" com.zylod.wholesale.debug >/dev/null 2>&1
           for i in 1 2 3 4 5 6; do
             sleep 5
-            if any_text_on_screen "Add to Cart"; then
+            if any_text_on_screen "কার্টে যোগ করুন" "Add to Cart"; then
               PDP_T273_SETTLED=1
               break
             fi
@@ -2416,7 +2416,7 @@ except Exception:
         fi
       fi
       if [ "$PDP_T273_SETTLED" -eq 1 ]; then
-        tap_clickable_text "Add to Cart" || true
+        if any_text_on_screen "কার্টে যোগ করুন"; then tap_clickable_text "কার্টে যোগ করুন" || true; else tap_clickable_text "Add to Cart" || true; fi
         sleep 3
       else
         echo "::warning::capture 68: PDP 'Add to Cart' not detected (card tap + deeplinks + matured relaunch) — cart may stay empty (captures proceed honestly)"
