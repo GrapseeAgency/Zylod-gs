@@ -1,3 +1,5 @@
+import {readPurchaseInputJson} from '@/lib/purchase-input-json'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import { PaymentConflict, outstanding, validAmount } from '@/lib/order-payments'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -110,13 +112,13 @@ export async function POST(
     }
 
     // 5) Zod strict — verbatim issue on failure.
-    let rawBody: unknown
+    let submitted:Awaited<ReturnType<typeof readPurchaseInputJson>>
     try {
-      rawBody = await request.json()
+      submitted = await readPurchaseInputJson(request)
     } catch {
       return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
     }
-    const parsed = submitSchema.safeParse(rawBody)
+    const parsed = submitSchema.safeParse(submitted.body)
     if (!parsed.success) {
       const issue = parsed.error.issues[0]
       return NextResponse.json(
@@ -125,11 +127,13 @@ export async function POST(
       )
     }
     const { method, brand, transactionId, senderNumber, note } = parsed.data
-    // Server truth: an omitted amount means the FULL order total; a supplied
-    // amount can never exceed the order total.
+    // Preserve the existing omitted-amount flow separately. Never round a
+    // buyer's explicitly reported transfer into some other pending amount.
+    const explicit=parsed.data.amount===undefined?null:exactPurchaseQuantity(submitted.paymentProofAmount)
+    if(parsed.data.amount!==undefined&&explicit===null)return NextResponse.json({error:'Use a positive transfer amount in exact BDT hundredths.'},{status:400})
     if (method === 'cod' && (!(await db.payments.findFirst({where:{orderId:order.id,method:'cod',status:'pending'},select:{id:true}})) || await db.subOrders.findFirst({where:{orderId:order.id,status:{notIn:['delivered','cancelled']}},select:{id:true}}))) return NextResponse.json({error:'Cash on delivery can be recorded only after the actual cash-on-delivery shipment is delivered.'},{status:409})
     const current = await outstanding(db, order.id)
-    const amount = parsed.data.amount ?? (current.remaining / 100)
+    const amount = explicit ?? (current.remaining / 100)
     if (!validAmount(amount) || Math.round(amount * 100) > current.remaining) {
       return NextResponse.json(
         { error: `amount ${amount} exceeds the order total ${order.totalAmount}` },
