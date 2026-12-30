@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 import { useRecordedOrder } from '@/hooks/use-recorded-order'
+import { recordedShipmentEvents, type TimelineShipment } from '@/lib/recorded-order-timeline'
 import { overallOrderStatus } from '@/lib/order-overall-status'
 import {
   AlertTriangle, ArrowLeft, Clock, Headphones, HelpCircle, Home,
@@ -13,20 +14,8 @@ import {
 import { PageLoader } from '@/components/ui/page-loader'
 
 // ── Real API types (GET /api/orders/[id]) ──────────────────────────────
-interface ApiTracking {
-  id: string
-  status: string
-  location: string | null
-  note: string | null
-  trackedAt: string
-}
-interface ApiSubOrder {
-  id: string
-  supplier: { companyName: string }
-  status: string
-  trackingNumber: string | null
+interface ApiSubOrder extends TimelineShipment {
   estimatedDelivery: string | null
-  tracking: ApiTracking[]
 }
 interface ApiPayment {
   id: string
@@ -107,8 +96,8 @@ function buildTimelineEvents(order: ApiOrderDetail, formatPrice: (value: number)
   if (!order.payments || order.payments.length === 0) {
     events.push({
       id: 'payment-pending',
-      title: 'Payment pending',
-      description: 'No payment recorded yet — orders remain UNPAID until verified payment.',
+      title: 'No payment entries listed',
+      description: 'This timeline contains no payment entries. Refer to the recorded order payment status.',
       meta: `Order payment status: ${(order.paymentStatus || 'unpaid').toUpperCase()}`,
       ts: null,
       icon: Clock,
@@ -133,37 +122,14 @@ function buildTimelineEvents(order: ApiOrderDetail, formatPrice: (value: number)
       ? `Supplier: ${supplierName} — Tracking: ${so.trackingNumber}`
       : `Supplier: ${supplierName} — No tracking number assigned yet`
 
-    const trackingRows = so.tracking || []
-    if (trackingRows.length === 0) {
-      // Real sub-order with no tracking history yet — honest placeholder, real
-      // status-specific copy (cancelled/returned shipments will never gain
-      // tracking rows, so the placeholder must say what actually happened).
-      const statusText = capitalizeWord(so.status || 'pending')
-      const closedShipment = so.status === 'cancelled' || so.status === 'returned'
+    for (const evidence of recordedShipmentEvents(so)) {
       events.push({
-        id: `shipment-${so.id}`,
-        title: `Shipment ${statusText}`,
-        description:
-          so.status === 'cancelled'
-            ? 'This shipment was cancelled — no further tracking updates will be recorded for it.'
-            : so.status === 'returned'
-              ? 'The goods were returned to the seller — this shipment is closed as returned.'
-              : 'No tracking updates recorded yet for this shipment.',
-        meta: shipmentMeta,
-        ts: null,
-        icon: closedShipment ? XCircle : Package,
-      })
-      continue
-    }
-    for (const t of trackingRows) {
-      const details = [t.location, t.note].filter(Boolean).join(' • ')
-      events.push({
-        id: `tracking-${t.id}`,
-        title: capitalizeWord(t.status || 'update'),
-        description: details.length > 0 ? details : 'No location or note recorded for this update.',
-        meta: shipmentMeta,
-        ts: toTs(t.trackedAt),
-        icon: trackingIcon(t.status),
+        id:evidence.id,
+        title:evidence.source==='shipment_status' ? `Shipment status: ${capitalizeWord(evidence.stage)}` : evidence.title,
+        description:evidence.source==='shipment_status' ? 'Current status of this shipment; it is not a tracking scan or buyer receipt.' : evidence.description,
+        meta:shipmentMeta,
+        ts:toTs(evidence.timestamp),
+        icon:evidence.source==='buyer_receipt' ? ShieldCheck : trackingIcon(evidence.stage),
       })
     }
   }
@@ -251,7 +217,7 @@ export function OrderTimelinePage({ pageParams: _pageParams }: { pageParams?: Re
   const status=overallOrderStatus(order.subOrders.map(so=>so.status))
   const badge=status==='shipped'?'IN TRANSIT':status.toUpperCase()
   const shipmentCount = order.subOrders.length
-  const supplierCount = new Set(order.subOrders.map((so) => so.supplier?.companyName || '--')).size
+  const supplierCount = new Set(order.subOrders.map((so) => so.supplierId)).size
   const timelineEvents = buildTimelineEvents(order, formatSettlementBdt)
 
   const badgeClass=status==='delivered'?'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
