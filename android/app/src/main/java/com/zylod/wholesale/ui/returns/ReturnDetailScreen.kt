@@ -220,7 +220,7 @@ private fun ReturnCard(ret: ReturnRequestRow, openPage: (pageId: String, query: 
             Spacer(Modifier.height(8.dp))
             for (item in ret.items) {
                 Text(
-                    "${item.reason ?: "Item"} ×${item.quantity.toString().trimEnd('0').trimEnd('.')}",
+                    item.recordedReturnLabel(),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 2.dp),
@@ -233,14 +233,7 @@ private fun ReturnCard(ret: ReturnRequestRow, openPage: (pageId: String, query: 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 8.dp))
                 Text("Estimated refund ${formatBdt(it)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             }
-            if (ret.refunds.isNotEmpty()) {
-                Text(
-                    "Refunded ${formatBdt(ret.refunds.filter { it.status == "success" }.sumOf { it.amount })}",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
+            Text(ret.refundEvidence().summary,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=4.dp))
         }
     }
 }
@@ -251,7 +244,7 @@ private fun ReturnStatusBadge(status: String?) {
         "pending" -> Triple("Pending review", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         "approved" -> Triple("Approved", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
         "rejected" -> Triple("Rejected", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-        "refunded" -> Triple("Refunded", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+        "refunded" -> Triple("Request marked refunded", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
         else -> Triple(status?.replace('_', ' ')?.replaceFirstChar { c -> c.uppercase() } ?: "Unknown", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Surface(shape = RoundedCornerShape(10.dp), color = container) {

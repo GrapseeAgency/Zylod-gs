@@ -108,15 +108,18 @@ data class ReturnRequestRow(
     val refunds: List<ReturnRefundRow> = emptyList(),
     val receipts: List<ReturnReceiptRow> = emptyList(),
     val supplierCount: Int = 0,
+    val sellerScoped: Boolean = false,
 )
 
 @Immutable
 @Serializable
 data class ReturnRequestItemRow(
+    val purchaseBasis: OrderDetailPurchaseBasis? = null,
+    val pickingIdentity: ReturnPickingIdentity? = null,
     val id: String? = null,
     val orderItemId: String? = null,
     val reason: String? = null,
-    val quantity: Double = 0.0,
+    val quantity: Double? = null,
     val comments: String? = null,
 )
 
@@ -125,7 +128,7 @@ data class ReturnRequestItemRow(
 @Serializable
 data class ReturnRefundRow(
     val id: String? = null,
-    val amount: Double = 0.0,
+    val amount: Double? = null,
     val method: String? = null,
     val reference: String? = null,
     val status: String? = null,
@@ -138,8 +141,10 @@ data class ReturnRefundRow(
 @Serializable
 data class ReturnReceiptRow(
     val supplierId: String? = null,
-    val itemsRestored: Int = 0,
-    val restoredValue: Double = 0.0,
+    val measurementEvidence: String? = null,
+    val lineMeasurements: List<ReturnMeasurement>? = null,
+    val itemsRestored: Int? = null,
+    val restoredValue: Double? = null,
     val note: String? = null,
     val receivedAt: String? = null,
 )
@@ -328,3 +333,10 @@ data class ReturnConfirmItemDto(
     val quantity: Int = 1,
     val comments: String? = null,
 )
+
+@Serializable
+data class ReturnMeasurement(val returnItemId:String?=null,val orderItemId:String?=null,
+    val receivedQuantity:Double?=null,val resellableQuantity:Double?=null,val purchaseBasis:OrderDetailPurchaseBasis?=null)
+@Serializable
+data class ReturnPickingIdentity(val evidence:String?=null,val productName:String?=null,val variantLabel:String?=null,
+    val optionEvidence:String?=null,val recordedSku:String?=null)

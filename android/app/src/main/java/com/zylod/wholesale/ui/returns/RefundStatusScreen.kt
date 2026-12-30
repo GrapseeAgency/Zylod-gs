@@ -32,6 +32,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import com.zylod.wholesale.data.session.SessionManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,7 +76,9 @@ class RefundStatusViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(RefundStatusUiState())
     val state: StateFlow<RefundStatusUiState> = _state.asStateFlow()
 
+    private var readJob:kotlinx.coroutines.Job?=null
     fun start(query: String) {
+        readJob?.cancel()
         // The web page accepts refundId / returnId / id (refund-status-page.tsx:75).
         val returnId = queryParam(query, "refundId")
             .ifBlank { queryParam(query, "returnId") }
@@ -83,11 +87,15 @@ class RefundStatusViewModel(private val appContext: Context) : ViewModel() {
             _state.update { it.copy(phase = ReturnPhase.NOT_FOUND) }
             return
         }
-        _state.update { it.copy(phase = ReturnPhase.LOADING, errorMsg = null) }
-        viewModelScope.launch {
+        _state.value=RefundStatusUiState()
+        val token=SessionManager.token() ?: run {_state.value=RefundStatusUiState(phase=ReturnPhase.NEEDS_AUTH);return}
+        readJob=viewModelScope.launch {
             try {
                 val base = ServerConfig.resolve(appContext)
                 val response = ApiClient.returnsApi(base).returnById(returnId)
+                if(SessionManager.token()!=token || ServerConfig.cached(appContext)?.trimEnd('/')!=base.trimEnd('/')){
+                    _state.value=RefundStatusUiState(phase=ReturnPhase.NEEDS_AUTH);return@launch
+                }
                 when {
                     response.code() == 401 || response.code() == 403 -> {
                         _state.update { it.copy(phase = ReturnPhase.NEEDS_AUTH) }
@@ -102,7 +110,7 @@ class RefundStatusViewModel(private val appContext: Context) : ViewModel() {
                     }
                     else -> {
                         val data = response.body()?.data
-                        if (data == null) {
+                        if (data?.id != returnId || response.body()?.success!=true) {
                             _state.update { it.copy(phase = ReturnPhase.ERROR, errorMsg = "Unexpected response from the returns rail.") }
                         } else {
                             _state.update { it.copy(phase = ReturnPhase.READY, ret = data) }
@@ -121,9 +129,9 @@ class RefundStatusViewModel(private val appContext: Context) : ViewModel() {
 /** The honest 4-step timeline — DERIVED from real fields only (web parity). */
 private fun derivedSteps(r: ReturnRequestRow): List<Pair<String, Boolean>> = listOf(
     "Request filed" to !r.createdAt.isNullOrBlank(),
-    "Reviewed by the supplier" to (r.status in listOf("approved", "rejected", "refunded")),
+    "Review decision recorded" to (r.status in listOf("approved", "rejected", "refunded")),
     "Returned goods received" to r.receipts.isNotEmpty(),
-    "Refund processed" to (r.status == "refunded" || r.refunds.any { it.status == "success" }),
+    "Processed refund recorded" to (r.refundEvidence().validProcessed > 0),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -134,11 +142,12 @@ fun RefundStatusScreen(
     query: String,
 ) {
     val context = LocalContext.current
-    val vm: RefundStatusViewModel = viewModel(key = "native-refund-status") {
+    val owner=com.zylod.wholesale.ui.orderdetail.parseBuyerId(SessionManager.userJson())
+    val vm: RefundStatusViewModel = viewModel(key = "native-refund-status-$owner-$query") {
         RefundStatusViewModel(context.applicationContext)
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(query) { vm.start(query) }
+    androidx.compose.runtime.LaunchedEffect(vm,query) { vm.start(query) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -181,7 +190,7 @@ fun RefundStatusScreen(
                 val r = state.ret ?: return@Scaffold
                 Column(
                     Modifier
-                        .fillMaxSize()
+                        .fillMaxSize().testTag("refund-records-scroll")
                         .padding(padding)
                         .verticalScroll(rememberScrollState())
                         .padding(16.dp),
@@ -194,6 +203,8 @@ fun RefundStatusScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.padding(14.dp)) {
+                            Text(r.refundEvidence().summary,modifier=Modifier.testTag("refund-ledger-summary"),fontSize=12.sp,fontWeight=FontWeight.Bold)
+                            Spacer(Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(r.returnNumber ?: "Return", fontSize = 14.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
                                 StatusBadge(r.status)
@@ -241,7 +252,7 @@ fun RefundStatusScreen(
                         SectionCard("RETURNED ITEMS") {
                             for (item in r.items) {
                                 Text(
-                                    "${item.reason ?: "Item"} ×${item.quantity.toString().trimEnd('0').trimEnd('.')}",
+                                    item.recordedReturnLabel(),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(bottom = 4.dp),
@@ -253,7 +264,7 @@ fun RefundStatusScreen(
                         }
                     }
                     if (r.refunds.isNotEmpty()) {
-                        SectionCard("REFUNDS — money that actually moved") {
+                        SectionCard("REFUND RECORDS") {
                             for (f in r.refunds) {
                                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                                     Column(Modifier.weight(1f)) {
@@ -268,7 +279,7 @@ fun RefundStatusScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    Text(formatBdt(f.amount), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    Text((f.status ?: "Unknown status")+" · "+returnMoney(f.amount), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
                             }
@@ -278,10 +289,13 @@ fun RefundStatusScreen(
                         SectionCard("GOODS RECEIVED BY SUPPLIERS") {
                             for (rc in r.receipts) {
                                 Text(
-                                    "${rc.itemsRestored} item${if (rc.itemsRestored == 1) "" else "s"} restored · ${formatBdt(rc.restoredValue)}",
+                                    "Restored line count: "+(rc.itemsRestored?.toString() ?: "not recorded")+" · recorded restock value: "+returnMoney(rc.restoredValue),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
+                                val measurements=rc.measurements(r.items)
+                                if(measurements==null) Text("Per-line receipt quantities were not recorded or cannot be verified.",fontSize=11.sp)
+                                else measurements.forEach {Text(it,fontSize=12.sp)}
                                 Text(
                                     listOfNotNull(rc.receivedAt?.take(19)?.replace('T', ' '), rc.note?.takeIf { it.isNotBlank() }).joinToString(" · "),
                                     fontSize = 10.sp,
@@ -292,7 +306,7 @@ fun RefundStatusScreen(
                         }
                     }
                     Text(
-                        "Every number here comes from the returns rail — refunds appear only when money actually moved, receipts only when the supplier confirmed the goods.",
+                        "A goods receipt is not a refund. A recorded processed refund is not confirmation of bank arrival. Use the recorded reference if you need support.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -308,7 +322,7 @@ private fun StatusBadge(status: String?) {
         "pending" -> Triple("Pending review", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         "approved" -> Triple("Approved", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
         "rejected" -> Triple("Rejected", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-        "refunded" -> Triple("Refunded", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+        "refunded" -> Triple("Request marked refunded", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
         else -> Triple(status?.replace('_', ' ')?.replaceFirstChar { c -> c.uppercase() } ?: "Unknown", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Surface(shape = RoundedCornerShape(10.dp), color = container) {
