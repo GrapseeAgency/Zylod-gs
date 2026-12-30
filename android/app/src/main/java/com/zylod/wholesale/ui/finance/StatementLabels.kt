@@ -17,6 +17,11 @@ internal class StatementLabels(val bn:Boolean) {
         return if(money)"৳"+formatted else formatted
     }
     fun money(n:Double?)=number(n,true)
+    fun issuedFile(d:CommercialDocument)=if(d.issuedPdfStatus=="no_issued_file_on_record")
+        t("ইস্যু করা ফাইল রেকর্ডে নেই","No issued file on record")
+        else t("ইস্যু করা ফাইল যাচাই করা যায়নি","Issued file not verified")
+    fun copyFilename(d:CommercialDocument):String=
+        d.invoiceNumber.replace(Regex("[^A-Za-z0-9._-]"),"_").take(80).ifBlank{"Zylod"}+"-statement-copy.pdf"
     fun qty(n:Double?)=number(n,false)
     fun orderDate(iso:String?):String? {
         if(iso==null || !Regex("""^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$""").matches(iso))return null

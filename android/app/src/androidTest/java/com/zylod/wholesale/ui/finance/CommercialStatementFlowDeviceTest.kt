@@ -143,7 +143,7 @@ class CommercialStatementFlowDeviceTest{
             menu("ফিল্টার");shows("ইনভয়েস ফিল্টার");click("আংশিক পরিশোধিত");capture("118-01-filter")
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("INV-QA-045")
             menu("ফিল্টার");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
-            click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");capture("118-02-record")
+            click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");shows("ইস্যু করা ফাইল রেকর্ডে নেই");capture("118-02-record")
             scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ");shows("মূল পরিচয় যাচাই হয়নি");capture("069-receipt")
             menu("রসিদের পেমেন্ট অবস্থা")
             shows("রসিদের পেমেন্ট অবস্থা");scrollTo("৳৩২.২৫");shows("৳১০.০০");capture("069-01-payment")
@@ -156,13 +156,13 @@ class CommercialStatementFlowDeviceTest{
             scrollTo("৳৩২.২৫");shows("সফল প্রাপ্তি");shows("৳১০.০০");capture("056-reconciliation")
             click("ফিরে যান");menu("ইনভয়েস প্রিভিউ ও শেয়ার")
             shows("গোপনীয়তা");capture("056-02-share-review");click("ফিরে যান")
-            click("ইনভয়েস ডাউনলোড");shows("ফাইলের ধরন");capture("070-download")
-            menu("ডাউনলোড প্রিভিউ");shows("INV-QA-003.pdf");scrollTo("পরের পৃষ্ঠা")
+            click("ইনভয়েস ডাউনলোড");shows("ফাইলের ধরন");shows("ইস্যু করা ফাইল রেকর্ডে নেই");capture("070-download")
+            menu("ডাউনলোড প্রিভিউ");shows("INV-QA-003-statement-copy.pdf");scrollTo("পরের পৃষ্ঠা")
             shows("আগের পৃষ্ঠা");capture("070-01-preview");click("ফিরে যান")
-            click("পিডিএফ সংরক্ষণ");waitFor("system create-document picker"){filePicker()}
+            click("বিবরণীর কপি সংরক্ষণ");waitFor("system create-document picker"){filePicker()}
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("ফাইলের ধরন")
             assertTrue(nodes("পিডিএফ সংরক্ষিত হয়েছে").isEmpty())
-            click("পিডিএফ সংরক্ষণ");waitFor("system create-document picker after cancel"){filePicker()}
+            click("বিবরণীর কপি সংরক্ষণ");waitFor("system create-document picker after cancel"){filePicker()}
             waitFor("enabled document picker Save action"){
                 val root=ui.rootInActiveWindow?:return@waitFor false
                 val pkg=root.packageName?.toString()?:return@waitFor false
@@ -173,7 +173,7 @@ class CommercialStatementFlowDeviceTest{
             // On a second viewport run SAF may ask to replace only this exact
             // synthetic fixture created by the first run on the disposable device.
             SystemClock.sleep(600)
-            if(filePicker() && nodes("INV-QA-003.pdf").isNotEmpty() && nodes("Replace").isNotEmpty())click("Replace")
+            if(filePicker() && nodes("INV-QA-003-statement-copy.pdf").isNotEmpty() && nodes("Replace").isNotEmpty())click("Replace")
             shows("পিডিএফ সংরক্ষিত হয়েছে");capture("070-saved")
             click("শেয়ার করুন");waitFor("Android share chooser (no recipient selected)"){
                 chooser().let{it=="android"||it.contains("intentresolver")||it.contains("resolver")}
@@ -188,7 +188,7 @@ class CommercialStatementFlowDeviceTest{
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ActivityScenario.launch<NativeMainActivity>(missing).use{
             shows("ডাউনলোড ব্যর্থ");shows("অর্ডারটি পাওয়া যায়নি।");capture("070-02-failure")
-            assertTrue(nodes("পিডিএফ সংরক্ষণ").isEmpty())
+            assertTrue(nodes("বিবরণীর কপি সংরক্ষণ").isEmpty())
         }
     }
     @Test fun wholesaleBuyerSeesAndRechecksOwnPurchases(){

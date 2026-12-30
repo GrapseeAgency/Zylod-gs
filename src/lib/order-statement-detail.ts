@@ -28,5 +28,8 @@ export async function buildOrderStatementDetail(order:FinancialOrder, supplierId
     return [line.id,{identity,basis:identity?purchaseBasisForOrderItem(bases,line.id,line.quantity):null}] as const
   })))
   const items=statement.items.map(line=>({...line,originalItem:evidence.get(line.id)?.identity??null,originalBasis:evidence.get(line.id)?.basis??null}))
-  return {...statement,items,procurementReference}
+  // This store has no issuer-published binary document, signature, or
+  // document revision. A locally rendered commercial copy is not that file.
+  return {...statement,items,procurementReference,issuedPdfStatus:'no_issued_file_on_record' as const,issuedPdf:null}
+
 }

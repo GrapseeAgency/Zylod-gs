@@ -83,7 +83,14 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
     var selected by rememberSaveable{mutableStateOf<String?>(null)}
     var draft by rememberSaveable{mutableStateOf("all")}
     val scroll=rememberLazyListState()
-    val record=s.rows.find{it.id==selected}
+    val selectedRow=s.rows.find{it.id==selected}
+    val detailVm:InvoiceDetailViewModel=viewModel(key="commercial-archive-record-$pageId"){InvoiceDetailViewModel(ctx)}
+    val detail by detailVm.state.collectAsStateWithLifecycle()
+    var detailStarted by remember(panel,selected,tick){mutableStateOf(false)}
+    LaunchedEffect(panel,selected,tick){
+        if(panel=="record" && selected!=null){detailVm.load(selected!!,seller);detailStarted=true}
+    }
+    val record=detail.record?.takeIf{detailStarted && detailVm.isCurrent(it) && it.matches(selected.orEmpty(),seller)}
     LaunchedEffect(tick){vm.enter()}
     val back:()->Unit={if(panel!="list")panel="list" else onBack?.invoke()}
     BackHandler(enabled=panel!="list"){panel="list"}
@@ -99,7 +106,7 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
             when(panel){
                 "filter"->StatementButton(l.t("নির্বাচন করুন","Apply filter")){selected=null;vm.filter(draft,s.recent);panel="list"}
                 "record"->StatementButton(l.t("ফিরে যান","Go back")){panel="list"}
-                else->StatementButton(l.t("ইনভয়েস দেখুন","View invoice"),record!=null && s.error!=401 && s.error!=403){panel="record"}
+                else->StatementButton(l.t("ইনভয়েস দেখুন","View invoice"),selectedRow!=null && s.error!=401 && s.error!=403){panel="record"}
             }
         }}
     }){insets->
@@ -117,6 +124,12 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
                 }
                 StatementSection{StatementFact(l.t("সময়","Period"),if(s.recent)l.t("গত ৩০ দিন","Last 30 days")else l.t("সব তারিখ","All dates"));HorizontalDivider();StatementFact(l.t("ব্যবসা","Business"),if(seller)l.t("আপনার চালান","Your shipments")else l.t("এই অ্যাকাউন্ট","This account"))}
             }
+        }else if(panel=="record" && record==null){
+            Column(Modifier.fillMaxSize().padding(insets).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text(l.t("ইনভয়েস রেকর্ড","Invoice record"),style=MaterialTheme.typography.titleLarge)
+                if(!detailStarted || detail.loading)CircularProgressIndicator(Modifier.size(24.dp))
+                else StatementProblem(detail.error?:404,l,{detailVm.load(selected.orEmpty(),seller)}){openPage("login","")}
+            }
         }else if(panel=="record" && record!=null){
             Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Text(l.t("ইনভয়েস রেকর্ড","Invoice record"),style=MaterialTheme.typography.titleLarge)
@@ -124,12 +137,13 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
                     StatementFact(l.t("অর্ডার","Order"),record.orderNumber);HorizontalDivider()
                     StatementFact(l.t("নথি","Document"),record.invoiceNumber);HorizontalDivider()
                     StatementFact(l.t("নথিভুক্ত মোট","Recorded total"),l.money(record.grandTotal));HorizontalDivider()
-                    StatementFact(l.t("অর্ডারের পরিশোধ","Order payment"),l.status(record.paymentStatus))
+                    StatementFact(l.t("অর্ডারের পরিশোধ","Order payment"),l.status(record.paymentStatus));HorizontalDivider()
+                    StatementFact(l.t("ইস্যু করা মূল ফাইল","Issued original"),l.issuedFile(record))
                 }
                 Text(l.t("এটি বাণিজ্যিক বিবরণী, মূসক চালান নয়।","Commercial statement, not a statutory VAT invoice."))
                 OutlinedButton(onClick={open(record.id,"order-invoice")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("বিবরণী দেখুন","Open statement"))}
                 OutlinedButton(onClick={open(record.id,"order-receipt")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("অর্ডার রসিদ","Order receipt"))}
-                OutlinedButton(onClick={open(record.id,"order-invoice-download")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("পিডিএফ সংরক্ষণ","Save PDF"))}
+                OutlinedButton(onClick={open(record.id,"order-invoice-download")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("বিবরণীর কপি সংরক্ষণ","Save statement copy"))}
             }
         }else LazyColumn(state=scroll,modifier=Modifier.fillMaxSize().padding(insets),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             item{Text(l.t("অর্ডার ও ব্যবসার চালান","Order and business statements"),style=MaterialTheme.typography.titleLarge)}

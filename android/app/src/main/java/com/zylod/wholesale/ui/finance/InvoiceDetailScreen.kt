@@ -43,6 +43,8 @@ import kotlinx.coroutines.withContext
     val title=if(download)l.t("ইনভয়েস ডাউনলোড","Invoice download") else l.t("অর্ডারের ইনভয়েস","Order statement")
     val heading=l.t("পাইকারি অর্ডারের চালান","Wholesale order statement")
     val notice=l.t("এটি বাণিজ্যিক বিবরণী। সংবিধিবদ্ধ ভ্যাট বা মূসক চালান নয়।","Commercial statement, not a statutory VAT invoice.")
+    val copyNotice=l.t("এটি ডিভাইসে তৈরি বাণিজ্যিক বিবরণীর কপি। এটি ইস্যু করা মূল পিডিএফ, স্বাক্ষরিত নথি বা মূসক চালান নয়।","This is a device-generated commercial statement copy, not an issued original PDF, signed document or VAT invoice.")
+    val copyLabel=l.t("বিবরণীর কপি সংরক্ষণ","Save statement copy")
     val detailsTitle=l.t("ইনভয়েসের পূর্ণ বিবরণ","Full statement details")
     val reviewTitle=l.t("ইনভয়েস প্রিভিউ ও শেয়ার","Statement preview and sharing")
     val previewTitle=l.t("ডাউনলোড প্রিভিউ","Download preview")
@@ -62,7 +64,7 @@ import kotlinx.coroutines.withContext
             try{
                 prepared=withContext(Dispatchers.Default){
                     val out=ByteArrayOutputStream()
-                    val n=writeStatementPdf(out,heading,facts,notice)
+                    val n=writeStatementPdf(out,l.t("পাইকারি অর্ডার বিবরণীর কপি","Wholesale order statement copy"),facts,copyNotice)
                     StatementPdfPayload(doc,l.bn,n,out.toByteArray())
                 }
             }catch(e:CancellationException){throw e}
@@ -96,8 +98,8 @@ import kotlinx.coroutines.withContext
         val pdf=prepared?:return
         if(!vm.beginExport(pdf))return
         pending=true;message=null
-        val filename=pdf.document.invoiceNumber.replace(Regex("[^A-Za-z0-9._-]"),"_").take(80).ifBlank{"Zylod-statement"}
-        try{writer.launch("$filename.pdf")}
+        val filename=l.copyFilename(pdf.document)
+        try{writer.launch(filename)}
         catch(_:Exception){vm.takeExport(reference,supplier);pending=false;fail(l.t("ফাইল বাছাইয়ের ব্যবস্থা নেই।","No system document picker is available."))}
     }
     fun open(page:String){
@@ -115,7 +117,7 @@ import kotlinx.coroutines.withContext
     Scaffold(topBar={StatementHeader(title,l,back,actions=actions)},bottomBar={
         if(doc!=null && !failurePanel)Surface{Box(Modifier.fillMaxWidth().padding(14.dp)){
             val main=panel=="main"
-            val label=when{!main->l.t("ফিরে যান","Go back");download->l.t("পিডিএফ সংরক্ষণ","Save PDF");else->l.t("ইনভয়েস ডাউনলোড","Download invoice")}
+            val label=when{!main->l.t("ফিরে যান","Go back");download->copyLabel;else->l.t("ইনভয়েস ডাউনলোড","Download invoice")}
             StatementButton(label,!writing && !pending && (!main || !download || prepared!=null)){
                 when{!main->panel="main";download->save();else->open("order-invoice-download")}
             }
@@ -148,7 +150,8 @@ import kotlinx.coroutines.withContext
                     panel=="share"->{
                         item{Text(reviewTitle,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
                         item{StatementSection{
-                            StatementFact(l.t("ফাইল","File"),doc.invoiceNumber+".pdf")
+                            StatementFact(l.t("ফাইল","File"),l.copyFilename(doc))
+                            StatementFact(l.t("ইস্যু করা মূল ফাইল","Issued original"),l.issuedFile(doc))
                             StatementFact(l.t("গোপনীয়তা","Privacy"),l.t("পিডিএফে অর্ডার, পণ্য ও আর্থিক তথ্য থাকে। প্রাপক বেছে নেওয়ার আগে নথিটি পর্যালোচনা করুন।","The PDF contains order, item and financial details. Review it before choosing a recipient."))
                         }}
                         item{InvoiceAction(l.t("ডাউনলোড পৃষ্ঠা","Download page")){open("order-invoice-download")}}
@@ -156,7 +159,7 @@ import kotlinx.coroutines.withContext
                     panel=="preview"->{
                         item{Text(previewTitle,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
                         item{StatementSection{
-                            StatementFact(l.t("ফাইল","File"),doc.invoiceNumber+".pdf")
+                            StatementFact(l.t("ফাইল","File"),l.copyFilename(doc))
                             StatementFact(l.t("অর্ডার","Order"),doc.orderNumber)
                         }}
                         prepared?.let{pdf->item{StatementPdfPreview(pdf,l){fail(l.t("পিডিএফের পৃষ্ঠা দেখানো যায়নি।","Could not render the requested PDF page."))}}}
@@ -164,8 +167,9 @@ import kotlinx.coroutines.withContext
                     download->{
                         item{StatementDownloadMark(l.t("চালানের ফাইল প্রস্তুত","Prepare the statement file"))}
                         item{StatementSection{
-                            StatementFact(l.t("ফাইলের ধরন","File format"),"PDF")
-                            StatementFact(l.t("ফাইল","File"),doc.invoiceNumber+".pdf")
+                            StatementFact(l.t("ইস্যু করা মূল ফাইল","Issued original"),l.issuedFile(doc))
+                            StatementFact(l.t("ফাইলের ধরন","File format"),l.t("পিডিএফ বিবরণীর কপি","PDF statement copy"))
+                            StatementFact(l.t("ফাইল","File"),l.copyFilename(doc))
                             StatementFact(l.t("অর্ডার","Order"),doc.orderNumber)
                             prepared?.let{StatementFact(l.t("পৃষ্ঠা","Pages"),l.qty(it.pages.toDouble()))}
                         }}
@@ -179,6 +183,7 @@ import kotlinx.coroutines.withContext
                                 ctx.startActivity(Intent.createChooser(send,l.t("পিডিএফ শেয়ার করুন","Share PDF")))
                             }catch(_:Exception){message=l.t("এই ডিভাইসে শেয়ার করা যাচ্ছে না।","Sharing is unavailable on this device.")}}
                         },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("শেয়ার করুন","Share"))}}
+                        item{StatementNotice(copyNotice)}
                         if(saved==null)item{Text(l.t("শেয়ার করতে আগে পিডিএফ সংরক্ষণ করুন।","Save the PDF before sharing it."),style=MaterialTheme.typography.bodySmall)}
                         message?.let{item{Text(it,Modifier.testTag("statement-export-result"))}}
                     }

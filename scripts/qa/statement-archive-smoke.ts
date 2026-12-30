@@ -147,6 +147,7 @@ try{
   const wt=await createSession(wholesaleBuyer.id)
   const fullBook=await read('/api/invoices?scope=management',wt),shortBook=await read('/api/invoices?scope=management&view=summary',wt)
   const compact=shortBook.data[0],full=fullBook.data[0],printed=await read('/api/orders/QA-128-OPTIONS/receipt',wt)
+  assert.equal(printed.data.issuedPdfStatus,"no_issued_file_on_record");assert.equal(printed.data.issuedPdf,null)
   for(const k of Object.keys(compact))assert.deepEqual(compact[k],full[k],k)
   assert.equal(compact.itemsCount,128);assert.equal(compact.grandTotal,3200)
   for(const field of ['items','shippingAddress','company','billTo','shipTo','buyer','seller','verifiedReceived'])assert(!(field in compact),field)

@@ -41,6 +41,12 @@ class CommercialStatementTest {
         val bn=StatementLabels(true)
         assertTrue(bn.compactLineName(old).contains("মূল পরিচয় যাচাই হয়নি"))
     }
+    @Test fun issuedOriginalDoesNotBecomeLocalStatementCopy(){
+        val l=StatementLabels(false);val d=CommercialDocument(invoiceNumber="INV/QA",issuedPdfStatus="no_issued_file_on_record")
+        assertEquals("No issued file on record",l.issuedFile(d))
+        assertEquals("Issued file not verified",l.issuedFile(d.copy(issuedPdfStatus=null)))
+        assertEquals("INV_QA-statement-copy.pdf",l.copyFilename(d))
+    }
     @Test fun selectedPdfExportsFrozenBytes(){
         val doc=CommercialDocument(id="order",currency="BDT",documentType="order_statement")
         val bytes=byteArrayOf(1,2,3,4)

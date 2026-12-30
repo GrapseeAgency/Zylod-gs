@@ -34,7 +34,7 @@ interface CommercialStatementReads {
     val grandTotal:Double?=null,val paymentStatus:String?=null,val discount:Double?=null,val otherCharge:Double?=null,val lineRoundingAdjustment:Double?=null,
     val verifiedReceived:Double?=null,val verifiedRefunded:Double?=null,val balanceDue:Double?=null,val refundEvidenceStatus:String?=null,
     val heldSupplierProceeds:Double?=null,val releasedSupplierProceeds:Double?=null,val refundedSupplierProceeds:Double?=null,
-    val freightEvidence:CommercialFreight?=null,val paymentMethod:String?=null,val shippingAddress:ReceiptAddress?=null) {
+    val freightEvidence:CommercialFreight?=null,val paymentMethod:String?=null,val shippingAddress:ReceiptAddress?=null,val issuedPdfStatus:String?=null) {
     fun matches(reference:String,supplier:Boolean):Boolean = reference.isNotBlank() && (id==reference || orderNumber==reference) &&
         currency=="BDT" && documentType in setOf("supplier_order_statement","order_statement") && (!supplier || documentType=="supplier_order_statement")
 }
