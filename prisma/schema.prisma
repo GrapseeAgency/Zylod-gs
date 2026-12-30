@@ -80,6 +80,7 @@ model users {
 
   // RFQ System
   rfqRequests rfqRequests[]
+  rootReviewFilingReceipts rootReviewFilingReceipts[]
   rfqFilingReceipts rfqFilingReceipts[]
   cartBulkAddReceipts cartBulkAddReceipts[]
 
@@ -785,6 +786,21 @@ model messages {
 // ============================================================
 // Supporting
 // ============================================================
+
+// Original filing proof. Do not store raw review text/media twice: the authenticated
+// caller supplies the same accepted fields on recovery, bound by the fingerprint.
+model rootReviewFilingReceipts {
+  id String @id @default(cuid())
+  buyerId String
+  requestKey String
+  productId String
+  reviewId String @unique
+  fingerprint String
+  verifiedPurchase Boolean
+  filedAt DateTime
+  buyer users @relation(fields:[buyerId],references:[id],onDelete:Cascade)
+  @@unique([buyerId,requestKey])
+}
 
 model reviews {
   id               String   @id @default(cuid())

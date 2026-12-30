@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import {Prisma} from '@prisma/client'
+import {existingRootReceipt,respondRoot,rootHash,rootReceipt,RootFilingChanged,validRootKey} from '@/lib/root-review-filing'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { storedReviewMediaReferences } from '@/lib/review-media-references'
@@ -18,6 +20,16 @@ export async function GET(request: NextRequest) {
     const productId = request.nextUrl.searchParams.get('productId')
     if (!productId) {
       return NextResponse.json({ error: 'productId query parameter is required' }, { status: 400 })
+    }
+
+    if(request.nextUrl.searchParams.get('view')==='mine'){
+      const auth=await requireUserType(request,['buyer'])
+      if(!auth.authenticated||!auth.user)return NextResponse.json({error:'Buyer sign-in required.'},{status:401})
+      const rows=await db.reviews.findMany({where:{buyerId:auth.user.id,productId,replyToId:null},
+        orderBy:[{createdAt:'asc'},{id:'asc'}],take:2,select:{id:true,productId:true,rating:true,comment:true,images:true,verifiedPurchase:true,createdAt:true}})
+      if(rows.length>1)return NextResponse.json({error:'Your historical root review is ambiguous.',code:'ambiguous_root'},{status:409,headers:{'Cache-Control':'no-store'}})
+      const r=rows[0]
+      return NextResponse.json({success:true,data:r?{...r,images:storedReviewMediaReferences(r.images),createdAt:r.createdAt.toISOString()}:null},{headers:{'Cache-Control':'no-store'}})
     }
 
     const reviews = await db.reviews.findMany({
@@ -54,8 +66,6 @@ export async function POST(request: NextRequest) {
     if (!auth.authenticated || !auth.user) {
       return NextResponse.json({ error: auth.error || 'You must be signed in as a buyer to write a review' }, { status: 401 })
     }
-    const rl = checkRateLimit(request, 'reviews-create', 5, 60_000)
-    if (!rl.ok) return rateLimitResponse(rl)
 
     const buyerId = auth.user.id
 
@@ -65,14 +75,13 @@ export async function POST(request: NextRequest) {
     }
 
     const productId = typeof body.productId === 'string' ? body.productId.trim() : ''
-    const rating = Math.floor(Number(body.rating))
+    const rating = typeof body.rating==='number'||typeof body.rating==='string' ? Number(body.rating) : NaN
     const title = typeof body.title === 'string' ? body.title.trim() : ''
     const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
     const durability = typeof body.durability === 'string' ? body.durability.trim() : ''
 
-    // Media: ONLY real files previously uploaded to this server are accepted.
-    // External URLs (unsplash, blob:, data:, absolute http links) are rejected
-    // so fake/broken imagery can never enter the reviews system.
+    // Preserve the existing allowed review-media reference contract. A stored
+    // reference is not a guarantee of continued availability of the upload.
     let imagesJson: string | null = null
     if (Array.isArray(body.images) && body.images.length > 0) {
       const urls = body.images
@@ -99,10 +108,21 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Review text is required' }, { status: 400 })
     }
 
-    const product = await db.products.findUnique({ where: { id: productId }, select: { id: true, name: true } })
-    if (!product) {
-      return NextResponse.json({ error: 'Product not found — you can only review real catalog products' }, { status: 404 })
+    const key=request.headers.get('Idempotency-Key'),recover=body.recoverOnly===true
+    if(key!==null&&!validRootKey(key)||('recoverOnly' in body&&typeof body.recoverOnly!=='boolean')||recover&&!key)
+      return NextResponse.json({error:'A valid request key is required for receipt recovery.'},{status:400})
+    if(key&&(body.images!=null&&!Array.isArray(body.images)||[body.title,body.comment,body.durability].some(x=>x!=null&&typeof x!=='string')))
+      return NextResponse.json({error:'Invalid review text or media list.'},{status:400})
+    const draft={productId,rating,title,comment,durability,images:storedReviewMediaReferences(imagesJson)},hash=rootHash(draft)
+    if(key){
+      const readLimit=checkRateLimit(request,'reviews-root-receipt',120,60_000);if(!readLimit.ok)return rateLimitResponse(readLimit)
+      const saved=await existingRootReceipt(buyerId,key,draft,hash)
+      if(saved)return respondRoot(saved,true)
     }
+    if(recover)return NextResponse.json({error:'No receipt exists for this filing.',code:'filing_not_found'},{status:409,headers:{'Cache-Control':'no-store'}})
+    const rl=checkRateLimit(request,'reviews-create',5,60_000);if(!rl.ok)return rateLimitResponse(rl)
+    const product=await db.products.findUnique({where:{id:productId},select:{id:true}})
+    if(!product)return NextResponse.json({error:'Product not found — you can only review real catalog products'},{status:404})
 
     // Store title (and durability context) inside comment — the schema keeps
     // one text field, and no user-provided text is silently dropped.
@@ -110,7 +130,9 @@ export async function POST(request: NextRequest) {
       .filter(Boolean)
       .join('\n\n')
 
-    const review = await checkoutTransaction(true, async tx => {
+    const file=async()=>checkoutTransaction(true,async tx=>{
+      if(key){const existing=await existingRootReceipt(buyerId,key,draft,hash,tx);if(existing)return respondRoot(existing,true)}
+
       await requireNewRootReview(tx, buyerId, productId)
       const purchased = await buyerHasDeliveredProduct(tx, buyerId, productId)
       const created = await tx.reviews.create({
@@ -126,21 +148,21 @@ export async function POST(request: NextRequest) {
 
       await refreshRootReviewRating(tx, productId)
 
-      return created
+      if(!key)return NextResponse.json({success:true,data:{id:created.id,verifiedPurchase:created.verifiedPurchase}},{status:201})
+      const fact=await tx.rootReviewFilingReceipts.create({data:{buyerId,requestKey:key,productId,reviewId:created.id,fingerprint:hash,
+        verifiedPurchase:created.verifiedPurchase,filedAt:created.createdAt}})
+      return respondRoot(rootReceipt(fact,draft),false)
     })
-
-    return NextResponse.json(
-      {
-        success: true,
-        data: {
-          id: review.id,
-          verifiedPurchase: review.verifiedPurchase,
-        },
-      },
-      { status: 201 }
-    )
+    try{return await file()}catch(error){
+      if(key&&(error instanceof RootReviewAlreadyExists||error instanceof Prisma.PrismaClientKnownRequestError&&error.code==='P2002'||isCheckoutBusy(error))){
+        const saved=await existingRootReceipt(buyerId,key,draft,hash)
+        if(saved)return respondRoot(saved,true)
+      }
+      throw error
+    }
   } catch (error) {
-    if (error instanceof RootReviewAlreadyExists) return NextResponse.json({ error: 'You have already reviewed this product — one review per buyer per product.', existingReviewId: error.reviewId }, { status: 409 })
+    if(error instanceof RootFilingChanged)return NextResponse.json({error:'That key already records a different review intent.',code:'filing_changed'},{status:409,headers:{'Cache-Control':'no-store'}})
+    if (error instanceof RootReviewAlreadyExists) return NextResponse.json({ code:'review_exists',error: 'You have already reviewed this product — one review per buyer per product.', existingReviewId: error.reviewId }, { status: 409 })
     if (isCheckoutBusy(error)) return NextResponse.json({ error: 'Review submission is temporarily busy. Reload the product reviews and retry if needed.' }, { status: 503, headers: { 'Retry-After': '2' } })
     console.error('Reviews POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
