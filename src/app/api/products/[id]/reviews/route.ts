@@ -2,6 +2,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
+import { mayReadProductReviews, reviewPublicationHeaders } from '@/lib/product-review-publication'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { buyerHasDeliveredProduct, requireNewRootReview, refreshRootReviewRating, RootReviewAlreadyExists } from '@/lib/review-purchase-evidence'
 import { productReviewArchivePage } from '@/lib/product-review-archive'
@@ -44,11 +45,10 @@ export async function GET(
 ) {
   try {
     const { id } = await params
+    const auth = await authenticateRequest(request)
     return await db.$transaction(async tx => {
-      // Preserve the existing product existence/read scope; the archive
-      // selection is over actual top-level review rows for this product.
-      const product = await tx.products.findUnique({ where: { id }, select: { id: true } })
-      if (!product) return NextResponse.json({ error: 'Product not found' }, { status: 404 })
+      if (!await mayReadProductReviews(tx, id, auth.authenticated ? auth.user : null))
+        return NextResponse.json({ error: 'Product not found' }, { status:404, headers:reviewPublicationHeaders })
       const window = await productReviewArchivePage(tx, id, request.nextUrl.searchParams)
       if (!window) return NextResponse.json({ error: 'Review position changed; start a new page.' }, { status: 400 })
 
@@ -101,7 +101,7 @@ export async function GET(
           },
         },
         pagination: window.pagination,
-      })
+      }, {headers:reviewPublicationHeaders})
     })
   } catch (error) {
     console.error('Product reviews GET error:', error)

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import {Prisma} from '@prisma/client'
 import {existingRootReceipt,respondRoot,rootHash,rootReceipt,RootFilingChanged,validRootKey} from '@/lib/root-review-filing'
 import { db } from '@/lib/db'
-import { requireUserType } from '@/lib/auth'
+import { authenticateRequest, requireUserType } from '@/lib/auth'
+import { mayReadProductReviews, reviewPublicationHeaders } from '@/lib/product-review-publication'
 import { storedReviewMediaReferences } from '@/lib/review-media-references'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
@@ -32,14 +33,19 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({success:true,data:r?{...r,images:storedReviewMediaReferences(r.images),createdAt:r.createdAt.toISOString()}:null},{headers:{'Cache-Control':'no-store'}})
     }
 
-    const reviews = await db.reviews.findMany({
+    const auth = await authenticateRequest(request)
+    const reviews = await db.$transaction(async tx => {
+      if (!await mayReadProductReviews(tx, productId, auth.authenticated ? auth.user : null)) return null
+      return tx.reviews.findMany({
       where: { productId, replyToId: null },
       include: {
         buyer: { select: { buyerProfile: { select: { fullName: true, businessName: true } } } },
       },
       orderBy: { createdAt: 'desc' },
       take: 100,
+      })
     })
+    if (!reviews) return NextResponse.json({ error: 'Product not found' }, {status:404,headers:reviewPublicationHeaders})
 
     return NextResponse.json({
       success: true,
@@ -53,7 +59,7 @@ export async function GET(request: NextRequest) {
         createdAt: r.createdAt.toISOString(),
         buyerName: r.buyer?.buyerProfile?.businessName || r.buyer?.buyerProfile?.fullName || 'Buyer',
       })),
-    })
+    }, {headers:reviewPublicationHeaders})
   } catch (error) {
     console.error('Reviews GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
