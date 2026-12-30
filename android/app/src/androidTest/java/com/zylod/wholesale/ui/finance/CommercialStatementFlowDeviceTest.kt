@@ -88,7 +88,14 @@ class CommercialStatementFlowDeviceTest{
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("INV-QA-045")
             click("অন্যান্য");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
             click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");capture("118-02-record")
-            click("বিবরণী দেখুন");shows("পাইকারি অর্ডারের চালান");capture("056-invoice")
+            scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ");capture("069-receipt")
+            scrollTo("রসিদের পেমেন্ট অবস্থা");click("রসিদের পেমেন্ট অবস্থা")
+            shows("রসিদের পেমেন্ট অবস্থা");scrollTo("৳৩২.২৫");shows("৳১০.০০");capture("069-01-payment")
+            click("ফিরে যান");scrollTo("রসিদ শেয়ার");click("রসিদ শেয়ার")
+            shows("ব্যক্তিগত তথ্য");shows("পর্যালোচনা শেষ");capture("069-02-privacy")
+            // No chooser or external recipient is opened just by reading a receipt.
+            click("পর্যালোচনা শেষ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ")
+            click("ইনভয়েস দেখুন");shows("পাইকারি অর্ডারের চালান");capture("056-invoice")
             scrollTo("৳৩২.২৫");shows("সফল প্রাপ্তি");shows("৳১০.০০");capture("056-reconciliation")
             click("ইনভয়েস ডাউনলোড");shows("ফাইলের ধরন");capture("070-download")
             click("পিডিএফ সংরক্ষণ");waitFor("system create-document picker"){filePicker()}

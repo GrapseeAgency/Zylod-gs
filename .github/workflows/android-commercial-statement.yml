@@ -9,6 +9,9 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/CommercialStatementReads.kt'
       - 'android/app/src/test/java/com/zylod/wholesale/ui/finance/CommercialStatementTest.kt'
       - 'android/app/src/androidTest/java/com/zylod/wholesale/ui/finance/CommercialStatement*DeviceTest.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/orderdetail/OrderReceiptScreen.kt'
+      - 'scripts/qa/statement-archive-smoke.ts'
+      - 'src/app/api/orders/**/receipt/route.ts'
       - 'scripts/qa/native-commercial-pdf-device.sh'
       - '.github/workflows/android-commercial-statement.yml'
 permissions:

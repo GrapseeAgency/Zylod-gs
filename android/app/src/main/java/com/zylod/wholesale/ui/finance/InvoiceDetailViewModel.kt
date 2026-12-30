@@ -12,16 +12,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 internal data class DocumentState(val loading:Boolean=false,val error:Int?=null,val record:CommercialDocument?=null)
-internal class InvoiceDetailViewModel(private val context:Context):ViewModel(){
+internal class InvoiceDetailViewModel(private val context:Context,private val receipt:Boolean=false):ViewModel(){
     private val mutable=MutableStateFlow(DocumentState(loading=true))
     val state=mutable.asStateFlow()
     private var job:Job?=null
     // The file picker may rotate the activity. Only a memory-held reviewed
     // document is exportable; no credential or commercial row enters a Bundle.
     private var pendingExport:Pair<String,CommercialDocument>?=null
+    private var recordSession:String?=null
+    fun isCurrent(doc:CommercialDocument):Boolean =
+        mutable.value.record===doc && recordSession!=null && recordSession==SessionManager.token()
     fun beginExport(doc:CommercialDocument):Boolean{
         val token=SessionManager.token()?:return false
-        if(mutable.value.record!==doc)return false
+        if(!isCurrent(doc))return false
         pendingExport=token to doc;return true
     }
     fun takeExport(reference:String,supplier:Boolean):Pair<String,CommercialDocument>?{
@@ -30,6 +33,7 @@ internal class InvoiceDetailViewModel(private val context:Context):ViewModel(){
     }
     fun load(reference:String,supplier:Boolean){
         job?.cancel()
+        recordSession=null
         val token=SessionManager.token()
         if(pendingExport?.let{it.first!=token || !it.second.matches(reference,supplier)}==true)pendingExport=null
         if(reference.isBlank() || token==null){mutable.value=DocumentState(error=if(reference.isBlank())404 else 401);return}
@@ -37,10 +41,13 @@ internal class InvoiceDetailViewModel(private val context:Context):ViewModel(){
         job=viewModelScope.launch{
             try{
                 val base=ServerConfig.resolve(context)
-                val res=ApiClient.financeApi(base).commercialStatement(reference,if(supplier)"supplier" else null)
+                val api=ApiClient.financeApi(base)
+                val scope=if(supplier)"supplier" else null
+                val res=if(receipt)api.commercialReceipt(reference,scope) else api.commercialStatement(reference,scope)
                 if(token!=SessionManager.token() || ServerConfig.cached(context)?.let{it!=base}==true){load(reference,supplier);return@launch}
                 val envelope=res.body()
                 val doc=envelope?.data?.takeIf{res.isSuccessful && envelope.success && it.matches(reference,supplier)}
+                recordSession=if(doc==null)null else token
                 mutable.value=if(doc==null)DocumentState(error=if(res.isSuccessful)502 else res.code())else DocumentState(record=doc)
             }catch(e:CancellationException){throw e}catch(_:Exception){mutable.value=DocumentState(error=0)}
         }

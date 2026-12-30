@@ -18,8 +18,16 @@ internal class StatementLabels(val bn:Boolean) {
     }
     fun money(n:Double?)=number(n,true)
     fun qty(n:Double?)=number(n,false)
+    fun orderDate(iso:String?):String? {
+        if(iso==null || !Regex("""^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$""").matches(iso))return null
+        return try{
+            val utc=java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT).apply{timeZone=java.util.TimeZone.getTimeZone("UTC");isLenient=false}
+            val local=java.text.SimpleDateFormat("dd MMM yyyy, HH:mm",Locale.forLanguageTag(if(bn)"bn-BD" else "en-BD")).apply{timeZone=java.util.TimeZone.getTimeZone("Asia/Dhaka")}
+            utc.parse(iso)?.let(local::format)
+        }catch(_:java.text.ParseException){null}
+    }
     fun status(s:String?)=when(s){
-        "paid"->t("পরিশোধিত","Paid");"unpaid","pending"->t("অপরিশোধিত","Unpaid");"partial"->t("আংশিক পরিশোধিত","Partially paid")
+        "paid"->t("পরিশোধিত","Paid");"unpaid"->t("অপরিশোধিত","Unpaid");"pending"->t("অপেক্ষমাণ","Pending");"partial"->t("আংশিক পরিশোধিত","Partially paid")
         "refunded"->t("ফেরত দেওয়া হয়েছে","Refunded");else->s?.takeIf{it.isNotBlank()}?:t("নথিভুক্ত নেই","Not recorded")
     }
     private fun unit(value:String)=if(!bn)value else when(value.lowercase()){"pcs","piece"->"পিস";"kg"->"কেজি";"bundle"->"বান্ডিল";"carton"->"কার্টন";"box"->"বাক্স";"dozen"->"ডজন";else->value}
@@ -51,6 +59,12 @@ internal class StatementLabels(val bn:Boolean) {
         if(d.otherCharge!=null && d.otherCharge>0)add(t("অতিরিক্ত নথিভুক্ত মূল্য","Additional recorded charge") to money(d.otherCharge))
         if(d.lineRoundingAdjustment!=null && d.lineRoundingAdjustment!=0.0)add(t("লাইন রাউন্ডিং","Line display rounding") to money(d.lineRoundingAdjustment))
         add(t("নথিভুক্ত মোট","Recorded total") to money(d.grandTotal))
+        addAll(paymentFacts(d))
+    }
+    fun paymentMethod(value:String?):String?=value?.takeIf{it.isNotBlank()}?.split(",")?.joinToString(", "){raw->
+        when(val method=raw.trim()){"bank_transfer"->t("ব্যাংক ট্রান্সফার","Bank transfer");"mobile_banking"->t("মোবাইল ব্যাংকিং","Mobile banking");"cod","cash_on_delivery"->t("ক্যাশ অন ডেলিভারি","Cash on delivery");"wallet"->t("ওয়ালেট","Wallet");else->method}
+    }
+    fun paymentFacts(d:CommercialDocument)=buildList<Pair<String,String>> {
         add(t("পুরো অর্ডারের পরিশোধ","Whole-order payment") to status(d.paymentStatus))
         if(d.documentType=="supplier_order_statement"){
             add(t("আপনার এসক্রোতে রাখা","Your escrow held") to money(d.heldSupplierProceeds));add(t("আপনার এসক্রো থেকে ছাড়া","Your escrow released") to money(d.releasedSupplierProceeds));add(t("আপনার তহবিল থেকে ফেরত","Refund funded by you") to money(d.refundedSupplierProceeds))

@@ -117,6 +117,7 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
                 }
                 Text(l.t("এটি বাণিজ্যিক বিবরণী, মূসক চালান নয়।","Commercial statement, not a statutory VAT invoice."))
                 OutlinedButton(onClick={open(record.id,"order-invoice")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("বিবরণী দেখুন","Open statement"))}
+                OutlinedButton(onClick={open(record.id,"order-receipt")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("অর্ডার রসিদ","Order receipt"))}
                 OutlinedButton(onClick={open(record.id,"order-invoice-download")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("পিডিএফ সংরক্ষণ","Save PDF"))}
             }
         }else LazyColumn(state=scroll,modifier=Modifier.fillMaxSize().padding(insets),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){

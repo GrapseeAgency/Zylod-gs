@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
     val state by vm.state.collectAsStateWithLifecycle();val tick by SessionManager.expiredTick.collectAsStateWithLifecycle()
     val l=statementLabels();val download=pageId=="order-invoice-download"
     LaunchedEffect(reference,supplier,tick){vm.load(reference,supplier)}
-    val doc=state.record?.takeIf{it.matches(reference,supplier)}
+    val doc=state.record?.takeIf{vm.isCurrent(it) && it.matches(reference,supplier)}
     val title=if(download)l.t("ইনভয়েস ডাউনলোড","Invoice download") else l.t("অর্ডারের ইনভয়েস","Order statement")
     val heading=l.t("পাইকারি অর্ডারের চালান","Wholesale order statement")
     val notice=l.t("এটি বাণিজ্যিক বিবরণী। সংবিধিবদ্ধ ভ্যাট বা মূসক চালান নয়।","Commercial statement, not a statutory VAT invoice.")

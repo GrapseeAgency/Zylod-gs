@@ -22,6 +22,17 @@ class CommercialStatementTest {
         assertEquals("OPT-12",bn["বিকল্পের SKU"]);assertEquals("১ চালান",bn["আলাদা পরিবহন, মোটে নেই"])
         assertTrue(StatementLabels(false).facts(doc.copy(paymentStatus="paid",verifiedReceived=0.0)).none{it.first=="Balance against recorded charge"})
     }
+    @Test fun receiptPaymentStatusUsesActualRecordsAndDhakaOrderDate(){
+        val bn=StatementLabels(true)
+        assertEquals("অপেক্ষমাণ",bn.status("pending"));assertEquals("অপরিশোধিত",bn.status("unpaid"))
+        assertEquals("ব্যাংক ট্রান্সফার, ওয়ালেট",bn.paymentMethod("bank_transfer, wallet"))
+        assertTrue(bn.orderDate("2026-12-30T18:03:00.000Z")!!.contains("৩১"))
+        assertNull(bn.orderDate("2026-02-31T17:00:00.000Z"))
+        val full=CommercialDocument(id="a",orderNumber="QA",documentType="order_statement",currency="BDT",paymentStatus="partial",verifiedReceived=10.0,verifiedRefunded=0.0,balanceDue=32.25)
+        assertEquals("৳৩২.২৫",bn.paymentFacts(full).toMap()["নথিভুক্ত মূল্যের অবশিষ্ট"])
+        val own=full.copy(documentType="supplier_order_statement",releasedSupplierProceeds=0.0)
+        assertTrue(bn.paymentFacts(own).none{it.first=="সফল প্রাপ্তি" || it.first=="নথিভুক্ত মূল্যের অবশিষ্ট"})
+    }
     @Test fun scopedDocumentNeverTurnsParentPaidIntoReleasedProceeds(){
         val doc=CommercialDocument("rec","INV-1","ORD-1","supplier_order_statement","BDT",grandTotal=12.25,paymentStatus="paid",releasedSupplierProceeds=0.0)
         val facts=StatementLabels(false).facts(doc).toMap()

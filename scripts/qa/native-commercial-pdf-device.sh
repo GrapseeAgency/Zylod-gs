@@ -26,12 +26,16 @@ for h in 1920 2400; do
   adb shell wm density 420
   target="$out/statement-device-evidence/1080x$h"
   mkdir -p "$target"
+  adb shell run-as com.zylod.wholesale.debug mkdir -p cache/qa-statement-images
+  for n in 118-archive 118-01-filter 118-02-record 069-receipt 069-01-payment 069-02-privacy 056-invoice 056-reconciliation 070-download 070-saved; do
+    adb shell run-as com.zylod.wholesale.debug rm -f "cache/qa-statement-images/$n.png"
+  done
   adb shell am instrument -w -r -e class com.zylod.wholesale.ui.finance.CommercialStatementFlowDeviceTest "$runner" | tee "$out/statement-flow-verdict-$h.txt"
-  for label in 118-archive 118-01-filter 118-02-record 056-invoice 056-reconciliation 070-download 070-saved; do
+  for label in 118-archive 118-01-filter 118-02-record 069-receipt 069-01-payment 069-02-privacy 056-invoice 056-reconciliation 070-download 070-saved; do
     if adb shell run-as com.zylod.wholesale.debug test -f "cache/qa-statement-images/$label.png"; then
       adb exec-out run-as com.zylod.wholesale.debug cat "cache/qa-statement-images/$label.png" > "$target/$label.png"
     fi
   done
   grep -Eq 'OK \(1 test\)' "$out/statement-flow-verdict-$h.txt"
-  test "$(find "$target" -name '*.png' -size +0c | wc -l)" -eq 7
+  test "$(find "$target" -name '*.png' -size +0c | wc -l)" -eq 10
 done
