@@ -12,6 +12,7 @@ const emulator=process.argv.includes('--emulator')
 let ready=false,breakOne=false
 const server=Bun.serve({hostname:'127.0.0.1',port:emulator?3188:0,async fetch(req){
   const u=new URL(req.url),r=new NextRequest(req),p=u.pathname
+  if(emulator && p==='/qa/wallet-ledger/unchanged' && req.method==='GET')return Response.json({tickets:await db.supportTickets.count(),postings:await db.walletTransactions.count()})
   if(p==='/health/wallet-ledger')return new Response(ready?'ready':'starting',{status:ready?200:503})
   if(emulator && p==='/api/auth/login' && req.method==='POST')return (await import('../../src/app/api/auth/login/route')).POST(r)
   if(emulator && p==='/api/profile/me')return (await import('../../src/app/api/profile/me/route')).GET(r)

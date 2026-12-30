@@ -93,6 +93,12 @@ fun SupportCenterScreen(
     val vm: SupportCenterViewModel = viewModel { SupportCenterViewModel(context.applicationContext) }
     val state by vm.state.collectAsStateWithLifecycle()
 
+    val walletDraft = query.removePrefix("?").split('&').firstOrNull { it.substringBefore('=') == "walletDraft" }?.substringAfter('=', "")
+    if (walletDraft != null) {
+        WalletTicketReview(walletDraft, vm, onBack)
+        return
+    }
+
     // t208 parity with Orders/Deals: the VM survives on the saved back stack
     // (tab-like destination) — re-pull on EVERY entry. The VM's
     // silent-refresh keeps the visible list mounted during the re-pull.
@@ -647,4 +653,35 @@ private fun formatDate(iso: String?): String {
         }.parse(iso)
     }.getOrNull() ?: return ""
     return java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US).format(parsed)
+}
+
+/** Scoped review only. The genuine support endpoint is invoked exclusively
+ * by the final explicit submit control, never by opening a wallet record. */
+@Composable private fun WalletTicketReview(key:String,vm:SupportCenterViewModel,onBack:(()->Unit)?){
+    val ctx=LocalContext.current.applicationContext
+    val l=com.zylod.wholesale.ui.finance.statementLabels()
+    val tick by com.zylod.wholesale.data.session.SessionManager.expiredTick.collectAsStateWithLifecycle()
+    val state by vm.state.collectAsStateWithLifecycle()
+    fun draft()=com.zylod.wholesale.ui.finance.WalletIssueHandoff.resolve(key,com.zylod.wholesale.data.session.SessionManager.token(),com.zylod.wholesale.data.api.ServerConfig.cached(ctx))
+    val saved=draft()
+    var message by remember(key,tick){mutableStateOf(saved?.description.orEmpty())}
+    var completed by remember(key,tick){mutableStateOf(false)}
+    var invalid by remember(key,tick){mutableStateOf(false)}
+    Scaffold(topBar={com.zylod.wholesale.ui.finance.StatementHeader(l.t("টিকিট পর্যালোচনা","Review support ticket"),l,onBack)}){padding->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            if(completed)item{Text(l.t("সহায়তা টিকিট তৈরি হয়েছে।","Support ticket created."))}
+            else if(saved==null)item{Text(l.t("এই খসড়া আর পাওয়া যাচ্ছে না। লেনদেনে ফিরে যান।","This draft is no longer available. Return to the transaction."))}
+            else{
+                item{Text(l.t("লেনদেনের রেফারেন্স","Transaction reference")+": "+saved.id)}
+                item{OutlinedTextField(value=message,onValueChange={if(it.length<=2000){message=it;invalid=false}},label={Text(l.t("সমস্যার বিবরণ","Problem description"))},isError=invalid,modifier=Modifier.fillMaxWidth())}
+                item{Text(l.t("এই টিকিট টাকা ফেরত বা বিরোধ দায়ের করে না। কোনো সংযুক্তি বা প্রাপক পাঠানো হচ্ছে না।","This support ticket does not request a refund or file a dispute. No attachment or beneficiary is sent."))}
+                if(invalid)item{Text(l.t("২০–২০০০ অক্ষরে সমস্যাটি লিখুন।","Describe the issue in 20–2000 characters."))}
+                state.submitError?.let{error->item{Text(error)}}
+                item{com.zylod.wholesale.ui.finance.StatementButton(l.t("সহায়তা টিকিট জমা দিন","Submit support ticket"),!state.submitting){
+                    if(draft()!==saved || message.trim().length !in 20..2000){invalid=true}
+                    else vm.createTicket(l.t("ওয়ালেট লেনদেন","Wallet transaction")+" "+saved.id,l.t("রেফারেন্স","Reference")+": "+saved.id+"\n"+message.trim()){success,_->if(success){com.zylod.wholesale.ui.finance.WalletIssueHandoff.clear(key);completed=true;message=""}}
+                }}
+            }
+        }
+    }
 }

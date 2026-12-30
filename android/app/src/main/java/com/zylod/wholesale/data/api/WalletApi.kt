@@ -26,6 +26,15 @@ import retrofit2.http.Query
  * withdraw money flows, not to this read-only surface.
  */
 interface WalletApi {
+    /** Read-only cursor register. Both anchor fields are required together. */
+    @GET("api/wallet/transactions")
+    suspend fun ledgerPage(
+        @Query("paging") paging:String="cursor", @Query("limit") limit:Int=20,
+        @Query("cursor") after:String?=null, @Query("before") before:String?=null,
+        @Query("type") type:String?=null, @Query("direction") direction:String?=null,
+        @Query("search") search:String?=null, @Query("from") from:String?=null, @Query("to") to:String?=null,
+    ):Response<ApiEnvelope<WalletTransactionsDataDto>>
+
 
     /** GET /api/wallet — find-or-create wallet with its 5 most recent transactions. */
     @GET("api/wallet")
@@ -107,6 +116,9 @@ data class WalletTransactionsDataDto(
     val page: Int = 1,
     val limit: Int = 20,
     val totalPages: Int = 1,
+    val hasMore:Boolean=false,
+    val nextCursor:String?=null,
+    val nextBefore:String?=null,
 )
 
 /**
@@ -125,6 +137,7 @@ data class WalletTransactionDto(
     val relatedEntityId: String? = null,
     val createdAt: String? = null,
     val status: String? = null,
+    val currency:String?=null,
 ) {
     /**
      * Stable identity for LazyColumn keys and append-dedup: the transaction
@@ -151,7 +164,11 @@ data class WalletTransactionDetailDto(
     val currency: String? = null,
     val referenceNumber: String? = null,
     val paymentMethod: String? = null,
+    val evidence:WalletLedgerEvidence?=null,
 )
+
+@Immutable @Serializable
+data class WalletLedgerEvidence(val basis:String?=null,val maskedBeneficiary:String?=null,val settledAt:String?=null)
 
 /**
  * On-device saved wallet — the SAME prefs file the rest of the native shell

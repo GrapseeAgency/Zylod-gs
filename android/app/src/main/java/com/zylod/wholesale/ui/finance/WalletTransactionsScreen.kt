@@ -1,391 +1,128 @@
 package com.zylod.wholesale.ui.finance
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import com.zylod.wholesale.ui.icons.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Receipt
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zylod.wholesale.data.api.WalletTransactionDto
-import com.zylod.wholesale.ui.theme.LocalZylodExtra
-import com.zylod.wholesale.ui.wallet.formatRelativeDate
-import com.zylod.wholesale.ui.wallet.formatSignedBdt
-import com.zylod.wholesale.ui.wallet.walletTxIsCredit
+import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.ui.icons.Icon
 
-/**
- * SHARED typed transaction-history screen (pageId transaction-history —
- * the ui/screens delegate calls THIS, so the page keeps its own
- * WalletTransactionsViewModel).
- *
- * Data truth: GET api/wallet/transactions through the EXISTING WalletApi
- * via [WalletTransactionsViewModel] — the REAL paged history. The type
- * chips send the route's exact wire values (all/deposit/withdrawal/
- * payment/refund/cashback — there is no credit/debit wire value, that is
- * a client-side derivation), rows show the signed+formatted amount (the
- * ui/wallet formatters, imported not copied), the type badge and the real
- * date, and a tap opens the transaction-detail page with the id in the
- * query (the TrackOrder query convention). Load-more fires near the list
- * end (snapshotFlow, WalletScreen parity); honest loading / sign-in /
- * offline / empty / error states — nothing fabricated.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun WalletTransactionsScreen(
-    pageId: String,
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    val context = LocalContext.current
-    val vm: WalletTransactionsViewModel = viewModel(key = "native-wallet-tx-$pageId") {
-        WalletTransactionsViewModel(context.applicationContext, pageId)
+@Composable private fun LedgerPill(text:String,selected:Boolean,action:()->Unit){
+    Surface(shape=RoundedCornerShape(10.dp),color=if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border=BorderStroke(1.dp,if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)){
+        Box(Modifier.clickable(role=Role.Button,onClick=action).heightIn(min=48.dp).padding(horizontal=12.dp),contentAlignment=Alignment.Center){Text(text)}
     }
-    val state by vm.state.collectAsStateWithLifecycle()
-
-    // Re-pull on EVERY entry (WalletScreen parity) — a topup or refund made
-    // anywhere else in the app shows up the moment the user lands back.
-    LaunchedEffect(Unit) { vm.refresh() }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = { HistoryTopBar(onBack = onBack) },
-    ) { padding ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            when {
-                state.loading -> Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    CircularProgressIndicator()
-                }
-                state.needsAuth -> FinanceAuthGate(
-                    title = "Sign in to view your transactions",
-                    body = "Your wallet history is tied to your account. Sign in to view it.",
-                    onSignIn = { openPage("login", "") },
-                )
-                state.error != null -> {
-                    val errorMessage = state.error
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
-                    ) {
-                        Spacer(Modifier.height(24.dp))
-                        FinanceErrorCard(message = errorMessage.orEmpty(), onRetry = vm::retry)
-                    }
-                }
-                else -> HistoryContent(
-                    state = state,
-                    onLoadMore = vm::loadMore,
-                    onFilter = vm::setFilter,
-                    onOpenDetail = { id -> openPage("transaction-detail", "id=$id") },
-                )
+}
+@Composable private fun RegisterRow(row:WalletTransactionDto,l:StatementLabels,expanded:Boolean,open:()->Unit){
+    Surface(shape=RoundedCornerShape(11.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+        Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=open).heightIn(min=60.dp).padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            val amount=row.amount?:0.0
+            Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){
+                Icon(if(amount>0)Icons.Outlined.ArrowDownward else if(amount<0)Icons.Outlined.ArrowUpward else Icons.Outlined.Receipt,null,Modifier.size(18.dp))
             }
+            Column(Modifier.weight(1f)){
+                Text(l.entryType(row.type),fontWeight=FontWeight.SemiBold)
+                Text(l.ledgerMoney(row.amount,row.currency,true),style=MaterialTheme.typography.bodyMedium)
+                if(expanded){Text(row.id.orEmpty(),style=MaterialTheme.typography.bodySmall);Text(l.t("পরের ব্যালান্স","Balance after")+": "+l.ledgerMoney(row.balanceAfter,row.currency),style=MaterialTheme.typography.bodySmall)}
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,l.t("বিস্তারিত","Details"))
         }
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HistoryTopBar(onBack: (() -> Unit)?) {
-    TopAppBar(
-        title = {
-            Text(
-                "Transaction History",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Black,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        },
-        navigationIcon = {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Go back", tint = MaterialTheme.colorScheme.onSurface)
-                }
+@Suppress("UNUSED_PARAMETER")
+@Composable fun WalletTransactionsScreen(pageId:String,onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
+    val ctx=LocalContext.current.applicationContext
+    val vm:WalletTransactionsViewModel=viewModel(key="read-wallet-$pageId"){WalletTransactionsViewModel(ctx)}
+    val s by vm.state.collectAsStateWithLifecycle()
+    val tick by SessionManager.expiredTick.collectAsStateWithLifecycle()
+    val l=statementLabels()
+    var panel by rememberSaveable{mutableStateOf("home")}
+    var draft by remember{mutableStateOf(LedgerFilters())}
+    val rows=s.rows.takeIf{vm.isCurrent()}.orEmpty()
+    val homeScroll=rememberLazyListState()
+    val tableScroll=rememberLazyListState()
+    var lastOpened by remember{mutableStateOf<String?>(null)}
+    val title=l.t("লেনদেনের ইতিহাস","Transaction history")
+    fun filters(){draft=s.filters;panel="filter"}
+    fun open(id:String){lastOpened=id;openPage("transaction-detail","id="+Uri.encode(id))}
+    fun apply(f:LedgerFilters){vm.filter(f);lastOpened=null;panel="home"}
+    val back:()->Unit={if(panel!="home")panel="home" else onBack?.invoke()}
+    BackHandler(panel!="home"){panel="home"}
+    LaunchedEffect(tick){vm.enter()}
+    val actions:List<Pair<String,()->Unit>> = if(panel=="home")listOf(
+        l.t("লেনদেন ফিল্টার","Transaction filters") to {filters()},
+        l.t("লেনদেনের তালিকা","Transaction list") to {panel="table"},
+        l.t("ব্যালান্স","Balance") to {openPage("balance-overview","")},
+        l.t("আবার পড়ুন","Refresh") to {vm.filter(s.filters)}
+    )else emptyList()
+    val valid=ledgerValidDate(draft.from)&&ledgerValidDate(draft.to)&&(draft.from.isBlank()||draft.to.isBlank()||draft.from<=draft.to)
+    Scaffold(topBar={StatementHeader(title,l,back,actions=actions)},bottomBar={
+        Surface{Box(Modifier.fillMaxWidth().padding(14.dp)){
+            when(panel){
+                "filter"->StatementButton(l.t("নির্বাচন করুন","Apply filters"),valid){apply(draft)}
+                "table"->StatementButton(l.t("ফিরে যান","Go back")){panel="home"}
+                else->StatementButton(l.t("লেনদেন বিস্তারিত","Transaction details"),rows.isNotEmpty()){val id=lastOpened?.takeIf{seen->rows.any{it.id==seen}};if(id==null)panel="table" else open(id)}
             }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-    )
-}
-
-/**
- * Auto-append distance: page N+1 is requested while the last row is within
- * ~400px of the viewport end (WalletScreen/DealsScreen parity).
- */
-private const val LOAD_MORE_THRESHOLD_PX = 400
-
-@Composable
-private fun HistoryContent(
-    state: WalletTransactionsUiState,
-    onLoadMore: () -> Unit,
-    onFilter: (String) -> Unit,
-    onOpenDetail: (String) -> Unit,
-) {
-    val listState = rememberLazyListState()
-
-    // Robust infinite scroll: ONE snapshotFlow over the lazy list layout —
-    // identical contract to WalletScreen. The lambda allocates nothing.
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
-            when {
-                last == null -> Int.MAX_VALUE
-                last.index < info.totalItemsCount - 1 -> Int.MAX_VALUE
-                else -> info.viewportEndOffset - (last.offset + last.size)
+        }}
+    }){padding->
+        if(panel=="filter")Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Text(l.t("লেনদেন ফিল্টার","Transaction filters"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+            Text(l.t("ধরন","Type"));Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                for(type in listOf("","deposit","withdrawal","refund","payment","adjustment","payout","cashback","credit"))LedgerPill(if(type=="")l.t("সকল","All")else l.entryType(type),draft.type==type){draft=draft.copy(type=type)}
             }
-        }.collect { pxBelowLastItem ->
-            if (pxBelowLastItem <= LOAD_MORE_THRESHOLD_PX) onLoadMore()
-        }
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (state.offline) {
-            item(key = "offline-banner", contentType = "banner") {
-                FinanceOfflineBanner("You're offline — showing your last saved history")
+            Text(l.t("দিক","Direction"));Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                for((key,label)in listOf("" to l.t("সকল","All"),"credit" to l.t("যোগ","Money in"),"debit" to l.t("বিয়োগ","Money out"),"zero" to l.t("শূন্য","Zero")))LedgerPill(label,draft.direction==key){draft=draft.copy(direction=key)}
             }
-        }
-        item(key = "filter-chips", contentType = "chips") {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Outlined.History,
-                        null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Transactions",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        if (state.txTotal == 1) "1 entry" else "${state.txTotal} entries",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    WALLET_TX_FILTERS.forEach { (value, label) ->
-                        FilterChip(
-                            selected = state.filter == value,
-                            onClick = { onFilter(value) },
-                            label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
-                        )
-                    }
-                }
+            OutlinedTextField(value=draft.search,onValueChange={if(it.length<=160)draft=draft.copy(search=it)},label={Text(l.t("রেফারেন্স বা বিবরণ","Reference or description"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+            for(start in listOf(true,false))OutlinedTextField(value=if(start)draft.from else draft.to,onValueChange={val input=ledgerLatinDigits(it);if(input.length<=10)draft=if(start)draft.copy(from=input)else draft.copy(to=input)},label={Text(if(start)l.t("শুরু (ঢাকা)","From (Dhaka)")else l.t("শেষ (ঢাকা)","To (Dhaka)"))},placeholder={Text("YYYY-MM-DD")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            if(!valid)Text(l.t("সঠিক তারিখসীমা দিন।","Enter a valid date range."),color=MaterialTheme.colorScheme.error)
+            StatementNotice(l.t("শুধু হিসাবপত্রে নথিভুক্ত লেনদেন দেখানো হয়।","Only posted wallet entries are listed."))
+            TextButton(onClick={draft=LedgerFilters()},modifier=Modifier.heightIn(min=48.dp)){Text(l.t("ফিল্টার মুছুন","Clear filters"))}
+        }else LazyColumn(Modifier.fillMaxSize().padding(padding),state=if(panel=="table")tableScroll else homeScroll,
+            contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            item{Text(if(panel=="table")l.t("লেনদেনের তালিকা","Transaction list")else l.t("সকল জমা ও খরচ","Money in and out"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
+            if(panel=="home")item{Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                val range=ledgerDateRange()
+                LedgerPill(l.t("সকল","All"),s.filters==LedgerFilters()){apply(LedgerFilters())}
+                LedgerPill(l.t("সাম্প্রতিক","Recent"),s.filters==LedgerFilters(from=range.first,to=range.second)){apply(LedgerFilters(from=range.first,to=range.second))}
+                LedgerPill(l.t("অন্যান্য","Other filters"),s.filters!=LedgerFilters() && s.filters!=LedgerFilters(from=range.first,to=range.second)){filters()}
+            }}
+            if(s.code!=401 && s.code!=403)items(rows,key={it.id!!}){row->RegisterRow(row,l,panel=="table"){open(row.id!!)}}
+            if(s.loading)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
+            if(s.code!=null)item{val auth=s.code==401||s.code==403
+                StatementNotice(if(auth)l.t("নিজের লেনদেন দেখতে প্রবেশ করুন।","Sign in to view your wallet register.")else l.t("লেনদেন পড়া যায়নি।","Could not read the register."))
+                StatementButton(if(auth)l.t("প্রবেশ করুন","Sign in")else l.t("আবার চেষ্টা করুন","Retry")){if(auth)openPage("login","")else vm.retry()}
             }
-        }
-        if (state.transactions.isEmpty()) {
-            item(key = "tx-empty", contentType = "empty") {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(64.dp)
-                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)),
-                        ) {
-                            Icon(
-                                Icons.Outlined.History,
-                                null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
-                        Text(
-                            "No transactions match this filter yet.",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 10.dp),
-                        )
-                    }
-                }
+            if(!s.loading && s.code==null && rows.isEmpty())item{
+                Text(l.t("লেনদেন নেই","No transactions"),style=MaterialTheme.typography.titleMedium)
+                StatementNotice(l.t("নির্বাচিত সময়ে কোনো লেনদেন নেই।","No wallet entries match this selection."))
+                StatementButton(l.t("ফিল্টার বদলান","Change filters")){filters()}
             }
-        } else {
-            items(
-                state.transactions,
-                // Transaction id — stable across appends and unique per row
-                // (VM-side dedup guards server-side reshuffles).
-                key = { "tx-${it.stableKey}" },
-                contentType = { "tx" },
-            ) { tx ->
-                HistoryRow(tx = tx, onOpen = onOpenDetail)
-            }
-        }
-        if (state.loadingMore) {
-            item(key = "footer-loading", contentType = "footer") {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp),
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                }
-            }
-        }
-        if (!state.canLoadMore && !state.loadingMore && state.transactions.isNotEmpty()) {
-            item(key = "footer-end", contentType = "footer") {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        "You've reached the end of your wallet history",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(4.dp)) }
-    }
-}
-
-/**
- * One transaction row — direction arrow (credit lands in the success color
- * from the theme extras, debit stays neutral), the signed+formatted amount
- * (ui/wallet formatters — imported, not copied), the type badge and the
- * real date. Tap opens the detail page with the REAL id in the query —
- * rows the wire sent without an id are honestly not navigable.
- */
-@Composable
-private fun HistoryRow(tx: WalletTransactionDto, onOpen: (String) -> Unit) {
-    val credit = remember(tx) { walletTxIsCredit(tx.type, tx.amount) }
-    val amountLabel = remember(tx) { formatSignedBdt(tx.type, tx.amount ?: 0.0) }
-    val dateLabel = remember(tx) { formatRelativeDate(tx.createdAt) }
-    val typeLabel = remember(tx) { tx.type.orEmpty().uppercase().ifBlank { "TRANSACTION" } }
-    val realId = remember(tx) { tx.id?.takeIf(String::isNotBlank) }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = realId != null, onClick = { realId?.let(onOpen) }),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(12.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-                Text(
-                    typeLabel,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    tx.description.orEmpty().ifBlank { "Wallet Transaction" },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    lineHeight = 17.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    dateLabel,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                amountLabel,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Black,
-                color = if (credit) LocalZylodExtra.current.success else MaterialTheme.colorScheme.onSurface,
-            )
+            if(s.next!=null && !s.loading && s.code==null)item{StatementButton(l.t("পুরোনো লেনদেন দেখুন","Load older entries")){vm.more()}}
         }
     }
 }
