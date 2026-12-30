@@ -2,7 +2,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
-import { sendNotification } from '@/lib/notifications'
+import { dmcaReportInput, recordDmcaIntake } from '@/lib/dmca-intake'
 
 /**
  * POST /api/legal/dmca
@@ -17,59 +17,13 @@ export async function POST(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const body = await request.json()
-    const {
-      complainantName, complainantEmail, complainantPhone,
-      infringingUrl, originalWorkUrl, copyrightOwner,
-      copyrightWorkDesc, declarationSigned
-    } = body
-
-    if (!complainantName || !complainantEmail || !infringingUrl || !copyrightOwner || !copyrightWorkDesc) {
-      return NextResponse.json({ error: 'Missing required DMCA fields' }, { status: 400 })
-    }
-
-    if (!declarationSigned) {
-      return NextResponse.json({ error: 'Declaration must be signed to submit DMCA report' }, { status: 400 })
-    }
-
-    const report = await db.dmcaReports.create({
-      data: {
-        complainantName,
-        complainantEmail,
-        complainantPhone: complainantPhone || null,
-        infringingUrl,
-        originalWorkUrl: originalWorkUrl || null,
-        copyrightOwner,
-        copyrightWorkDesc,
-        declarationSigned: true,
-        status: 'pending',
-      },
-    })
-
-    // Send notification to complainant (as contact submission ack)
-    await db.contactSubmissions.create({
-      data: {
-        name: complainantName,
-        email: complainantEmail,
-        phone: complainantPhone || null,
-        category: 'dmca',
-        subject: `DMCA Report #${report.id.slice(-6).toUpperCase()} submitted`,
-        message: `Your DMCA report for "${infringingUrl}" has been received. We will review and respond within 72 hours.`,
-      },
-    })
-
-    return NextResponse.json({
-      success: true,
-      message: 'DMCA report submitted. We will respond within 72 business hours.',
-      data: {
-        reportId: report.id,
-        ticketRef: `DMCA-${report.id.slice(-8).toUpperCase()}`,
-        status: 'pending',
-        submittedAt: report.createdAt,
-      },
-    }, { status: 201 })
-  } catch (error) {
-    console.error('DMCA POST error:', error)
+    const parsed = dmcaReportInput.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) return NextResponse.json({ error: 'Check the required contact, work, URL and signed declaration fields.' }, { status: 400 })
+    const data = await db.$transaction(tx => recordDmcaIntake(tx, parsed.data))
+    return NextResponse.json({ success: true, message: 'Copyright report recorded for review.', data }, { status: 201 })
+  } catch {
+    // Report text and contact details must not be logged.
+    console.error('DMCA intake transaction failed.')
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

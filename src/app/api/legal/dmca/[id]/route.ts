@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { dmcaReference } from '@/lib/dmca-intake'
 import { authenticateRequest } from '@/lib/auth'
 
 /**
@@ -44,8 +45,8 @@ export async function GET(
       success: true,
       data: {
         ...report,
-        ticketRef: `DMCA-${report.id.slice(-8).toUpperCase()}`,
-        estimatedResponseDays: report.status === 'pending' ? 3 : 0,
+        ticketRef: dmcaReference(report.id),
+        estimatedResponseDays: null,
       },
     })
   } catch (error) {

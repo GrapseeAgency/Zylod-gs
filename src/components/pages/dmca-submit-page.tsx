@@ -4,7 +4,7 @@ import React, { useState } from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ArrowLeft, Send, CheckCircle2, ShieldAlert, AlertTriangle } from 'lucide-react'
+import { ArrowLeft, Send, CheckCircle2 } from 'lucide-react'
 
 export function DmcaSubmitPage() {
   const { navigate, goBack } = useNavigationStore()
@@ -35,15 +35,16 @@ export function DmcaSubmitPage() {
         body: JSON.stringify(formData),
       })
       const data = await res.json().catch(() => null)
-      if (res.ok && data?.success) {
+      if (res.ok && data?.success && typeof data.data?.ticketRef === 'string' && data.data.ticketRef && data.data.reportId) {
         setSubmitted(true)
         setTicketRef(data.data.ticketRef)
+      } else if (res.ok) {
+        setSubmitError('The server did not return a filing reference. This report may already be recorded. Contact support before submitting it again.')
       } else {
         setSubmitError(data?.error || `Your notice could not be submitted (HTTP ${res.status}). Please try again.`)
       }
-    } catch (err) {
-      console.error(err)
-      setSubmitError('Network error while submitting your notice. Check your connection and retry.')
+    } catch {
+      setSubmitError('The connection ended before a filing reference arrived. This report may already be recorded. Contact support before submitting it again.')
     } finally {
       setSubmitting(false)
     }
@@ -72,7 +73,7 @@ export function DmcaSubmitPage() {
             <CheckCircle2 className="w-12 h-12 text-red-600 mx-auto" />
             <h2 className="text-base font-bold text-gray-900 dark:text-gray-100">DMCA Notice Received</h2>
             <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500">
-              Your official report reference is <strong>{ticketRef}</strong>. Our Legal & Compliance Desk will examine the claim and take necessary enforcement action within 72 hours.
+              Your report was recorded for review. Keep this reference: <strong>{ticketRef}</strong>. No decision or response date has been recorded.
             </p>
             <Button onClick={() => navigate('dmca-policy')} className="bg-primary hover:bg-primary/90 text-white rounded-xl text-xs font-bold">
               Back to DMCA Policy
@@ -89,9 +90,10 @@ export function DmcaSubmitPage() {
               <h3 className="text-xs font-bold text-gray-400 dark:text-gray-500 dark:text-gray-400 uppercase tracking-wider">Claimant Information</h3>
               <div className="space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 md:gap-x-4 md:gap-y-2.5">
                 <div>
-                  <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Full Legal Name *</label>
+                  <label htmlFor="dmca-complainantName" className="text-xs font-bold text-gray-700 dark:text-gray-300">Full Legal Name *</label>
                   <Input
                     required
+                    id="dmca-complainantName"
                     value={formData.complainantName}
                     onChange={e => setFormData({ ...formData, complainantName: e.target.value })}
                     placeholder="e.g. John Doe / Legal Representative"
@@ -99,10 +101,11 @@ export function DmcaSubmitPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Corporate Email Address *</label>
+                  <label htmlFor="dmca-complainantEmail" className="text-xs font-bold text-gray-700 dark:text-gray-300">Corporate Email Address *</label>
                   <Input
                     required
                     type="email"
+                    id="dmca-complainantEmail"
                     value={formData.complainantEmail}
                     onChange={e => setFormData({ ...formData, complainantEmail: e.target.value })}
                     placeholder="e.g. legal@brand.com"
@@ -110,9 +113,10 @@ export function DmcaSubmitPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Copyright / Brand Owner Name *</label>
+                  <label htmlFor="dmca-copyrightOwner" className="text-xs font-bold text-gray-700 dark:text-gray-300">Copyright / Brand Owner Name *</label>
                   <Input
                     required
+                    id="dmca-copyrightOwner"
                     value={formData.copyrightOwner}
                     onChange={e => setFormData({ ...formData, copyrightOwner: e.target.value })}
                     placeholder="e.g. Acme Apparel Industries Ltd."
@@ -126,9 +130,10 @@ export function DmcaSubmitPage() {
               <h3 className="text-xs font-bold text-gray-400 dark:text-gray-500 dark:text-gray-400 uppercase tracking-wider">Infringement Details</h3>
               <div className="space-y-2.5">
                 <div>
-                  <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Infringing Listing URL on Zylod *</label>
+                  <label htmlFor="dmca-infringingUrl" className="text-xs font-bold text-gray-700 dark:text-gray-300">Infringing Listing URL on Zylod *</label>
                   <Input
                     required
+                    id="dmca-infringingUrl"
                     value={formData.infringingUrl}
                     onChange={e => setFormData({ ...formData, infringingUrl: e.target.value })}
                     placeholder="https://zylod.com/product/..."
@@ -136,10 +141,11 @@ export function DmcaSubmitPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Description of Original Work & Infringement *</label>
+                  <label htmlFor="dmca-copyrightWorkDesc" className="text-xs font-bold text-gray-700 dark:text-gray-300">Description of Original Work & Infringement *</label>
                   <textarea
                     required
                     rows={3}
+                    id="dmca-copyrightWorkDesc"
                     value={formData.copyrightWorkDesc}
                     onChange={e => setFormData({ ...formData, copyrightWorkDesc: e.target.value })}
                     placeholder="Describe how the listing violates your intellectual property rights..."
