@@ -343,6 +343,14 @@ fun ProductDetailScreen(
                             Text(zText("পণ্যের ধরন ও পরিমাণ","Product variants and quantity"))
                         }
                     }
+                    item(key = "bulk-order-route") {
+                        OutlinedButton(onClick={openPage("bulk-order-form","productId="+android.net.Uri.encode(product.id)+
+                            state.selectedVariantId?.let{"&variantId="+android.net.Uri.encode(it)}.orEmpty()+
+                            "&quantity="+android.net.Uri.encode(state.quantityInput))},
+                            modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).heightIn(min=48.dp).testTag("pdp-bulk-order")){
+                            Text(zText("বাল্ক অর্ডার","Bulk order"))
+                        }
+                    }
                     item(key = "companion-route") {
                         OutlinedButton(onClick={openPage("frequently-bought-together","productId="+android.net.Uri.encode(product.id))},
                             modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).heightIn(min=48.dp).testTag("pdp-buy-together")){

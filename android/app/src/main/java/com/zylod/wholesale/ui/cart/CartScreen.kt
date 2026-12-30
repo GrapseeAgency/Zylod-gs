@@ -256,7 +256,7 @@ fun CartScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,openAuth:()->Un
                                 Checkbox(eligible.isNotEmpty()&&selected.size==eligible.size,
                                     onCheckedChange={deselected=if(it)arrayListOf()else ArrayList(selectableIds)},
                                     enabled=actionReady&&eligible.isNotEmpty(),modifier=Modifier.testTag("cart-select-all"))
-                                Text(zText("সব নির্বাচন","Select all")+" · "+lang.digits(selected.size.toString())+"/"+lang.digits(rows.size.toString()),fontWeight=FontWeight.Bold)
+                                Text(zText("সব নির্বাচন","Select all")+" · "+lang.digits(selected.size.toString())+"/"+lang.digits(rows.size.toString()),fontWeight=FontWeight.Bold,modifier=Modifier.testTag("cart-selected-count"))
                             }
                         }
                         groupedCartSupplierIds(rows).forEach{group->

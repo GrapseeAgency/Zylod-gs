@@ -370,7 +370,7 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
         if checked_state(selector)!=should_select:
             tap(selector)
             wait(lambda n:tag(n)=="cart-select-"+x["id"] and checked_state(n)==should_select,"actual cart item selection",20)
-    has_text(f"2 of {len(before)} cart items selected")
+    assert f"2/{len(before)}" in label(by_tag("cart-selected-count")).translate(str.maketrans("০১২৩৪৫৬৭৮৯","0123456789")), "Actual selected cart count differs"
     screenshot("21-real-selected-cart")
     tap(scroll_to_tag("cart-checkout")); by_tag("design-039-04-selected-review"); tap(by_tag("pdp-panel-confirm")); has_text("Review Order (2 items)")
     # Count heading and actual row identities must both agree. A longer
@@ -1207,6 +1207,41 @@ try:
     assert "0.25" in label(qty),"Back discarded exact quantity"
     local_endpoint()
     before_variant_cart=cart_lines(token)
+    before_special_orders={x["id"] for x in api("/api/orders?limit=50",token)["data"]}
+    bn_bulk=str.maketrans("০১২৩৪৫৬৭৮৯","0123456789")
+    # 041 exact typed native bulk form and nonbinding separate supplier RFQ.
+    tap(scroll_to_tag("pdp-bulk-order"))
+    by_tag("design-041-bulk-order")
+    has_text(fractional["name"])
+    assert "0.25" in label(scroll_to_tag("design-041-01-bulk-quantity")).translate(bn_bulk)
+    tap(by_tag("pdp-panel-confirm"))
+    by_tag("design-041-02-bulk-review")
+    assert "0.25" in label(scroll_to_tag("bulk-order-review-quantity")).translate(bn_bulk)
+    assert "120" in label(scroll_to_tag("bulk-order-review-price")).translate(bn_bulk)
+    screenshot("041-02-exact-bulk-price-review")
+    tap(by_tag("pdp-panel-back"))
+    assert cart_lines(token)==before_variant_cart, "Cancelled 041 bulk review added to cart"
+    tap(scroll_to_tag("bulk-order-special-quote"))
+    by_tag("design-041-03-bulk-enquiry")
+    enter_exact(scroll_to_tag("bulk-rfq-quantity"),"0.40")
+    enter_exact(scroll_to_tag("bulk-rfq-description"),"QA-bulk-special")
+    tap(by_tag("pdp-panel-confirm"))
+    by_tag("design-041-03-rfq-review")
+    assert "0.4" in label(scroll_to_tag("bulk-rfq-review-quantity")).translate(bn_bulk)
+    screenshot("041-03-real-nonbinding-rfq-review")
+    tap(by_tag("pdp-panel-confirm"))
+    by_tag("design-041-03-rfq-receipt")
+    rfq_id=by_tag("bulk-rfq-receipt-id-value").get("text")
+    assert rfq_id, "Native RFQ receipt omitted exact recorded ID"
+    recorded_rfq=api("/api/rfq/"+rfq_id,token)["data"]
+    assert recorded_rfq["productId"]==frac_id and recorded_rfq["requestedVariantId"]==variant["id"]
+    assert recorded_rfq["quantity"]==.4 and recorded_rfq["unit"]=="kg" and recorded_rfq["description"]=="QA-bulk-special"
+    assert recorded_rfq["requestedSku"]["variantSku"]==variant["sku"] and recorded_rfq["convertedOrderId"] is None
+    assert cart_lines(token)==before_variant_cart and before_special_orders=={x["id"] for x in api("/api/orders?limit=50",token)["data"]}
+    screenshot("041-03-actual-rfq-receipt")
+    tap(by_tag("pdp-panel-back"))
+    by_tag("design-041-bulk-order")
+    tap(by_tag("pdp-panel-back"))
     # 037 actual anchor, selector, per-option quantity and reviewed total.
     # Cancel leaves the original cart exactly unchanged; actual partial
     # acceptance/lost-response protocol is verified by focused backend tests.
@@ -1335,7 +1370,7 @@ try:
         return any(x.get("productId")==bundle["id"] and x.get("quantity")==2 and x.get("unitPrice")==100 and not x.get("pricingIssue") for x in cart_lines(token))
     wait_server(bundle_ok,"Two purchase bundles were not added at their applicable tier")
     tap(by_tag("tab-cart")); by_tag("cart-title")
-    has_text("Bundle of 50"); screenshot("13-bundle-cart")
+    has_text("প্রতি প্যাকে ৫০ পিস"); screenshot("13-bundle-cart")
     record("PASS bundle of 50 pieces is priced per purchase bundle; exactly 2 bundles persisted at tier price")
 
     return_home()
