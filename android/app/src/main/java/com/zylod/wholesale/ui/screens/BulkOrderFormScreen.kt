@@ -111,7 +111,7 @@ fun BulkOrderFormScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:
         zText("কার্টে যোগ করুন","Add to cart"),back,onAction={if(ready)review=line},enabled=ready,headerTitle=title){
         PdpCartRecoveryBanner(st,vm::recoverCart,vm::retryOriginalCart,{vm.load(productKey,initialVariant)})
         st.pendingCompanionAnchor?.let{anchor->
-            OutlinedButton(onClick={openPage("frequently-bought-together","productId="+android.net.Uri.encode(anchor))},
+            OutlinedButton(onClick={openPage(st.pendingCompanionRoute?:"frequently-bought-together",if(st.pendingCompanionRoute=="quick-order")"" else "productId="+android.net.Uri.encode(anchor))},
                 modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(zText("আগের একসঙ্গে কার্ট যোগ যাচাই করুন","Check original related-listing action"))}
         }
         st.cartReceiptId?.let{id->
@@ -154,6 +154,9 @@ fun BulkOrderFormScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:
         PdpPanelCard{
             PdpPanelRow(zText("ডেলিভারি এলাকা","Delivery area"),zText("চেকআউটে ঠিকানা নির্বাচন","Choose at checkout"),"bulk-order-address")
             Text(zText("এই কার্ট কার্যক্রমে ঠিকানা বা ডেলিভারি ফি নির্ধারিত হয় না।","This cart action does not reserve delivery or set an address."),fontSize=12.sp,modifier=Modifier.padding(bottom=8.dp))
+        }
+        OutlinedButton(onClick={openPage("quick-order","")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("bulk-order-quick")){
+            Text(zText("দ্রুত অর্ডারে আরও পণ্য","More lines in quick order"))
         }
         PdpPanelCard{
             Text(zText("বিশেষ নির্দেশনা বা সরবরাহকারীর কোট","Special instructions or supplier quote"),fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=8.dp))

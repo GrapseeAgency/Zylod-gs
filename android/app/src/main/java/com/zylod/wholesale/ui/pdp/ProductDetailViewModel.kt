@@ -104,6 +104,7 @@ data class PdpUiState(
     val cartNotFound: Boolean = false,
     val cartJournalError: Boolean = false,
     val pendingCompanionAnchor: String? = null,
+    val pendingCompanionRoute:String?=null,
     val cartReceiptId: String? = null,
     val reviewChange: PdpCartReviewChange? = null,
 ) {
@@ -172,6 +173,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 cartNotFound = false,
                 cartJournalError = false,
                 pendingCompanionAnchor = null,
+                pendingCompanionRoute = null,
                 cartReceiptId = null,
             )
         }
@@ -189,7 +191,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                     _state.value=PdpUiState(loading=false,error="Your account changed. Reopen this listing.")
                     return@launch
                 }
-                _state.update{it.copy(cartRecoveryChecking=false,pendingCartAttempt=pending,cartJournalError=journalError,pendingCompanionAnchor=companion?.anchorId)}
+                _state.update{it.copy(cartRecoveryChecking=false,pendingCartAttempt=pending,cartJournalError=journalError,pendingCompanionAnchor=companion?.anchorId,pendingCompanionRoute=companion?.let{if(it.owner=="quick-order")"quick-order" else "frequently-bought-together"})}
                 // One public response supplies both UI DTO and exact reviewed
                 // commercial identity. Never silently mix different snapshots.
                 val productResponse=ApiClient.retrofit(base).create(NativeSampleFilingApi::class.java).listing(productId)
@@ -585,7 +587,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                         catch(_:Exception){journalError=true;null}
                     val companion=try{CompanionCartJournal(appContext).stored(scope)}catch(e:CancellationException){throw e}
                         catch(_:Exception){journalError=true;null}
-                    _state.update{it.copy(pendingCartAttempt=stored,cartJournalError=journalError,pendingCompanionAnchor=companion?.anchorId,
+                    _state.update{it.copy(pendingCartAttempt=stored,cartJournalError=journalError,pendingCompanionAnchor=companion?.anchorId,pendingCompanionRoute=companion?.let{if(it.owner=="quick-order")"quick-order" else "frequently-bought-together"},
                         toast=if(stored!=null)"Could not confirm the original cart action. Recover its receipt."
                         else "Could not prepare the cart action. Refresh before trying again.")}
                 }

@@ -58,7 +58,7 @@ internal fun PdpCartReply.checkedResult(attempt:PdpCartAttempt):PdpCartResult? {
     val q=decimal(row.quantity) ?: return null
     val requested=decimal(item.quantity) ?: return null
     when(row.status) {
-        "rejected" -> if(q.compareTo(requested)!=0 || row.reason.isNullOrBlank())return null
+        "rejected" -> if(q.compareTo(requested)!=0 || row.reason.isNullOrBlank() || row.cartItemId!=null)return null
         "added" -> if(q.compareTo(requested)!=0)return null
         "merged" -> {
             val previous=decimal(row.previousQuantity)?.takeIf {it.signum()>0} ?:return null

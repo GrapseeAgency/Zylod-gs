@@ -294,7 +294,7 @@ fun ProductDetailScreen(
                 }
             }
             state.pendingCompanionAnchor?.let{anchor ->
-                OutlinedButton(onClick={openPage("frequently-bought-together","productId="+android.net.Uri.encode(anchor))},
+                OutlinedButton(onClick={openPage(state.pendingCompanionRoute?:"frequently-bought-together",if(state.pendingCompanionRoute=="quick-order")"" else "productId="+android.net.Uri.encode(anchor))},
                     modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).heightIn(min=48.dp).testTag("pdp-companion-recovery")){
                     Text(zText("আগের একসঙ্গে কার্ট যোগের রসিদ যাচাই করুন","Check the original related-listing cart receipt"))
                 }

@@ -157,7 +157,7 @@ fun ProductVariantsScreen(
             }
         }
         st.pendingCompanionAnchor?.let{anchor->
-            OutlinedButton(onClick={openPage("frequently-bought-together","productId="+android.net.Uri.encode(anchor))},
+            OutlinedButton(onClick={openPage(st.pendingCompanionRoute?:"frequently-bought-together",if(st.pendingCompanionRoute=="quick-order")"" else "productId="+android.net.Uri.encode(anchor))},
                 modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
                 Text(zText("আগের একসঙ্গে কার্ট যোগের রসিদ যাচাই করুন","Check the original related-listing cart receipt"))
             }
