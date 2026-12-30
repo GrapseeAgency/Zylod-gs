@@ -72,6 +72,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1153,7 +1156,7 @@ private fun OrderDetailPaymentRow(payment: OrderDetailPayment) {
 private fun OrderDetailMoneyRow(label: String, value: String, valueTag: String? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Text(value, modifier = if (valueTag == null) Modifier else Modifier.testTag(valueTag), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        Text(value, modifier = if (valueTag == null) Modifier else Modifier.weight(1.4f).testTag(valueTag), textAlign = androidx.compose.ui.text.style.TextAlign.End, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -1459,10 +1462,12 @@ private fun OrderDetailMethodChips(state: OrderDetailUiState, vm: OrderDetailVie
 
 /* ─── receipt dialog (Task 128-c) ────────────────────────────────────────── */
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun OrderDetailReceiptDialog(state: OrderDetailUiState, vm: OrderDetailViewModel) {
     AlertDialog(
         onDismissRequest = { vm.dismissReceipt() },
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
         title = {
             Text(
                 "Statement · order #${state.receipt?.orderNumber ?: state.order?.orderNumber ?: "--"}",

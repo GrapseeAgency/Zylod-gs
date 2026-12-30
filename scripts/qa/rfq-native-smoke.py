@@ -453,7 +453,8 @@ def check_partial_statement(b,single):
     receipt=detail(b,single["id"]);oid=receipt["convertedOrderId"]
     def open_statement():
         adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://orders/"+oid,"-n",ACTIVITY,timeout=90)
-        has_text(receipt["convertedOrderNumber"]);tap(find_tag("view-recorded-receipt","order-detail-scroll"))
+        has_text(receipt["convertedOrderNumber"]);tap(await_enabled_tag("view-recorded-receipt","order-detail-scroll"))
+        by_tag("order-statement-scroll")  # Dialog window appears before its authenticated statement finishes loading.
     def shown(key):return label(find_tag("statement-"+key,"order-statement-scroll"))
     def money(x):return "৳"+format(d(x).normalize(),"f")
     def validate(statement):
