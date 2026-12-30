@@ -11,7 +11,8 @@ import { checkoutTransaction } from '@/lib/checkout-write'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { rfqSku } from '@/lib/rfq-offer'
-import { parseSampleItem, sampleItem, sampleValueStatus, sampleValueEvidence } from '@/lib/sample-request-terms'
+import { validReviewedPurchaseBasisDigits } from '@/lib/purchase-basis-precondition'
+import { parseSampleItem, parseReviewedSampleItem, sameSampleItem, sampleItem, sampleValueStatus, sampleValueEvidence } from '@/lib/sample-request-terms'
 import { SampleRequestError, sampleRequestError } from '@/lib/sample-request-error'
 import { sendNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
@@ -47,6 +48,8 @@ const SampleCreateSchema = z
     quantity: z.number().min(1).max(100).default(1),
     variantId: z.string().trim().min(1).max(64).nullable().optional(),
     shippingAddressId: z.string().trim().min(1).max(64).optional(),
+    expectedItem: z.unknown().optional(),
+    recoverOnly: z.boolean().optional(),
   })
   .strict()
 
@@ -71,10 +74,15 @@ export async function POST(request: NextRequest) {
     const { productId, variantId, shippingAddressId } = parsed.data
     const quantity = exactPurchaseQuantity(submitted?.quantity === undefined ? parsed.data.quantity : submitted.quantity)
     if (quantity === null) return NextResponse.json({ error: purchaseQuantityMessage }, { status: 400 })
+    const expectedItem = parsed.data.expectedItem===undefined ? null : parseReviewedSampleItem(parsed.data.expectedItem)
+    if(parsed.data.expectedItem!==undefined && (!expectedItem || !validReviewedPurchaseBasisDigits(submitted?.reviewedItemBundleSize,{unit:expectedItem.baseUnit,bundleSize:expectedItem.bundleSize})))
+      throw new SampleRequestError('Provide the exact listing, option and pack reviewed for this sample.',400)
     const buyerId = auth.user.id
     const key=request.headers.get('Idempotency-Key')||null
     if(key&&!validServiceRequestKey(key)) throw new SampleRequestError('Use a valid sample request retry key.',400)
-    const hash=key ? serviceRequestHash({productId,variantId:variantId??null,quantity,shippingAddressId:shippingAddressId??null}) : null
+    if(parsed.data.recoverOnly&&!key)throw new SampleRequestError('Use the original sample request retry key to recover a filing.',400)
+    // Preserve legacy fingerprints exactly; recovery is a mode, not new intent.
+    const hash=key ? serviceRequestHash({productId,variantId:variantId??null,quantity,shippingAddressId:shippingAddressId??null,...(expectedItem?{expectedItem}:{})}) : null
     const result = await checkoutTransaction(true, async tx => {
       if (key&&hash) {
         const receipt=await existingServiceFiling(tx,'sample',buyerId,key,hash)
@@ -86,6 +94,7 @@ export async function POST(request: NextRequest) {
           return {kind:'replay' as const,sample,requestedItem:parseSampleItem(sample.requestedItemSnapshot),receipt}
         }
       }
+      if(parsed.data.recoverOnly)throw new SampleRequestError('No recorded sample receipt matches this attempt. Review the current listing before filing again.',409,undefined,'sample_receipt_not_found')
       const product = await tx.products.findFirst({
         where: { id: productId, isActive: true, isApproved: true },
         select: { id: true, name: true, sku: true, supplierId: true, unit: true, bundleSize: true,
@@ -95,10 +104,12 @@ export async function POST(request: NextRequest) {
       if (!product) throw new SampleRequestError('Product not found', 404)
       if (!product.supplier) throw new SampleRequestError('This product has no supplier to coordinate a sample')
       const variant = variantId ? product.variants.find(v => v.id === variantId) : null
+      if(expectedItem&&variantId&&!variant)throw new SampleRequestError('The reviewed option is no longer available. Review the listing again.',409,undefined,'sample_item_changed')
       if (variantId && !variant) throw new SampleRequestError('Choose an actual option of this listing.', 400)
       const sku = rfqSku(product, variant)
-      if (!sku) throw new SampleRequestError('The listing purchase unit must be clarified before requesting a sample.')
+      if (!sku) throw new SampleRequestError('The listing purchase unit must be clarified before requesting a sample.',409,undefined,expectedItem?'sample_item_changed':undefined)
       const requestedItem = sampleItem(sku, Boolean(product.variants.length))
+      if(expectedItem&&!sameSampleItem(expectedItem,requestedItem))throw new SampleRequestError('The listing, option or pack changed. Review the current terms before filing.',409,undefined,'sample_item_changed')
       let addressSnapshot: string | null = null
       if (shippingAddressId) {
         const address = await tx.addresses.findFirst({ where: { id: shippingAddressId, userId: buyerId } })

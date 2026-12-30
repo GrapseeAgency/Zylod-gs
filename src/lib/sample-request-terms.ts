@@ -1,4 +1,4 @@
-import { parseRequestedSku, type RfqSku } from './rfq-offer'
+import { parseRequestedSku, sameRfqSku, type RfqSku } from './rfq-offer'
 
 export type SampleSelection = 'listing' | 'listing_with_options' | 'variant'
 export type SampleItem = RfqSku & { selection: SampleSelection }
@@ -14,6 +14,20 @@ export function parseSampleItem(raw: string | null): SampleItem | null {
         (selection === 'variant') !== Boolean(sku.variantId)) return null
     return { ...sku, selection }
   } catch { return null }
+}
+/** New request clients may omit nullable JSON fields; omission means null, not a
+ * wildcard. Parsing through the historical typed schema gives a stable field
+ * order for the optional idempotency fingerprint, independent of JSON order. */
+export function parseReviewedSampleItem(input:unknown):SampleItem|null {
+  if(!input||typeof input!=='object'||Array.isArray(input))return null
+  const row={...input} as Record<string,unknown>
+  for(const key of ['productSku','variantId','variantName','variantValue','variantSku','bundleSize']) {
+    if(!Object.hasOwn(row,key))row[key]=null
+  }
+  return parseSampleItem(JSON.stringify(row))
+}
+export function sameSampleItem(reviewed:SampleItem,actual:SampleItem):boolean {
+  return reviewed.selection===actual.selection&&sameRfqSku(reviewed,actual)
 }
 type SampleValueRecord = {
   samplePrice: number; valueDeclaredAt: Date | null; status: string; valueExplicitlyDeclared: boolean | null

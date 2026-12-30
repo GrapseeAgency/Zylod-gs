@@ -43,6 +43,7 @@ export function parsePurchaseInputJson(text: string) {
     restockItemQuantities: Array.isArray(sourceBody?.restockItems) ? sourceBody.restockItems.map(original) as unknown[] : [] as unknown[],
     expectedShippingPrice: originalReviewedPrice(sourceBody,'expectedShippingPrice'),
     expectedUnitPrice: originalReviewedPrice(sourceBody,'expectedUnitPrice'),
+    reviewedItemBundleSize: originalReviewedPrice(sourceBody?.expectedItem,'bundleSize'),
     watchExpectedBundleSize: originalReviewedPrice(sourceBody?.expectedBasis,'bundleSize'),
     alertTargetPrice: originalReviewedPrice(sourceBody,'targetPrice'),
     samplePrice: originalReviewedPrice(sourceBody,'samplePrice'),
