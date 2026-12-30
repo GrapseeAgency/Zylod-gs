@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { sendNotification } from '@/lib/notifications'
 import { stockWatchAvailability, stockWatchProductSelect, stockWatchVariantSelect } from '@/lib/stock-watch-availability'
+import { enrollStockWatch } from '@/lib/stock-watch-enrollment'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
@@ -112,75 +113,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'variantId must be a string' }, { status: 400 })
     }
 
-    const product = await db.products.findUnique({
-      where: { id: productId },
-      select: { id: true, name: true, thumbnailUrl: true, stockQuantity: true, isActive: true, isApproved:true, supplierId: true },
-    })
-
-    if (!product || !product.isActive || !product.isApproved) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-    }
-
-    // Task 65: a variant watch pins THIS exact variant — it must exist on
-    // the product, otherwise the watch could never fire honestly.
-    let variantRow: { id: string; variantName: string; variantValue: string; stockQuantity: number } | null = null
-    if (variantId) {
-      const v = await db.productVariants.findUnique({
-        where: { id: variantId },
-        select: { id: true, productId: true, variantName: true, variantValue: true, stockQuantity: true },
-      })
-      if (!v || v.productId !== productId) {
-        return NextResponse.json({ error: 'Variant not found on this product' }, { status: 404 })
-      }
-      variantRow = v
-    }
-
-    // Task 61/65: a restock watch exists to fire when stock RETURNS. Watching
-    // an in-stock product (or variant) is a contradiction — and would turn any
-    // later stock edit into a fake "restocked!" push — refuse it honestly.
-    if (variantRow) {
-      if (variantRow.stockQuantity > 0) {
-        return NextResponse.json(
-          { code:'already_in_stock',error: 'This variant is already in stock — there is nothing to watch' },
-          { status: 409 }
-        )
-      }
-    } else if (product.stockQuantity > 0) {
-      return NextResponse.json(
-        { code:'already_in_stock',error: 'This product is already in stock — there is nothing to watch' },
-        { status: 409 }
-      )
-    }
-
-    // Prevent duplicate active alerts — scoped to the same watch kind
-    // (product-level or the exact same variant).
-    const existing = await db.stockAlerts.findFirst({
-      where: {
-        userId: auth.user.id,
-        productId,
-        variantId: variantRow ? variantRow.id : null,
-        status: 'active',
-      },
-    })
-    if (existing) {
-      return NextResponse.json({ code:'watch_already_active',error: 'Active stock alert already exists for this product' }, { status: 409 })
-    }
-
-    const variantLabel = variantRow
-      ? `${variantRow.variantName}: ${variantRow.variantValue}`.replace(/\s+/g, ' ').trim()
-      : null
-
-    const alert = await db.stockAlerts.create({
-      data: {
-        userId: auth.user.id,
-        productId,
-        variantId: variantRow ? variantRow.id : null,
-        variantLabel,
-        productName: product.name,
-        productImage: product.thumbnailUrl,
-        status: 'active',
-      },
-    })
+    const enrolled=await enrollStockWatch(auth.user.id,productId,typeof variantId==='string'?variantId:null)
+    if(enrolled.status!==201)return NextResponse.json({error:enrolled.error,...('code' in enrolled?{code:enrolled.code}:{})},{status:enrolled.status})
+    const {alert,product,variant:variantRow,variantLabel}=enrolled
 
     // Dispatch real in-app restock watch confirmation notification
     await sendNotification({

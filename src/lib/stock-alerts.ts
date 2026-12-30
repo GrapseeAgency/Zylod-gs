@@ -38,7 +38,7 @@ export async function evaluateRestockWatch(id:string) {
       })
       if(!notif)return null
       const changed=await tx.stockAlerts.updateMany({where:{id,status:'active'},
-        data:{status:'notified',lastNotifiedAt:notif.createdAt}})
+        data:{status:'notified',lastNotifiedAt:notif.createdAt,restockNotificationId:notif.id}})
       if(changed.count!==1)throw new WatchChanged()
       return {notif,productName:product.name,label}
     })

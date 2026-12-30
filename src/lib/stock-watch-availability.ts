@@ -8,7 +8,7 @@ export const stockWatchVariantSelect = {
 } as const satisfies Prisma.productVariantsSelect
 type Product=Prisma.productsGetPayload<{select:typeof stockWatchProductSelect}>
 type Variant=Prisma.productVariantsGetPayload<{select:typeof stockWatchVariantSelect}>
-type Watch={productId:string;variantId:string|null;variantLabel:string|null;productImage:string|null}
+type Watch={restockNotificationId:string|null;status:string;lastNotifiedAt:Date|null;productId:string;variantId:string|null;variantLabel:string|null;productImage:string|null}
 
 /** A missing historical variant is never replaced with the parent aggregate.
  * variantLabel is the existing evidence of a previously selected option if
@@ -25,6 +25,8 @@ export function stockWatchAvailability(watch:Watch,product:Product|undefined|nul
   const currentPrice=stockEvidence==='exact_variant'?exactVariant!.priceOverride??exactProduct!.basePrice:stockEvidence==='listing'?exactProduct!.basePrice:0
   const variantLabel=exactVariant?`${exactVariant.variantName}: ${exactVariant.variantValue}`.replace(/\s+/g,' ').trim():watch.variantLabel
   return {
+    notificationEvidence:watch.restockNotificationId?'recorded':watch.status==='notified'||watch.lastNotifiedAt?'unknown':'none',
+    restockNotificationId:watch.restockNotificationId,
     stockEvidence,
     stockQuantity,
     currentPrice,

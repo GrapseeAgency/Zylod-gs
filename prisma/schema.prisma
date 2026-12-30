@@ -2353,6 +2353,8 @@ model stockAlerts {
   // itself restocks). variantLabel snapshots "Name: Value" for display.
   variantId      String?
   variantLabel   String?
+  // Exact recorded in-app restock notice; old status/timestamp alone is not proof of delivery.
+  restockNotificationId String?
   // status: active | notified | cancelled
   status         String    @default("active")
   lastNotifiedAt DateTime?
