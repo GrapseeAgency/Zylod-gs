@@ -98,8 +98,9 @@ export async function GET(
       : []
     const supplierMap = new Map(suppliers.map(s => [s.id, s]))
 
-    const confirmed = await db.auditLogs.findMany({ where: { action: 'buyer_receipt_confirmed', entityType: 'subOrders', entityId: { in: order.subOrders.map(so => so.id) }, actorId: order.buyerId }, select: { entityId: true } })
-    const confirmedIds = new Set(confirmed.map(c => c.entityId))
+    const confirmed=await db.auditLogs.findMany({where:{action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:{in:visible.map(s=>s.id)},actorId:order.buyerId},orderBy:[{createdAt:'asc'},{id:'asc'}],select:{entityId:true,createdAt:true}})
+    const confirmedAt=new Map<string,string>()
+    for(const row of confirmed)if(row.entityId&&!confirmedAt.has(row.entityId))confirmedAt.set(row.entityId,row.createdAt.toISOString())
     const financeReconciliation=await readOrderReconciliation(order.id,sellerScope)
     const holds=await db.escrowAccounts.findMany({where:{orderId:order.id,...(sellerScope?{supplierId:sellerScope}:{})},select:{supplierId:true,status:true}})
     const bases = recordedOrderPurchaseBases(order.financialSnapshot)
@@ -169,7 +170,8 @@ export async function GET(
           subtotal: so.subtotal,
           shippingCost: so.shippingCost,
           status: so.status,
-          receiptConfirmed: confirmedIds.has(so.id),
+          receiptConfirmed: confirmedAt.has(so.id),
+          receiptConfirmedAt: confirmedAt.get(so.id)??null,
           settlementReleased:holds.some(h=>h.supplierId===so.supplierId)&&holds.filter(h=>h.supplierId===so.supplierId).every(h=>h.status==='released'||h.status==='refunded'),
           shippingMethodName: so.shippingMethodName,
           trackingNumber: so.trackingNumber,

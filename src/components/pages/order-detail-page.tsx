@@ -1062,7 +1062,7 @@ function OrderDetailBody({pageParams}:{pageParams:Record<string,string>}) {
               {user?.email && <p>{user.email}</p>}
               <p className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 text-[11px] capitalize">
                 Payment status: {paymentStatusLabel.toLowerCase()}
-                {order.paymentStatus !== 'paid' && ' — verified payment required before shipment'}
+                {order.paymentStatus!=='paid'&&order.payments.some(p=>p.method==='cod'&&p.status==='pending')&&' · '+t('Cash-on-delivery intent recorded; collection is not confirmed.')}
               </p>
             </div>
           </div>
