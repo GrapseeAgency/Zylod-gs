@@ -268,8 +268,8 @@ function DesktopProductDetailPage() {
   const buyButtonRef = useRef<HTMLDivElement | null>(null)
 
   const productId = pageParams.productId || pageParams.id || pageParams.slug || ''
-  const requestedQuestionTab=pageParams?.tab==='qa'
-  useEffect(()=>{setActiveTab(requestedQuestionTab?'qa':'details')},[productId,requestedQuestionTab])
+  const requestedTab=pageParams?.tab==='qa'?'qa':pageParams?.tab==='certifications'?'certifications':'details'
+  useEffect(()=>{setActiveTab(requestedTab)},[productId,requestedTab])
 
   useEffect(() => {
     async function fetchProduct() {

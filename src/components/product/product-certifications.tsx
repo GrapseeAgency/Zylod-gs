@@ -6,8 +6,7 @@
  *
  *   Display mode (PDP "Certifications" tab + product-specifications page):
  *   fetches GET /api/products/[id]/certifications (public), renders every
- *   row with its server-computed status badge (Valid / Expiring soon /
- *   Expired), the issuing authority, certificate number, validity window
+ *   row with its server-computed date status, the filed issuer, number, dates
  *   and the document link when one exists. ZERO fabricated claims — when
  *   a product has no certifications the honest empty state says so.
  *
@@ -20,7 +19,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { Badge } from '@/components/ui/badge'
+import {certStatusLabel,type CertificationStatus} from '@/lib/certification-date'
+import {useWebLocale} from '@/lib/web-locale'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -32,8 +32,8 @@ import {
 import { toast } from 'sonner'
 import { useRealtimeRoom } from '@/hooks/use-realtime-room'
 import {
-  Award, BadgeCheck, CalendarClock, ExternalLink, FileWarning,
-  Loader2, Plus, ShieldCheck, Trash2,
+  Award, CalendarClock, ExternalLink, FileWarning,
+  Loader2, Plus, Trash2,
 } from 'lucide-react'
 
 export interface CertificationRow {
@@ -44,13 +44,7 @@ export interface CertificationRow {
   issuedAt: string
   expiresAt: string | null
   documentUrl: string | null
-  status: 'active' | 'expiring_soon' | 'expired'
-}
-
-const STATUS_META: Record<CertificationRow['status'], { label: string; cls: string }> = {
-  active: { label: 'Valid', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  expiring_soon: { label: 'Expiring soon', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  expired: { label: 'Expired', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+  status: CertificationStatus
 }
 
 function fmtDate(iso: string): string {
@@ -59,11 +53,12 @@ function fmtDate(iso: string): string {
 }
 
 function StatusChip({ status }: { status: CertificationRow['status'] }) {
-  const meta = STATUS_META[status]
+  const {t}=useWebLocale()
+  const caution=status==='expired'||status==='inconsistent_dates'
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${meta.cls}`}>
-      {status === 'expired' ? <FileWarning className="h-3 w-3" /> : <BadgeCheck className="h-3 w-3" />}
-      {meta.label}
+    <span className={'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs '+(caution?'text-rose-700':'text-muted-foreground')}>
+      {caution&&<FileWarning className="h-3 w-3"/>}
+      {t(certStatusLabel[status]||'Date status unavailable')}
     </span>
   )
 }
@@ -73,16 +68,18 @@ function CertRow({ cert, onDelete, deleting }: {
   onDelete?: (id: string) => void
   deleting?: boolean
 }) {
+  const {t,language}=useWebLocale()
+  const date=(iso:string)=>language==='bn'?fmtDate(iso).replace(/[0-9]/g,d=>'০১২৩৪৫৬৭৮৯'[Number(d)]):fmtDate(iso)
   return (
     <div className="flex items-start gap-3 p-3.5">
       <div
         className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-          cert.status === 'expired'
+          (cert.status === 'expired'||cert.status==='inconsistent_dates')
             ? 'bg-rose-50 border-rose-100 text-rose-500'
-            : 'bg-emerald-50 border-emerald-100 text-emerald-600'
+            : 'bg-muted text-muted-foreground'
         }`}
       >
-        {cert.status === 'expired' ? <FileWarning className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
+        {cert.status === 'expired' ? <FileWarning className="h-4 w-4" /> : <Award className="h-4 w-4" />}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -90,8 +87,8 @@ function CertRow({ cert, onDelete, deleting }: {
           <StatusChip status={cert.status} />
         </div>
         <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-          Issued {fmtDate(cert.issuedAt)} by {cert.issuedBy}
-          {cert.expiresAt ? ` · valid until ${fmtDate(cert.expiresAt)}` : ' · no expiry on file'}
+          {t('Filed issue date')}: {date(cert.issuedAt)} · {t('Filed issuer')}: {cert.issuedBy}
+          {' · '+t('Filed expiry')+': '+(cert.expiresAt?date(cert.expiresAt):t('No expiry recorded'))}
         </p>
         {cert.certNumber && (
           <p className="text-[10px] text-slate-400 dark:text-neutral-500 mt-0.5 font-mono">Cert № {cert.certNumber}</p>
@@ -103,7 +100,7 @@ function CertRow({ cert, onDelete, deleting }: {
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline mt-1"
           >
-            View document <ExternalLink className="h-3 w-3" />
+            {t('View document')} <ExternalLink className="h-3 w-3" />
           </a>
         )}
       </div>
@@ -150,6 +147,7 @@ export function ProductCertifications({ productId, manage = false }: {
   productId: string
   manage?: boolean
 }) {
+  const {t}=useWebLocale()
   const [certs, setCerts] = useState<CertificationRow[] | null>(null)
   const [loadError, setLoadError] = useState('')
   const [form, setForm] = useState(EMPTY_FORM)
@@ -256,6 +254,7 @@ export function ProductCertifications({ productId, manage = false }: {
 
   return (
     <div>
+      <p className="p-3 text-xs text-muted-foreground">{t('Dates and issuers are reported by the supplier. Independent verification is not confirmed.')}</p>
       <div className="divide-y divide-slate-100 dark:divide-neutral-800">
         {list.length === 0 ? (
           <div className="p-4 flex items-start gap-3">

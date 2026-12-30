@@ -227,7 +227,7 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
                 <TabsTrigger value="products" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">{t('Products')}</TabsTrigger>
                 <TabsTrigger value="featured" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">{t('Featured listings')}</TabsTrigger>
                 <TabsTrigger value="certifications" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
-                  Certifications{!loading && data?.certificationRollup && data.certificationRollup.total > 0 ? ` (${data.certificationRollup.total})` : ''}
+                  {t('Certifications')}{!loading && data?.certificationRollup && data.certificationRollup.total > 0 ? ` (${count(data.certificationRollup.total)})` : ''}
                 </TabsTrigger>
                 <TabsTrigger value="locations" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
                   Locations{!loading && data?.warehouses && data.warehouses.length > 0 ? ` (${data.warehouses.length})` : ''}
@@ -280,7 +280,7 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
                   {/* Task 96: renders ONLY the server-computed rollup — an empty
                       store shows the honest empty state, an expired document
                       keeps its Expired badge. */}
-                  <StorefrontCertifications rollup={loading ? undefined : data?.certificationRollup} />
+                  <StorefrontCertifications supplierId={data?.id||viewedSupplierId}/>
                 </div>
               </TabsContent>
               <TabsContent value="locations" className="mt-0 outline-none">

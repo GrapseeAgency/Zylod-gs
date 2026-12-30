@@ -73,8 +73,9 @@ export async function GET(request: NextRequest) {
         }
 
         if (certifications.length) {
+          const now=new Date()
           where.AND = certifications.map(certName => ({
-            certifications: {some:{certName:{contains:certName},OR:[{expiresAt:null},{expiresAt:{gte:new Date()}}]}}
+            certifications: {some:{certName:{contains:certName},issuedAt:{lte:now},OR:[{expiresAt:null},{expiresAt:{gt:now}}]}}
           }))
         }
         if (supplier) {
@@ -126,7 +127,7 @@ export async function GET(request: NextRequest) {
       }
     // A selected category is resolved against the current active ancestry, not a stale
     // directory snapshot or an old slug that has been reassigned to a different ID.
-    const result=category||categoryId!==null ? await load() :
+    const result=category||categoryId!==null||certifications.length ? await load() :
       (await withApiCache(`products:list:${request.nextUrl.search}`,{ttlMs:60_000,staleMs:30*60_000},load)).data
 
     return NextResponse.json({ success: true, ...result })

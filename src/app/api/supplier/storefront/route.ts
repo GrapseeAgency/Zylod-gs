@@ -6,7 +6,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
-import { certificationStatus } from '@/lib/certifications'
+import { publicStoreCertificateRollup } from '@/lib/public-store-certificates'
 import { shapePublic as shapeWarehouse } from '@/lib/warehouses'
 
 export async function GET(request: NextRequest) {
@@ -57,6 +57,7 @@ export async function GET(request: NextRequest) {
 
     const supplier = await db.supplierProfiles.findFirst({
       where: {
+        ...(supplierId?{user:{accountStatus:'active'}}:{}),
         OR: [
           { id: targetSupplierId },
           { userId: targetSupplierId }
@@ -97,36 +98,7 @@ export async function GET(request: NextRequest) {
     // list carries real product attribution so a buyer can tap through to
     // the product's own certification tab. Empty = the honest zero, never a
     // fabricated claim.
-    const certRows = await db.productCertifications.findMany({
-      where: {
-        product: { supplierId: supplier.id, isActive: true, isApproved: true },
-      },
-      orderBy: { issuedAt: 'desc' },
-      include: { product: { select: { id: true, name: true } } },
-    })
-    const certStats = { active: 0, expiring_soon: 0, expired: 0 } as Record<string, number>
-    const issuers = new Set<string>()
-    for (const row of certRows) {
-      certStats[certificationStatus(row.expiresAt)] += 1
-      if (row.issuedBy.trim()) issuers.add(row.issuedBy.trim())
-    }
-    const certificationRollup = {
-      total: certRows.length,
-      active: certStats.active,
-      expiringSoon: certStats.expiring_soon,
-      expired: certStats.expired,
-      issuers: Array.from(issuers).sort((a, b) => a.localeCompare(b)),
-      recent: certRows.slice(0, 6).map((row) => ({
-        id: row.id,
-        certName: row.certName,
-        issuedBy: row.issuedBy,
-        issuedAt: row.issuedAt.toISOString(),
-        expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
-        status: certificationStatus(row.expiresAt),
-        productId: row.product.id,
-        productName: row.product.name,
-      })),
-    }
+    const certificationRollup=await publicStoreCertificateRollup(supplier.id)
 
     // Task 98: THE WAREHOUSE RAIL (public side) — the supplier's ACTIVE
     // ship-from locations. Inactive rows never advertise a place that

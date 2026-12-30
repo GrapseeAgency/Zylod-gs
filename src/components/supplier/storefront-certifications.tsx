@@ -1,142 +1,62 @@
-'use client';
+'use client'
+import {useEffect,useState} from 'react'
+import {certStatuses,certStatusLabel,type CertificationStatus} from '@/lib/certification-date'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {Button} from '@/components/ui/button'
 
-import React from 'react';
-import { BadgeCheck, ShieldAlert, Timer, ExternalLink, ShieldOff } from 'lucide-react';
-import { useNavigationStore } from '@/store/navigation-store';
-
-/**
- * THE STOREFRONT TRUST ROLLUP (Task 96) — Task 92's per-product
- * certification rail, aggregated onto the store level and rendered from the
- * SERVER-COMPUTED rollup on GET /api/supplier/storefront. This component
- * invents NOTHING: every row, count and issuer comes from the rail; an
- * empty store renders an honest empty state, and an expired certificate is
- * badged — never hidden (hiding it would be a softer lie).
- */
-
-export interface StorefrontCertRollup {
-  total: number;
-  active: number;
-  expiringSoon: number;
-  expired: number;
-  issuers: string[];
-  recent: Array<{
-    id: string;
-    certName: string;
-    issuedBy: string;
-    issuedAt: string;
-    expiresAt: string | null;
-    status: string;
-    productId: string;
-    productName: string;
-  }>;
-}
-
-const STATUS_META: Record<string, { label: string; cls: string; Icon: typeof BadgeCheck }> = {
-  active: { label: 'Valid', cls: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300', Icon: BadgeCheck },
-  expiring_soon: { label: 'Expiring soon', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300', Icon: Timer },
-  expired: { label: 'Expired', cls: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300', Icon: ShieldAlert },
-};
-
-export const StorefrontCertifications = ({ rollup }: { rollup: StorefrontCertRollup | null | undefined }) => {
-  const navigate = useNavigationStore((s) => s.navigate);
-
-  if (!rollup || rollup.total === 0) {
-    return (
-      <div className="text-center py-10" aria-live="polite">
-        <ShieldOff className="w-10 h-10 text-gray-300 dark:text-gray-600 dark:text-gray-400 dark:text-gray-500 mx-auto mb-2" />
-        <h3 className="text-sm font-bold text-gray-700 dark:text-gray-300">No certifications on file</h3>
-        <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1 max-w-xs mx-auto">
-          This store has not published any product certifications yet. Compliance claims on Zylod come only from documents the supplier filed — never from the platform.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4" aria-live="polite">
-      {/* Honest counters — expired is shown, not hidden */}
-      <div className="grid grid-cols-3 gap-2">
-        <div className="rounded-lg bg-white dark:bg-gray-900 dark:bg-gray-800 border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-3 text-center">
-          <div className="text-lg font-bold text-green-600 dark:text-green-400 flex items-center justify-center gap-1">
-            {rollup.active}
-            <BadgeCheck className="w-4 h-4" />
-          </div>
-          <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase tracking-wide">Valid</div>
-        </div>
-        <div className="rounded-lg bg-white dark:bg-gray-900 dark:bg-gray-800 border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-3 text-center">
-          <div className="text-lg font-bold text-amber-600 dark:text-amber-400 flex items-center justify-center gap-1">
-            {rollup.expiringSoon}
-            <Timer className="w-4 h-4" />
-          </div>
-          <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase tracking-wide">Expiring soon</div>
-        </div>
-        <div className="rounded-lg bg-white dark:bg-gray-900 dark:bg-gray-800 border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-3 text-center">
-          <div className="text-lg font-bold text-red-600 dark:text-red-400 flex items-center justify-center gap-1">
-            {rollup.expired}
-            <ShieldAlert className="w-4 h-4" />
-          </div>
-          <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase tracking-wide">Expired</div>
-        </div>
-      </div>
-
-      {/* Issuers actually on file */}
-      {rollup.issuers.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {rollup.issuers.map((issuer) => (
-            <span
-              key={issuer}
-              className="text-[11px] px-2 py-1 rounded-full bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 text-gray-600 dark:text-gray-400 dark:text-gray-500 dark:text-gray-300 border border-gray-200 dark:border-gray-800 dark:border-gray-700"
-            >
-              {issuer}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Recent rows with real product attribution */}
-      <div className="space-y-2">
-        {rollup.recent.map((cert) => {
-          const meta = STATUS_META[cert.status] ?? STATUS_META.active;
-          const { Icon } = meta;
-          return (
-            <div
-              key={cert.id}
-              className="bg-white dark:bg-gray-900 dark:bg-gray-800 rounded-lg border border-gray-100 dark:border-gray-800 dark:border-gray-700 p-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-gray-900 dark:text-gray-100 dark:text-white truncate">{cert.certName}</div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">
-                    {cert.issuedBy}
-                    {cert.expiresAt
-                      ? ` · valid until ${new Date(cert.expiresAt).toLocaleDateString()}`
-                      : ' · no expiry on file'}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate('product-detail', { productId: cert.productId })}
-                    className="text-xs text-primary hover:underline mt-1 inline-flex items-center gap-1 min-h-[24px]"
-                  >
-                    {cert.productName}
-                    <ExternalLink className="w-3 h-3" />
-                  </button>
-                </div>
-                <span className={`shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-full ${meta.cls}`}>
-                  <Icon className="w-3 h-3" />
-                  {meta.label}
-                </span>
-              </div>
-            </div>
-          );
-        })}
-        {rollup.total > rollup.recent.length && (
-          <p className="text-[11px] text-gray-400 dark:text-gray-500 text-center">
-            Showing the {rollup.recent.length} most recent of {rollup.total} filed certifications.
-          </p>
-        )}
-      </div>
+type Filing={id:string;certName:string;issuedBy:string;issuedAt:string;expiresAt:string|null;status:CertificationStatus;productId:string;productName:string}
+export interface StorefrontCertRollup{total:number;active:number;expiringSoon:number;expired:number;issuers:string[];recent:Filing[]}
+type Data={items:Filing[];total:number;nextCursor:string|null}
+export function StorefrontCertifications({supplierId}:{supplierId:string}){
+  const {t,language}=useWebLocale(),navigate=useNavigationStore(s=>s.navigate),fmt=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD')
+  const [input,setInput]=useState(''),[status,setStatus]=useState('all'),[trail,setTrail]=useState(['']),[attempt,setAttempt]=useState(0)
+  const q=input.trim(),after=trail.at(-1)||'',key=JSON.stringify([supplierId,q,status,after,attempt])
+  const [state,setState]=useState<{key:string;data?:Data;error?:boolean}|null>(null),view=state?.key===key?state:null
+  useEffect(()=>{
+    if(!supplierId)return
+    const ctl=new AbortController()
+    const timer=setTimeout(async()=>{
+      const params=new URLSearchParams({q,status});if(after)params.set('after',after)
+      try{
+        const r=await fetch('/api/suppliers/'+encodeURIComponent(supplierId)+'/certificate-window?'+params,{signal:ctl.signal,cache:'no-store'})
+        const j=await r.json();if(!r.ok||!j.success||!Array.isArray(j.data?.items))throw Error()
+        if(!ctl.signal.aborted)setState({key,data:j.data})
+      }catch{if(!ctl.signal.aborted)setState({key,error:true})}
+    },q&&!after?220:0)
+    return ()=>{clearTimeout(timer);ctl.abort()}
+  },[supplierId,q,status,after,key])
+  const data=view?.data
+  const date=(iso:string)=>new Intl.DateTimeFormat(language==='bn'?'bn-BD':'en-BD',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}).format(new Date(iso))
+  return <section aria-label={t('Supplier-filed certificates')} className="min-w-0 space-y-3">
+    <h2 className="font-semibold">{t('Supplier-filed certificates')}</h2>
+    <p className="text-sm text-muted-foreground">{t('Dates and issuers are reported by the supplier. Independent verification is not confirmed.')}</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="text-sm font-medium" htmlFor="store-filing-search">{t('Find a filing, issuer or product')}
+        <input type="search" id="store-filing-search" maxLength={160} value={input} onChange={e=>{setInput(e.target.value);setTrail([''])}} className="mt-1 h-11 w-full rounded-lg border bg-card px-2"/></label>
+      <label className="text-sm font-medium" htmlFor="store-filing-state">{t('Filed date status')}
+        <select id="store-filing-state" value={status} onChange={e=>{setStatus(e.target.value);setTrail([''])}} className="mt-1 h-11 w-full rounded-lg border bg-card px-2">
+          <option value="all">{t('All filing dates')}</option>{certStatuses.map(k=><option key={k} value={k}>{t(certStatusLabel[k])}</option>)}</select></label>
     </div>
-  );
-};
-
-export default StorefrontCertifications;
+    {!view?<p role="status">{t('Loading supplier filings…')}</p>:view.error?<div role="alert"><p>{t('Could not load supplier filings.')}</p><Button onClick={()=>setAttempt(i=>i+1)} variant="outline">{t('Try again')}</Button></div>:null}
+    {data&&<><p role="status" className="text-sm">{t('Matching filings')}: {fmt(data.total)}</p>
+      {!data.items.length&&<p>{t(q||status!=='all'?'No filings match these filters.':after?'No more filings at this position.':'No certificates filed for published products.')}</p>}
+      <ul className="space-y-3">{data.items.map(f=>{
+        const target={page:'product-detail',productId:f.productId,tab:'certifications'}
+        return <li key={f.id} className="min-w-0 space-y-1 rounded-lg border p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="break-words font-semibold">{f.certName}</h3>
+            <span className="break-words rounded border px-2 py-1 text-xs">{t(certStatusLabel[f.status]||'Date status unavailable')}</span></div>
+          <p className="break-words text-sm">{t('Filed issuer')}: {f.issuedBy}</p>
+          <p className="text-xs text-muted-foreground">{t('Filed issue date')}: {date(f.issuedAt)} · {t('Filed expiry')}: {f.expiresAt?date(f.expiresAt):t('No expiry recorded')}</p>
+          <a href={'/?'+new URLSearchParams(target)} onClick={e=>{if(e.button===0&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey){e.preventDefault();navigate('product-detail',{productId:f.productId,tab:'certifications'})}}}
+            className="inline-flex min-h-11 items-center break-words text-sm font-semibold text-primary underline">{t('Open product')}: {f.productName}</a>
+        </li>
+      })}</ul></>}
+    {(trail.length>1||data?.nextCursor)&&<nav aria-label={t('Supplier filing pages')} className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" disabled={trail.length===1} onClick={()=>setTrail(old=>old.slice(0,-1))}>{t('Newer filings')}</Button>
+      <span>{t('Page')} {fmt(trail.length)}</span>
+      <Button variant="outline" disabled={!data?.nextCursor} onClick={()=>{if(data?.nextCursor)setTrail(old=>[...old,data.nextCursor!])}}>{t('Older filings')}</Button>
+    </nav>}
+  </section>
+}
+export default StorefrontCertifications

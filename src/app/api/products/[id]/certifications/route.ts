@@ -15,12 +15,9 @@ import { CERTIFICATION_CAP, shapeCertification } from '@/lib/certifications'
  * arrays rendered for every product). That is the platform lying about
  * trust. This rail replaces the lie with the real table:
  *
- * GET  /api/products/[id]/certifications — PUBLIC read (certifications are
- *      exactly what an anonymous buyer evaluates before a bulk order):
- *      the product must exist (404), rows newest-issued first, each carrying
- *      a server-computed status: 'expired' (expiresAt < now),
- *      'expiring_soon' (within 30 days), or 'active'. An expiry date is
- *      NEVER hidden — an expired cert ships with its expired badge.
+ * GET: public filings on a published listing, or the owner's draft editor.
+ * Sorted by filed issue date and ID. Returned status describes the filed
+ * dates only (including future issue, missing expiry and date conflict).
  *
  * POST (supplier owner) — the product's OWN supplier adds a certification:
  *      - 401-first, 'seller-certifications-write' 20/min.
@@ -54,7 +51,7 @@ const CertCreateSchema = z
   })
 
 async function loadProduct(id: string) {
-  return db.products.findUnique({ where: { id }, select: { id: true, name: true, supplierId: true } })
+  return db.products.findUnique({ where: { id }, select: { id: true, name: true, supplierId: true, isApproved:true, isActive:true } })
 }
 
 export async function GET(
@@ -70,11 +67,17 @@ export async function GET(
     if (!product) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 })
     }
+    if(!product.isApproved||!product.isActive){
+      // Only the signed-in seller's own editor can show filings on an unpublished product.
+      const auth=await authenticateRequest(request)
+      const owner=auth.authenticated&&auth.user&&['supplier','admin'].includes(auth.user.userType)?await resolveSupplierProfile(auth.user):null
+      if(!owner||owner.id!==product.supplierId)return NextResponse.json({error:'Product not found'},{status:404})
+    }
     const certs = await db.productCertifications.findMany({
       where: { productId: id },
       // NOTE: this model has no createdAt column — order by the honest
       // issuedAt only.
-      orderBy: { issuedAt: 'desc' },
+      orderBy: [{issuedAt:'desc'},{id:'desc'}],
     })
     return NextResponse.json({
       data: certs.map(shapeCertification),

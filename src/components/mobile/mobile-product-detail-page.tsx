@@ -130,8 +130,8 @@ export function MobileProductDetailPage() {
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null)
 
   const productId = pageParams?.productId || pageParams?.id || pageParams?.slug || ''
-  const requestedQuestionTab=pageParams?.tab==='qa'
-  useEffect(()=>{setActiveTab(requestedQuestionTab?'qa':'details')},[productId,requestedQuestionTab])
+  const requestedTab=pageParams?.tab==='qa'?'qa':pageParams?.tab==='certifications'?'certifications':'details'
+  useEffect(()=>{setActiveTab(requestedTab)},[productId,requestedTab])
 
   // ─── Recently Viewed (t291): record the product into the visitor's
   // device-local browsing history once the real product row resolves
@@ -455,7 +455,7 @@ export function MobileProductDetailPage() {
   const tabs: { id: TabId; label: string }[] = [
     { id: 'details', label: 'Product Details' },
     { id: 'specifications', label: specEntries.length > 0 ? 'Specifications' : 'Details' },
-    { id: 'certifications', label: `Certifications${certCount !== null ? ` (${certCount})` : ''}` },
+    { id: 'certifications', label: `${t('Certifications')}${certCount !== null ? ` (${certCount})` : ''}` },
     { id: 'qa', label: `Q&A${qaCount !== null ? ` (${qaCount})` : ''}` },
     { id: 'shipping', label: 'Shipping' },
     { id: 'reviews', label: `Reviews (${product.reviewCount || product.reviews?.length || 0})` },
