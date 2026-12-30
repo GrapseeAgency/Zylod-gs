@@ -39,6 +39,9 @@ private data class BrowseSnapshot(val products: List<ProductDto>, val total: Int
 internal class CatalogBrowseViewModel(private val context: Context) : ViewModel() {
     private val _state = MutableStateFlow(BrowseCatalogState())
     val state: StateFlow<BrowseCatalogState> = _state.asStateFlow()
+    private val _branch=MutableStateFlow<com.zylod.wholesale.data.api.CategoryDto?>(null)
+    val branch=_branch.asStateFlow()
+    private var branchJob:Job?=null
     private var query: BrowseCatalogQuery? = null
     private var activeBase: String? = null
     private var hasCurrentSnapshot = false
@@ -55,6 +58,7 @@ internal class CatalogBrowseViewModel(private val context: Context) : ViewModel(
         val same = next == query
         query = next
         val attempt = ++generation
+        branchJob?.cancel();_branch.value=null
         refreshJob?.cancel()
         moreJob?.cancel()
         page = 0
@@ -98,6 +102,17 @@ internal class CatalogBrowseViewModel(private val context: Context) : ViewModel(
                     _state.value = saved?.let {
                         BrowseCatalogState(loading = false, products = it.products, total = it.total, offline = true)
                     } ?: BrowseCatalogState()
+                }
+                if(!next.category.isNullOrBlank()||!next.categoryId.isNullOrBlank())branchJob=viewModelScope.launch{
+                    try{
+                        val d=ApiClient.retrofit(base).create(com.zylod.wholesale.data.api.NativeCategoryDirectoryApi::class.java).directory()
+                        if(d.success && d.meta?.snapshot!="stale" && attempt==generation && activeBase==base){
+                            val selection=com.zylod.wholesale.ui.categories.directoryCategories(d.data.orEmpty()).map{it.category}.singleOrNull{
+                                (next.category.isNullOrBlank()||it.slug==next.category) && (next.categoryId.isNullOrBlank()||it.id==next.categoryId)
+                            }
+                            _branch.value=selection
+                        }
+                    }catch(e:CancellationException){throw e}catch(_:Exception){/* optional directory; exact product result remains independent */}
                 }
                 val envelope = client(base).products(next.wire(next.startPage))
                 val rows = envelope.data?.takeIf { envelope.success } ?: error("Catalog unavailable")

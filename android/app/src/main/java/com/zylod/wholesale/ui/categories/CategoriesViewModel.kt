@@ -72,7 +72,7 @@ class CategoriesViewModel(private val appContext: Context) : ViewModel() {
                         _state.value = CategoriesUiState(loading = false, categories = saved.categories, offline = true,savedAt=saved.savedAt)
                     }
                 }
-                val envelope = ApiClient.create(base, appContext).categories()
+                val envelope = ApiClient.retrofit(base).create(com.zylod.wholesale.data.api.NativeCategoryDirectoryApi::class.java).directory()
                 if (attempt != generation) return@launch
                 val result = envelope.data?.takeIf { envelope.success } ?: error("Directory unavailable")
                 val rows = result.filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
@@ -80,7 +80,7 @@ class CategoriesViewModel(private val appContext: Context) : ViewModel() {
                 activeBase = base
                 hasSnapshot = true
                 val time=System.currentTimeMillis()
-                _state.value = CategoriesUiState(loading = false, categories = rows,savedAt=time)
+                _state.value = CategoriesUiState(loading = false, categories = rows,savedAt=time,offline=envelope.meta?.snapshot=="stale")
                 // Preserve successful empty directories, too. A refresh may
                 // never resurrect the former host or an older nonempty result.
                 writeSnapshot(base, rows, attempt,time)

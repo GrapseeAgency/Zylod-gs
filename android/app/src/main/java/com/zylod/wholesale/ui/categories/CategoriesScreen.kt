@@ -161,11 +161,11 @@ private fun CategoriesList(
             Text(parent.name,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
             Text(t("উপক্যাটাগরি বাছুন","Choose a subcategory"))
             val source=parent.slug?.takeIf(String::isNotBlank)
-            if(source!=null)Button(onClick={selected=null;openPage("category-products","category="+Uri.encode(source))},
+            Button(onClick={selected=null;openPage("category-products",source?.let{"category="+Uri.encode(it)}?:"categoryId="+Uri.encode(parent.id))},
                 modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("directory-all-"+parent.id)){Text(t("বিভাগের সব পণ্য","All products in this department"))}
             parent.children.filter{it.id.isNotBlank()&&it.name.isNotBlank()&&it.id!=parent.id}.distinctBy{it.id}.forEach{child->
                 val slug=child.slug?.takeIf(String::isNotBlank)
-                OutlinedButton(onClick={if(slug!=null){selected=null;openPage("category-products","category="+Uri.encode(slug))}},enabled=slug!=null,
+                OutlinedButton(onClick={selected=null;openPage("category-products",slug?.let{"category="+Uri.encode(it)}?:"categoryId="+Uri.encode(child.id))},
                     modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("directory-pick-"+child.id)){Text(child.name)}
             }
         }
@@ -218,7 +218,7 @@ private fun CategoryRow(
             .fillMaxWidth()
             .padding(start = (depth.coerceAtMost(3) * 14).dp)
             .testTag("native-category-" + category.id)
-            .clickable(enabled = slug != null) { slug?.let { openPage("category-products", "category=" + Uri.encode(it)) } },
+            .clickable { openPage("category-products",slug?.let{"category="+Uri.encode(it)}?:"categoryId="+Uri.encode(category.id)) },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(12.dp)) {
             Box(
@@ -241,12 +241,10 @@ private fun CategoryRow(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (slug == null) Text(zText("পণ্যের তালিকা এখন পাওয়া যাচ্ছে না","Browse unavailable"), fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if(category.children.any{it.id.isNotBlank()&&it.id!=category.id})IconButton(onClick=selectChildren,modifier=Modifier.size(48.dp).testTag("directory-subcategories-"+category.id)){
                 Icon(ZylodIcons.glyph("ExpandMore"),zText("উপক্যাটাগরি বাছুন","Choose a subcategory"))
-            } else if (slug != null) Icon(
+            } else Icon(
                 ZylodIcons.glyph("ChevronRight"),
                 null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,

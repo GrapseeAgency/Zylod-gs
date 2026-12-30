@@ -60,11 +60,13 @@ internal fun CatalogBrowseScreen(
         val next=query.copy(search=draft.trim().takeIf(String::isNotBlank),startPage=1)
         if(next.valid)applied=next.route()
     }
-    if(filterOpen)CatalogFilterSheet(query,{filterOpen=false},{next->filterOpen=false;applied=next.route()})
+    var enteredDirectly by rememberSaveable(routeQuery){mutableStateOf(enterFilters)}
+    if(filterOpen)CatalogFilterSheet(query,{filterOpen=false;if(enteredDirectly){enteredDirectly=false;onBack?.invoke()}},{next->filterOpen=false;enteredDirectly=false;applied=next.route()})
     val vm: CatalogBrowseViewModel = viewModel(key = "catalog-"+routeQuery+"-"+categoryRequired) {
         CatalogBrowseViewModel(context.applicationContext)
     }
     val state by vm.state.collectAsStateWithLifecycle()
+    val branch by vm.branch.collectAsStateWithLifecycle()
     val p = homePalette()
     LaunchedEffect(query) { vm.enter(query) }
     val listState = key(applied){ rememberLazyListState() }
@@ -119,6 +121,17 @@ internal fun CatalogBrowseScreen(
                         }
                     }
                 }
+                branch?.let{current->item("current-branch"){
+                    Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Text(current.name,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                        if(current.children.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            current.children.filter{it.id.isNotBlank()&&it.name.isNotBlank()}.distinctBy{it.id}.forEach{child->
+                                OutlinedButton(onClick={val next=query.copy(category=child.slug?.takeIf(String::isNotBlank),categoryId=child.id,startPage=1);if(next.valid)applied=next.route()},
+                                    modifier=Modifier.heightIn(min=48.dp).testTag("catalog-child-"+child.id)){Text(child.name)}
+                            }
+                        }
+                    }
+                }}
                 if (state.offline) item("saved-catalog") {
                     Surface(color = p.pink, shape = RoundedCornerShape(12.dp), modifier = Modifier.testTag("catalog-offline")) {
                         Text(t("সংরক্ষিত ফলাফল। বর্তমান দাম ও মজুত পণ্যের পাতায় যাচাই করুন।","Saved catalog for this search. Check current price and stock on the product page."),

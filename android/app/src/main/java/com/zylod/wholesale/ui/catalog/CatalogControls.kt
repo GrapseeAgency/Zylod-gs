@@ -42,10 +42,10 @@ internal fun CatalogFilterIssue.label(l:ZylodLanguage)=when(this){
             Text(t("তালিকামূল্যের সীমা","Listing-price range"),style=MaterialTheme.typography.titleMedium)
             Text(t("মূল তালিকামূল্য দিয়ে খোঁজা হয়। এটি প্যাক, ভ্যারিয়েন্ট বা পরিমাণভিত্তিক চূড়ান্ত দর নয়।",
                 "This uses the listing’s base price, not a final pack, option or quantity-specific quote."))
-            CatalogField(t("সর্বনিম্ন তালিকামূল্য","Minimum listing price"),lo,{lo=it;err=null},true)
-            CatalogField(t("সর্বোচ্চ তালিকামূল্য","Maximum listing price"),hi,{hi=it;err=null},true)
-            CatalogField(t("সর্বোচ্চ গ্রহণযোগ্য ন্যূনতম অর্ডার","Maximum acceptable listing MOQ"),qty,{qty=it;err=null},true)
-            CatalogField(t("সরবরাহকারীর নাম","Supplier name"),supplier,{supplier=it;err=null})
+            CatalogField(t("সর্বনিম্ন তালিকামূল্য","Minimum listing price"),lo,{lo=it;err=null},true,"catalog-filter-min")
+            CatalogField(t("সর্বোচ্চ তালিকামূল্য","Maximum listing price"),hi,{hi=it;err=null},true,"catalog-filter-max")
+            CatalogField(t("সর্বোচ্চ গ্রহণযোগ্য ন্যূনতম অর্ডার","Maximum acceptable listing MOQ"),qty,{qty=it;err=null},true,"catalog-filter-moq")
+            CatalogField(t("সরবরাহকারীর নাম","Supplier name"),supplier,{supplier=it;err=null},tag="catalog-filter-supplier")
             q.supplierId?.let{Text(t("নির্দিষ্ট সরবরাহকারীর পণ্যেই অনুসন্ধান সীমাবদ্ধ।","This search stays within the selected supplier."))}
             Text(t("সাজানোর ধরন","Sort by"),style=MaterialTheme.typography.titleMedium)
             choices.forEach{(field,order,name)->
@@ -61,7 +61,7 @@ internal fun CatalogFilterIssue.label(l:ZylodLanguage)=when(this){
         }
     }
 }
-@Composable private fun CatalogField(label:String,value:String,edit:(String)->Unit,numeric:Boolean=false){
+@Composable private fun CatalogField(label:String,value:String,edit:(String)->Unit,numeric:Boolean=false,tag:String){
     OutlinedTextField(value=value,onValueChange=edit,label={Text(label)},singleLine=true,
-        keyboardOptions=KeyboardOptions(keyboardType=if(numeric)KeyboardType.Decimal else KeyboardType.Text),modifier=Modifier.fillMaxWidth())
+        keyboardOptions=KeyboardOptions(keyboardType=if(numeric)KeyboardType.Decimal else KeyboardType.Text),modifier=Modifier.fillMaxWidth().testTag(tag))
 }
