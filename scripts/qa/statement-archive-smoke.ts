@@ -162,6 +162,24 @@ try{
   const scopedSummary=await read(src+'&view=summary&limit=40')
   assert(scopedSummary.data.every((x:any)=>x.documentType==='supplier_order_statement' && !('items' in x)))
   console.log('PASS archive payload '+fullBytes+' → '+compactBytes+' bytes for 128 real lot SKUs, exact 160 kg / ৳3,200; opening still returns all original options; legacy payload untouched.')
+  // Restoration/import time is not order time or an invoice issue date.
+  const clockBuyer=await db.users.create({data:{id:'chronology-buyer',userType:'buyer',authProvider:'email'}})
+  const now=Date.now()
+  for(const [id,placed,inserted] of [['OLD',-2*day,3000],['FUTURE',2*day,2000],['TIE-A',-day,-500],['TIE-Z',-day,-1000],['TODAY',-3600000,-2*day]] as const){
+    await db.orders.create({data:{id:'chron-'+id,orderNumber:'HIST-'+id,buyerId:clockBuyer.id,totalAmount:25,
+      placedAt:new Date(now+placed),createdAt:new Date(now+inserted),subOrders:{create:{supplierId:t.profile.id,subtotal:25,items:{create:{productId:b.id,quantity:1.25,unitPrice:20,totalPrice:25}}}}}})
+  }
+  const ct=await createSession(clockBuyer.id)
+  const chronological='/api/invoices?scope=management&view=summary&sort=order_date&period=last30'
+  const first=await read(chronological+'&limit=2',ct), cids=(page:any)=>page.data.map((x:any)=>x.id)
+  assert.deepEqual(cids(first),['chron-TODAY','chron-TIE-Z'])
+  assert.equal(first.meta.nextBefore,new Date(now-day).toISOString())
+  await db.orders.delete({where:{id:'chron-TIE-Z'}})
+  const last=await read(chronological+'&limit=2'+after(first),ct)
+  assert.deepEqual(cids(last),['chron-TIE-A','chron-OLD']);assert.equal(last.meta.hasMore,false)
+  assert.equal((await read('/api/invoices?scope=management&limit=1',ct)).data[0].id,'chron-OLD')
+  assert.equal((await read('/api/invoices?sort=not_a_supported_date',ct)).status,400)
+  console.log('PASS recorded order-date chronology across a later import, removed tied anchor and a future order; previous creation-time cursor contract unchanged.')
   if(emulator){
     const hash=await (await import('bcryptjs')).default.hash('DisposableStatementOnly-9!',10)
     await db.users.update({where:{id:buyer.id},data:{email:'statement-buyer@example.invalid',passwordHash:hash,isEmailVerified:true}})

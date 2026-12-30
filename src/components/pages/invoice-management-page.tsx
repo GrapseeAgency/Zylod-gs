@@ -1,4 +1,5 @@
 'use client'
+import {statementOrderDate} from '@/lib/statement-order-date'
 import {useStatementArchive} from '@/hooks/use-statement-archive'
 import {StatementFreight,StatementFundsRecord,type StatementFunds} from '@/components/shared/statement-funds'
 import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
@@ -190,7 +191,7 @@ export function InvoiceManagementPage() {
 
                     <div className="bg-slate-50 dark:bg-background rounded-2xl p-3 text-xs flex justify-between text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
                       <span>Client: <strong className="text-slate-800 dark:text-neutral-200">{inv.buyerName}</strong></span>
-                      <span>Issued: <strong className="text-slate-800 dark:text-neutral-200">{new Date(inv.date).toLocaleDateString()}</strong></span>
+                      <span>Order date (Dhaka): <strong className="text-slate-800 dark:text-neutral-200">{statementOrderDate(inv.date)}</strong></span>
                     </div>
 
                     <div className="flex gap-2">
@@ -222,7 +223,7 @@ export function InvoiceManagementPage() {
                       <th className="px-4 py-3 font-semibold">Invoice</th>
                       <th className="px-4 py-3 font-semibold">Order</th>
                       <th className="px-4 py-3 font-semibold">Client</th>
-                      <th className="px-4 py-3 font-semibold">Issued</th>
+                      <th className="px-4 py-3 font-semibold">Order date (Dhaka)</th>
                       <th className="px-4 py-3 font-semibold">Total</th>
                       <th className="px-4 py-3 font-semibold">Actions</th>
                     </tr>
@@ -242,7 +243,7 @@ export function InvoiceManagementPage() {
                           Order #{inv.orderNumber}
                         </td>
                         <td className="px-4 py-3 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{inv.buyerName}</td>
-                        <td className="px-4 py-3 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{new Date(inv.date).toLocaleDateString()}</td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">{statementOrderDate(inv.date)}</td>
                         <td className="px-4 py-3 font-black font-mono text-slate-900 dark:text-neutral-100">{formatPrice(inv.grandTotal)}</td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
@@ -309,7 +310,7 @@ export function InvoiceManagementPage() {
                 <div>
                   <p className="font-black text-sm">{mushakDoc.invoiceNumber}</p>
                   <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">Order #{mushakDoc.orderNumber}</p>
-                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Issued {new Date(mushakDoc.date).toLocaleDateString()}</p>
+                  <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Order date (Dhaka): {statementOrderDate(mushakDoc.date)}</p>
                 </div>
                 <span className={`text-[9px] font-black px-2 py-0.5 rounded-full border uppercase ${mushakDoc.paymentStatus === 'paid' ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-amber-700 bg-amber-50 border-amber-100'}`}>
                   {mushakDoc.paymentStatus}

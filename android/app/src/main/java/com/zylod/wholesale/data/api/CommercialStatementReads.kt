@@ -12,7 +12,7 @@ interface CommercialStatementReads {
     @GET("api/invoices")
     suspend fun statementArchive(@Query("status") status:String="all", @Query("scope") scope:String?=null,
         @Query("limit") limit:Int=20, @Query("cursor") cursor:String?=null, @Query("before") before:String?=null,
-        @Query("period") period:String?=null,@Query("view") view:String="summary"):Response<CommercialArchive>
+        @Query("period") period:String?=null,@Query("view") view:String="summary",@Query("sort") sort:String="order_date"):Response<CommercialArchive>
     @GET("api/orders/{id}/receipt")
     suspend fun commercialReceipt(@Path("id") id:String, @Query("scope") scope:String?=null):Response<CommercialDocumentResponse>
     @GET("api/orders/{id}/invoice")

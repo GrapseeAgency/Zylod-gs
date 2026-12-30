@@ -46,7 +46,8 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
       await login(sellerToken,'supplier-a','supplier')
       const archiveRequest=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/invoices')
       await page.goto(pageServer.url.href)
-      assert.equal(new URL((await archiveRequest).url()).searchParams.get('view'),'summary')
+      const params=new URL((await archiveRequest).url()).searchParams
+      assert.equal(params.get('view'),'summary');assert.equal(params.get('sort'),'order_date')
       const l=(en:string,bn:string)=>lang==='bn'?bn:en
       const more=page.getByRole('button',{name:l('Load older statements','পুরোনো বিবরণী দেখুন')})
       await more.waitFor();assert.equal(await page.locator('li').count(),20)
@@ -78,6 +79,7 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
       await purchase.getByRole('button',{name:'View statement'}).click()
       const ownDialog=page.getByRole('dialog');await ownDialog.locator('[data-statement-line]').first().waitFor()
       const ownCopy=await ownDialog.innerText()
+      assert(ownCopy.includes('Order date (Dhaka):') && !ownCopy.includes('Issued:'))
       assert(ownCopy.includes('1.25 × kg') && ownCopy.includes('৳25.00') && !(ownCopy.includes('A-INDIGO')))
       console.log('PASS dual-role wholesaler '+width+': two real purchases including the separately owned 1.25 kg procurement; no seller-only sales in the management archive.')
       await ctx.close()

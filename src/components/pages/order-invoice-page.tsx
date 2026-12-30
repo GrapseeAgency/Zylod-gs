@@ -3,6 +3,7 @@ import {StatementFreight,StatementFundsRecord,type StatementFunds} from '@/compo
 import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
+import {statementOrderDate} from '@/lib/statement-order-date'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { PageLoader } from '@/components/ui/page-loader'
@@ -185,7 +186,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
 
   const isPaid = invoice.paymentStatus === 'paid'
   const documentLabel = invoice.documentType === 'supplier_order_statement' ? 'Supplier shipment statement' : 'Order statement'
-  const issuedDate = new Date(invoice.invoiceDate)
+  const recordedDate = statementOrderDate(invoice.orderDate)
 
   return (
     <div className="min-h-screen bg-background pb-20 text-slate-900 dark:text-neutral-100">
@@ -209,7 +210,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
               {documentLabel} — Order #{invoice.orderNumber || '--'}
             </p>
             <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-              Issued: {issuedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} · {invoice.invoiceNumber}
+              Order date (Dhaka): {recordedDate} · {invoice.invoiceNumber}
             </p>
           </div>
 
@@ -241,7 +242,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
               <h1 className="text-base font-black tracking-wider uppercase">{documentLabel}</h1>
               <p className="text-xs font-semibold break-words">Order #{invoice.orderNumber}</p>
               <p className="text-xs break-all">{invoice.invoiceNumber}</p>
-              <p className="text-xs">Issued: {issuedDate.toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"})}</p>
+              <p className="text-xs">Order date (Dhaka): {recordedDate}</p>
               <div className="mt-1">
                 {isPaid ? (
                   <span className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-emerald-100 dark:border-emerald-900 flex items-center gap-1 inline-flex">
