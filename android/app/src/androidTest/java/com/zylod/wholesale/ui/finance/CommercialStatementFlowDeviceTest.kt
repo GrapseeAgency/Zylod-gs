@@ -72,6 +72,10 @@ class CommercialStatementFlowDeviceTest{
                 var hit=false
                 for(i in 0..8){
                     val current=a?:break
+                    // A virtual row selection can change a sibling action.
+                    // Read the current accessibility state, not the first
+                    // query's cached pre-selection node.
+                    if(!current.refresh())break
                     if(current.isClickable && current.isEnabled && current.isVisibleToUser){
                         hit=current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                         if(!hit){
@@ -227,7 +231,8 @@ class CommercialStatementFlowDeviceTest{
     @Test fun sameWholesalerSeesOnlyOwnSellerShipment(){
         signInFixture("statement-supplier@example.invalid")
         ActivityScenario.launch<NativeMainActivity>(pageIntent("seller-tax-invoices")).use{
-            shows("INV-QA-045-SUP");click("INV-QA-046-SUP");click("ইনভয়েস দেখুন")
+            shows("INV-QA-045-SUP");click("ইনভয়েস দেখুন");shows("বিস্তারিত দেখতে একটি চালান বেছে নিন।")
+            click("INV-QA-046-SUP");click("ইনভয়েস দেখুন")
             shows("৳১২.২৫");scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ")
             shows("goods-A");menu("রসিদের পেমেন্ট অবস্থা")
             scrollTo("আপনার এসক্রো থেকে ছাড়া");assertTrue(nodes("সফল প্রাপ্তি").isEmpty())

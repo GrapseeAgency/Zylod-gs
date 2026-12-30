@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -89,6 +90,7 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
     val l=statementLabels()
     var panel by rememberSaveable {mutableStateOf("list")}
     var selected by rememberSaveable{mutableStateOf<String?>(null)}
+    var needsChoice by remember{mutableStateOf(false)}
     var draft by rememberSaveable{mutableStateOf("all")}
     val scroll=rememberLazyListState()
     val selectedRow=s.rows.find{it.id==selected}
@@ -114,7 +116,15 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
             when(panel){
                 "filter"->StatementButton(l.t("নির্বাচন করুন","Apply filter")){selected=null;vm.filter(draft,s.recent);panel="list"}
                 "record"->StatementButton(l.t("ফিরে যান","Go back")){panel="list"}
-                else->StatementButton(l.t("ইনভয়েস দেখুন","View invoice"),selectedRow!=null && s.error!=401 && s.error!=403){panel="record"}
+                else->StatementButton(l.t("ইনভয়েস দেখুন","View invoice")){
+                    // Keep one stable accessible action. Changing the color
+                    // to selected while Android still exposed the old
+                    // disabled action trapped a real tall supplier register.
+                    // Validate the active owner row again instead of opening
+                    // an arbitrary or no-longer-visible invoice.
+                    if(selectedRow!=null && s.error!=401 && s.error!=403){needsChoice=false;panel="record"}
+                    else needsChoice=true
+                }
             }
         }}
     }){insets->
@@ -161,10 +171,11 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
                 FilterChip(selected=s.status!="all",onClick=chooseFilter,label={Text(l.t("অন্যান্য","Other"))})
             }}
             if(s.recent)item{Text(l.t("গত ৩০ দিন, ঢাকা সময়","Last 30 days, Dhaka time"),style=MaterialTheme.typography.bodySmall)}
+            if(needsChoice && s.rows.isNotEmpty())item{StatementNotice(l.t("বিস্তারিত দেখতে একটি চালান বেছে নিন।","Choose a statement from the list to see its details."))}
             items(s.rows,key={it.id}){row->
                 val active=row.id==selected
                 Surface(shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)){
-                    Row(Modifier.fillMaxWidth().clickable(role=Role.RadioButton){selected=row.id}.heightIn(min=60.dp).padding(12.dp).testTag("statement-archive-row"),verticalAlignment=Alignment.CenterVertically){
+                    Row(Modifier.fillMaxWidth().selectable(selected=active,role=Role.RadioButton,onClick={selected=row.id;needsChoice=false}).heightIn(min=60.dp).padding(12.dp).testTag("statement-archive-row"),verticalAlignment=Alignment.CenterVertically){
                         RadioButton(selected=active,onClick=null);Spacer(Modifier.width(12.dp));Column{
                             Text(row.invoiceNumber,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Bold)
                             Text(l.money(row.grandTotal)+" · "+l.status(row.paymentStatus),style=MaterialTheme.typography.bodySmall)
