@@ -11,6 +11,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 
+import { bookingQuantity, BookingLedgerControls, type BookingLedgerPagination, type BookingLineBasis } from './seller-booking-ledger-controls';
+
 interface LedgerRow {
   id: string;
   orderNumber: string;
@@ -19,6 +21,7 @@ interface LedgerRow {
   date: string;
   productName: string;
   quantity: number;
+  purchaseBasis: BookingLineBasis;
   unitPrice: number;
   gross: number;
   commission: number | null;
@@ -28,7 +31,8 @@ interface LedgerRow {
 interface RevenueData {
   summary: {
     gross: number;
-    recognized: number;
+    grossLineValueBDT: number;
+    paidOrderLineValueBDT: number;
     commissionFees: number | null;
     deliveryDeductions: number | null;
     netRevenue: number | null;
@@ -36,16 +40,17 @@ interface RevenueData {
   };
   dailySeries: { date: string; gross: number }[];
   ledger: LedgerRow[];
+  pagination: BookingLedgerPagination;
 }
 
 const bdt = (n: number) =>
   `৳${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const fmtDay = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  new Date(iso).toLocaleDateString(undefined, { timeZone:'UTC', month: 'short', day: 'numeric' });
 
 const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  new Date(iso).toLocaleDateString(undefined, { timeZone:'UTC', year: 'numeric', month: 'short', day: 'numeric' });
 
 function paymentChip(status: string) {
   switch (status) {
@@ -80,6 +85,7 @@ const MAX_BAR_H = 64;
 export function RevenueBreakdownPagePage() {
   const navigate = useNavigationStore((state) => state.navigate);
   const goBack = useNavigationStore((state) => state.goBack);
+  const [page,setPage]=useState(1);
   const [data, setData] = useState<RevenueData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -90,7 +96,7 @@ export function RevenueBreakdownPagePage() {
     const run = async () => {
       try {
         setLoading(true);
-        const res = await fetch('/api/supplier/revenue');
+        const res = await fetch('/api/supplier/revenue?page='+page+'&limit=50');
         const json = await res.json().catch(() => null);
         if (!alive) return;
         if (res.status === 401) {
@@ -98,6 +104,7 @@ export function RevenueBreakdownPagePage() {
           setError('');
           setData(null);
         } else if (res.ok && json?.success && json?.data) {
+          if (page > Math.max(1, json.data.pagination.totalPages)) { setPage(Math.max(1,json.data.pagination.totalPages)); return; }
           setData(json.data as RevenueData);
           setError('');
           setAuthRequired(false);
@@ -117,9 +124,9 @@ export function RevenueBreakdownPagePage() {
     };
     run();
     return () => { alive = false; };
-  }, []);
+  }, [page]);
 
-  const peakGross = data ? Math.max(1, ...data.dailySeries.map((p) => p.gross)) : 1;
+  const peakGross = data ? data.dailySeries.reduce((m,p)=>Math.max(m,p.gross),1) : 1;
 
   return (
     <motion.div
@@ -187,16 +194,16 @@ export function RevenueBreakdownPagePage() {
           </Card>
         ) : data ? (
           <div className="space-y-6">
-            {/* Summary — real gross + recognized; honest "not available" for null fields */}
+            {/* Booked values and paid-status cohort, with unavailable settlements kept separate */}
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
               <Card className="border-l-4 border-l-primary shadow-sm dark:bg-gray-900 dark:border-gray-800">
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2 text-primary">
                     <DollarSign className="w-4 h-4" />
-                    <span className="text-xs font-medium">Gross Revenue</span>
+                    <span className="text-xs font-medium">Booked line value</span>
                   </div>
                   <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
-                    {bdt(data.summary.gross)}
+                    {bdt(data.summary.grossLineValueBDT)}
                   </p>
                   <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">all non-reversed order lines</p>
                 </CardContent>
@@ -205,12 +212,12 @@ export function RevenueBreakdownPagePage() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
                     <TrendingUp className="w-4 h-4" />
-                    <span className="text-xs font-medium">Recognized</span>
+                    <span className="text-xs font-medium">Paid-order line value</span>
                   </div>
                   <p className="mt-2 text-lg font-bold text-gray-900 dark:text-gray-100">
-                    {bdt(data.summary.recognized)}
+                    {bdt(data.summary.paidOrderLineValueBDT)}
                   </p>
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">paid orders only</p>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">on orders marked paid</p>
                 </CardContent>
               </Card>
               <Card className="shadow-sm col-span-2 md:col-span-1 dark:bg-gray-900 dark:border-gray-800">
@@ -222,7 +229,7 @@ export function RevenueBreakdownPagePage() {
                   <p className="mt-2 text-lg font-bold text-gray-400 dark:text-gray-500 dark:text-gray-400">
                     Not available yet
                   </p>
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">no fee ledger implemented</p>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">not measured in this report</p>
                 </CardContent>
               </Card>
             </div>
@@ -253,7 +260,7 @@ export function RevenueBreakdownPagePage() {
             {/* Daily gross chart — real series from ledger */}
             <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
               <CardHeader className="pb-2">
-                <CardTitle className="text-base dark:text-gray-100">Daily Gross Revenue</CardTitle>
+                <CardTitle className="text-base dark:text-gray-100">Daily booked line value (UTC)</CardTitle>
                 <CardDescription className="dark:text-gray-400 dark:text-gray-500">
                   Real order-line totals grouped by day
                 </CardDescription>
@@ -261,14 +268,14 @@ export function RevenueBreakdownPagePage() {
               <CardContent>
                 {data.dailySeries.length === 0 ? (
                   <p className="text-sm text-gray-400 py-6 text-center dark:text-gray-500 dark:text-gray-400">
-                    No revenue recorded yet — your daily breakdown will appear here once paid orders come in.
+                    No eligible order lines have been recorded.
                   </p>
                 ) : (
                   <>
                     <div
                       className="flex items-end gap-1 overflow-x-auto no-scrollbar"
                       role="img"
-                      aria-label="Daily gross revenue"
+                      aria-label="Daily booked line value (UTC)"
                     >
                       {data.dailySeries.map((p) => {
                         const h = Math.round((p.gross / peakGross) * MAX_BAR_H);
@@ -298,16 +305,16 @@ export function RevenueBreakdownPagePage() {
             {/* Ledger — real rows */}
             <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
               <CardHeader className="pb-2">
-                <CardTitle className="text-base dark:text-gray-100">Revenue Ledger</CardTitle>
+                <CardTitle className="text-base dark:text-gray-100">Booked order lines</CardTitle>
                 <CardDescription className="dark:text-gray-400 dark:text-gray-500">
-                  Every order line on your products (cancelled &amp; returned excluded)
+                  Your shipment lines, excluding cancelled and returned shipments
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 {data.ledger.length === 0 ? (
                   <div className="py-8 text-center space-y-2">
                     <Inbox className="h-8 w-8 text-gray-300 mx-auto dark:text-gray-600 dark:text-gray-400 dark:text-gray-500" />
-                    <p className="text-sm font-medium text-gray-700 dark:text-gray-300 dark:text-gray-200">No revenue lines yet</p>
+                    <p className="text-sm font-medium text-gray-700 dark:text-gray-300 dark:text-gray-200">No order lines yet</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 max-w-xs mx-auto">
                       Your ledger will appear here once buyers place orders on your products.
                     </p>
@@ -315,17 +322,17 @@ export function RevenueBreakdownPagePage() {
                 ) : (
                   <>
                     {/* Desktop table */}
-                    <div className="hidden md:block max-h-96 overflow-y-auto">
+                    <div className="hidden md:block max-h-96 overflow-auto">
                       <table className="w-full text-sm">
                         <thead className="sticky top-0 bg-white dark:bg-gray-900">
                           <tr className="text-left text-xs text-gray-500 border-b dark:text-gray-400 dark:text-gray-500 dark:border-gray-800">
                             <th className="py-2 pr-3 font-medium">Date</th>
                             <th className="py-2 pr-3 font-medium">Order</th>
                             <th className="py-2 pr-3 font-medium">Product</th>
-                            <th className="py-2 pr-3 font-medium text-right">Qty</th>
+                            <th className="py-2 pr-3 font-medium text-right">Quantity / basis</th>
                             <th className="py-2 pr-3 font-medium text-right">Unit Price</th>
-                            <th className="py-2 pr-3 font-medium text-right">Gross</th>
-                            <th className="py-2 pr-3 font-medium">Payment</th>
+                            <th className="py-2 pr-3 font-medium text-right">Line value</th>
+                            <th className="py-2 pr-3 font-medium">Order payment</th>
                             <th className="py-2 font-medium">Fulfillment</th>
                           </tr>
                         </thead>
@@ -338,7 +345,7 @@ export function RevenueBreakdownPagePage() {
                               </td>
                               <td className="py-2.5 pr-3 font-mono text-xs">{r.orderNumber}</td>
                               <td className="py-2.5 pr-3 truncate max-w-[180px]">{r.productName}</td>
-                              <td className="py-2.5 pr-3 text-right">{r.quantity}</td>
+                              <td className="py-2.5 pr-3 text-right">{bookingQuantity(r.quantity,r.purchaseBasis)}</td>
                               <td className="py-2.5 pr-3 text-right">{bdt(r.unitPrice)}</td>
                               <td className="py-2.5 pr-3 text-right font-semibold whitespace-nowrap">{bdt(r.gross)}</td>
                               <td className="py-2.5 pr-3">{paymentChip(r.paymentStatus)}</td>
@@ -364,7 +371,7 @@ export function RevenueBreakdownPagePage() {
                             <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Date</span>
                             <span className="text-right">{fmtDate(r.date)}</span>
                             <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500">Quantity</span>
-                            <span className="text-right">{r.quantity} @ {bdt(r.unitPrice)}</span>
+                            <span className="text-right">{bookingQuantity(r.quantity,r.purchaseBasis)} @ {bdt(r.unitPrice)}</span>
                           </div>
                           <div className="flex flex-wrap gap-2 pt-1">
                             {paymentChip(r.paymentStatus)}
@@ -377,6 +384,7 @@ export function RevenueBreakdownPagePage() {
                 )}
               </CardContent>
             </Card>
+            <BookingLedgerControls pagination={data.pagination} change={setPage}/>
           </div>
         ) : null}
       </main>

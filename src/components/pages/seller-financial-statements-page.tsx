@@ -12,6 +12,8 @@ import {
 } from '@/components/ui/tooltip';
 import { PageLoader } from '@/components/ui/page-loader'
 
+import { bookingQuantity, BookingLedgerControls, type BookingLedgerPagination, type BookingLineBasis } from './seller-booking-ledger-controls';
+
 interface LedgerRow {
   id: string;
   orderNumber: string;
@@ -20,6 +22,7 @@ interface LedgerRow {
   date: string;
   productName: string;
   quantity: number;
+  purchaseBasis: BookingLineBasis;
   unitPrice: number;
   gross: number;
   commission: number | null;
@@ -29,7 +32,8 @@ interface LedgerRow {
 interface RevenueData {
   summary: {
     gross: number;
-    recognized: number;
+    grossLineValueBDT: number;
+    paidOrderLineValueBDT: number;
     commissionFees: number | null;
     deliveryDeductions: number | null;
     netRevenue: number | null;
@@ -37,6 +41,7 @@ interface RevenueData {
   };
   dailySeries: { date: string; gross: number }[];
   ledger: LedgerRow[];
+  pagination: BookingLedgerPagination;
 }
 
 const bdt = (n: number) =>
@@ -71,11 +76,12 @@ function fulfillmentChip(status: string) {
 }
 
 const fmtDay = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  new Date(iso).toLocaleDateString(undefined, { timeZone:'UTC', month: 'short', day: 'numeric' });
 
 export function SellerFinancialStatementsPagePage() {
   const navigate = useNavigationStore((state) => state.navigate);
   const goBack = useNavigationStore((state) => state.goBack);
+  const [page,setPage]=useState(1);
   const [data, setData] = useState<RevenueData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -86,13 +92,14 @@ export function SellerFinancialStatementsPagePage() {
     const fetchRevenue = async () => {
       try {
         setLoading(true);
-        const res = await fetch('/api/supplier/revenue');
+        const res = await fetch('/api/supplier/revenue?page='+page+'&limit=50');
         const json = await res.json().catch(() => null);
         if (!alive) return;
         if (res.status === 401) {
           setAuthRequired(true);
           setError('');
         } else if (res.ok && json?.success && json?.data) {
+          if (page > Math.max(1, json.data.pagination.totalPages)) { setPage(Math.max(1,json.data.pagination.totalPages)); return; }
           setData(json.data);
           setError('');
           setAuthRequired(false);
@@ -108,7 +115,7 @@ export function SellerFinancialStatementsPagePage() {
     };
     fetchRevenue();
     return () => { alive = false; };
-  }, []);
+  }, [page]);
 
   const maxGross = data?.dailySeries?.reduce((m, d) => Math.max(m, d.gross), 0) ?? 0;
   const recentSeries = data?.dailySeries?.slice(-14) ?? [];
@@ -147,15 +154,15 @@ export function SellerFinancialStatementsPagePage() {
           </Card>
         ) : data ? (
           <>
-            {/* Summary — gross is recorded order-line truth; recognized is actually-paid money */}
+            {/* Summary of eligible shipments and paid-status orders, not money received */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <Card className="border-none shadow-sm dark:bg-gray-800">
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2 text-primary">
                     <TrendingUp className="w-4 h-4" />
-                    <span className="text-xs font-medium">Gross revenue</span>
+                    <span className="text-xs font-medium">Booked line value</span>
                   </div>
-                  <p className="mt-2 text-lg md:text-xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="revenue-gross">{bdt(data.summary.gross)}</p>
+                  <p className="mt-2 text-lg md:text-xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="revenue-gross">{bdt(data.summary.grossLineValueBDT)}</p>
                   <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">all recorded order lines</p>
                 </CardContent>
               </Card>
@@ -163,10 +170,10 @@ export function SellerFinancialStatementsPagePage() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
                     <BadgeCheck className="w-4 h-4" />
-                    <span className="text-xs font-medium">Recognized</span>
+                    <span className="text-xs font-medium">Paid-order line value</span>
                   </div>
-                  <p className="mt-2 text-lg md:text-xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="revenue-recognized">{bdt(data.summary.recognized)}</p>
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">orders actually paid</p>
+                  <p className="mt-2 text-lg md:text-xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="revenue-recognized">{bdt(data.summary.paidOrderLineValueBDT)}</p>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">on orders marked paid</p>
                 </CardContent>
               </Card>
               {(
@@ -185,13 +192,13 @@ export function SellerFinancialStatementsPagePage() {
                             <HelpCircle className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
                           </TooltipTrigger>
                           <TooltipContent side="top" className="text-xs max-w-48">
-                            The platform has no fee ledger yet — this number is never invented.
+                            This order-line report does not measure fees or cash settlement.
                           </TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
                     </div>
                     <p className="mt-2 text-lg md:text-xl font-bold text-gray-400 dark:text-gray-500 dark:text-gray-400" title="Not tracked yet">—</p>
-                    <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">not tracked yet</p>
+                    <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">not measured here</p>
                   </CardContent>
                 </Card>
               ))}
@@ -201,7 +208,7 @@ export function SellerFinancialStatementsPagePage() {
             {recentSeries.length > 0 && (
               <Card className="border-none shadow-sm dark:bg-gray-800">
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base dark:text-white">Daily gross · last {recentSeries.length} recorded days</CardTitle>
+                  <CardTitle className="text-base dark:text-white">Daily booked lines (UTC) · last {recentSeries.length} recorded days</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="flex items-end gap-1.5 h-32" data-testid="revenue-daily-chart">
@@ -226,7 +233,7 @@ export function SellerFinancialStatementsPagePage() {
               <Card className="border-dashed dark:bg-gray-800">
                 <CardContent className="p-10 text-center space-y-2">
                   <Inbox className="w-10 h-10 text-gray-300 mx-auto" />
-                  <p className="text-sm font-medium text-gray-700 dark:text-gray-300 dark:text-gray-200">No revenue recorded yet</p>
+                  <p className="text-sm font-medium text-gray-700 dark:text-gray-300 dark:text-gray-200">No order lines recorded yet</p>
                   <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
                     Order lines on your products will appear here the moment buyers order them.
                   </p>
@@ -235,19 +242,19 @@ export function SellerFinancialStatementsPagePage() {
             ) : (
               <Card className="border-none shadow-sm dark:bg-gray-800">
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base dark:text-white">Revenue ledger · {data.ledger.length} line{data.ledger.length === 1 ? '' : 's'}</CardTitle>
+                  <CardTitle className="text-base dark:text-white">Booked order lines · {data.pagination.total} line{data.pagination.total === 1 ? '' : 's'}</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <div className="max-h-96 overflow-y-auto">
+                  <div className="max-h-96 overflow-auto">
                     <table className="w-full text-sm">
                       <thead className="sticky top-0 bg-white dark:bg-gray-900 dark:bg-gray-800">
                         <tr className="text-left text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 border-b">
                           <th className="py-2 pr-3 font-medium">Date</th>
                           <th className="py-2 pr-3 font-medium">Order</th>
                           <th className="py-2 pr-3 font-medium">Product</th>
-                          <th className="py-2 pr-3 font-medium text-right">Qty</th>
-                          <th className="py-2 pr-3 font-medium text-right">Gross</th>
-                          <th className="py-2 pr-3 font-medium">Payment</th>
+                          <th className="py-2 pr-3 font-medium text-right">Quantity / basis</th>
+                          <th className="py-2 pr-3 font-medium text-right">Line value</th>
+                          <th className="py-2 pr-3 font-medium">Order payment</th>
                           <th className="py-2 font-medium">Fulfillment</th>
                         </tr>
                       </thead>
@@ -257,7 +264,7 @@ export function SellerFinancialStatementsPagePage() {
                             <td className="py-2.5 pr-3 text-xs whitespace-nowrap">{fmtDay(row.date)}</td>
                             <td className="py-2.5 pr-3 font-mono text-xs">{row.orderNumber}</td>
                             <td className="py-2.5 pr-3 max-w-40 truncate" title={row.productName}>{row.productName}</td>
-                            <td className="py-2.5 pr-3 text-right tabular-nums">{row.quantity}</td>
+                            <td className="py-2.5 pr-3 text-right tabular-nums">{bookingQuantity(row.quantity,row.purchaseBasis)}</td>
                             <td className="py-2.5 pr-3 text-right font-semibold tabular-nums whitespace-nowrap">{bdt(row.gross)}</td>
                             <td className="py-2.5 pr-3">{paymentChip(row.paymentStatus)}</td>
                             <td className="py-2.5">{fulfillmentChip(row.fulfillmentStatus)}</td>
@@ -267,11 +274,12 @@ export function SellerFinancialStatementsPagePage() {
                     </table>
                   </div>
                   <p className="mt-3 text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                    Commission and net columns arrive when the platform has a real fee ledger — they are never estimated.
+                    Fees and net receipts are not measured by order lines.
                   </p>
                 </CardContent>
               </Card>
             )}
+            <BookingLedgerControls pagination={data.pagination} change={setPage}/>
           </>
         ) : null}
       </main>
