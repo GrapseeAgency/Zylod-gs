@@ -69,10 +69,12 @@ data class HomeUiState(
     val categories: List<CategoryDto> = emptyList(),
     val deals: List<ProductDto> = emptyList(),
     val dealsRaw: List<com.zylod.wholesale.data.api.DealDto> = emptyList(),
+    val offerProgram:HomeOffersAvailability=HomeOffersAvailability.Unknown,
     val products: List<ProductDto> = emptyList(),
     val stats: StatsDto? = null,
     val loadingMore: Boolean = false,
     val canLoadMore: Boolean = false,
+    val appendFailed:Boolean=false,
     /** Visible rows are SAVED data, not a live fetch. */
     val offline: Boolean = false,
     // t297 — front-door parity state.
@@ -143,7 +145,7 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         resolvedBase = null
         bindOrigin(attempt, ServerConfig.cached(appContext))
         _state.update { it.copy(loading = !productsKnown && !categoriesKnown, loadingMore = false,
-            error = null, canLoadMore = false, suggestions = emptyList(), suggestionsLoading = false) }
+            error = null, canLoadMore = false,appendFailed=false, suggestions = emptyList(), suggestionsLoading = false) }
         refreshJob = viewModelScope.launch { fetchFirstPage(attempt) }
     }
 
@@ -293,13 +295,13 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
     /** Auto-append (guarded: one fetch in flight, in-range pages only). */
     fun loadMore() {
         val s = _state.value
-        if (s.loading || s.loadingMore || s.error != null || !s.canLoadMore) return
+        if (s.loading || s.loadingMore || s.error != null || (!s.canLoadMore && !s.appendFailed)) return
         if (page == 0 || page >= totalPages) return
         val base = resolvedBase ?: return
         val attempt = origin.generation
         if (!current(attempt, base)) return
         val next = page + 1
-        _state.update { it.copy(loadingMore = true) }
+        _state.update { it.copy(loadingMore = true,appendFailed=false) }
         paginationJob = viewModelScope.launch { fetchPage(attempt, base, next) }
     }
 
@@ -398,11 +400,11 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
             coroutineScope {
                 val b = async { safeCall { client.banners() } }
                 val c = async { safeCall { client.categories() } }
-                val d = async { safeCall { client.flashDeals() } }
+                val d = async { safeCall { ApiClient.retrofit(base).create(com.zylod.wholesale.data.api.HomeOffersReadApi::class.java).offers() } }
                 val p = async { safeCall { client.products(page = 1) } }
                 val categories = knownHomeRows(c.await()) { it.id to it.name }?.take(12)
                 val productEnvelope = p.await()
-                val products = knownHomeRows(productEnvelope) { it.id to it.name }
+                val products = productEnvelope?.takeIf{it.pagination?.let{meta->meta.page==1 && meta.limit==20 && meta.totalPages>=0}==true}?.let{knownHomeRows(it){p->p.id to p.name}}
                 if (!current(attempt, base)) return@coroutineScope
                 if (categories == null && products == null) {
                     degrade(attempt, "Can't reach Zylod servers. Check your connection and retry.")
@@ -421,10 +423,12 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
                     offline = products == null || categories == null,
                     error = if (products == null && !productsKnown) "Products could not load. Try again." else null,
                 ) }
-                val freshDeals = d.await()?.takeIf { it.success }?.data?.all.orEmpty().take(8)
+                val offerRead=d.await()
+                val program=homeProgram(offerRead)
+                val freshDeals=if(program==HomeOffersAvailability.Paused)emptyList() else offerRead?.takeIf{it.success}?.data?.all.orEmpty().take(8)
                 val freshBanners = b.await()?.takeIf { it.success }?.data?.banners.orEmpty()
                 if (!current(attempt, base)) return@coroutineScope
-                _state.update { it.copy(banners = freshBanners, dealsRaw = freshDeals) }
+                _state.update { it.copy(banners = freshBanners, dealsRaw = freshDeals,offerProgram=program) }
                 if (products != null && categories != null) {
                     persistSnapshot(attempt, base, HomeSnapshot(freshBanners, categories, freshDeals, products))
                 }
@@ -449,11 +453,11 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
             totalPages = pagination.totalPages
             val seen = _state.value.products.mapTo(HashSet()) { it.id }
             val merged = _state.value.products + incoming.filter { seen.add(it.id) }
-            _state.update { it.copy(loadingMore = false, products = merged, canLoadMore = page < totalPages) }
+            _state.update { it.copy(loadingMore = false,appendFailed=false, products = merged, canLoadMore = page < totalPages) }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
-            if (current(attempt, base)) _state.update { it.copy(loadingMore = false, offline = true, canLoadMore = false) }
+            if (current(attempt, base)) _state.update { it.copy(loadingMore = false,appendFailed=true, canLoadMore = false) }
         }
     }
 

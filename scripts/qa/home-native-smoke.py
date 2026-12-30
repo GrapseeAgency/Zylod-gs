@@ -1219,7 +1219,7 @@ try:
     return_home()
     record("PASS real Wholesale menu routes to actual catalog; bulk/RFQ entries retained")
     hero=visible_product_tag("home-hero-")
-    tap(hero)
+    tap(hero);tap(scroll_to_tag("home-banner-continue"))
     by_tag("native-browse-catalog")
     visible_product_tag("catalog-product-")
     return_home()

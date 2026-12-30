@@ -138,7 +138,7 @@ internal fun HomeContent(
                 }
             }
             if (state.categories.isNotEmpty()) item(key = "categories") { HomeCategoryRail(state.categories, openPage, narrow) }
-            if (!state.offline && (state.banners.isNotEmpty() || state.dealsRaw.isNotEmpty())) item(key = "hero") { HomeHero(state.banners, state.dealsRaw.isNotEmpty(), state.catalogOrigin, openPage) }
+            if (!state.offline && (state.banners.isNotEmpty() || state.dealsRaw.isNotEmpty())) item(key = "hero") { HomeHero(state.banners, state.dealsRaw.isNotEmpty(), state.offerProgram, state.catalogOrigin, openPage) }
             when {
                 state.loading -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().height(130.dp), contentAlignment = Alignment.Center) {
@@ -158,12 +158,20 @@ internal fun HomeContent(
                         }
                     }
                     if (state.products.isEmpty()) item(key = "empty") { CatalogError(if (state.offline) "No products to display. Try again." else "No products are available right now.", onRetry) }
+                    if(state.products.isNotEmpty())item(key="ranking-note"){
+                        Text(zText("ক্যাটালগে নথিভুক্ত মোট বিক্রির ক্রমে","Ordered by total recorded catalog sales"),color=p.muted,fontSize=11.sp)
+                    }
                     val first = state.products.take(columns * 4)
                     productGrid(first, columns, state, onToggleWish, openPage, narrow)
                     // Specialist tools stay discoverable without preceding products.
                     item(key = "search-tools") { HomeSearchTools(openPage) }
                     item(key = "services") { HomeQuickAccess(openPage) }
                     productGrid(state.products.drop(first.size), columns, state, onToggleWish, openPage, narrow)
+                    if(state.appendFailed)item(key="retry-page"){
+                        androidx.compose.material3.OutlinedButton(onClick=onLoadMore,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("home-retry-next-page")){
+                            Text(zText("পরের পৃষ্ঠা আবার লোড করুন","Retry the next page"))
+                        }
+                    }
                     if (state.loadingMore) item(key = "append") {
                         Box(Modifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(20.dp), color = p.red, strokeWidth = 2.dp)
@@ -323,7 +331,7 @@ private fun CategoryRailLabel(name: String, color: Color, weight: FontWeight) {
 
 private data class HeroSlide(val key: String, val title: String, val subtitle: String?, val image: String?, val pageId: String?, val query: String, val deals: Boolean = false)
 @Composable
-private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, catalogOrigin: String?, openPage: (String, String) -> Unit) {
+private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, program:HomeOffersAvailability,catalogOrigin: String?, openPage: (String, String) -> Unit) {
     val p = homePalette()
     val slides = remember(banners, hasDeals) {
         buildList {
@@ -339,7 +347,7 @@ private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, catalogOrigin:
         Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(15.dp)).background(p.hero)) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
                 val slide = slides.getOrNull(index) ?: return@HorizontalPager
-                HeroSlideCard(slide, compact, catalogOrigin, openPage)
+                HeroSlideCard(slide, compact, program,catalogOrigin, openPage)
             }
             if (slides.size > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 repeat(slides.size) { index ->
@@ -351,16 +359,18 @@ private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, catalogOrigin:
     }
 }
 @Composable
-private fun HeroSlideCard(slide: HeroSlide, compact: Boolean, catalogOrigin: String?, openPage: (String, String) -> Unit) {
+private fun HeroSlideCard(slide: HeroSlide, compact: Boolean,program:HomeOffersAvailability, catalogOrigin: String?, openPage: (String, String) -> Unit) {
     val p = homePalette()
     val context = LocalContext.current
     val url = remember(catalogOrigin, slide.image) { resolveHomeImage(slide.image, catalogOrigin) }
-    val target = slide.pageId?.takeIf(String::isNotBlank)
+    val target=remember(slide.pageId,slide.query,program){homeBannerPlan(slide.pageId,slide.query,program)}
+    var reviewing by remember(slide.key,target){mutableStateOf(false)}
+    if(reviewing && target!=null)HomeBannerDestination(slide.title,target,{reviewing=false},{reviewing=false;openPage(target.page,target.query)})
     // The real linked banner is the full accessible touch target; the
     // reference's small visual Shop Now capsule does not shrink the hit area.
     val dealsHeadline = zText("পাইকারি অফার","Wholesale Deals for Your Business")
     val banner = if (target != null) Modifier.fillMaxSize().testTag("home-hero-" + slide.key).clickable(role = Role.Button,
-        onClickLabel = zText("অফার দেখুন","Shop now")) { openPage(target, slide.query) } else Modifier.fillMaxSize()
+        onClickLabel = zText("ব্যানারের গন্তব্য দেখুন","Review banner destination")) { reviewing=true } else Modifier.fillMaxSize()
     Box(banner) {
         Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.49f)) {
             if (slide.deals) Image(painterResource(R.drawable.home_wholesale_warehouse), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
