@@ -2,7 +2,15 @@
 
 This documentation-only evidence record uses the same original 46 acceptance gates (35 core web launch gates) from the [wholesale completion audit](wholesale-completion-audit.md) and [earlier remediation ledger](wholesale-launch-remediation.md). Code/test progress is not an unrestricted live launch certificate.
 
-## Exact verified web candidate: 30 December 2026
+## Verified integrated candidate and subsequent local application checks: 30 December 2026
+
+**Integrated evidence is pinned to a completed run.** [`9dd0da3d`](https://github.com/GrapseeAgency/Zylod-gs/commit/9dd0da3d0288201363b22c6d365a65f2e3ded808) passed [web-ci 52719801330 / job 163162560766](https://github.com/GrapseeAgency/Zylod-gs/actions/runs/52719801330/job/163162560766): clean checkout/candidate identity, TypeScript, lint, production Next.js build, isolated production HTTP launch guards and evidence upload. The [build/evidence archive](https://github.com/GrapseeAgency/Zylod-gs/actions/runs/52719801330/artifacts/18227864870) was 25,973,404 bytes; the job recorded SHA-256 `d303ace90835d7d6d7725338a4bdf7351b9cbafe74516f55a620399735d2f20f`. This is not a deployment. A canceled or pending workflow on a newer commit does not inherit this green run.
+
+**Additional local evidence, not additional passed gates.** Browser and disposable-database checks cover [current wishlist quantities/terms](buyer-wishlist-terms.md), [product comparison](catalog-commercial-comparison.md), [atomic saved-to-cart](saved-cart-transfer.md), [cart-to-saved](cart-to-saved-transfer.md), [bulk wishlist purchases](bulk-wishlist-buying.md), and the independent [catalog bulk builder](catalog-bulk-builder.md). Two handler processes confirmed a single saved-line transfer. Actual 360/1280-pixel browser checks included stale SKU/pack/price refusal, an unchanged sibling succeeding, confirmed receipt after a lost response, and a later cart edit remaining intact. These tests do not prove all storefronts, all devices, live processing or the integrated status of later source commits.
+
+**Score unchanged:** core 24 passed, 10 partial, 1 unverified out of 35; all 46 obligations are 26 passed, 15 partial, 3 missing and 2 unverified. These categories describe the defined criteria and their evidence, not a percentage of total product engineering work. For gate 42, the real host and volume, approved retention, staged migration/restore and rollback still need operator verification. A migration or restore must run where the intended volume is actually mounted; a successful command in an unmounted build or pre-deploy environment says nothing about that database.
+
+## Previous exact web candidate on 30 December 2026
 
 At [e6831e8f](https://github.com/GrapseeAgency/Zylod-gs/commit/e6831e8f3e01a309c871352d26c3f087541494d7), [web-ci job 163138201373](https://github.com/GrapseeAgency/Zylod-gs/actions/runs/52712526211/job/163138201373) passed exact-checkout identity, TypeScript, ESLint, the production Next.js build and the isolated HTTP launch guards. GitHub recorded [build/evidence artifact 18225765453](https://github.com/GrapseeAgency/Zylod-gs/actions/runs/52712526211/artifacts/18225765453), archive SHA-256 `885ad865e86e98c7b3c5b373b5598d6190cd9ae75f97190dfce6b4c4f4f76bb9`. Later main commits do not inherit this result. This is neither a deployment nor Android device evidence.
 
