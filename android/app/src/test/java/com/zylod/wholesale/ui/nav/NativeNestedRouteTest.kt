@@ -15,4 +15,13 @@ class NativeNestedRouteTest {
             assertTrue(retainsNativeParent("native/{pageId}",parent,page,query))
         assertFalse(retainsNativeParent("native/{pageId}","sample-orders","my-samples",""))
     }
+
+    @Test fun actualWalletParentsOnly(){
+        val route="native/{pageId}?params={params}"
+        assertTrue(retainsNativeParent(route,"transaction-history","transaction-detail","id=qa-wallet"))
+        assertFalse(retainsNativeParent(route,"transaction-history","transaction-detail","id="))
+        assertTrue(retainsNativeParent(route,"transaction-detail","submit-ticket","walletDraft=bb4729ef-380f-481c-9cc9-c5fd297ec0cf"))
+        assertFalse(retainsNativeParent(route,"transaction-detail","submit-ticket",""))
+        assertFalse(retainsNativeParent(route,"settings","submit-ticket","walletDraft=bb4729ef-380f-481c-9cc9-c5fd297ec0cf"))
+    }
 }
