@@ -612,9 +612,7 @@ fun ZylodRoot() {
             }
             composable("forgot-password") {
                 ForgotPasswordScreen(
-                    onProceedToOtp = { email ->
-                        navController.navigate("otp/reset/${Uri.encode(email)}") { launchSingleTop = true }
-                    },
+                    onHelp = { openPage("help-center", "") },
                     onBack = { navController.popBackStack() },
                 )
             }

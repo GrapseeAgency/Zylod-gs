@@ -141,6 +141,7 @@ class LanguageSettingsViewModel(private val appContext: Context) : ViewModel() {
                     return@launch
                 }
                 val lang = if (body.data?.language == "en") "en" else "bn"
+                if (body.data?.configured == true) com.zylod.wholesale.ui.theme.storeConfirmedLanguage(appContext, body.data?.language)
                 _state.update {
                     it.copy(loading = false, selectedLang = lang, configured = body.data?.configured == true)
                 }
@@ -176,7 +177,11 @@ class LanguageSettingsViewModel(private val appContext: Context) : ViewModel() {
                     _state.update { it.copy(savingLang = null, saveError = body?.error ?: "Saving your language failed.") }
                     return@launch
                 }
-                val confirmed = if (body.data?.language == "en") "en" else "bn"
+                val confirmed = body.data?.language?.takeIf { it == lang && it in setOf("bn", "en") }
+                if (confirmed == null) {
+                    _state.update { it.copy(savingLang = null, saveError = "The saved language was not confirmed. Refresh to check.") }; return@launch
+                }
+                com.zylod.wholesale.ui.theme.storeConfirmedLanguage(appContext, confirmed)
                 _state.update { it.copy(savingLang = null, selectedLang = confirmed, configured = true) }
             } catch (ce: CancellationException) {
                 throw ce

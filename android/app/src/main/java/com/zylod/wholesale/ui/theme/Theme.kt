@@ -86,7 +86,7 @@ fun ZylodTheme(
     } else {
         ZylodExtraColors(LightSuccess, LightOnSuccess, LightWarning, LightOnWarning)
     }
-    CompositionLocalProvider(LocalZylodExtra provides extra) {
+    CompositionLocalProvider(LocalZylodExtra provides extra, LocalZylodLanguage provides rememberZylodLanguage()) {
         MaterialTheme(
             colorScheme = scheme,
             typography = ZylodTypography,
