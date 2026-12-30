@@ -1,3 +1,4 @@
+import {saveStorefront,storefrontWriteFailure} from '@/lib/save-storefront-sections'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -102,37 +103,11 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: 'Supplier profile not found' }, { status: 404 })
     }
 
-    const updateData: Record<string, unknown> = {}
-    if (body.bannerUrl !== undefined) updateData.bannerUrl = body.bannerUrl
-    if (body.logoUrl !== undefined) updateData.logoUrl = body.logoUrl
-    if (body.theme !== undefined) updateData.theme = body.theme
-    if (body.layout !== undefined) updateData.layout = body.layout
-    if (body.font !== undefined) updateData.font = body.font
-    if (body.customSections !== undefined) updateData.customSections = body.customSections
-    if (body.showRatings !== undefined) updateData.showRatings = body.showRatings
-    if (body.showContactInfo !== undefined) updateData.showContactInfo = body.showContactInfo
-    if (body.showCategories !== undefined) updateData.showCategories = body.showCategories
-    if (body.showRecentOrders !== undefined) updateData.showRecentOrders = body.showRecentOrders
-
-    const customization = await db.sellerStoreCustomizations.upsert({
-      where: { supplierId: supplier.id },
-      create: {
-        supplierId: supplier.id,
-        bannerUrl: (body.bannerUrl as string) || null,
-        logoUrl: (body.logoUrl as string) || null,
-        theme: (body.theme as string) || 'default',
-        layout: (body.layout as string) || 'grid',
-        font: (body.font as string) || 'inter',
-        showRatings: body.showRatings !== undefined ? (body.showRatings as boolean) : true,
-        showContactInfo: body.showContactInfo !== undefined ? (body.showContactInfo as boolean) : true,
-        showCategories: body.showCategories !== undefined ? (body.showCategories as boolean) : true,
-        showRecentOrders: body.showRecentOrders !== undefined ? (body.showRecentOrders as boolean) : false,
-      },
-      update: updateData,
-    })
+    const customization=await saveStorefront(supplier.id,body)
 
     return NextResponse.json({ success: true, data: customization })
   } catch (error) {
+    const refusal=storefrontWriteFailure(error);if(refusal)return refusal
     console.error('Storefront PUT error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

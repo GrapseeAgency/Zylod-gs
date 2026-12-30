@@ -1,3 +1,4 @@
+import {saveStorefront,storefrontWriteFailure} from '@/lib/save-storefront-sections'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -187,19 +188,7 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = await request.json()
-    const {
-      bannerUrl,
-      logoUrl,
-      theme,
-      layout,
-      font,
-      customSections,
-      showRatings,
-      showContactInfo,
-      showCategories
-    } = body
-
-    let supplier = await db.supplierProfiles.findFirst({
+    const supplier = await db.supplierProfiles.findFirst({
       where: { userId: auth.user.id }
     })
 
@@ -214,34 +203,7 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
-    const custom = await db.sellerStoreCustomizations.upsert({
-      where: { supplierId: supplier.id },
-      create: {
-        supplierId: supplier.id,
-        bannerUrl,
-        logoUrl,
-        theme: theme || 'default',
-        layout: layout || 'grid',
-        font: font || 'inter',
-        customSections: typeof customSections === 'string' ? customSections : JSON.stringify(customSections || {}),
-        showRatings: showRatings ?? true,
-        showContactInfo: showContactInfo ?? true,
-        showCategories: showCategories ?? true
-      },
-      update: {
-        ...(bannerUrl !== undefined && { bannerUrl }),
-        ...(logoUrl !== undefined && { logoUrl }),
-        ...(theme !== undefined && { theme }),
-        ...(layout !== undefined && { layout }),
-        ...(font !== undefined && { font }),
-        ...(customSections !== undefined && {
-          customSections: typeof customSections === 'string' ? customSections : JSON.stringify(customSections)
-        }),
-        ...(showRatings !== undefined && { showRatings }),
-        ...(showContactInfo !== undefined && { showContactInfo }),
-        ...(showCategories !== undefined && { showCategories })
-      }
-    })
+    const custom=await saveStorefront(supplier.id,body)
 
     return NextResponse.json({
       success: true,
@@ -249,6 +211,7 @@ export async function PATCH(request: NextRequest) {
       message: 'Storefront updated successfully'
     })
   } catch (error) {
+    const refusal=storefrontWriteFailure(error);if(refusal)return refusal
     console.error('Storefront PATCH error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

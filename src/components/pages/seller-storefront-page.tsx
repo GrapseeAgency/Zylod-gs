@@ -1,6 +1,7 @@
 'use client';
 import {PublicListingCard,supplierCardData} from '@/components/supplier/public-listing-card'
 import {useWebLocale} from '@/lib/web-locale'
+import {PublicCompanyStory} from '@/components/supplier/store-company-story'
 import {StoreInquiryAction} from '@/components/supplier/store-inquiry-action'
 
 import React, { useEffect, useState } from 'react';
@@ -21,7 +22,7 @@ interface StorefrontData {
   verificationStatus?: string;
   ratingAvg?: number;
   ratingCount?: number;
-  storeCustomization?: { bannerUrl?: string | null; logoUrl?: string | null; theme?: string; layout?: string } | null;
+  storeCustomization?: { customSections?:string|null; bannerUrl?: string | null; logoUrl?: string | null; theme?: string; layout?: string } | null;
   products?: Record<string,unknown>[];
   _count?: { products?: number; supplierReviews?: number };
   // Task 96: the server-computed rollup of the Task-92 certification rail
@@ -234,7 +235,7 @@ function StorefrontBody({viewedSupplierId}:{viewedSupplierId:string}){
                 <TabsTrigger value="campaigns" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
                   <span className="flex items-center gap-1"><BadgePercent className="w-3.5 h-3.5" />Campaigns</span>
                 </TabsTrigger>
-                <TabsTrigger value="story" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none" onClick={() => navigate('store-story-about')}>Profile</TabsTrigger>
+                <TabsTrigger value="story" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">{t('Company profile')}</TabsTrigger>
               </TabsList>
             </div>
 
@@ -257,6 +258,10 @@ function StorefrontBody({viewedSupplierId}:{viewedSupplierId:string}){
                   <p className="text-xs text-muted-foreground">{t('Visible in this preview')}: {count(productCount)} / {count(data._count.products)}</p>
                   <Button type="button" variant="outline" className="min-h-11" onClick={()=>navigate('supplier-products',{supplierId:data.id!})}>{t('Browse the full supplier catalog')}</Button>
                 </div>}
+              </TabsContent>
+              <TabsContent value="story" className="mt-0 outline-none space-y-3">
+                {loading?<Skeleton className="h-28"/>:<PublicCompanyStory raw={data?.storeCustomization?.customSections} company={companyName}/>}
+                {!viewedSupplierId&&data?.id&&<Button type="button" variant="outline" onClick={()=>navigate('store-story-about')}>{t('Edit company profile')}</Button>}
               </TabsContent>
               <TabsContent value="featured" className="mt-0 outline-none">
                 {viewedSupplierId ? (

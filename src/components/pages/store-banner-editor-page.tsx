@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
+import {sectionObject,sectionSnapshot,type Sections} from '@/lib/storefront-sections'
 import { AccountGate } from '@/components/shared/account-gate'
 import {
   ArrowLeft, Image as ImageIcon, Plus, Trash2, Smartphone,
@@ -45,8 +46,13 @@ function sanitizeBanners(raw: unknown): BannerItem[] {
 }
 
 export function StoreBannerEditorPage() {
+  const owner=useAuthStore(s=>s.user?.id)
+  return <BannerEditor key={owner??'guest'}/>
+}
+function BannerEditor(){
   const { navigate } = useNavigationStore()
 
+  const [original,setOriginal]=useState<Sections|null>(null),[reload,setReload]=useState(0),[changedElsewhere,setChangedElsewhere]=useState(false)
   const [banners, setBanners] = useState<BannerItem[]>([])
   const [loadingSaved, setLoadingSaved] = useState(true)
   const [viewMode, setViewMode] = useState<'mobile' | 'desktop'>('desktop')
@@ -63,30 +69,19 @@ export function StoreBannerEditorPage() {
         const res = await fetch('/api/supplier/storefront')
         const json = await res.json()
         if (!mounted) return
-        if (res.ok && json.success && json.data) {
-          let parsed: unknown = null
-          try {
-            parsed = json.data.storeCustomization?.customSections
-              ? JSON.parse(json.data.storeCustomization.customSections)
-              : null
-          } catch {
-            parsed = null
-          }
-          const restored = sanitizeBanners(
-            parsed && typeof parsed === 'object' ? (parsed as { banners?: unknown }).banners : null
-          )
-          setBanners(restored)
-        }
-        // 401/404 → no store profile; editor simply starts empty
+        if(!res.ok||!json?.success||!json.data)throw Error('Could not load the saved banners. No changes can be published yet.')
+        const sections=sectionObject(json.data.storeCustomization?.customSections)
+        if(!sections)throw Error('Existing storefront sections could not be read.')
+        setOriginal(sections);setChangedElsewhere(false);setSaveError('');setBanners(sanitizeBanners(sections.banners))
       } catch (err) {
-        console.error('Failed to load saved banners:', err)
+        if(mounted){setOriginal(null);setSaveError(err instanceof Error?err.message:'Could not load saved banners.')}
       } finally {
         if (mounted) setLoadingSaved(false)
       }
     }
-    loadSaved()
+    setLoadingSaved(true);setOriginal(null);loadSaved()
     return () => { mounted = false }
-  }, [])
+  }, [reload])
 
   const addBanner = () => {
     setBanners(prev => [
@@ -105,6 +100,7 @@ export function StoreBannerEditorPage() {
   }
 
   const handleSave = useCallback(async () => {
+    if(!original||changedElsewhere||saving)return
     setSaveError('')
     setValidationError('')
 
@@ -122,16 +118,20 @@ export function StoreBannerEditorPage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          bannerUrl: kept[0]?.imageUrl || null,
+          bannerUrl: kept.find(b=>b.isActive&&b.imageUrl.trim())?.imageUrl||null,
+          expectedCustomSections:sectionSnapshot(original,['banners']),
           customSections: JSON.stringify({ banners: kept })
         })
       })
       const json = await res.json().catch(() => null)
-      if (res.ok && json?.success) {
+      const stored=json?.data&&sectionObject(json.data.customSections)
+      if (res.ok && json?.success && stored) {
+        setOriginal(stored)
         setSavedSuccess(true)
         setTimeout(() => setSavedSuccess(false), 3000)
       } else {
         // Real API error — surfaced verbatim, never masked as success
+        if(res.status===409)setChangedElsewhere(true)
         setSaveError(json?.error || `Save failed (HTTP ${res.status})`)
       }
     } catch (err) {
@@ -140,7 +140,7 @@ export function StoreBannerEditorPage() {
     } finally {
       setSaving(false)
     }
-  }, [banners])
+  }, [banners,original,changedElsewhere,saving])
 
   const hero = banners[0]
 
@@ -175,7 +175,7 @@ export function StoreBannerEditorPage() {
         <div className="flex items-center gap-2">
           <Button
             onClick={handleSave}
-            disabled={saving || loadingSaved}
+            disabled={saving || loadingSaved || !original || changedElsewhere}
             className="bg-primary hover:bg-primary/90 text-white text-xs sm:text-sm font-semibold h-9 px-4 flex items-center gap-1.5"
           >
             {saving ? (
@@ -200,7 +200,8 @@ export function StoreBannerEditorPage() {
         {(saveError || validationError) && (
           <div className="flex items-start gap-2 rounded-xl border border-red-900 bg-red-950/60 px-4 py-3">
             <AlertCircle className="w-4 h-4 text-red-400 mt-0.5 shrink-0" />
-            <p className="text-xs font-semibold text-red-300">{validationError || saveError}</p>
+            <div><p role="alert" className="text-xs font-semibold text-red-300">{validationError || saveError}</p>
+            {(!original||changedElsewhere)&&<Button variant="outline" onClick={()=>setReload(n=>n+1)}>{changedElsewhere?'Load saved banners and discard this draft':'Retry loading banners'}</Button>}</div>
           </div>
         )}
 

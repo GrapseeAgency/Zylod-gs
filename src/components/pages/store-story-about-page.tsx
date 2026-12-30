@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
+import {readStoreStory,sectionObject,sectionSnapshot,storyKeys,type Sections} from '@/lib/storefront-sections'
 import { AccountGate } from '@/components/shared/account-gate'
 import {
   ArrowLeft, Building2, Factory, Users, Globe2, Award,
@@ -30,6 +31,10 @@ interface CompanyStoryData {
 }
 
 export function StoreStoryAboutPage() {
+  const owner=useAuthStore(s=>s.user?.id)
+  return <StoryEditor key={owner??'guest'}/>
+}
+function StoryEditor(){
   const { navigate } = useNavigationStore()
 
   const [formData, setFormData] = useState<CompanyStoryData>({
@@ -45,6 +50,8 @@ export function StoreStoryAboutPage() {
     machineryList: []
   })
 
+  const [original,setOriginal]=useState<Sections|null>(null)
+  const [reload,setReload]=useState(0),[changedElsewhere,setChangedElsewhere]=useState(false)
   const [newMarket, setNewMarket] = useState('')
   const [newCert, setNewCert] = useState('')
   const [newMachine, setNewMachine] = useState('')
@@ -61,60 +68,44 @@ export function StoreStoryAboutPage() {
   const { isAuthenticated, user } = useAuthStore()
 
   useEffect(() => {
+    let active=true
     async function loadStory() {
       try {
         setLoading(true)
-        setLoadError(null)
+        setLoadError(null);setOriginal(null);setChangedElsewhere(false);setSaveError(null)
         const res = await fetch('/api/supplier/storefront')
+        if(!active)return
         if (res.status === 401 || res.status === 403) {
           setSessionExpired(true)
           return
         }
         if (!res.ok) {
-          setLoadError('Could not load your company story. Please try again later.')
+          setLoadError('Could not load your company story. Please try again later.');return
         }
         const data = await res.json()
         if (data.success && data.data) {
           const supplier = data.data
-          let customSections: any = {}
-          try {
-            if (supplier.customSections) {
-              customSections = typeof supplier.customSections === 'string' 
-                ? JSON.parse(supplier.customSections) 
-                : supplier.customSections
-            }
-          } catch {}
-
-          // Task 92: NO fabricated defaults. This page previously pre-filled
-          // 'ISO 9001:2015 / CE Compliant / RoHS / BSCI' and fake machinery
-          // lists for every supplier — the platform inventing trust claims.
-          // Empty means empty now; placeholders guide, nothing renders as a
-          // claim the supplier never wrote.
-          setFormData({
-            companyName: supplier.companyName || '',
-            foundedYear: customSections.foundedYear || '',
-            factorySizeSqFt: customSections.factorySizeSqFt || '',
-            workforceCount: customSections.workforceCount || '',
-            productionCapacityMonthly: customSections.productionCapacityMonthly || '',
-            mainExportMarkets: Array.isArray(customSections.mainExportMarkets) ? customSections.mainExportMarkets : [],
-            certifications: Array.isArray(customSections.certifications) ? customSections.certifications : [],
-            aboutBio: customSections.aboutBio || supplier.bio || '',
-            factoryPhotos: Array.isArray(customSections.factoryPhotos) ? customSections.factoryPhotos : [],
-            machineryList: Array.isArray(customSections.machineryList) ? customSections.machineryList : []
-          })
+          if(!active)return
+          const original=sectionObject(supplier.storeCustomization?.customSections)
+          const story=readStoreStory(supplier.storeCustomization?.customSections)
+          if(!original||!story){setLoadError('Stored company profile could not be read. No change was made.');return}
+          setOriginal(original);setFormData({...story,companyName:supplier.companyName||''})
           setLiveCertRollup(supplier.certificationRollup ?? null)
         }
       } catch (err) {
         console.error('Failed to load story:', err)
         setLoadError('Could not load your company story. Please try again later.')
       } finally {
-        setLoading(false)
+        if(active)setLoading(false)
       }
     }
-    loadStory()
-  }, [])
+    loadStory();return ()=>{active=false}
+  }, [reload,user?.id])
 
+  const prior=original&&readStoreStory(original)
+  const changed=prior?storyKeys.filter(k=>JSON.stringify(prior[k])!==JSON.stringify(formData[k])):[]
   const handleSave = async () => {
+    if(!original||!changed.length||changedElsewhere||saving)return
     try {
       setSaving(true)
       setSaveError(null)
@@ -122,22 +113,20 @@ export function StoreStoryAboutPage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          customSections: JSON.stringify({
-            foundedYear: formData.foundedYear,
-            factorySizeSqFt: formData.factorySizeSqFt,
-            workforceCount: formData.workforceCount,
-            productionCapacityMonthly: formData.productionCapacityMonthly,
-            mainExportMarkets: formData.mainExportMarkets,
-            certifications: formData.certifications,
-            aboutBio: formData.aboutBio,
-            factoryPhotos: formData.factoryPhotos,
-            machineryList: formData.machineryList
-          })
+          customSections:Object.fromEntries(changed.map(k=>[k,formData[k as keyof CompanyStoryData]])),
+          expectedCustomSections:sectionSnapshot(original,changed)
         })
       })
-      if (res.ok) {
+      const result=await res.json().catch(()=>null)
+      const persisted=result?.data&&sectionObject(result.data.customSections)
+      if (res.ok&&result?.success&&persisted) {
+        setOriginal(persisted)
+        const story=readStoreStory(persisted)
+        if(story)setFormData(v=>({...story,companyName:v.companyName}))
         setSavedSuccess(true)
         setTimeout(() => setSavedSuccess(false), 3000)
+      } else if(res.status===409){
+        setChangedElsewhere(true);setSaveError(result?.error||'The saved company profile has changed.')
       } else if (res.status === 401 || res.status === 403) {
         setSessionExpired(true)
       } else {
@@ -225,7 +214,7 @@ export function StoreStoryAboutPage() {
 
         <Button
           onClick={handleSave}
-          disabled={saving}
+          disabled={saving||loading||!original||!changed.length||changedElsewhere}
           className="bg-primary hover:bg-primary/90 text-white text-xs sm:text-sm font-semibold h-9 px-4 flex items-center gap-1.5 shadow-lg shadow-red-950/40"
         >
           {saving ? (
@@ -244,11 +233,12 @@ export function StoreStoryAboutPage() {
         </Button>
       </div>
 
-      <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+      <fieldset disabled={saving} className="min-w-0 max-w-4xl mx-auto px-4 py-6 space-y-6">
         {/* Real load/save errors */}
         {(loadError || saveError) && (
           <div className="rounded-xl border border-red-900 bg-red-950/60 px-4 py-3">
-            <p className="text-xs font-semibold text-red-300">{loadError || saveError}</p>
+            <p role="alert" className="text-xs font-semibold text-red-300">{loadError || saveError}</p>
+            {(changedElsewhere||loadError)&&<Button variant="outline" type="button" onClick={()=>setReload(n=>n+1)}>{changedElsewhere?'Load saved profile and discard this draft':'Retry loading profile'}</Button>}
           </div>
         )}
 
@@ -438,7 +428,7 @@ export function StoreStoryAboutPage() {
             </div>
           </CardContent>
         </Card>
-      </div>
+      </fieldset>
     </div>
   )
 }
