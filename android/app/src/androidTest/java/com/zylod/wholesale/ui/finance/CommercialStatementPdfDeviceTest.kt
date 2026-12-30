@@ -1,5 +1,6 @@
 package com.zylod.wholesale.ui.finance
 
+import com.zylod.wholesale.data.api.CommercialDocument
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -21,6 +22,14 @@ class CommercialStatementPdfDeviceTest {
             val rows=(1..140).map{"পাইকারি অর্ডার $it" to "মূল বান্ডিল (১২ পিস) · ৳১২.২৫"}
             val count=file.outputStream().use{writeStatementPdf(it,"পাইকারি অর্ডারের বিবরণী",rows,"এই বিবরণী ভ্যাট চালান নয়। QA FINAL LINE")}
             assertTrue(count>2)
+            val original=file.readBytes()
+            val selected=StatementPdfPayload(CommercialDocument(id="fixture"),true,count,original)
+            val preview=renderStatementPage(ctx.cacheDir,selected,count-1)
+            try { assertEquals(595,preview.width);assertEquals(842,preview.height) } finally { preview.recycle() }
+            val delivered=java.io.ByteArrayOutputStream()
+            selected.writeTo(delivered)
+            assertArrayEquals(original,delivered.toByteArray())
+            assertTrue(ctx.cacheDir.listFiles()?.none{it.name.startsWith("zylod-statement-preview-")}==true)
             ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use{fd->PdfRenderer(fd).use{pdf->
                 assertEquals(count,pdf.pageCount)
                 for(i in listOf(0,count-1))pdf.openPage(i).use{page->

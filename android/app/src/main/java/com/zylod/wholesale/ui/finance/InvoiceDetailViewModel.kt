@@ -18,24 +18,24 @@ internal class InvoiceDetailViewModel(private val context:Context,private val re
     private var job:Job?=null
     // The file picker may rotate the activity. Only a memory-held reviewed
     // document is exportable; no credential or commercial row enters a Bundle.
-    private var pendingExport:Pair<String,CommercialDocument>?=null
+    private var pendingExport:Pair<String,StatementPdfPayload>?=null
     private var recordSession:String?=null
     fun isCurrent(doc:CommercialDocument):Boolean =
         mutable.value.record===doc && recordSession!=null && recordSession==SessionManager.token()
-    fun beginExport(doc:CommercialDocument):Boolean{
+    fun beginExport(pdf:StatementPdfPayload):Boolean{
         val token=SessionManager.token()?:return false
-        if(!isCurrent(doc))return false
-        pendingExport=token to doc;return true
+        if(!isCurrent(pdf.document))return false
+        pendingExport=token to pdf;return true
     }
-    fun takeExport(reference:String,supplier:Boolean):Pair<String,CommercialDocument>?{
+    fun takeExport(reference:String,supplier:Boolean):Pair<String,StatementPdfPayload>?{
         val request=pendingExport;pendingExport=null
-        return request?.takeIf{it.first==SessionManager.token() && it.second.matches(reference,supplier)}
+        return request?.takeIf{it.first==SessionManager.token() && it.second.document.matches(reference,supplier)}
     }
     fun load(reference:String,supplier:Boolean){
         job?.cancel()
         recordSession=null
         val token=SessionManager.token()
-        if(pendingExport?.let{it.first!=token || !it.second.matches(reference,supplier)}==true)pendingExport=null
+        if(pendingExport?.let{it.first!=token || !it.second.document.matches(reference,supplier)}==true)pendingExport=null
         if(reference.isBlank() || token==null){mutable.value=DocumentState(error=if(reference.isBlank())404 else 401);return}
         mutable.value=DocumentState(loading=true)
         job=viewModelScope.launch{

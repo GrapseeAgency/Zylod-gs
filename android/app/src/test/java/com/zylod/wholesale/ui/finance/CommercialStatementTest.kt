@@ -33,6 +33,16 @@ class CommercialStatementTest {
         val own=full.copy(documentType="supplier_order_statement",releasedSupplierProceeds=0.0)
         assertTrue(bn.paymentFacts(own).none{it.first=="সফল প্রাপ্তি" || it.first=="নথিভুক্ত মূল্যের অবশিষ্ট"})
     }
+    @Test fun selectedPdfExportsFrozenBytes(){
+        val doc=CommercialDocument(id="order",currency="BDT",documentType="order_statement")
+        val bytes=byteArrayOf(1,2,3,4)
+        val pdf=StatementPdfPayload(doc,true,2,bytes)
+        bytes[0]=9
+        val exported=java.io.ByteArrayOutputStream()
+        pdf.writeTo(exported)
+        assertArrayEquals(byteArrayOf(1,2,3,4),exported.toByteArray())
+        assertEquals(2,pdf.pages);assertSame(doc,pdf.document)
+    }
     @Test fun scopedDocumentNeverTurnsParentPaidIntoReleasedProceeds(){
         val doc=CommercialDocument("rec","INV-1","ORD-1","supplier_order_statement","BDT",grandTotal=12.25,paymentStatus="paid",releasedSupplierProceeds=0.0)
         val facts=StatementLabels(false).facts(doc).toMap()

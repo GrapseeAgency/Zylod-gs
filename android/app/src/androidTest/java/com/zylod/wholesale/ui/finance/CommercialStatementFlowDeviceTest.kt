@@ -67,8 +67,6 @@ class CommercialStatementFlowDeviceTest{
     private fun filePicker()=chooser().let{it=="com.android.documentsui" || it=="com.google.android.documentsui"}
     @Test fun archiveFilterRecordReceiptsAndActualChosenPdf(){
         assertEquals(listOf("http://127.0.0.1:3000"),BuildConfig.SERVER_ENDPOINTS.toList())
-        val evidence=File(ctx.cacheDir,"qa-statement-images")
-        listOf("118-archive","118-01-filter","118-02-record","056-invoice","056-reconciliation","070-download","070-saved").forEach{File(evidence,"$it.png").delete()}
         val con=URL("http://127.0.0.1:3000/api/auth/login").openConnection() as HttpURLConnection
         try{
             con.requestMethod="POST";con.doOutput=true;con.connectTimeout=5000;con.readTimeout=5000
@@ -96,8 +94,13 @@ class CommercialStatementFlowDeviceTest{
             // No chooser or external recipient is opened just by reading a receipt.
             click("পর্যালোচনা শেষ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ")
             click("ইনভয়েস দেখুন");shows("পাইকারি অর্ডারের চালান");capture("056-invoice")
+            scrollTo("ইনভয়েসের পূর্ণ বিবরণ");click("ইনভয়েসের পূর্ণ বিবরণ");shows("INV-QA-003");capture("056-01-details")
             scrollTo("৳৩২.২৫");shows("সফল প্রাপ্তি");shows("৳১০.০০");capture("056-reconciliation")
+            click("ফিরে যান");scrollTo("ইনভয়েস প্রিভিউ ও শেয়ার");click("ইনভয়েস প্রিভিউ ও শেয়ার")
+            shows("গোপনীয়তা");capture("056-02-share-review");click("ফিরে যান")
             click("ইনভয়েস ডাউনলোড");shows("ফাইলের ধরন");capture("070-download")
+            click("ডাউনলোড প্রিভিউ");shows("INV-QA-003.pdf");scrollTo("পরের পৃষ্ঠা")
+            shows("আগের পৃষ্ঠা");capture("070-01-preview");click("ফিরে যান")
             click("পিডিএফ সংরক্ষণ");waitFor("system create-document picker"){filePicker()}
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("ফাইলের ধরন")
             assertTrue(nodes("পিডিএফ সংরক্ষিত হয়েছে").isEmpty())
@@ -118,6 +121,13 @@ class CommercialStatementFlowDeviceTest{
                 chooser().let{it=="android"||it.contains("intentresolver")||it.contains("resolver")}
             }
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        }
+        val missing=Intent(ctx,NativeMainActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .setData(Uri.parse("https://zylod.com/?page=order-invoice-download&orderId=qa-no-such-statement"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<NativeMainActivity>(missing).use{
+            shows("ডাউনলোড ব্যর্থ");shows("অর্ডারটি পাওয়া যায়নি।");capture("070-02-failure")
+            assertTrue(nodes("পিডিএফ সংরক্ষণ").isEmpty())
         }
     }
 }
