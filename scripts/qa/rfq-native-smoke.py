@@ -324,6 +324,27 @@ def find_tag(name,region="rfq-list-scroll",attempts=8):
             if found is not None:return found
             swipe(direction,region_bounds(region))
     return by_tag(name,20)
+def visible_exact_texts(texts, region, attempts=8):
+    # Compose can expose a clipped parent in the hierarchy when all of its
+    # actual values remain below the scroll viewport. Observe each exact
+    # label in the real scrollable region, not a matching parent/test tag.
+    pending=set(texts)
+    for direction in ("down","up"):
+        for _ in range(attempts+1):
+            nodes=ui()
+            area_node=next((n for n in nodes if tag(n)==region and n.get("scrollable")=="true"),None)
+            assert area_node is not None,"Actual scrolling region missing: "+region
+            left,top,right,bottom=node_bounds(area_node)
+            for n in nodes:
+                value=n.get("text","")
+                if value not in pending:continue
+                x1,y1,x2,y2=node_bounds(n)
+                if left<=x1<x2<=right and top+14<=y1<y2<=bottom-14:
+                    pending.remove(value)
+            if not pending:return
+            swipe(direction,(left,top,right,bottom))
+    raise AssertionError("Exact visible UI text missing in "+region+": "+", ".join(sorted(pending)))
+
 def enabled(n):return n.get("enabled")=="true"
 def action_enabled(n):return enabled(n) and n.get("clickable")=="true"
 def node_bounds(n):return tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
@@ -480,10 +501,27 @@ def check_partial_statement(b,single):
     has_text(receipt["convertedOrderNumber"])
     tap(await_enabled_tag("receiving-toggle","order-detail-scroll"))
     tap(await_enabled_tag("receiving-select-BANK","order-detail-scroll"))
-    find_tag("receiving-exact","order-detail-scroll");has_text("QA DISPOSABLE BANK");has_text("TEST-ACCOUNT-NOT-PAYABLE");has_text("Order reference: "+receipt["convertedOrderNumber"])
+    # Independently verify the actual disposable server response; never
+    # substitute expected labels for the device. The fixture is non-payable.
+    path="/api/orders/"+oid+"/payments/instructions"
+    bank=api(path+"?method=bank_transfer",b)["data"]
+    assert bank=={"orderId":oid,"orderNumber":receipt["convertedOrderNumber"],"method":"bank_transfer",
+                 "brand":None,"bankName":"QA DISPOSABLE BANK","receivingAccount":"TEST-ACCOUNT-NOT-PAYABLE",
+                 "reference":receipt["convertedOrderNumber"]}
+    assert api(path+"?method=mobile_banking&brand=Nagad",b,status=503)["code"]=="receiving_account_unavailable"
+    # Exact 80956040 device evidence: the result parent was only 22 pixels
+    # visible at the lower edge of the real scroll region. Polling a static
+    # screen could never reveal the three fields; scroll as a buyer would.
+    by_tag_texts = ("Bank: "+bank["bankName"],"Receiving account: "+bank["receivingAccount"],
+                    "Order reference: "+bank["reference"])
+    find_tag("receiving-exact","order-detail-scroll")
+    visible_exact_texts(by_tag_texts,"order-detail-scroll")
+    screenshot("12a-real-bank-receiving")
     tap(await_enabled_tag("receiving-select-NAGAD","order-detail-scroll"))
-    find_tag("receiving-error","order-detail-scroll");has_text("No receiving account is available for Nagad.")
-    assert not any("TEST-ACCOUNT-NOT-PAYABLE" in label(n) for n in ui()),"Previous method remained visible"
+    find_tag("receiving-error","order-detail-scroll")
+    visible_exact_texts(("No receiving account is available for Nagad.",),"order-detail-scroll")
+    assert not any(tag(n)=="receiving-exact" or "TEST-ACCOUNT-NOT-PAYABLE" in label(n) for n in ui()),"Previous method remained visible"
+    screenshot("12b-unconfigured-nagad")
     tap(await_enabled_tag("receiving-toggle","order-detail-scroll"))
     assert {p["id"]:(p.get("transactionId"),p["method"],p["amount"],p["status"]) for p in payments()}==old,"Viewing instructions wrote an intent"
     record("PASS viewing only fictional bank details then unconfigured Nagad shows no old account and creates no payment")
