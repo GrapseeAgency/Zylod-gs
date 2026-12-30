@@ -1,5 +1,6 @@
 'use client'
 import {useStatementArchive} from '@/hooks/use-statement-archive'
+import {StatementFreight,StatementFundsRecord,type StatementFunds} from '@/components/shared/statement-funds'
 import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
@@ -20,7 +21,7 @@ import {
 import { PageLoader } from '@/components/ui/page-loader'
 
 // Commercial document comes from the same authorized order statement as the printable view.
-interface MushakDoc {
+interface MushakDoc extends StatementFunds {
   invoiceNumber: string
   mushakNumber: string | null
   orderNumber: string
@@ -353,13 +354,14 @@ export function InvoiceManagementPage() {
 
               <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-neutral-800 text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
                 <div className="flex justify-between"><span>Subtotal</span><span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(mushakDoc.subtotal)}</span></div>
-                <div className="flex justify-between"><span>Shipping</span><span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(mushakDoc.shippingCost)}</span></div>
+                <StatementFreight statement={mushakDoc}/>
                 <div className="flex justify-between"><span>VAT</span><span>Not separately recorded</span></div>
                 <StatementAdjustments statement={mushakDoc}/>
                 <div className="flex justify-between items-baseline pt-1.5 border-t border-slate-200 dark:border-neutral-800">
                   <span className="font-bold text-slate-900 dark:text-neutral-100">{mushakDoc.documentType === "supplier_order_statement" ? "Shipment statement total (BDT)" : "Recorded charge (BDT)"}</span>
                   <span className="text-lg font-black text-primary">{formatPrice(mushakDoc.grandTotal)}</span>
                 </div>
+                <StatementFundsRecord statement={mushakDoc}/>
                 <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 pt-1">Payment method: {mushakDoc.paymentMethod || '—'} · status {mushakDoc.paymentStatus}.</p>
               </div>
             </div>

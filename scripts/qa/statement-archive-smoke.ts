@@ -34,9 +34,9 @@ try{
   const date=new Date('2025-05-01T12:01:00.000Z')
   const label=(i:number)=>'QA-'+String(i).padStart(3,'0')
   for(let i=1;i<=46;i++) {
-    const order=await db.orders.create({data:{id:label(i),orderNumber:label(i),buyerId:i===46?s.user.id:buyer.id,totalAmount:37.25,paymentStatus:i===1?'paid':i===2?'pending':i===3?'partial':'unpaid',createdAt:date,placedAt:date,subOrders:{create:[
+    const order=await db.orders.create({data:{id:label(i),orderNumber:label(i),buyerId:i===46?s.user.id:buyer.id,totalAmount:i===3?42.25:37.25,shippingFee:i===3?5:0,paymentStatus:i===1?'paid':i===2?'pending':i===3?'partial':'unpaid',createdAt:date,placedAt:date,subOrders:{create:[
       {supplierId:s.profile.id,subtotal:12.25,items:{create:{productId:a.id,variantId:option.id,quantity:1,unitPrice:12.25,totalPrice:12.25}}},
-      {supplierId:t.profile.id,subtotal:25,items:{create:{productId:b.id,quantity:1.25,unitPrice:20,totalPrice:25}}}
+      {supplierId:t.profile.id,subtotal:25,shippingCost:i===3?5:i===1?0:null,items:{create:{productId:b.id,quantity:1.25,unitPrice:20,totalPrice:25}}}
     ]}}})
     await db.$transaction(tx=>snapshotOrderFinancials(tx,order.id))
   }
@@ -49,6 +49,9 @@ try{
   for(const ship of legacy.shipments)for(const item of ship.items){delete item.baseUnit;delete item.bundleSize;delete item.variantSku;delete item.productSku}
   await db.orders.update({where:{id:label(4)},data:{financialSnapshot:JSON.stringify(legacy)}})
   await db.escrowAccounts.create({data:{orderId:label(1),buyerId:buyer.id,supplierId:t.profile.id,amount:25,status:'released'}})
+  // Recorded synthetic installment and unsuccessful attempts are not interchangeable.
+  await db.payments.createMany({data:[{orderId:label(3),method:'bank_transfer',amount:10,status:'success'},{orderId:label(3),method:'bank_transfer',amount:4,status:'pending'},{orderId:label(3),method:'bank_transfer',amount:2,status:'failed'}]})
+  const paymentsBefore=await db.payments.findMany({orderBy:{id:'asc'}})
   const [sellerToken,buyerToken]=await Promise.all([createSession(s.user.id),createSession(buyer.id)])
   const read=async(path:string,token=sellerToken)=>{const r=await fetch(new URL(path,server.url),{headers:{Authorization:'Bearer '+token}});return {status:r.status,...await r.json()}}
   const src='/api/invoices?scope=supplier'
@@ -69,9 +72,15 @@ try{
   const buyerInvoice=await read('/api/orders/QA-001/invoice',buyerToken),buyerReceipt=await read('/api/orders/QA-001/receipt',buyerToken)
   assert.deepEqual(buyerInvoice.data.items,buyerReceipt.data.items)
   const packed=buyerReceipt.data.items.find(x=>x.originalItem?.variantSku==='A-INDIGO'),weighed=buyerReceipt.data.items.find(x=>x.originalBasis?.baseUnit==='kg')
+  assert.deepEqual(buyerInvoice.data.freightEvidence,{includedAmount:0,quotedShipments:1,separateShipments:1})
+  assert.deepEqual(old.freightEvidence,{includedAmount:0,quotedShipments:0,separateShipments:1})
+  assert.equal(buyerInvoice.data.verifiedReceived,0);assert.equal(buyerInvoice.data.paymentStatus,'paid')
   assert.equal(packed.originalItem.productSku,'goods-A');assert.equal(packed.originalItem.variantLabel,'Shade: Indigo');assert.equal(packed.originalBasis.bundleSize,12);assert.equal(packed.quantity,1);assert.equal(packed.unitPrice,12.25)
   assert.equal(weighed.quantity,1.25);assert.equal(weighed.unitPrice,20);assert.equal(weighed.total,25)
   const unmapped=await read('/api/orders/QA-003/invoice',buyerToken),oldPack=await read('/api/orders/QA-004/receipt',buyerToken)
+  assert.deepEqual(unmapped.data.freightEvidence,{includedAmount:5,quotedShipments:1,separateShipments:1})
+  assert.equal(unmapped.data.total,42.25);assert.equal(unmapped.data.verifiedReceived,10);assert.equal(unmapped.data.verifiedRefunded,0);assert.equal(unmapped.data.balanceDue,32.25)
+  console.log('PASS: recorded ৳5 freight plus separate shipment; ৳42.25 charge, ৳10 successful receipt, ৳32.25 balance; pending/failed amounts excluded.')
   assert(unmapped.data.items.every(x=>x.originalItem===null&&x.originalBasis===null))
   assert(oldPack.data.items.every(x=>x.originalItem?.evidence==='order_time'&&x.originalBasis===null))
   assert.equal(oldPack.data.items.find(x=>x.originalItem?.variantLabel)?.originalItem.recordedSku,'A-INDIGO')
@@ -83,7 +92,7 @@ try{
   assert.equal((await read(src+'&before=bad&cursor=foo')).status,400)
   assert.equal((await read(src,buyerToken)).status,403)
   const fingerprint=()=>db.orders.findUniqueOrThrow({where:{id:label(1)},select:{financialSnapshot:true,checkoutReceipt:true,totalAmount:true}})
-  const before=await fingerprint();await read('/api/orders/QA-001/invoice?scope=supplier');await read(src+'&status=paid');assert.deepEqual(await fingerprint(),before);assert.equal(await db.payments.count(),0)
+  const before=await fingerprint();await read('/api/orders/QA-001/invoice?scope=supplier');await read(src+'&status=paid');assert.deepEqual(await fingerprint(),before);assert.deepEqual(await db.payments.findMany({orderBy:{id:'asc'}}),paymentsBefore)
   console.log('PASS: 46 tied-date statements; removed anchor; both unpaid statuses; whole-order paid with zero seller released; owned detail; immutable records; legacy 40 row shape.')
   if (process.argv.includes('--browser')) {
     // Optional local browser rehearsal is intentionally not a production endpoint.

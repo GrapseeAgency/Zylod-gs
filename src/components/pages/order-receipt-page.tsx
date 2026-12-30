@@ -1,4 +1,5 @@
 'use client'
+import {StatementFreight,StatementFundsRecord,type StatementFunds} from '@/components/shared/statement-funds'
 import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
@@ -15,7 +16,7 @@ import {
 /** Commercial order receipt from the authenticated statement API.
  * Print / Save PDF uses the browser; recorded order amounts and payment
  * status do not establish a statutory tax document or dispatch. */
-interface ApiReceipt {
+interface ApiReceipt extends StatementFunds {
   orderNumber: string
   orderDate: string
   paymentMethod: string
@@ -196,12 +197,10 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
             )}
           </div>
           <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">
-            {isPaid ? 'Payment recorded' : 'Payment not confirmed as received'}
+            Order payment status: {receipt.paymentStatus || 'not recorded'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-xs mx-auto">
-            {isPaid
-              ? 'Payment is recorded as received. See the order for its current fulfilment status.'
-              : 'This receipt reflects the recorded order payment status, not proof of payment.'}
+            See recorded receipts or supplier settlement below. This is not a payment request.
           </p>
         </div>
 
@@ -275,17 +274,13 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
               <span>Subtotal</span>
               <span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(receipt.subtotal)}</span>
             </div>
-            <div className="flex justify-between">
-              <span>Shipping (freight)</span>
-              <span className="font-semibold text-slate-900 dark:text-neutral-100">
-                {receipt.shipping > 0 ? formatPrice(receipt.shipping) : 'No recorded freight charge'}
-              </span>
-            </div>
+            <StatementFreight statement={receipt}/>
             <StatementAdjustments statement={receipt}/>
             <div className="pt-2 border-t border-slate-200 dark:border-neutral-800 flex justify-between items-baseline">
               <span className="text-base font-bold text-slate-900 dark:text-neutral-100">{receipt.documentType === "supplier_order_statement" ? "Supplier shipment statement total (BDT)" : "Total recorded charge (BDT)"}</span>
               <span className="text-2xl font-black text-primary">{formatPrice(receipt.total)}</span>
             </div>
+            <StatementFundsRecord statement={receipt}/>
             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed">
               Order statement only. Separately charged VAT is not recorded.
             </p>

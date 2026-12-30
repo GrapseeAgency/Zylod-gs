@@ -1,4 +1,5 @@
 'use client'
+import {StatementFreight,StatementFundsRecord,type StatementFunds} from '@/components/shared/statement-funds'
 import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
@@ -35,7 +36,7 @@ interface InvoiceApiCompany {
   email: string
   taxId: string
 }
-interface InvoiceApiData {
+interface InvoiceApiData extends StatementFunds {
   invoiceNumber: string
   orderNumber: string
   orderDate: string
@@ -323,10 +324,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
               <span>Subtotal</span>
               <span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(invoice.subtotal)}</span>
             </div>
-            <div className="flex justify-between">
-              <span>Shipping &amp; Handling</span>
-              <span className="font-semibold text-slate-900 dark:text-neutral-100">{formatPrice(invoice.shipping)}</span>
-            </div>
+            <StatementFreight statement={invoice}/>
             <StatementAdjustments statement={invoice}/>
 
             <div className="pt-2 border-t border-slate-200 dark:border-neutral-800 dark:border-neutral-700 flex justify-between items-baseline">
@@ -339,6 +337,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
           </div>
 
           {/* Payment info footnote — from the endpoint's real payment records */}
+          <StatementFundsRecord statement={invoice}/>
           <div className="pt-4 border-t border-slate-100 dark:border-neutral-800 text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 leading-relaxed space-y-2">
             <span className="font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500 dark:text-neutral-300 uppercase tracking-wider block mb-0.5">Order Payment Information</span>
             <p>

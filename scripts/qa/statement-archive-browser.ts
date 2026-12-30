@@ -62,6 +62,9 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
       await paid.getByRole('button',{name:l('Open statement','বিবরণী খুলুন')}).click()
       await page.locator('[data-commercial-statement-print]').waitFor()
       assert((await page.locator('[data-commercial-statement-print]').innerText()).includes('goods-A'));assert(!(await page.locator('[data-commercial-statement-print]').innerText()).includes('goods-B'))
+      const supplierFunds=await page.locator('[data-statement-funds]').innerText()
+      assert(supplierFunds.includes('Released from escrow to this supplier'));assert(!supplierFunds.includes('Successful receipts on record'))
+      assert((await page.locator('[data-statement-freight]').innerText()).includes('Separate freight is excluded from this charge for 1 shipment'))
       const line=page.locator('[data-statement-line]')
       assert.equal(await line.count(),1);assert((await line.innerText()).includes('Option SKU: A-INDIGO'));assert((await line.innerText()).includes('1 × bundle (12 pcs)'));assert(!(await line.innerText()).includes('OPT-TODAY'))
       assert(new URL(page.url()).searchParams.get('statementScope')==='supplier')
@@ -89,6 +92,9 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
       await p.goto(pageServer.url.origin+'/?page=order-receipt&orderId='+id)
       await p.locator('[data-statement-line]').first().waitFor()
       const sheet=p.locator('[data-commercial-statement-print]'),copy=await sheet.innerText()
+      const funds=await sheet.locator('[data-statement-funds]').innerText(),freight=await sheet.locator('[data-statement-freight]').innerText()
+      if(kind==='captured'){assert(funds.includes('Do not pay again based on this statement'));assert(!funds.includes('Balance against recorded charge'));assert(freight.includes('1 shipment has freight recorded in this charge'));assert(freight.includes('Separate freight is excluded from this charge for 1 shipment'))}
+      if(kind==='legacy'){assert(funds.includes('৳10.00')&&funds.includes('৳32.25'));assert(!funds.includes('৳4.00'));assert(freight.includes('৳5.00')&&freight.includes('Separate freight is excluded'));assert(!(await p.locator('body').innerText()).includes('Payment not confirmed as received'))}
       if(kind==='captured'){assert(copy.includes('1 × bundle (12 pcs)'));assert(copy.includes('1.25 × kg'));assert(copy.includes('Option SKU: A-INDIGO'));assert(!copy.includes('OPT-TODAY'))}
       else if(kind==='legacy'){assert(copy.includes('Original item identity not verified'));assert(copy.includes('Original purchase unit or pack not verified'));assert(!copy.includes('24 pcs'));assert(!copy.includes('OPT-TODAY'))}
       else{assert(copy.includes('Recorded SKU: A-INDIGO'));assert(copy.includes('Original purchase unit or pack not verified'));assert(!copy.includes('24 pcs'))}

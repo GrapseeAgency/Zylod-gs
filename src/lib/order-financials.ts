@@ -148,6 +148,7 @@ export async function buildFinancialStatement(order: FinancialOrder, supplierId:
     billTo: snapshot.buyer, shipTo: snapshot.buyer,
     shippingAddress: snapshot.buyer.address ? snapshot.buyer : null,
     items, itemsCount: items.length, buyerName: snapshot.buyer.businessName || snapshot.buyer.name,
+    freightEvidence:{includedAmount:shipping,quotedShipments:activeRows.filter(so=>so.shippingCost!==null).length,separateShipments:activeRows.filter(so=>so.shippingCost===null).length},
     subtotal, sellerGoods, shipping, shippingCost: shipping, shippingFee: shipping, discount, otherCharge, lineRoundingAdjustment,
     grandTotal: total, total, currency: 'BDT',
     status: order.paymentStatus, paymentStatus: order.paymentStatus,
