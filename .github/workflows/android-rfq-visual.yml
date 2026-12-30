@@ -4,6 +4,14 @@ on:
   push:
     branches: [main]
     paths:
+      # The native acceptance screen consumes the server quote/conversion
+      # contract. A backend-only change there still merits this focused run.
+      - 'src/app/api/rfq/**'
+      - 'src/app/api/supplier/rfqs/**'
+      - 'src/lib/rfq-revision-notice.ts'
+      - 'src/app/api/notifications/**'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/notifications/**'
+      - 'android/app/src/test/java/com/zylod/wholesale/ui/notifications/**'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/rfq/**'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/RfqApi.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/OrderDetailApi.kt'

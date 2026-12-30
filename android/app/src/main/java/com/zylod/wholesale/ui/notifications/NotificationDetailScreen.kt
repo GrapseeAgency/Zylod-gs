@@ -53,6 +53,9 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import retrofit2.Response
 import retrofit2.http.DELETE
+import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.data.api.UserProfileSeed
+import kotlinx.coroutines.Job
 import retrofit2.http.GET
 import retrofit2.http.Path
 
@@ -65,6 +68,13 @@ import retrofit2.http.Path
  * RouteOwnership (the same targetFor contract the feed's taps use).
  */
 @Serializable
+data class NoticeRelatedRecord(val id: String? = null, val subOrders: List<NoticeRelatedId> = emptyList())
+@Serializable
+data class NoticeRelatedId(val id: String? = null)
+@Serializable
+data class NoticeRelatedEnvelope(val success: Boolean = false, val data: NoticeRelatedRecord? = null)
+
+@Serializable
 data class NotificationDetailEnvelope(
     val success: Boolean = false,
     val data: NativeNotificationDto? = null,
@@ -76,6 +86,10 @@ interface NotificationDetailApi {
     @GET("api/notifications/{id}")
     suspend fun detail(@Path("id") id: String): Response<NotificationDetailEnvelope>
 
+    @GET("api/support/tickets/{id}") suspend fun buyerTicket(@Path("id") id: String): Response<NoticeRelatedEnvelope>
+    @GET("api/supplier/support/{id}") suspend fun supplierTicket(@Path("id") id: String): Response<NoticeRelatedEnvelope>
+    @GET("api/orders/{id}") suspend fun buyerOrder(@Path("id") id: String): Response<NoticeRelatedEnvelope>
+    @GET("api/supplier/orders/{id}") suspend fun supplierOrder(@Path("id") id: String): Response<NoticeRelatedEnvelope>
     @DELETE("api/notifications/{id}")
     suspend fun delete(@Path("id") id: String): Response<MarkReadResponse>
 }
@@ -87,6 +101,7 @@ data class NotificationDetailUiState(
     val errorMsg: String? = null,
     val notification: NativeNotificationDto? = null,
     val deleting: Boolean = false,
+    val destination: Pair<String,String>? = null,
 )
 
 class NotificationDetailViewModel(private val appContext: Context) : ViewModel() {
@@ -94,17 +109,50 @@ class NotificationDetailViewModel(private val appContext: Context) : ViewModel()
     private val _state = MutableStateFlow(NotificationDetailUiState())
     val state: StateFlow<NotificationDetailUiState> = _state.asStateFlow()
 
+    private var readJob: Job? = null
+
+    private suspend fun verifiedDestination(n: NativeNotificationDto, api: NotificationDetailApi): Pair<String,String>? {
+        if (n.recordedReference() != null) return null // render actual event evidence, not a generic page
+        val id = n.relatedId?.takeIf { it.isNotBlank() } ?: return null
+        val role = SessionManager.userJson()?.let { raw ->
+            runCatching { ApiClient.json.decodeFromString(UserProfileSeed.serializer(), raw).userType }.getOrNull()
+        }
+        if (role != "buyer" && role != "supplier") return null
+        val system = n.type == "system" || n.type == "ticket"
+        val order = n.type in setOf("order","order-update","payment","delivery")
+        if (!system && !order) return null
+        val result = try {
+            if (system) {
+                if (role == "buyer") api.buyerTicket(id) else api.supplierTicket(id)
+            } else {
+                if (role == "buyer") api.buyerOrder(id) else api.supplierOrder(id)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            return null
+        }
+        val actual = result.body()?.takeIf { result.isSuccessful && it.success }?.data?.takeIf { it.id == id } ?: return null
+        if (system) return (if (role == "buyer") "ticket-detail" else "seller-ticket-detail") to "id=$id"
+        val shipment = n.relatedShipmentId
+        if (shipment != null && actual.subOrders.none { it.id == shipment }) return null
+        return (if (role == "buyer") "order-detail" else "seller-order-detail") to
+            ("orderId=$id" + (shipment?.let { "&subOrderId=$it" } ?: ""))
+    }
+
     fun start(query: String) {
+        readJob?.cancel()
         val id = queryParam(query, "id").ifBlank { queryParam(query, "notificationId") }
         if (id.isBlank()) {
             _state.update { it.copy(phase = NotificationDetailPhase.NOT_FOUND) }
             return
         }
-        _state.update { it.copy(phase = NotificationDetailPhase.LOADING, errorMsg = null) }
-        viewModelScope.launch {
+        _state.value = NotificationDetailUiState()
+        readJob = viewModelScope.launch {
             try {
                 val base = ServerConfig.resolve(appContext)
                 val api = ApiClient.retrofit(base).create(NotificationDetailApi::class.java)
+                val readToken = SessionManager.token()
                 val response = api.detail(id)
                 when {
                     response.code() == 401 || response.code() == 403 -> {
@@ -120,10 +168,13 @@ class NotificationDetailViewModel(private val appContext: Context) : ViewModel()
                     }
                     else -> {
                         val data = response.body()?.data
-                        if (data == null) {
+                        if (data == null || data.id != id || response.body()?.success != true) {
                             _state.update { it.copy(phase = NotificationDetailPhase.NOT_FOUND) }
                         } else {
-                            _state.update { it.copy(phase = NotificationDetailPhase.READY, notification = data) }
+                            val destination = verifiedDestination(data, api)
+                            if (readToken == null || SessionManager.token() != readToken || ServerConfig.cached(appContext)?.trimEnd('/') != base.trimEnd('/')) {
+                                _state.value = NotificationDetailUiState(phase = NotificationDetailPhase.ERROR, errorMsg = "Session changed. Reopen this notification.")
+                            } else _state.value = NotificationDetailUiState(phase = NotificationDetailPhase.READY, notification = data, destination = destination)
                         }
                     }
                 }
@@ -254,20 +305,10 @@ fun NotificationDetailScreen(
                             }
                         }
                     }
-                    // The real target — the same targetFor contract the feed uses.
-                    val (targetPage, targetQuery) = when {
-                        n.relatedShipmentId != null -> "track-order" to "orderId=${n.relatedShipmentId}"
-                        n.relatedPaymentId != null -> "order-detail" to "orderId=${n.relatedPaymentId}"
-                        n.relatedId != null -> when (n.type) {
-                            "order" -> "order-detail" to "orderId=${n.relatedId}"
-                            "product" -> "product-detail" to "productId=${n.relatedId}"
-                            "ticket" -> "ticket-detail" to "ticketId=${n.relatedId}"
-                            "rfq" -> "rfq-list" to ""
-                            else -> "" to ""
-                        }
-                        else -> "" to ""
-                    }
-                    if (targetPage.isNotBlank()) {
+                    n.recordedReference()?.forEach { fact -> Text(fact, fontSize = 13.sp) }
+                    val destination = state.destination
+                    if (destination != null) {
+                        val (targetPage, targetQuery) = destination
                         Button(
                             onClick = { openPage(targetPage, targetQuery) },
                             modifier = Modifier.fillMaxWidth(),

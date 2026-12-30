@@ -17,6 +17,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.Serializable
 import retrofit2.Response
 import retrofit2.http.Body
@@ -61,7 +65,58 @@ data class NativeNotificationDto(
     val relatedId: String? = null,
     val relatedShipmentId: String? = null,
     val relatedPaymentId: String? = null,
+    val rfqRevisionTarget: JsonElement? = null,
+    val rfqOutcome: JsonElement? = null,
+    val serviceTarget: JsonElement? = null,
+    val complaintTarget: JsonElement? = null,
 )
+
+/** A typed relation is never a generic ticket/order. The recorded notice
+ * describes the event; it does not claim the referenced revision is current. */
+internal fun NativeNotificationDto.recordedReference(): List<String>? {
+    val targets = listOf("revision" to rfqRevisionTarget, "outcome" to rfqOutcome,
+        "service" to serviceTarget, "complaint" to complaintTarget).filter { it.second != null && it.second != JsonNull }
+    if (targets.isEmpty()) return null
+    val unknown = listOf("No exact destination available for this notification.")
+    if (targets.size != 1) return unknown
+    val (type, raw) = targets.single()
+    val obj = raw as? JsonObject ?: return unknown
+    fun field(key: String): String? = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+    fun revision(): Int? = (obj["revision"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toIntOrNull()?.takeIf { it >= 0 }
+    val evidence = field("evidence")
+    when (type) {
+        "revision" -> {
+            val rfq = field("rfqId") ?: return unknown
+            if (evidence == "legacy_exact_request") return listOf("RFQ: $rfq")
+            val quote = field("quoteId") ?: return unknown
+            val rev = revision() ?: return unknown
+            val request = field("revisionRequestId") ?: return unknown
+            val event = field("event")?.takeIf { it in setOf("requested","declined","revised") } ?: return unknown
+            if (evidence != "recorded") return unknown
+            return listOf("RFQ: $rfq", "Quote: $quote", "Recorded revision: $rev", "Revision request: $request", "Recorded event: $event")
+        }
+        "outcome" -> {
+            val rfq = field("rfqId") ?: return unknown
+            val quote = field("quoteId") ?: return unknown
+            val rev = revision() ?: return unknown
+            val reason = field("reason")
+            if (!(field("status") == "accepted" && reason == "accepted" ||
+                  field("status") == "rejected" && reason in setOf("declined","not_selected"))) return unknown
+            return listOf("RFQ: $rfq", "Quote: $quote", "Recorded revision: $rev", "Decision: ${reason?.replace('_',' ')}")
+        }
+    }
+    if (evidence !in setOf("recorded","legacy_exact_reference")) return unknown
+    val id = field("id")
+    val order = field("orderId")
+    val shipment = field("shipmentId")
+    return when {
+        type == "service" && field("kind") == "sample" && id != null -> listOf("Sample request: $id")
+        type == "service" && field("kind") == "inspection" && id != null && order != null -> listOf("Inspection: $id", "Order: $order")
+        type == "complaint" && field("kind") == "complaint" && id != null -> listOf("Complaint: $id")
+        type == "complaint" && field("kind") == "shipment" && order != null && shipment != null -> listOf("Shipment: $shipment", "Order: $order")
+        else -> unknown
+    }
+}
 
 @Serializable
 data class NotificationsEnvelope(
@@ -122,6 +177,8 @@ private data class NotificationsSnapshot(
     val page: Int = 1,
     val totalPages: Int = 1,
     val total: Int = 0,
+    val scope: String = "",
+    val unreadOnly: Boolean = false,
 )
 
 class NotificationsViewModel(private val appContext: Context) : ViewModel() {
@@ -129,11 +186,26 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(NotificationsUiState())
     val state: StateFlow<NotificationsUiState> = _state.asStateFlow()
 
-    private var api: NotificationsApi? = null
+    private var visibleScope: String? = null
+    private fun scope(base: String? = ServerConfig.cached(appContext)): String? {
+        val token = SessionManager.token()?.takeIf { it.isNotBlank() } ?: return null
+        val origin = base?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return null
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest((origin + "\u0000" + token).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+    private fun discardChangedScope() {
+        if (visibleScope != null && visibleScope != scope()) {
+            visibleScope = null
+            _state.value = NotificationsUiState()
+        }
+    }
+    private fun client(base: String) = ApiClient.retrofit(base).create(NotificationsApi::class.java)
     private var fetchJob: Job? = null
 
     /** Entry pull / retry (t208 parity: called on EVERY entry). */
     fun refresh() {
+        discardChangedScope()
         if (SessionManager.token() == null) {
             _state.value = NotificationsUiState(loading = false, needsAuth = true)
             return
@@ -145,13 +217,15 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun toggleUnreadOnly() {
-        _state.update { it.copy(unreadOnly = !it.unreadOnly) }
+        discardChangedScope()
         fetchJob?.cancel()
-        viewModelScope.launch { fetch(page = 1, replace = true) }
+        _state.value = NotificationsUiState(unreadOnly = !_state.value.unreadOnly)
+        fetchJob = viewModelScope.launch { fetch(page = 1, replace = true) }
     }
 
     /** Append the next page (keyed dedup — server-side createdAt ordering can reshuffle rows). */
     fun loadMore() {
+        discardChangedScope()
         val s = _state.value
         if (s.loading || s.loadingMore || s.needsAuth || s.offline) return
         if (s.page >= s.totalPages) return
@@ -177,7 +251,7 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 val baseUrl = ServerConfig.resolve(appContext)
-                val client = api ?: ApiClient.retrofit(baseUrl).create(NotificationsApi::class.java).also { api = it }
+                val client = client(baseUrl)
                 client.markRead(MarkReadBody(id = id))
             } catch (ce: CancellationException) {
                 throw ce
@@ -199,7 +273,7 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 val baseUrl = ServerConfig.resolve(appContext)
-                val client = api ?: ApiClient.retrofit(baseUrl).create(NotificationsApi::class.java).also { api = it }
+                val client = client(baseUrl)
                 client.markRead(MarkReadBody(markAll = true))
             } catch (ce: CancellationException) {
                 throw ce
@@ -221,20 +295,8 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
         // (generic-info notification-detail + GET api/notifications/{id}); the
         // old `notificationId=` param name never matched, so even the webview
         // fallback rendered a param-less detail card.
-        if (relatedId == null) return "notification-detail" to "id=${n.id}"
+        if (n.recordedReference() != null || n.type in setOf("system", "order", "payment", "order-update", "delivery") || relatedId == null) return "notification-detail" to "id=${n.id}"
         return when (n.type?.trim()?.lowercase()) {
-            // Task 68-c: a payment notification carrying the exact payments
-            // row lands on the order view (the native OrderDetail has no
-            // payment-chip highlight yet — the id travels anyway).
-            "order", "payment" -> "order-detail" to "orderId=$relatedId"
-            // Task 66: a per-shipment delivery notification lands on the
-            // ORDER view where that shipment's tracking lives; the generic
-            // delivery hub stays the fallback for legacy rows.
-            "delivery" -> if (n.relatedShipmentId != null) {
-                "order-detail" to "orderId=$relatedId"
-            } else {
-                "delivery-updates" to ""
-            }
             "price_drop", "back_in_stock", "promotion" -> "product-detail" to "productId=$relatedId"
             // The messages route sends type 'chat' with relatedEntityId = the
             // CONVERSATION id (verified live) — the native chat-detail reads
@@ -242,29 +304,19 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
             // (The web's targetFor has no 'chat' case and falls to its generic
             // detail card — this is a deliberate native improvement.)
             "chat" -> "chat-detail" to "conversationId=$relatedId"
-            // Task 75/76: a support reply carries the thread id — land on the
-            // filer's OWN registry (buyers open the buyer ticket thread,
-            // sellers the seller thread).
-            "system" -> if (isSupplier()) "seller-ticket-detail" to "id=$relatedId"
-            else "ticket-detail" to "id=$relatedId"
             else -> "notification-detail" to "id=${n.id}"
         }
     }
 
-    private fun isSupplier(): Boolean = SessionManager.userJson()?.let { raw ->
-        runCatching {
-            ApiClient.json.decodeFromString(
-                com.zylod.wholesale.data.api.UserProfileSeed.serializer(),
-                raw,
-            )
-        }.getOrNull()?.userType?.equals("supplier", ignoreCase = true) == true
-    } ?: false
-
     private suspend fun fetch(page: Int, replace: Boolean) {
         try {
             val baseUrl = ServerConfig.resolve(appContext)
-            val client = api ?: ApiClient.retrofit(baseUrl).create(NotificationsApi::class.java).also { api = it }
-            val response = client.notifications(page = page, unreadOnly = _state.value.unreadOnly)
+            val client = client(baseUrl)
+            val contextKey = scope(baseUrl) ?: return refresh()
+            val filter = _state.value.unreadOnly
+            val response = client.notifications(page = page, unreadOnly = filter)
+            if (contextKey != scope() || filter != _state.value.unreadOnly) return refresh()
+            discardChangedScope()
             if (response.code() == 401) {
                 // Session died between tabs — the honest state, not an error.
                 _state.value = NotificationsUiState(loading = false, needsAuth = true)
@@ -280,6 +332,7 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
                 val seen = _state.value.notifications.mapTo(HashSet()) { it.id }
                 _state.value.notifications + rows.filter { seen.add(it.id) }
             }
+            visibleScope = contextKey
             _state.value = NotificationsUiState(
                 loading = false,
                 notifications = merged,
@@ -294,6 +347,7 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
             withContext(Dispatchers.IO) {
                 runCatching {
                     val snapshot = NotificationsSnapshot(
+                        scope = contextKey, unreadOnly = filter,
                         notifications = merged,
                         unreadCount = envelope.unreadCount,
                         page = envelope.pagination?.page ?: page,
@@ -313,13 +367,16 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
     }
 
     private suspend fun degrade(message: String) {
+        discardChangedScope()
+        val contextKey = scope()
         val inMemory = _state.value.notifications
-        if (inMemory.isNotEmpty()) {
+        if (inMemory.isNotEmpty() && contextKey != null && contextKey == visibleScope) {
             _state.update { it.copy(loading = false, loadingMore = false, offline = true, error = null) }
             return
         }
         val saved = withContext(Dispatchers.IO) { readSnapshot() }
-        if (saved != null && saved.notifications.isNotEmpty()) {
+        if (saved != null && saved.notifications.isNotEmpty() && contextKey != null && contextKey == scope() && saved.scope == contextKey && saved.unreadOnly == _state.value.unreadOnly) {
+            visibleScope = contextKey
             _state.value = NotificationsUiState(
                 loading = false,
                 notifications = saved.notifications,

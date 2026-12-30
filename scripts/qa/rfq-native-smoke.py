@@ -447,6 +447,42 @@ def native_linked_order(b,receipt,quoted,label_name):
     screenshot(label_name+"-native-separate-freight")
     record("PASS native linked order displays verified original negotiated revision, exact per-line purchase basis and separate delivery")
     adb("shell","input","keyevent","4");has_text("My RFQs")
+def check_bell_handoffs(buyer,s,address,single,q):
+    b=buyer["token"]; pid=q["offer"]["productId"]; vid=q["offer"]["variantId"]
+    admin=login("market@zylod.bd")["token"]
+    rfq=api("/api/rfq",b,{"title":"Native notification exact variant","description":"Disposable notice review only; no order.","productId":pid,"variantId":vid,"quantity":.25,"unit":"kg"},status=201)["data"]
+    quote_row=api(qpath(rfq),s,{"offeredProductId":pid,"offeredVariantId":vid,"pricePerUnit":112.20,"deliveryDays":4,"message":"Exact quote for notice QA."},status=201)["data"]
+    path="/api/rfq/"+rfq["id"]+"/quotes/"+quote_row["id"]+"/revision-request"
+    request=api(path,b,{"expectedRevision":quote_row["revision"],"note":"Review delivery timing for this test quotation."},status=201)["data"]
+    api(path,s,{"action":"decline","expectedRevision":quote_row["revision"],"note":"The quoted delivery terms remain unchanged."},"PATCH")
+    sample=api("/api/samples",b,{"productId":pid,"variantId":vid,"quantity":.25,"shippingAddressId":address},status=201)["data"]["sampleId"]
+    api("/api/samples/"+sample,s,{"action":"ship","samplePrice":0},"PATCH")
+    ticket=api("/api/support/tickets",b,{"category":"order_issue","subject":"Native receipt clarification","description":"Disposable question about the recorded wholesale receipt.","priority":"medium","relatedOrderId":detail(b,single["id"])["convertedOrderId"]},status=201)["data"]["id"]
+    api("/api/support/tickets/"+ticket+"/messages",admin,{"message":"Confirmed the recorded receipt for this disposable test."},status=201)
+    def notice(token,predicate):
+        rows=api("/api/notifications?limit=50",token)["data"]
+        return next(n for n in rows if predicate(n))
+    def rev(n,event):
+        t=n.get("rfqRevisionTarget") or {}
+        return t.get("rfqId")==rfq["id"] and t.get("quoteId")==quote_row["id"] and t.get("revisionRequestId")==request["id"] and t.get("event")==event
+    def open_bell():
+        home();local_endpoint()
+        tap(wait(lambda x:"Notifications" in (x.get("content-desc") or ""),"native Home bell"))
+        by_tag("notifications-list")
+    def check(n,terms):
+        tap(find_tag("notice-row-"+n["id"],"notifications-list"))
+        for term in terms:has_text(term)
+        adb("shell","input","keyevent","4");by_tag("notifications-list")
+    open_bell()
+    check(notice(b,lambda n:rev(n,"declined")),["RFQ: "+rfq["id"],"Quote: "+quote_row["id"],"Recorded revision: "+str(quote_row["revision"]),"Recorded event: declined"])
+    check(notice(b,lambda n:(n.get("serviceTarget") or {}).get("id")==sample),["Sample request: "+sample])
+    check(notice(b,lambda n:n.get("type")=="system" and n.get("relatedId")==ticket),["Confirmed the recorded receipt","View ticket detail"])
+    seller=login("bengal.agro@zylod.bd")
+    cmd="am broadcast -a com.zylod.wholesale.DEBUG_SET_SESSION -p "+PKG+" --es token "+shlex.quote(seller["token"])+" --es user_json "+shlex.quote(json.dumps(seller["user"],separators=(",",":")))+" --es user_type supplier"
+    adb("shell",cmd);adb("shell","am","force-stop",PKG);open_app();open_bell()
+    check(notice(seller["token"],lambda n:rev(n,"requested")),["RFQ: "+rfq["id"],"Quote: "+quote_row["id"],"Recorded event: requested"])
+    record("PASS actual native bell: exact buyer/supplier RFQ revision evidence, exact sample notice, verified buyer support destination and Back to feed")
+
 def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     b=buyer["token"]
     adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk",timeout=180)
@@ -503,6 +539,7 @@ def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     link,receipt=review_and_convert(b,sourcing,sq,address,before,"11-sourcing-pack")
     tap(link);native_linked_order(b,receipt,sq,"12-sourcing-pack")
     record("PASS actual native RFQ buyer device flow, no payment or real order")
+    tap(by_tag("tab-home")); check_bell_handoffs(buyer,s,address,single,q)
 
 try:
     buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq=prepare()
