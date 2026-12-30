@@ -273,10 +273,10 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
               <div className="flex flex-col items-center">
                 <div className="flex items-center gap-1 text-xs font-black text-slate-900 dark:text-neutral-100">
                   <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
-                  {profile.ratingCount > 0 ? profile.ratingAvg.toFixed(1) : '—'}
+                  {profile.ratingCount > 0 ? count(profile.ratingAvg) : '—'}
                 </div>
                 <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                  {profile.ratingCount > 0 ? `Rating (${profile.ratingCount})` : 'No ratings yet'}
+                  {profile.ratingCount > 0 ? `${t('Rating')} (${count(profile.ratingCount)})` : t('No recorded reviews')}
                 </span>
               </div>
 

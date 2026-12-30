@@ -1,3 +1,4 @@
+import { storeRatingSummary } from '@/lib/store-rating-summary'
 import {featuredIds} from '@/lib/store-featured-ids'
 import {sectionObject} from '@/lib/storefront-sections'
 import {saveStorefront,storefrontWriteFailure} from '@/lib/save-storefront-sections'
@@ -77,7 +78,7 @@ export async function GET(request: NextRequest) {
           // made ordering an accident).
           take: 50,
           orderBy: { createdAt: 'desc' as const },
-          include: { buyer: { select: { buyerProfile: { select: { fullName: true, businessName: true } } } } }
+          select:{id:true,buyerId:true,rating:true,comment:true,createdAt:true}
         },
         _count: { select: { products: {where:{isActive:true,isApproved:true}}, supplierReviews: true } }
       }
@@ -151,12 +152,12 @@ export async function GET(request: NextRequest) {
        the raw supplierProfiles row, leaking KYC data (NID, trade license,
        TIN, bank details, rejection internals) AND reviewer emails/phones via
        supplierReviews.buyer. Only public storefront fields may leave here. */
+    const ratings = await storeRatingSummary(supplier.id)
     const publicData = {
       id: supplier.id,
       companyName: supplier.companyName,
       verificationStatus: supplier.verificationStatus,
-      ratingAvg: supplier.ratingAvg,
-      ratingCount: supplier.ratingCount,
+      ...ratings,
       memberSince: supplier.createdAt,
       storeCustomization: customization,
       featuredProducts,featuredReadable:savedIds!==null,
@@ -168,11 +169,8 @@ export async function GET(request: NextRequest) {
         rating: r.rating,
         comment: r.comment,
         createdAt: r.createdAt,
-        // Display name only — never the reviewer's email or phone.
-        buyerName:
-          r.buyer?.buyerProfile?.businessName ||
-          r.buyer?.buyerProfile?.fullName ||
-          'Verified buyer',
+        // No public reviewer-name consent is recorded.
+        buyerName: 'Anonymous',
         mine: !!viewerBuyerId && r.buyerId === viewerBuyerId,
       })),
       counts: supplier._count,

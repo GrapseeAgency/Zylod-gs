@@ -185,37 +185,23 @@ export async function DELETE(
       return NextResponse.json({ error: 'Supplier not found' }, { status: 404 })
     }
 
-    const deleted = await db.supplierReviews.deleteMany({
-      where: { supplierId: supplier.id, buyerId },
+    // Clients with a displayed row can bind deletion to it, so an old tab
+    // cannot remove a different review written later by the same buyer.
+    const expected = request.nextUrl.searchParams.get('reviewId')
+    if (expected !== null && (!expected || expected.length > 200)) return NextResponse.json({error:'Invalid review reference.'},{status:400})
+    const removed = await db.$transaction(async tx => {
+      const row = await tx.supplierReviews.findUnique({where:{supplierId_buyerId:{supplierId:id,buyerId}},select:{id:true}})
+      if (!row) return {status:404}
+      if (expected !== null && row.id !== expected) return {status:409}
+      await tx.supplierReviews.delete({where:{id:row.id}})
+      const agg = await tx.supplierReviews.aggregate({where:{supplierId:id},_avg:{rating:true},_count:{_all:true}})
+      await tx.supplierProfiles.update({where:{id},data:{ratingAvg:Math.round((agg._avg.rating??0)*10)/10,ratingCount:agg._count._all}})
+      await tx.auditLogs.create({data:{actorId:buyerId,action:'supplier_review_removed',entityType:'supplierReviews',
+        entityId:row.id,metadata:JSON.stringify({supplierId:id})}})
+      return {status:200}
     })
-    if (deleted.count === 0) {
-      // A review the caller doesn't have is the SAME 404 as a phantom one.
-      return NextResponse.json({ error: 'Review not found' }, { status: 404 })
-    }
-
-    const agg = await db.supplierReviews.aggregate({
-      where: { supplierId: supplier.id },
-      _avg: { rating: true },
-      _count: { _all: true },
-    })
-    await db.supplierProfiles.update({
-      where: { id: supplier.id },
-      data: {
-        ratingAvg: Math.round((agg._avg.rating ?? 0) * 10) / 10,
-        ratingCount: agg._count._all,
-      },
-    })
+    if (removed.status!==200) return NextResponse.json({error:removed.status===409?'The review changed. Reload it before removing it.':'Review not found.'},{status:removed.status})
     invalidateCacheKeys('suppliers:list:')
-
-    await db.auditLogs.create({
-      data: {
-        actorId: buyerId,
-        action: 'supplier_review_removed',
-        entityType: 'supplierReviews',
-        entityId: supplier.id,
-        metadata: JSON.stringify({ supplierId: supplier.id }),
-      },
-    })
 
     const admins = await db.users.findMany({ where: { userType: 'admin' }, select: { id: true } })
 

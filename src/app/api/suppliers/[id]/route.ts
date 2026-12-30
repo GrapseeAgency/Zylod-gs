@@ -1,82 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { storeRatingSummary } from '@/lib/store-rating-summary'
 
-/**
- * GET /api/suppliers/[id] — supplier profile detail with stats
- */
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+/** Public listing profile, not the seller's private business/account record. */
+export async function GET(_request: NextRequest, { params }: { params: Promise<{ id:string }> }) {
   try {
-    const { id } = await params
-
-    const supplier = await db.supplierProfiles.findUnique({
-      where: { id },
-      include: {
-        user: { select: { id: true, email: true, phone: true, accountStatus: true, createdAt: true } },
-        warehouseAddress: true,
-        warehouseLocations: { select: { id: true, city: true, district: true, addressLine1: true } },
-        supplierReviews: {
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-          include: {
-            buyer: {
-              select: {
-                id: true,
-                buyerProfile: { select: { fullName: true, businessName: true } },
-              },
-            },
-          },
-        },
-        _count: {
-          select: {
-            products: { where: { isActive: true, isApproved: true } },
-            supplierReviews: true,
-            supportTickets: true,
-          },
-        },
-      },
+    const {id}=await params
+    const seller=await db.supplierProfiles.findFirst({
+      where:{id,user:{accountStatus:'active'}},
+      select:{id:true,companyName:true,verificationStatus:true,createdAt:true,
+        warehouseAddress:{select:{city:true,district:true}},
+        warehouseLocations:{where:{isActive:true},select:{city:true,district:true}},
+        supplierReviews:{orderBy:[{createdAt:'desc'},{id:'desc'}],take:10,
+          select:{id:true,rating:true,comment:true,createdAt:true}},
+        _count:{select:{products:{where:{isActive:true,isApproved:true}}}}},
     })
-
-    if (!supplier) {
-      return NextResponse.json({ error: 'Supplier not found' }, { status: 404 })
-    }
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        id: supplier.id,
-        userId: supplier.userId,
-        companyName: supplier.companyName,
-        tradeLicenseNumber: supplier.tradeLicenseNumber,
-        verificationStatus: supplier.verificationStatus,
-        // rejectionReason is the admin's internal note to the supplier —
-        // never on a public endpoint (the supplier sees it via their own profile).
-        ratingAvg: supplier.ratingAvg,
-        ratingCount: supplier._count.supplierReviews,
-        productCount: supplier._count.products,
-        warehouseCity: supplier.warehouseAddress?.city || '',
-        warehouseDistrict: supplier.warehouseAddress?.district || '',
-        additionalLocations: supplier.warehouseLocations,
-        createdAt: supplier.createdAt,
-        accountStatus: supplier.user.accountStatus,
-        memberSince: supplier.user.createdAt,
-        reviews: supplier.supplierReviews.map(r => ({
-          id: r.id,
-          rating: r.rating,
-          comment: r.comment,
-          createdAt: r.createdAt,
-          buyer: {
-            id: r.buyer.id,
-            name: r.buyer.buyerProfile?.fullName || 'Anonymous',
-            businessName: r.buyer.buyerProfile?.businessName || null,
-          },
-        })),
-      },
-    })
-  } catch (error) {
-    console.error('Supplier detail error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
+    if(!seller)return NextResponse.json({error:'Supplier not found'},{status:404})
+    return NextResponse.json({success:true,data:{
+      id:seller.id, companyName:seller.companyName, verificationStatus:seller.verificationStatus,
+      ...(await storeRatingSummary(seller.id)), productCount:seller._count.products,
+      warehouseCity:seller.warehouseAddress?.city||'',warehouseDistrict:seller.warehouseAddress?.district||'',
+      additionalLocations:seller.warehouseLocations, createdAt:seller.createdAt,memberSince:seller.createdAt,
+      reviews:seller.supplierReviews.map(r=>({...r,buyer:{name:'Anonymous'}})),
+    }})
+  }catch{return NextResponse.json({error:'Could not load supplier profile.'},{status:503})}
 }

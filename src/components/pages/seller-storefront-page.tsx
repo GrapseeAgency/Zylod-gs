@@ -203,16 +203,16 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
                   {loading
                     ? '-'
                     : data?.ratingCount && data.ratingCount > 0
-                      ? data.ratingAvg?.toFixed(1)
+                      ? count(data.ratingAvg??0)
                       : '—'}
                   <Star className="w-3 h-3 inline text-amber-400 mb-0.5" fill="currentColor" />
                 </div>
-                <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase">Rating</div>
+                <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase">{t('Rating')}</div>
               </div>
               <div className="w-px h-8 bg-gray-200 dark:bg-gray-700" />
               <div className="text-center">
-                <div className="text-sm font-bold dark:text-white">{loading ? '-' : data?.ratingCount ?? 0}</div>
-                <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase">Reviews</div>
+                <div className="text-sm font-bold dark:text-white">{loading ? '-' : count(data?.ratingCount??0)}</div>
+                <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase">{t('Reviews')}</div>
               </div>
               {viewedSupplierId && !loading && data?.id && companyName && (
                 <StoreInquiryAction key={data.id} supplierId={data.id} supplierName={companyName}/>
@@ -233,7 +233,7 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
                   Locations{!loading && data?.warehouses && data.warehouses.length > 0 ? ` (${data.warehouses.length})` : ''}
                 </TabsTrigger>
                 <TabsTrigger value="reviews" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
-                  Reviews{!loading && data?.ratingCount ? ` (${data.ratingCount})` : ''}
+                  {t('Reviews')}{!loading && data?.ratingCount ? ` (${count(data.ratingCount)})` : ''}
                 </TabsTrigger>
                 <TabsTrigger value="campaigns" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
                   <span className="flex items-center gap-1"><BadgePercent className="w-3.5 h-3.5" />Campaigns</span>
@@ -309,9 +309,6 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
                       buyer); its refusals surface verbatim. */}
                   <StorefrontReviews
                     supplierId={data?.id || viewedSupplierId}
-                    rows={data?.reviews ?? []}
-                    avg={data?.ratingAvg}
-                    count={data?.ratingCount}
                     onChanged={fetchStore}
                   />
                 </div>
