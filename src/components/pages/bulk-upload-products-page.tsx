@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
+import {useWebLocale} from '@/lib/web-locale'
 import { Button } from '@/components/ui/button';
 import { UploadCloud, FileSpreadsheet, History, AlertTriangle, CheckCircle2, FileWarning, Loader2 } from 'lucide-react';
 
@@ -62,6 +63,7 @@ function validResult(data:unknown):data is UploadResult{
 }
 
 export function BulkUploadProductsPage() {
+  const {t}=useWebLocale()
   const { navigate, goBack } = useNavigationStore();
   const { token,user } = useAuthStore();
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -242,8 +244,8 @@ export function BulkUploadProductsPage() {
                 <Button variant="outline" onClick={() => navigate('bulk-upload-history')} className="flex-1 h-10 rounded-2xl text-xs font-bold">
                   View history
                 </Button>
-                <Button variant="outline" onClick={() => navigate('supplier-products')} className="flex-1 h-10 rounded-2xl text-xs font-bold">
-                  Go to my products
+                <Button variant="outline" onClick={() => navigate('product-listings-manager')} className="flex-1 h-10 rounded-2xl text-xs font-bold">
+                  {t('Go to my products')}
                 </Button>
               </div>
             </div>

@@ -1,4 +1,7 @@
 export const bnSupplierCatalogMessages:Record<string,string>={
+ "Update Catalog":"ক্যাটালগ হালনাগাদ",
+ "Edit product listings":"পণ্যের তালিকা সম্পাদনা করুন",
+ "Go to my products":"আমার পণ্য দেখুন",
  "Eligible options at the minimum":"ন্যূনতম পরিমাণে উপলভ্য বিকল্পের দর",
  "Unit price at the minimum":"ন্যূনতম পরিমাণে প্রতি এককের দর",
  "Display estimate":"প্রদর্শিত মুদ্রায় আনুমানিক দর",

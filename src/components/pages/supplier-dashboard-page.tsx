@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Separator } from '@/components/ui/separator'
+import {useWebLocale} from '@/lib/web-locale'
 import { useNavigationStore } from '@/store/navigation-store'
 import {formatSettlementBdt} from '@/lib/settlement-display'
 import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
@@ -97,11 +98,12 @@ const QUICK_ACTIONS = [
   { title: 'Manage Orders', description: 'Process incoming orders', icon: ClipboardList, page: 'supplier-orders' },
   { title: 'Sample Requests', description: 'Buyers trying products before bulk cartons', icon: PackageOpen, page: 'supplier-samples' },
   { title: 'View Analytics', description: 'Track sales performance', icon: BarChart3, page: 'supplier-analytics' },
-  { title: 'Update Catalog', description: 'Edit product listings', icon: Package, page: 'supplier-products' },
+  { title: 'Update Catalog', description: 'Edit product listings', icon: Package, page: 'product-listings-manager' },
 ]
 
 // ─── Component ────────────────────────────────────────────────
 export function SupplierDashboardPage() {
+  const {t}=useWebLocale()
   const { navigate } = useNavigationStore()
   const formatPrice=formatSettlementBdt
   const { token, isAuthenticated, user } = useAuthStore()
@@ -238,19 +240,23 @@ export function SupplierDashboardPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {QUICK_ACTIONS.map((action, index) => (
           <motion.div key={action.title} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.2 + index * 0.05 }}>
-            <Card className="hover:shadow-lg transition-all cursor-pointer group overflow-hidden" onClick={() => navigate(action.page)}>
+            <a href={'/?page='+encodeURIComponent(action.page)} className="block rounded-xl focus-visible:outline-2 focus-visible:outline-primary" onClick={e=>{
+              if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){e.preventDefault();navigate(action.page)}
+            }}>
+              <Card className="hover:shadow-lg transition-all cursor-pointer group overflow-hidden">
               <CardContent className="p-5 relative">
                 <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-[#E53935] to-[#C62828] opacity-10 rounded-bl-[80px]" />
                 <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-[#E53935] to-[#C62828] flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
                   <action.icon className="h-6 w-6 text-white" />
                 </div>
-                <h3 className="font-semibold text-sm">{action.title}</h3>
-                <p className="text-xs text-muted-foreground mt-1">{action.description}</p>
+                <h3 className="font-semibold text-sm">{t(action.title)}</h3>
+                <p className="text-xs text-muted-foreground mt-1">{t(action.description)}</p>
                 <div className="flex items-center gap-1 mt-3 text-primary text-xs font-medium group-hover:gap-2 transition-all">
                   <span>Go</span> <ChevronRight className="h-3 w-3" />
                 </div>
               </CardContent>
-            </Card>
+              </Card>
+            </a>
           </motion.div>
         ))}
       </div>
@@ -369,7 +375,7 @@ export function SupplierDashboardPage() {
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="flex items-center gap-2"><BarChart3 className="h-5 w-5 text-primary" /> Top products by paid line value</CardTitle>
-              <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-red-50" onClick={() => navigate('supplier-products')}>View All</Button>
+              <Button size="sm" variant="outline" className="border-primary text-primary hover:bg-red-50" onClick={() => navigate('product-listings-manager')}>{t('Manage listings')}</Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-3 max-h-[380px] overflow-y-auto">
