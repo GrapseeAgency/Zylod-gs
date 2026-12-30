@@ -1,0 +1,45 @@
+name: android-commercial-statement
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/*Invoice*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/Statement*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/data/api/CommercialStatementReads.kt'
+      - 'android/app/src/test/java/com/zylod/wholesale/ui/finance/CommercialStatementTest.kt'
+      - 'android/app/src/androidTest/java/com/zylod/wholesale/ui/finance/CommercialStatementPdfDeviceTest.kt'
+      - '.github/workflows/android-commercial-statement.yml'
+permissions:
+  contents: read
+jobs:
+  pdf-and-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile actual application and statement Android test APKs
+        working-directory: android
+        run: bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests 'com.zylod.wholesale.ui.finance.CommercialStatementTest'
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash scripts/qa/native-commercial-pdf-device.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: commercial-statement-test-results-${{ github.sha }}
+          path: |
+            android/app/build/test-results/testDebugUnitTest/TEST-*CommercialStatementTest*.xml
+            android/app/build/outputs/statement-pdf-verdict.txt

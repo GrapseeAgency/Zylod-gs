@@ -32,9 +32,10 @@ try{
   await db.products.update({where:{id:b.id},data:{unit:'kg',basePrice:20}})
   const option=await db.productVariants.create({data:{productId:a.id,variantName:'Shade',variantValue:'Indigo',sku:'A-INDIGO',stockQuantity:100}})
   const date=new Date('2025-05-01T12:01:00.000Z')
+  const day=86_400_000, offset=6*3_600_000, cutoff=(Math.floor((Date.now()+offset)/day)-29)*day-offset
   const label=(i:number)=>'QA-'+String(i).padStart(3,'0')
   for(let i=1;i<=46;i++) {
-    const order=await db.orders.create({data:{id:label(i),orderNumber:label(i),buyerId:i===46?s.user.id:buyer.id,totalAmount:i===3?42.25:37.25,shippingFee:i===3?5:0,paymentStatus:i===1?'paid':i===2?'pending':i===3?'partial':'unpaid',createdAt:date,placedAt:date,subOrders:{create:[
+    const order=await db.orders.create({data:{id:label(i),orderNumber:label(i),buyerId:i===46?s.user.id:buyer.id,totalAmount:i===3?42.25:37.25,shippingFee:i===3?5:0,paymentStatus:i===1?'paid':i===2?'pending':i===3?'partial':'unpaid',createdAt:i>=44?new Date(cutoff+Math.max(0,i-45)):date,placedAt:i>=44?new Date(cutoff+i-45):date,subOrders:{create:[
       {supplierId:s.profile.id,subtotal:12.25,items:{create:{productId:a.id,variantId:option.id,quantity:1,unitPrice:12.25,totalPrice:12.25}}},
       {supplierId:t.profile.id,subtotal:25,shippingCost:i===3?5:i===1?0:null,items:{create:{productId:b.id,quantity:1.25,unitPrice:20,totalPrice:25}}}
     ]}}})
@@ -55,6 +56,11 @@ try{
   const [sellerToken,buyerToken]=await Promise.all([createSession(s.user.id),createSession(buyer.id)])
   const read=async(path:string,token=sellerToken)=>{const r=await fetch(new URL(path,server.url),{headers:{Authorization:'Bearer '+token}});return {status:r.status,...await r.json()}}
   const src='/api/invoices?scope=supplier'
+  const recent=await read(src+'&period=last30')
+  assert.deepEqual(recent.data.map(x=>x.id),[label(46),label(45)])
+  assert.equal((await read(src+'&period=last30&status=partial')).data.length,0)
+  assert.equal((await read(src+'&period=unknown')).status,400)
+  console.log('PASS: 30 Dhaka calendar days include exact midnight, exclude its preceding millisecond, combine with payment filter.')
   const legacyList=await read('/api/invoices',buyerToken)
   assert.equal(legacyList.data.length,40)
   const page1=await read(src+'&limit=20')

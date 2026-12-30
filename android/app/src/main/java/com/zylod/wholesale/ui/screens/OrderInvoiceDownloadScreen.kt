@@ -6,39 +6,17 @@ import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
 
-/**
- * t233 — NATIVE Kotlin screen for the SPA pageId "order-invoice-download"
- * (src/lib/page-loader.ts registry entry, now owned by Compose — the
- * WebView is fallback-only for unregistered ids).
- *
- * t257 — the curated-metadata body is GONE: this pageId is now owned by the
- * typed ui/finance implementation. MIRROR NOTE: on the web this pageId is
- * an honest thin ALIAS of the order-invoice page (the old fake "1.2 MB
- * PDF" version was replaced by a delegation), so the body delegates to the
- * SAME shared invoice-detail screen (GET api/orders/{orderId}/invoice) under
- * the download pageId, which additionally renders the honest download label:
- * the web's Save PDF is a window.print() action — no real PDF endpoint
- * exists — so the build says so instead of pretending. The meta object
- * below and the NativePageRegistry composable signature are unchanged.
- */
+/** Registry entry for the native commercial statement flow. */
 data object OrderInvoiceDownloadPageMeta : NativePageMeta() {
     override val pageId = "order-invoice-download"
-    override val title = "Order Invoice Download"
+    override val title = "ইনভয়েস ডাউনলোড"
     override val category = "Search & Navigation"
     override val kind = NativePageKind.ORDERS
     override val endpoint: String? = "api/orders/my-orders"
-    override val summary = "Order Invoice Download — find anything across the Zylod wholesale marketplace. Content streams live from the Zylod API and renders through the shared native page model."
+    override val summary = "নির্বাচিত অর্ডারের বাণিজ্যিক বিবরণী পিডিএফ হিসেবে সংরক্ষণ।"
     override val tabHint = ""
-    override val bullets = listOf(
-        "Live order list fetched from api/orders/my-orders — the same call the web page makes.",
-        "Rows render real order number, status badge, payment state and total.",
-        "Offline: the last-saved list renders first — never a white screen.",
-    )
-    override val related = listOf(
-        NativePageLink("search-results", "Search Results"),
-        NativePageLink("category-browser", "Category Browser"),
-        NativePageLink("all-products", "All Products"),
-    )
+    override val bullets = listOf("বাণিজ্যিক বিবরণী; সংবিধিবদ্ধ ভ্যাট বা মূসক চালান নয়।")
+    override val related = listOf(NativePageLink("order-invoice", "অর্ডারের ইনভয়েস"))
 }
 
 /**

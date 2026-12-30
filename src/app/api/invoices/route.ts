@@ -17,6 +17,15 @@ export async function GET(request: NextRequest) {
     const seller = user.userType === 'supplier' ? await db.supplierProfiles.findUnique({where:{userId:user.id},select:{id:true}}) : null
     if (sellerOnly && !seller) return NextResponse.json({error:'Supplier profile required'}, {status:403})
     const where: Prisma.ordersWhereInput = seller ? {subOrders:{some:{supplierId:seller.id}}} : user.userType === 'admin' ? {} : {buyerId:user.id}
+    const period = params.get('period')
+    if (period && period!=='all' && period!=='last30') return NextResponse.json({error:'Invalid statement archive period'},{status:400})
+    // Last 30 Dhaka calendar days, including today. Freeze the cutoff at
+    // local midnight; a buyer reviewing at 23:59 doesn't lose the first day.
+    if (period==='last30') {
+      const day=86_400_000, offset=6*3_600_000
+      const start=(Math.floor((Date.now()+offset)/day)-29)*day-offset
+      where.placedAt={gte:new Date(start)}
+    }
     const status = params.get('status')
     // Keep legacy exact status filters. The UI's Unpaid filter covers restored
     // pending records as well as the actual checkout default, unpaid.

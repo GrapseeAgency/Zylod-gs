@@ -1,0 +1,32 @@
+package com.zylod.wholesale.ui.finance
+
+import com.zylod.wholesale.data.api.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class CommercialStatementTest {
+    private val row=CommercialSummary("rec","INV-1","ORD-1","supplier_order_statement",grandTotal=12.25,paymentStatus="paid")
+    @Test fun validatesScopedPaginationAndEmptyEnd(){
+        val next=CommercialPosition(true,"rec","2026-01-01T00:00:00.000Z")
+        assertEquals(next,archivePage(emptyList(),CommercialArchive(true,listOf(row),next),true)?.second)
+        assertNull(archivePage(emptyList(),CommercialArchive(true,listOf(row.copy(documentType="order_statement")),next),true))
+        assertNull(archivePage(emptyList(),CommercialArchive(true,listOf(row),next.copy(nextBefore=null)),true))
+        assertEquals(1,archivePage(listOf(row),CommercialArchive(true,listOf(row),CommercialPosition()),true)?.first?.size)
+    }
+    @Test fun recordedDetailsKeepOptionPackAndPaymentEvidence(){
+        val line=CommercialLine("l","Today","Today",1.0,12.25,12.25,CommercialIdentity("Original","Shade: Indigo","OPT-12","BASE"),CommercialBasis("bundle","pcs",12.0))
+        val doc=CommercialDocument("rec","INV-1","ORD-1","order_statement","BDT",items=listOf(line),grandTotal=42.25,paymentStatus="partial",verifiedReceived=10.0,verifiedRefunded=0.0,balanceDue=32.25,freightEvidence=CommercialFreight(5.0,1,1))
+        assertTrue(doc.matches("rec",false));assertFalse(doc.matches("other",false));assertFalse(doc.matches("rec",true))
+        val bn=StatementLabels(true).facts(doc).toMap()
+        assertEquals("৳৩২.২৫",bn["নথিভুক্ত মূল্যের অবশিষ্ট"]);assertTrue(bn["পরিমাণ × একক মূল্য"]!!.contains("বান্ডিল (১২ পিস)"))
+        assertEquals("OPT-12",bn["বিকল্পের SKU"]);assertEquals("১ চালান",bn["আলাদা পরিবহন, মোটে নেই"])
+        assertTrue(StatementLabels(false).facts(doc.copy(paymentStatus="paid",verifiedReceived=0.0)).none{it.first=="Balance against recorded charge"})
+    }
+    @Test fun scopedDocumentNeverTurnsParentPaidIntoReleasedProceeds(){
+        val doc=CommercialDocument("rec","INV-1","ORD-1","supplier_order_statement","BDT",grandTotal=12.25,paymentStatus="paid",releasedSupplierProceeds=0.0)
+        val facts=StatementLabels(false).facts(doc).toMap()
+        assertEquals("Paid",facts["Whole-order payment"]);assertEquals("৳0.00",facts["Your escrow released"]);assertFalse(facts.containsKey("Successful receipts"))
+        val unknown=CommercialLine(name="Display label",unitPrice=20.0,quantity=1.25,total=25.0)
+        assertTrue(StatementLabels(false).facts(doc.copy(items=listOf(unknown))).any{it.first=="Original unit or pack" && it.second=="Not verified"})
+    }
+}

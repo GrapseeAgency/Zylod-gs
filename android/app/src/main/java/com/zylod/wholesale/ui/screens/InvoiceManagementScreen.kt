@@ -6,35 +6,17 @@ import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
 
-/**
- * t233 — NATIVE Kotlin screen for the SPA pageId "invoice-management"
- * (src/lib/page-loader.ts registry entry, now owned by Compose — the
- * WebView is fallback-only for unregistered ids).
- *
- * t257 — the curated-metadata body is GONE: this pageId is now owned by the
- * typed ui/finance implementation. The body is a thin delegation to the
- * SHARED commercial-invoices screen (one shared screen for invoice /
- * invoice-management / seller-tax-invoices, pageId-keyed so each keeps its
- * own ViewModel) — the REAL GET api/invoices list ("Commercial Invoices"
- * flavor), the paymentStatus chips with the route's exact values, the
- * Mushak 6.3 dialog (GET api/invoices/{id}) and rows tapping into the REAL
- * order tax invoice. The meta object below and the NativePageRegistry
- * composable signature are unchanged.
- */
+/** Registry entry for the native commercial statement flow. */
 data object InvoiceManagementPageMeta : NativePageMeta() {
     override val pageId = "invoice-management"
-    override val title = "Invoice Management"
+    override val title = "ইনভয়েস পরিচালনা"
     override val category = "Search & Navigation"
     override val kind = NativePageKind.CONTENT
     override val endpoint: String? = null
-    override val summary = "Mushak 6.3 compliant tax documents for corporate audit filing."
+    override val summary = "অ্যাকাউন্টের নথিভুক্ত বাণিজ্যিক বিবরণী, পুরোনো অর্ডার ও পরিশোধের অবস্থা।"
     override val tabHint = ""
-    override val bullets = listOf(
-        "VAT &amp; Tax Commercial Invoices",
-    )
-    override val related = listOf(
-        NativePageLink("order-invoice", "Order Invoice"),
-    )
+    override val bullets = listOf("বাণিজ্যিক বিবরণী; সংবিধিবদ্ধ ভ্যাট বা মূসক চালান নয়।")
+    override val related = listOf(NativePageLink("order-invoice", "অর্ডারের ইনভয়েস"))
 }
 
 /**

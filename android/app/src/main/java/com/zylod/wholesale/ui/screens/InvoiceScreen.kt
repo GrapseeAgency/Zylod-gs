@@ -6,37 +6,17 @@ import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
 
-/**
- * t233 — NATIVE Kotlin screen for the SPA pageId "invoice"
- * (src/lib/page-loader.ts registry entry, now owned by Compose — the
- * WebView is fallback-only for unregistered ids).
- *
- * t257 — the curated-metadata body is GONE: this pageId is now owned by the
- * typed ui/finance implementation. The body is a thin delegation to the
- * SHARED commercial-invoices screen under the "invoice" pageId (one shared
- * screen for invoice / invoice-management / seller-tax-invoices, pageId-
- * keyed so each keeps its own ViewModel) — the REAL GET api/invoices list
- * with the paymentStatus chips and the Mushak 6.3 document dialog. The
- * meta object below and the NativePageRegistry composable signature are
- * unchanged.
- */
+/** Registry entry for the native commercial statement flow. */
 data object InvoicePageMeta : NativePageMeta() {
     override val pageId = "invoice"
-    override val title = "Invoice"
+    override val title = "ইনভয়েস"
     override val category = "Search & Navigation"
     override val kind = NativePageKind.CONTENT
     override val endpoint: String? = null
-    override val summary = "Renders the typed wallet hub — invoices live in the wallet history, backed by the real API."
+    override val summary = "নথিভুক্ত অর্ডারের বাণিজ্যিক বিবরণী।"
     override val tabHint = ""
-    override val bullets = listOf(
-        "Curated metadata for a page owned by a typed native screen — the screen itself renders live data.",
-        "Renders the typed wallet hub — invoices live in the wallet history, backed by the real API.",
-    )
-    override val related = listOf(
-        NativePageLink("search-results", "Search Results"),
-        NativePageLink("category-browser", "Category Browser"),
-        NativePageLink("all-products", "All Products"),
-    )
+    override val bullets = listOf("বাণিজ্যিক বিবরণী; সংবিধিবদ্ধ ভ্যাট বা মূসক চালান নয়।")
+    override val related = listOf(NativePageLink("order-invoice", "অর্ডারের ইনভয়েস"))
 }
 
 /**

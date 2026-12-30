@@ -73,7 +73,7 @@ import retrofit2.http.Query
  * the wallet transaction DTOs this batch renders live on [WalletApi] and
  * are NOT redeclared here.
  */
-interface FinanceApi {
+interface FinanceApi : CommercialStatementReads {
 
     /* ─── bank accounts (api/bank-accounts) ──────────────────────────────── */
 
@@ -202,34 +202,13 @@ interface FinanceApi {
     @GET("api/payments/failed")
     suspend fun paymentsFailed(): Response<ApiEnvelope<List<FailedPaymentRowDto>>>
 
-    /* ─── invoices (api/invoices + api/orders/{id}/invoice) ───────────── */
-
-    /**
-     * GET api/invoices?status= — the commercial-invoice projection of the
-     * caller's orders (admin: full book), take 40, with the derived
-     * INV-/MUSHAK-6.3- numbers. `status` filters paymentStatus EXACTLY and
-     * is skipped when null/"all" (wire values: paid | pending).
-     */
+    // Older readers retained for source compatibility. New invoice surfaces
+    // use CommercialStatementReads with pagination, own shipment scope and
+    // exact commercial (not statutory VAT) evidence.
     @GET("api/invoices")
     suspend fun invoices(@Query("status") status: String? = null): Response<ApiEnvelope<List<InvoiceRowDto>>>
-
-    /**
-     * GET api/invoices/{id} — the Mushak 6.3 tax document for an order id
-     * (or orderNumber). Scoping is buyer-of-record, an admin, or a supplier
-     * whose supplierProfiles.id owns a subOrder — EVERYONE else gets 404
-     * 'Invoice not found' (the route deliberately answers 404, never 403,
-     * so foreign ids are indistinguishable from missing ones).
-     */
     @GET("api/invoices/{id}")
     suspend fun mushakInvoice(@Path("id") id: String): Response<ApiEnvelope<MushakInvoiceDto>>
-
-    /**
-     * GET api/orders/{id}/invoice — the purpose-built TAX INVOICE document
-     * the web order-invoice page renders (server-computed VAT reference,
-     * discount derivation, platform billing identity, buyer of record).
-     * 404 'Order not found' / 403 'Not authorized to view this invoice'
-     * (here the foreign-caller shape IS 403) / 401 for guests.
-     */
     @GET("api/orders/{id}/invoice")
     suspend fun orderInvoice(@Path("id") id: String): Response<ApiEnvelope<OrderInvoiceDto>>
 
@@ -616,11 +595,7 @@ data class FailedPaymentRowDto(
 
 /* ─── invoices (api/invoices + api/orders/{id}/invoice) ─────────────────── */
 
-/**
- * One GET api/invoices row (invoices/route.ts:64-78 projection verbatim):
- * the INV- / MUSHAK-6.3- numbers are server-derived from the order, the
- * 5% VAT is server-computed, paymentStatus is the order's real column.
- */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class InvoiceRowDto(
@@ -638,12 +613,12 @@ data class InvoiceRowDto(
     val buyerName: String? = null,
     val itemsCount: Int = 0,
 ) {
-    /** Stable identity for keyed collections (row id, hash fallback). */
+    /** Legacy commercial statement DTO; not a statutory tax document. */
     val stableKey: String
         get() = id?.takeIf(String::isNotBlank) ?: "invoice-${hashCode()}"
 }
 
-/** buyer block of the Mushak 6.3 document (invoices/[id]/route.ts:76-82). */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class MushakBuyerBlockDto(
@@ -654,7 +629,7 @@ data class MushakBuyerBlockDto(
     val tin: String? = null,
 )
 
-/** seller block of the Mushak 6.3 document (invoices/[id]/route.ts:83-88). */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class MushakSellerBlockDto(
@@ -664,7 +639,7 @@ data class MushakSellerBlockDto(
     val address: String? = null,
 )
 
-/** One item line of the Mushak 6.3 document (invoices/[id]/route.ts:89-95). */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class MushakItemLineDto(
@@ -675,11 +650,7 @@ data class MushakItemLineDto(
     val unit: String? = null,
 )
 
-/**
- * data of GET api/invoices/{id} — the Mushak 6.3 commercial tax document
- * (invoices/[id]/route.ts:70-103 verbatim). vatRate arrives as the string
- * '5.0%'; paymentMethod falls back to the server's 'Trade Escrow'.
- */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class MushakInvoiceDto(
@@ -700,7 +671,7 @@ data class MushakInvoiceDto(
     val paymentMethod: String? = null,
 )
 
-/** company (platform billing identity) block of GET api/orders/{id}/invoice. */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class OrderInvoiceCompanyDto(
@@ -713,7 +684,7 @@ data class OrderInvoiceCompanyDto(
     val taxId: String? = null,
 )
 
-/** buyer-of-record block of GET api/orders/{id}/invoice (route.ts:117-124). */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class OrderInvoiceBuyerDto(
@@ -725,7 +696,7 @@ data class OrderInvoiceBuyerDto(
     val country: String? = null,
 )
 
-/** One item line of the order tax invoice (orders/[id]/invoice route.ts:88-98). */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class OrderInvoiceItemDto(
@@ -738,18 +709,12 @@ data class OrderInvoiceItemDto(
     val total: Double? = null,
     val supplier: String? = null,
 ) {
-    /** Stable identity for the items table keys (line id, index fallback). */
+    /** Legacy commercial statement DTO; not a statutory tax document. */
     val stableKey: String
         get() = id?.takeIf(String::isNotBlank) ?: "invoice-item-${hashCode()}"
 }
 
-/**
- * data of GET api/orders/{id}/invoice — the TAX INVOICE document the web
- * order-invoice page renders (route.ts:110-133 verbatim). tax is the 15%
- * regulatory REFERENCE line (never summed into grandTotal); discount is
- * the honest server derivation (never a phantom); grandTotal is the
- * amount ACTUALLY charged.
- */
+/** Legacy commercial statement DTO; not a statutory tax document. */
 @Immutable
 @Serializable
 data class OrderInvoiceDto(
