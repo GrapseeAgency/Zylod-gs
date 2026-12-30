@@ -6,6 +6,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
+from home_anr_evidence import capture_app_anr
 
 PKG="com.zylod.wholesale.debug"
 ACTIVITY=PKG+"/com.zylod.wholesale.NativeMainActivity"
@@ -50,6 +51,13 @@ def ui():
                     "isn't responding" in n.get("text","")),None)
         if title is None: return nodes
         if title!="Pixel Launcher isn't responding":
+            if title=="Zylod isn't responding" and os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1":
+                # Save evidence before another XML dump or screenshot may
+                # outlast the system dialog. Failure remains unconditional.
+                path=OUT/("failure-app-anr-"+VIEWPORT+".json")
+                if not path.exists():
+                    try: path.write_text(json.dumps(capture_app_anr(adb),indent=2)+"\n")
+                    except Exception: pass
             raise AssertionError("Unexpected Android ANR: "+title)
         close=next((n for n in nodes if n.get("resource-id")=="android:id/aerr_close" and
                     n.get("package")=="android" and n.get("clickable")=="true"),None)
