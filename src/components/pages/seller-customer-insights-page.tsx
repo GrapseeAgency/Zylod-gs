@@ -13,7 +13,7 @@ interface CustomerRow {
   displayName: string;
   email: string;
   ordersCount: number;
-  totalSpent: number;
+  bookedMerchandiseBDT: number;
   deliveredCount: number;
   openCount: number;
   repeat: boolean;
@@ -26,9 +26,10 @@ interface CustomersData {
     totalCustomers: number;
     repeatCustomers: number;
     avgOrdersPerCustomer: number | null;
-    lifetimeValue: number;
+    bookedMerchandiseBDT: number;
   };
   customers: CustomerRow[];
+  pagination: {page:number;totalPages:number;hasMore:boolean};
 }
 
 const bdt = (n: number) =>
@@ -40,6 +41,7 @@ const fmtDate = (iso: string) =>
 export function SellerCustomerInsightsPagePage() {
   const navigate = useNavigationStore((state) => state.navigate);
   const goBack = useNavigationStore((state) => state.goBack);
+  const [page,setPage]=useState(1);
   const [data, setData] = useState<CustomersData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -50,13 +52,17 @@ export function SellerCustomerInsightsPagePage() {
     const fetchCustomers = async () => {
       try {
         setLoading(true);
-        const res = await fetch('/api/supplier/customers');
+        const res = await fetch('/api/supplier/customers?page='+page+'&limit=50');
         const json = await res.json().catch(() => null);
         if (!alive) return;
         if (res.status === 401) {
           setAuthRequired(true);
           setError('');
         } else if (res.ok && json?.success && json?.data) {
+          if (page > Math.max(1, json.data.pagination.totalPages)) {
+            setPage(Math.max(1, json.data.pagination.totalPages));
+            return;
+          }
           setData(json.data);
           setError('');
           setAuthRequired(false);
@@ -72,7 +78,7 @@ export function SellerCustomerInsightsPagePage() {
     };
     fetchCustomers();
     return () => { alive = false; };
-  }, []);
+  }, [page]);
 
   return (
     <motion.div
@@ -92,7 +98,7 @@ export function SellerCustomerInsightsPagePage() {
         <div className="hidden md:block">
           <h1 className="text-2xl font-bold text-slate-900 dark:text-neutral-100 dark:text-white">Customer insights</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">
-            Everyone who ordered from your store — built from your real order lines, nothing modeled.
+            Customers with non-cancelled, non-returned orders from your store.
           </p>
         </div>
 
@@ -153,10 +159,10 @@ export function SellerCustomerInsightsPagePage() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
                     <Coins className="w-4 h-4" />
-                    <span className="text-xs font-medium">Lifetime earned</span>
+                    <span className="text-xs font-medium">Booked merchandise</span>
                   </div>
-                  <p className="mt-2 text-lg md:text-2xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="customers-ltv">{bdt(data.summary.lifetimeValue)}</p>
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">all customers combined</p>
+                  <p className="mt-2 text-lg md:text-2xl font-bold text-gray-900 dark:text-gray-100 dark:text-white" data-testid="customers-ltv">{bdt(data.summary.bookedMerchandiseBDT)}</p>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">Includes unpaid orders; not cash received.</p>
                 </CardContent>
               </Card>
             </div>
@@ -182,7 +188,7 @@ export function SellerCustomerInsightsPagePage() {
                           <tr className="text-left text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 border-b">
                             <th className="py-3 pl-4 pr-3 font-medium">Customer</th>
                             <th className="py-3 pr-3 font-medium text-right">Orders</th>
-                            <th className="py-3 pr-3 font-medium text-right">Earned</th>
+                            <th className="py-3 pr-3 font-medium text-right">Booked goods</th>
                             <th className="py-3 pr-3 font-medium text-center">Delivered / Open</th>
                             <th className="py-3 pr-3 font-medium">First order</th>
                             <th className="py-3 pr-4 font-medium">Last order</th>
@@ -199,7 +205,7 @@ export function SellerCustomerInsightsPagePage() {
                                 <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 truncate max-w-52">{c.email}</p>
                               </td>
                               <td className="py-3 pr-3 text-right font-semibold tabular-nums">{c.ordersCount}</td>
-                              <td className="py-3 pr-3 text-right font-semibold tabular-nums whitespace-nowrap">{bdt(c.totalSpent)}</td>
+                              <td className="py-3 pr-3 text-right font-semibold tabular-nums whitespace-nowrap">{bdt(c.bookedMerchandiseBDT)}</td>
                               <td className="py-3 pr-3 text-center text-xs tabular-nums">{c.deliveredCount} / {c.openCount}</td>
                               <td className="py-3 pr-3 text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 whitespace-nowrap">{fmtDate(c.firstOrderAt)}</td>
                               <td className="py-3 pr-4 text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 whitespace-nowrap">{fmtDate(c.lastOrderAt)}</td>
@@ -222,7 +228,7 @@ export function SellerCustomerInsightsPagePage() {
                         </div>
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 dark:text-gray-300">
                           <span>Orders</span><span className="text-right font-semibold">{c.ordersCount}</span>
-                          <span>Earned</span><span className="text-right font-semibold">{bdt(c.totalSpent)}</span>
+                          <span>Booked goods</span><span className="text-right font-semibold">{bdt(c.bookedMerchandiseBDT)}</span>
                           <span>Delivered / Open</span><span className="text-right">{c.deliveredCount} / {c.openCount}</span>
                           <span>First</span><span className="text-right">{fmtDate(c.firstOrderAt)}</span>
                           <span>Last</span><span className="text-right">{fmtDate(c.lastOrderAt)}</span>
@@ -233,6 +239,11 @@ export function SellerCustomerInsightsPagePage() {
                 </div>
               </>
             )}
+            {data.pagination.totalPages>1&&<nav aria-label="Customer pages" className="flex flex-wrap items-center justify-center gap-3">
+              <button type="button" disabled={page<=1} onClick={()=>setPage(p=>p-1)} className="min-h-11 px-3 disabled:opacity-50">Previous</button>
+              <span>Page {page} of {data.pagination.totalPages}</span>
+              <button type="button" disabled={!data.pagination.hasMore} onClick={()=>setPage(p=>p+1)} className="min-h-11 px-3 disabled:opacity-50">Next</button>
+            </nav>}
           </>
         ) : null}
       </main>

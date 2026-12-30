@@ -1,0 +1,7 @@
+# Seller customer bookings: complete cohort and distinct orders
+
+On the prior supplier customer handler, 103 customers became 100 in the summary, and two shipments from the same order made a buyer look like a repeat customer. These were reproduced against the actual authenticated handler.
+
+The summary now covers all eligible buyers and the list is separately paged. One buyer purchase means one parent order with at least one eligible shipment from this supplier. A purchase is 'delivered' when all its eligible shipments are delivered; cancelled and returned shipments are excluded. The BDT amount sums the recorded shipment subtotals, after recorded supplier campaign discounts. It includes unpaid purchases and is not collected cash, a refund, margin, supplier earnings or a payout. Legacy lifetimeValue/totalSpent remain numeric aliases, not independent metrics.
+
+Evidence: the disposable HTTP regression (`scripts/qa/supplier-customer-bookings-smoke.mjs`) passed 6 current checks and reproduced the old defect. It covered 103 customers, 104 eligible distinct orders, one genuine repeat buyer, mixed shipment statuses on one order, cancellation, stable page boundaries and exactly ৳1,059.00 in booked merchandise with zero payment/refund entries. Real seller web components also passed Chromium at 360 and 1280 px, including summary, previous/next, keyboard navigation, last-page three rows and no horizontal document overflow. Scoped TypeScript and ESLint passed. No production data, settlements or accounting policies were tested.
