@@ -274,15 +274,9 @@ object NativePageRegistry {
         "cookie-policy" to entry(CookiePolicyPageMeta) { onBack, openPage, query -> CookiePolicyScreen(onBack = onBack, openPage = openPage, query = query) },
         "cookie-preferences" to entry(CookiePreferencesPageMeta) { onBack, openPage, query -> CookiePreferencesScreen(onBack = onBack, openPage = openPage, query = query) },
         "cookies" to entry(CookiesPageMeta) { onBack, openPage, query -> CookiesScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "coupon-detail" row REMOVED — bullet stub; WebScreen →
-        // the SPA's real coupon detail page.
-        // t281 5-b removed the "coupon-promo" row (its stub was bullets;
-        // WebScreen → the SPA's real coupon promo page). t300 RESTORES it on
-        // the typed surface — ui/coupons/CouponPromoScreen IS the real
-        // coupon-promo page (typed-code box POST api/coupons/claim { code } +
-        // the GET api/coupons?limit=30 campaign rail), so the WebView hop is
-        // retired again (t246 zero-WebView contract).
-        "coupon-promo" to entry(CouponPromoPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.coupons.CouponPromoScreen(onBack = onBack, openPage = openPage, query = query) },
+        // Native 053 reads actual funding status; no unsupported claim or redemption.
+        "coupon-detail" to entry(CouponDetailPageMeta) { onBack, openPage, query -> CouponDetailScreen(onBack = onBack, openPage = openPage, query = query) },
+        "coupon-promo" to entry(CouponPromoPageMeta) { onBack, openPage, query -> CouponPromoScreen(onBack = onBack, openPage = openPage, query = query) },
         // t281 5-b: "coupons" — the curated stub shadowed the TYPED ui/coupons
         // CouponsScreen (GET api/coupons, the same screen "my-coupons" serves).
         "coupons" to entry(CouponsPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.coupons.CouponsScreen(onBack = onBack, openPage = openPage, query = query) },
@@ -445,8 +439,7 @@ object NativePageRegistry {
         "garments" to entry(GarmentsPageMeta) { onBack, openPage, query -> GarmentsScreen(onBack = onBack, openPage = openPage, query = query) },
         "gdpr" to entry(GdprPageMeta) { onBack, openPage, query -> GdprScreen(onBack = onBack, openPage = openPage, query = query) },
         "general-settings" to entry(GeneralSettingsPageMeta) { onBack, openPage, query -> GeneralSettingsScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "gift-card" row REMOVED — bullet stub; WebScreen → the
-        // SPA's real gift-card page.
+        "gift-card" to entry(GiftCardPageMeta) { onBack, openPage, query -> GiftCardScreen(onBack = onBack, openPage = openPage, query = query) },
         "gifts-crafts" to entry(GiftsCraftsPageMeta) { onBack, openPage, query -> GiftsCraftsScreen(onBack = onBack, openPage = openPage, query = query) },
         "go-live" to entry(GoLivePageMeta) { onBack, openPage, query -> GoLiveScreen(onBack = onBack, openPage = openPage, query = query) },
         // t281 5-b: the "group-buy" row REMOVED — bullet stub; WebScreen →
@@ -473,8 +466,7 @@ object NativePageRegistry {
         "import-products" to entry(ImportProductsPageMeta) { onBack, openPage, query -> ImportProductsScreen(onBack = onBack, openPage = openPage, query = query) },
         "info" to entry(InfoPageMeta) { onBack, openPage, query -> InfoScreen(onBack = onBack, openPage = openPage, query = query) },
         "inquiry-page" to entry(InquiryPagePageMeta) { onBack, openPage, query -> InquiryPageScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "installment-payment" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real installment page.
+        "installment-payment" to entry(InstallmentPaymentPageMeta) { onBack, openPage, query -> InstallmentPaymentScreen(onBack = onBack, openPage = openPage, query = query) },
         "instant-chat" to entry(InstantChatPageMeta) { onBack, openPage, query -> InstantChatScreen(onBack = onBack, openPage = openPage, query = query) },
         "international-shipping" to entry(InternationalShippingPageMeta) { onBack, openPage, query -> InternationalShippingScreen(onBack = onBack, openPage = openPage, query = query) },
         "inventory-alerts" to entry(InventoryAlertsPageMeta) { onBack, openPage, query -> InventoryAlertsScreen(onBack = onBack, openPage = openPage, query = query) },
@@ -920,8 +912,7 @@ object NativePageRegistry {
         "spin-history" to entry(SpinHistoryPageMeta) { onBack, openPage, query -> SpinHistoryScreen(onBack = onBack, openPage = openPage, query = query) },
         "spin-wheel" to entry(SpinWheelPageMeta) { onBack, openPage, query -> SpinWheelScreen(onBack = onBack, openPage = openPage, query = query) },
         "spin-win" to entry(SpinWinPageMeta) { onBack, openPage, query -> SpinWinScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "split-payment" row REMOVED — bullet stub; WebScreen →
-        // the SPA's real split-payment page.
+        "split-payment" to entry(SplitPaymentPageMeta) { onBack, openPage, query -> SplitPaymentScreen(onBack = onBack, openPage = openPage, query = query) },
         "sports-fitness" to entry(SportsFitnessPageMeta) { onBack, openPage, query -> SportsFitnessScreen(onBack = onBack, openPage = openPage, query = query) },
         // t281 5-b: the "staff-profile" row REMOVED — bullet stub; WebScreen →
         // the SPA's real staff profile page.
