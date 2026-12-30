@@ -1,4 +1,4 @@
-import { watchBasis } from '@/lib/price-watch-basis'
+import { searchWatchListingBases } from '@/lib/search-watch-listing-bases'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
@@ -36,22 +36,12 @@ export async function GET(request: NextRequest) {
         // A search watch is a saved BDT listing-price comparison, not a confirmed
         // stock, variant, tier, delivery or dispatched-notice guarantee. Return the
         // purchasing basis of the first actual match; never price an empty result.
-        const where={isActive:true,isApproved:true,currency:'BDT',OR:[
-          {name:{contains:query}},{description:{contains:query}},{brand:{contains:query}},
-        ]}
-        const [match,matchCount]=query?await db.$transaction([
-          db.products.findFirst({where,orderBy:[{basePrice:'asc'},{id:'asc'}],
-            select:{id:true,name:true,basePrice:true,unit:true,bundleSize:true,moq:true}}),
-          db.products.count({where}),
-        ]):[null,0] as const
-        const basis=watchBasis(match)
-        const currentBestPrice=match?.basePrice??null
+        const projection=await searchWatchListingBases(query)
+        const currentBestPrice=projection.currentBestPrice
         return {
-          id: alert.id, query,targetPrice,currentBestPrice,
-          bestListing:match?{id:match.id,name:match.name,unit:basis?.unit??null,
-            baseUnit:basis?.baseUnit??null,bundleSize:basis?.bundleSize??null,moq:match.moq}:null,
+          id:alert.id,query,targetPrice,...projection,
           targetReached:currentBestPrice!==null&&targetPrice!==null?currentBestPrice<=targetPrice:null,
-          currency:'BDT',isActive:config.isActive!==false,matchCount,
+          currency:'BDT',isActive:config.isActive!==false,
           createdAt: alert.createdAt.toISOString()
         }
       })

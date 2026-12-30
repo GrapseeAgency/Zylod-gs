@@ -28,6 +28,24 @@ try{
  assert.equal((await admin('/api/admin/products',{productId:product.d.id,action:'approve',reason:'Disposable'},'PATCH')).s,200)
  const yes=await list(id)
  check('brand-only match contributes to both count and real price with case basis',yes.matchCount===1&&yes.currentBestPrice===95.25&&yes.targetReached===true&&yes.bestListing.id===product.d.id&&yes.bestListing.unit==='bundle'&&yes.bestListing.baseUnit==='pcs'&&yes.bestListing.bundleSize===24&&yes.bestListing.moq===2)
+ // Nominal price across non-interchangeable goods is not a comparable wholesale quote.
+ const make=async (unit,bundleSize,basePrice,label)=>{
+   const temp=await seller('/api/supplier/products',{...data,name:'second '+label+' '+tag,sku:label+'-'+tag,unit,bundleSize,basePrice})
+   assert.equal(temp.s,201,JSON.stringify(temp.j))
+   assert.equal((await admin('/api/admin/products',{productId:temp.d.id,action:'approve',reason:'Disposable watch test'},'PATCH')).s,200)
+   return temp.d.id
+ }
+ const plain=await make('pcs',null,12,'plain'),plainTwo=await make('pcs',1,10,'one'),bundle=await make('pcs',24,67,'samepack'),weight=await make('kg',null,20,'weight')
+ const multi=await list(id)
+ check('nominal lowest listing identified without claiming a shared price basis',multi.comparisonScope==='nominal_listing_price'&&multi.basisCoverage==='mixed_or_unknown'&&multi.matchCount===5&&multi.currentBestPrice===10&&multi.bestListing.id===plainTwo&&multi.unknownBasisMatchCount===0)
+ const groups=multi.basisGroups
+ check('like-for-like groups preserve pack quantities and cheapest actual listing in each',groups.length===3&&groups[0].basis.unit==='pcs'&&groups[0].basis.bundleSize===null&&groups[0].matchCount===2&&groups[0].lowestListingPriceBDT===10&&groups[1].basis.unit==='kg'&&groups[1].bestListing.id===weight&&groups[2].basis.bundleSize===24&&groups[2].matchCount===2&&groups[2].bestListing.id===bundle)
+ await db.products.update({where:{id:weight},data:{bundleSize:0.25}})
+ const invalidBasis=await list(id);check('legacy unsupported unit remains a nominal catalog match, not a made-up comparable group',invalidBasis.matchCount===5&&invalidBasis.unknownBasisMatchCount===1&&invalidBasis.basisGroups.length===2)
+ const same=(await db.searchFilters.findUniqueOrThrow({where:{id}})).filterConfig
+ check('grouped evidence is read-only and never rewrites target or purchase preference',JSON.parse(same).targetPrice===100.25&&!('basis' in JSON.parse(same)))
+ // Existing next assertions exercise the original single-listing/empty fixture.
+ await db.products.updateMany({where:{id:{in:[plain,plainTwo,bundle,weight]}},data:{isApproved:false}})
  const invalid=await buyer(search,'{"query":"invalid-test","targetPrice":1.23000000000000001}')
  check('numeric JSON beyond hundredths never makes a rounded target',invalid.s===400&&await db.searchFilters.count({where:{name:'[ALERT] invalid-test'}})===0)
  const patch=(b)=>buyer(search+'/'+id,b,'PATCH')
