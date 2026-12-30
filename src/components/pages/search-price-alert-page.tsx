@@ -70,8 +70,9 @@ function SearchWatchList({token}:{token:string|null}){
         <h2 className="break-words font-semibold">{a.query}</h2>
         <p>{t('Target price (BDT)')}: {typeof a.targetPrice==='number'&&Number.isFinite(a.targetPrice)?'৳'+number(a.targetPrice):t('Not recorded')}</p>
         <p className="text-sm">{t('Matching listings')}: {number(a.matchCount)}</p>
-        {hasBest&&best?<div className="rounded-lg bg-muted p-3 text-sm"><p className="font-medium break-words">{best.name}</p><p>{t('Lowest listed base price')}: ৳{number(a.currentBestPrice!)}{unit?' / '+unit:''}</p>{best.moq!=null&&<p>{t('MOQ')}: {number(best.moq)} {unit}</p>}
-        {a.targetReached===true&&<p>{t('Base price meets this target.')}</p>}
+        {hasBest&&best?<div className="rounded-lg bg-muted p-3 text-sm"><p className="font-medium break-words">{best.name}</p><p>{t('Lowest price number among these listings')}: ৳{number(a.currentBestPrice!)}{unit?' / '+unit:''}</p>{best.moq!=null&&<p>{t('MOQ')}: {number(best.moq)} {unit}</p>}
+        {a.matchCount>1&&<p className="text-muted-foreground">{t('Matches may use different units, pack sizes and minimum quantities. A lower listed number does not establish a better unit price.')}</p>}
+        {a.targetReached===true&&<p>{t('This listing’s base price meets the target for its displayed unit.')}</p>}
         <Button variant="link" className="min-h-11 px-0" onClick={()=>navigate('product-detail',{productId:best.id})}>{t('View listing')}</Button></div>:<p className="text-sm text-muted-foreground">{t('No current comparison price.')}</p>}
         <p className="text-sm">{t('Status')}: {t(a.isActive?'Active':'Paused')}</p>
         <div className="flex flex-wrap gap-2"><Button variant="outline" className="min-h-11" disabled={pending||loading||!!error} onClick={()=>void change('PATCH',a.id,{isActive:!a.isActive})}>{t(a.isActive?'Pause':'Resume')}</Button>

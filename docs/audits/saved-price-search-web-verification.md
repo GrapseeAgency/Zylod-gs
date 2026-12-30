@@ -10,3 +10,5 @@ Checked in Chromium at 320 CSS pixels against the actual saved-search handlers o
 - Controls worked with the keyboard, and the 320-pixel page fit without horizontal overflow. Scoped TypeScript and lint passed.
 
 No production searches, notifications, payments or supplier communications were used.
+
+A second signed-in Chromium check at 320 px used two matching listings: one at ৳1.75 per piece (MOQ 10), another at ৳15 per 50-piece pack (MOQ 5 packs). The result identified the former as the lowest *listed number*, displayed its unit and MOQ, and did not call it the cheapest unit price or the best order. Listings with different bases are not interchangeable quotations.
