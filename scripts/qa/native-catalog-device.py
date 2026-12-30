@@ -21,7 +21,7 @@ def main():
     assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1" and h.adb("shell","getprop","ro.kernel.qemu").strip()==b"1"
     h.adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk");h.adb("shell","am","start","-W","-n",h.ACTIVITY)
     d.consume_welcome();h.by_id("zylod-home")
-    h.tap(d.revealid("home-delivery-address"));type_("home-area-district","Dhaka");h.tap(d.revealid("home-area-estimate"))
+    h.tap(d.revealid("home-delivery-address"));h.by_text("ডেলিভারি এলাকা পরিবর্তন");h.by_id("home-area-district");type_("home-area-district","Dhaka");h.tap(d.revealid("home-area-estimate"))
     h.by_id("freight-district");d.revealtext("Dhaka")
     ref=d.api("/api/shipping/quote?district=Dhaka&weightKg=0.03666&subtotal=31.2")
     assert [(r["rateId"],r["price"]) for r in ref["data"]]==[("qa-catalog-rate",21.25)]

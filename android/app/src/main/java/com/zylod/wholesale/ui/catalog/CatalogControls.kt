@@ -7,6 +7,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -23,7 +26,7 @@ internal fun CatalogFilterIssue.label(l:ZylodLanguage)=when(this){
     CatalogFilterIssue.Sort->l.choose("সমর্থিত সাজানোর ধরন বেছে নিন।","Choose a supported sort.")
     CatalogFilterIssue.Page->l.choose("পৃষ্ঠা ও পৃষ্ঠায় পণ্যের সংখ্যা সঠিক নয়।","Invalid page or page size.")
 }
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class,ExperimentalComposeUiApi::class)
 @Composable internal fun CatalogFilterSheet(q:BrowseCatalogQuery,onDismiss:()->Unit,onApply:(BrowseCatalogQuery)->Unit){
     val lang=LocalZylodLanguage.current;val t=lang::choose
     var lo by rememberSaveable{mutableStateOf(q.minPrice.orEmpty())}
@@ -36,7 +39,7 @@ internal fun CatalogFilterIssue.label(l:ZylodLanguage)=when(this){
     val choices=listOf(Triple("soldCount","desc",t("বেশি বিক্রি","Best selling")),Triple("createdAt","desc",t("নতুন আগে","Newest first")),
         Triple("basePrice","asc",t("তালিকামূল্য কম থেকে বেশি","Listing price: low to high")),Triple("basePrice","desc",t("তালিকামূল্য বেশি থেকে কম","Listing price: high to low")),
         Triple("ratingAvg","desc",t("সর্বোচ্চ রেটিং","Highest rating")),Triple("name","asc",t("নাম অনুসারে","Name: A–Z")))
-    ModalBottomSheet(onDismissRequest=onDismiss){
+    ModalBottomSheet(onDismissRequest=onDismiss,modifier=Modifier.semantics { testTagsAsResourceId=true }){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal=18.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(t("ফিল্টার ও সাজান","Filter and sort"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
             Text(t("তালিকামূল্যের সীমা","Listing-price range"),style=MaterialTheme.typography.titleMedium)

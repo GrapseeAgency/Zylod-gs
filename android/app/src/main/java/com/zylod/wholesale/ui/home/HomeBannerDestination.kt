@@ -4,16 +4,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.zylod.wholesale.ui.theme.LocalZylodLanguage
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class,ExperimentalComposeUiApi::class)
 @Composable internal fun HomeBannerDestination(title:String,plan:HomeBannerPlan,onDismiss:()->Unit,onOpen:()->Unit){
     val t=LocalZylodLanguage.current::choose
-    ModalBottomSheet(onDismissRequest=onDismiss){
+    ModalBottomSheet(onDismissRequest=onDismiss,modifier=Modifier.semantics { testTagsAsResourceId=true }){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text(t("ব্যানারের গন্তব্য","Banner destination"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
             Text(title,style=MaterialTheme.typography.titleMedium)
