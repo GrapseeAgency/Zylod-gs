@@ -1,6 +1,6 @@
 import { stockBalance } from './rfq-stock'
 import type { Prisma } from '@prisma/client'
-import { legacyLinkedOffer, matchesRequestedSku, orderableRequestQuantity, parseRequestedSku, parseRfqOffer, rfqSku, sameRfqSku } from './rfq-offer'
+import { legacyLinkedOffer, matchesRequestedSku, orderableRequestQuantity, parseRequestedSku, parseRfqOffer, recordedRfqTotalMatches, rfqSku, sameRfqSku } from './rfq-offer'
 import { RfqContractError } from './rfq-write'
 import { roundQty } from './product-contract'
 
@@ -13,7 +13,7 @@ export async function resolveLiveRfqOffer(tx:Prisma.TransactionClient,rfq:Reques
   if(quote.offerMode==='inquiry')throw new RfqContractError('This accepted quote is inquiry only — the supplier did not offer an orderable marketplace SKU.')
   const explicit=parseRfqOffer(quote.offerSnapshot)
   const hasExplicit=!!(quote.offerMode==='sku'||quote.offerSnapshot||quote.offeredProductId||quote.offeredVariantId)
-  if(hasExplicit&&(!explicit||explicit.productId!==quote.offeredProductId||explicit.variantId!==quote.offeredVariantId||explicit.supplierId!==quote.supplierId||explicit.pricePerUnit!==quote.pricePerUnit||explicit.totalPrice!==roundQty(quote.totalPrice)||explicit.totalPrice!==roundQty(explicit.pricePerUnit*explicit.quantity)))throw new RfqContractError('The offered SKU or quote terms could not be verified. Request a revised quote.')
+  if(hasExplicit&&(!explicit||explicit.productId!==quote.offeredProductId||explicit.variantId!==quote.offeredVariantId||explicit.supplierId!==quote.supplierId||explicit.pricePerUnit!==quote.pricePerUnit||explicit.totalPrice!==roundQty(quote.totalPrice)||!recordedRfqTotalMatches(explicit)))throw new RfqContractError('The offered SKU or quote terms could not be verified. Request a revised quote.')
   const productId=explicit?.productId ?? rfq.productId
   if(!productId)throw new RfqContractError('This accepted quote is inquiry only — it has no explicit orderable marketplace SKU.')
   const product=await tx.products.findUnique({where:{id:productId},include:{variants:true}})

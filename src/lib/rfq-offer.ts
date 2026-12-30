@@ -9,7 +9,7 @@ const skuSchema = z.object({
   // Preserve the actual purchasable label exactly; do not alias or convert it.
   unit: z.string().min(1).max(100).refine(u=>!!u.trim()), baseUnit: z.string().min(1).max(100).refine(u=>!!u.trim()), bundleSize: z.number().positive().nullable(),
 }).strict()
-export const offerSchema = skuSchema.extend({ quantity: z.number().positive(), pricePerUnit: z.number().positive(), totalPrice: z.number().positive() }).strict()
+export const offerSchema = skuSchema.extend({ quantity: z.number().positive(), pricePerUnit: z.number().positive(), totalPrice: z.number().positive(), lineTotalRule:z.literal('integer_hundredths_v1').optional() }).strict()
 export type RfqSku = z.infer<typeof skuSchema>
 export type RfqOffer = z.infer<typeof offerSchema>
 type ProductRow = { id: string; name: string; sku: string|null; supplierId: string; unit: string; bundleSize: number|null }
@@ -61,6 +61,27 @@ export function orderableRequestQuantity(rfq:RequestQuantity):number|null {
 export function advisoryQuoteQuantity(rfq:RequestQuantity):number {
   const sum=rfq.items.reduce((total,item)=>total+(Number.isFinite(item.quantity)?item.quantity:0),0)
   return roundQty(rfq.quantity ?? (sum>0?sum:1))
+}
+/** A new explicit single-line quote uses the same whole-poisha half-up rule
+ * as a catalog basket. Original grid values and the intermediate product
+ * must be representable; a zero or overlarge line is not a payable offer. */
+export function negotiatedLineTotal(quantity:number,pricePerUnit:number):number|null{
+  const units=Math.round(quantity*100),cents=Math.round(pricePerUnit*100)
+  if(!Number.isSafeInteger(units)||!Number.isSafeInteger(cents)||units<=0||cents<=0||units/100!==quantity||cents/100!==pricePerUnit)return null
+  const hundredths=units*cents
+  if(!Number.isSafeInteger(hundredths))return null
+  const whole=Math.trunc(hundredths/100)+(hundredths%100>=50?1:0)
+  return whole>0?whole/100:null
+}
+export function exactNewRfqOffer(sku:RfqSku,quantity:number,pricePerUnit:number):RfqOffer|null {
+  const totalPrice=negotiatedLineTotal(quantity,pricePerUnit)
+  return totalPrice===null?null:{...sku,quantity,pricePerUnit,totalPrice,lineTotalRule:'integer_hundredths_v1'}
+}
+/** Unversioned explicit offers and legacy fallback use the originally stored
+ * arithmetic. A past buyer/supplier agreement is not repriced on upgrade. */
+export function recordedRfqTotalMatches(offer:RfqOffer):boolean{
+  return offer.totalPrice===(offer.lineTotalRule==='integer_hundredths_v1'
+    ?negotiatedLineTotal(offer.quantity,offer.pricePerUnit):roundQty(offer.quantity*offer.pricePerUnit))
 }
 export function createRfqOffer(sku:RfqSku,quantity:number,pricePerUnit:number):RfqOffer {
   return {...sku,quantity,pricePerUnit,totalPrice:roundQty(quantity*pricePerUnit)}

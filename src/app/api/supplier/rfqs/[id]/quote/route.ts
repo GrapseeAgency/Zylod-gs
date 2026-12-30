@@ -7,7 +7,7 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
 import { broadcastRfqActivity } from '@/lib/rfq-activity-notice'
-import { advisoryQuoteQuantity, createRfqOffer, matchesRequestedSku, orderableRequestQuantity, parseRequestedSku, parseRfqOffer, rfqSku, type RfqOffer } from '@/lib/rfq-offer'
+import { advisoryQuoteQuantity, exactNewRfqOffer, matchesRequestedSku, orderableRequestQuantity, parseRequestedSku, parseRfqOffer, rfqSku, type RfqOffer } from '@/lib/rfq-offer'
 import { rfqErrorResponse, rfqTransaction, RfqContractError } from '@/lib/rfq-write'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactNegotiatedPriceToken } from '@/lib/rfq-negotiated-price'
@@ -84,8 +84,8 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
           const available=Math.min(stockBalance(product.stockQuantity),stockBalance(variant?.stockQuantity??product.stockQuantity))
           if(quantity>available)throw new RfqContractError('Not enough sellable stock for this explicit SKU offer.',409,available)
           if(!exactNegotiatedPriceToken(submitted?.rfqPricePerUnit??input.pricePerUnit,input.pricePerUnit) || roundQty(input.pricePerUnit)!==input.pricePerUnit || roundQty(input.pricePerUnit)<=0)throw new RfqContractError('Enter a positive negotiated unit price with at most two decimal places.',400)
-          offer=createRfqOffer(sku,quantity,input.pricePerUnit)
-          if(!Number.isFinite(offer.totalPrice)||offer.totalPrice<=0)throw new RfqContractError('The quoted total must be finite and greater than zero.',400)
+          offer=exactNewRfqOffer(sku,quantity,input.pricePerUnit)
+          if(!offer)throw new RfqContractError('The negotiated line must have a positive representable total in BDT.',400)
         }
         const totalPrice=offer?.totalPrice ?? input.pricePerUnit*advisoryQuoteQuantity(rfq)
         if(!Number.isFinite(totalPrice)||totalPrice<=0)throw new RfqContractError('The quoted total must be finite and greater than zero.',400)

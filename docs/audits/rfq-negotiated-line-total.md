@@ -1,0 +1,5 @@
+# Negotiated single-line quote amounts
+
+A supplier's new exact-SKU quote uses the same half-up, per-line poisha rounding as a catalog basket. For example 1.25 kg × BDT 10.02 gives BDT 12.53. Only newly recorded single-SKU offers carry `offer.lineTotalRule: "integer_hundredths_v1"`. The historical unmarked single offer for the same example recorded BDT 12.52; it must still be accepted and converted at its original amount. This does not change inquiry-only offers, currency, freight or settlement.
+
+The focused script `scripts/qa/rfq-negotiated-line-total-smoke.mjs` exercises the actual supplier quote, buyer award and conversion handlers against disposable synthetic records. The corrected current handler and an earlier unmarked handler were checked separately with isolated orders. The order line, merchandise total and financial snapshot agreed with each recorded offer, retry returned the original order, and no payment was created. This is scoped staging evidence, not a live supplier order or a production acceptance claim.
