@@ -1,121 +1,43 @@
 'use client'
-
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { BellRing, Check } from 'lucide-react'
+import { useWebLocale } from '@/lib/web-locale'
+import { useAuthStore } from '@/store/auth-store'
 
 interface BackInStockButtonProps {
-  productId: string
-  productName: string
-  stockQuantity: number
-  /** Task 65: per-variant watch — the currently selected variant on the PDP.
-   *  When the product still has stock but THIS variant is at zero, the CTA
-   *  becomes a watch pinned to that exact variant. */
-  variantId?: string | null
-  variantLabel?: string | null
-  variantStock?: number | null
-  className?: string
-  /** Called on a real 401 — the parent owns auth UX (toast + login nav). */
-  onRequireLogin?: () => void
-  /** Called on 201 (created) or 409 (already watching). */
-  onSubscribed?: () => void
+  productId:string; productName:string; stockQuantity:number
+  variantId?:string|null; variantLabel?:string|null; variantStock?:number|null
+  className?:string; onRequireLogin?:()=>void; onSubscribed?:()=>void
 }
-
-/**
- * Task 61 — buyer-facing restock watch. Task 65 — variant-aware:
- *
- *   • product itself out of stock           → watch the WHOLE product
- *   • product in stock, selected variant 0  → watch THAT exact variant
- *     ("Notify me when Color: Red is back") — the watch completes only when
- *     that variant restocks, never by another variant's restock.
- *
- * Renders ONLY when something watchable is out of stock and disappears on
- * its own the moment live stock (product:stock socket) comes back through
- * the parent — including per-variant stock pushes carrying a variantId.
- *
- * Real API contract, no fake states:
- *   201 → watch created (state flips to "active")
- *   409 → an active watch already existed (same "active" state)
- *   401 → parent's onRequireLogin (house pattern: toast + login page)
- *   anything else → the button stays usable; the failure is silent only in
- *   the sense that no false success is ever shown.
- */
-export function BackInStockButton({
-  productId,
-  productName,
-  stockQuantity,
-  variantId,
-  variantLabel,
-  variantStock,
-  className,
-  onRequireLogin,
-  onSubscribed,
-}: BackInStockButtonProps) {
-  const [state, setState] = useState<'idle' | 'busy' | 'watching'>('idle')
-
-  const productOutOfStock = stockQuantity <= 0
-  const variantOutOfStock =
-    !productOutOfStock && variantId != null && variantStock != null && variantStock <= 0
-
-  if (!productOutOfStock && !variantOutOfStock) return null
-
-  // Product-level watch wins when the whole product is gone — a restock of
-  // anything on it is news. The variant watch only exists while the product
-  // still has stock somewhere else.
-  const watchVariantId = productOutOfStock ? null : variantId
-  const watchLabel =
-    !productOutOfStock && variantLabel ? variantLabel : null
-
-  const subscribe = async () => {
-    if (state !== 'idle') return
-    setState('busy')
+export function BackInStockButton(props:BackInStockButtonProps) {
+  const owner=useAuthStore(s=>s.user?.id)
+  const quantity=props.variantId?props.variantStock:props.stockQuantity
+  if(typeof quantity!=='number'||!Number.isFinite(quantity)||quantity>0)return null
+  return <WatchAction key={JSON.stringify([owner,props.productId,props.variantId??null])} {...props}/>
+}
+function WatchAction({productId,productName,variantId,variantLabel,className,onRequireLogin,onSubscribed}:BackInStockButtonProps){
+  const {t}=useWebLocale()
+  const token=useAuthStore(s=>s.token)
+  const [state,setState]=useState<'idle'|'busy'|'watching'>('idle')
+  const [error,setError]=useState('')
+  const label=variantId?(variantLabel||t('Selected variant')):productName
+  async function subscribe() {
+    if(state!=='idle')return
+    setState('busy');setError('')
     try {
-      const res = await fetch('/api/stock-alerts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productId,
-          ...(watchVariantId ? { variantId: watchVariantId } : {}),
-        }),
-      })
-      if (res.status === 201 || res.status === 409) {
-        setState('watching')
-        onSubscribed?.()
-        return
+      const res=await fetch('/api/stock-alerts',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({productId,...(variantId?{variantId}:{})})})
+      const data=await res.json().catch(()=>null)
+      if((res.status===201&&data?.success&&data.data?.productId===productId&&(data.data.variantId??null)===(variantId??null))||(res.status===409&&data?.code==='watch_already_active')){
+        setState('watching');onSubscribed?.();return
       }
-      if (res.status === 401) {
-        onRequireLogin?.()
-        return
-      }
-    } catch {
-      // network error — fall through, stay idle, no fake success
-    }
+      if(res.status===401){onRequireLogin?.()}
+      else setError(res.status===409&&data?.code==='already_in_stock'?'Stock has changed. Reopen the listing to see current availability.':'The watch was not confirmed. Check your watches or retry.')
+    }catch{setError('The watch was not confirmed. Check your watches or retry.')}
     setState('idle')
   }
-
-  if (state === 'watching') {
-    return (
-      <Button variant="outline" disabled className={className} aria-label={`Restock watch active for ${watchLabel ? `${watchLabel} of ` : ''}${productName}`}>
-        <Check className="w-4 h-4 mr-2" />
-        Restock watch active
-      </Button>
-    )
-  }
-
-  return (
-    <Button
-      variant="outline"
-      disabled={state === 'busy'}
-      onClick={subscribe}
-      className={className}
-      aria-label={`Notify me when ${watchLabel ? `${watchLabel} of ` : ''}${productName} is back in stock`}
-    >
-      <BellRing className={`w-4 h-4 mr-2 ${state === 'busy' ? 'animate-pulse' : ''}`} />
-      {watchLabel
-        ? `Notify me when ${watchLabel} is back`
-        : state === 'busy'
-          ? 'Setting watch…'
-          : 'Notify me when back in stock'}
-    </Button>
-  )
+  return <div><Button variant="outline" className={className} disabled={state!=='idle'} onClick={()=>void subscribe()}>
+    {state==='watching'?<Check aria-hidden className="w-4 h-4 mr-2"/>:<BellRing aria-hidden className="w-4 h-4 mr-2"/>}
+    {t(state==='watching'?'Restock watch active':state==='busy'?'Setting watch…':'Watch for restock')}: {label}
+  </Button>{error&&<p role="alert" className="mt-1 text-sm text-destructive">{t(error)}</p>}</div>
 }

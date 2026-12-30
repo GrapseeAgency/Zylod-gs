@@ -1072,14 +1072,6 @@ function DesktopProductDetailPage() {
                 toast({ title: 'Sign in required', description: 'Sign in to get a restock alert for this product.' })
                 navigate('login')
               }}
-              onSubscribed={() =>
-                toast({
-                  title: 'Restock watch set',
-                  description: selectedVariant && product.stockQuantity > 0
-                    ? `We'll notify you the moment ${selectedVariantLabel} of ${productName} is back.`
-                    : `We'll notify you the moment ${productName} is back in stock.`,
-                })
-              }
             />
             <div className="flex gap-3">
               <Button

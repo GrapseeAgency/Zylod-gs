@@ -726,11 +726,6 @@ export function MobileProductDetailPage() {
             toast('Sign in to get a restock alert for this product')
             navigate('login')
           }}
-          onSubscribed={() =>
-            toast(selectedVariant && product.stockQuantity > 0
-              ? `Restock watch set — we'll notify you when ${selectedVariantLabel} of ${product.name} is back`
-              : `Restock watch set — we'll notify you when ${product.name} is back`)
-          }
         />
 
         {/* Task 90: the sample rail on mobile — try one before the bulk carton */}

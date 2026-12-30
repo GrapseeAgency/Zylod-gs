@@ -1,226 +1,61 @@
 'use client'
+import {useEffect,useState} from 'react'
+import {ArrowLeft, Bell} from 'lucide-react'
+import {AccountGate} from '@/components/shared/account-gate'
+import {BackInStockButton} from '@/components/shared/back-in-stock-button'
+import {Button} from '@/components/ui/button'
+import {Input} from '@/components/ui/input'
+import {useWebLocale} from '@/lib/web-locale'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
 
-import React, { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { AccountGate } from '@/components/shared/account-gate'
-import { useCurrencyStore } from '@/store/currency-store'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import {
-  ArrowLeft, Layers, Search, CheckCircle2,
-  Package, Bell, AlertCircle
-} from 'lucide-react'
-
-export function StockAlertCreatePage() {
-  const { navigate, goBack, pageParams } = useNavigationStore()
-  const { token, isAuthenticated } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
-
-  const initialProductId = pageParams?.productId || ''
-  const [selectedProduct, setSelectedProduct] = useState<any>(null)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [searchResults, setSearchResults] = useState<any[]>([])
-  const [searching, setSearching] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [success, setSuccess] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [searchError, setSearchError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (initialProductId) {
-      fetch(`/api/products/${initialProductId}`)
-        .then(res => res.json())
-        .then(data => {
-          if (data.success && data.data) {
-            setSelectedProduct(data.data)
-          }
-        })
-        .catch(console.error)
-    }
-  }, [initialProductId])
-
-  const handleSearch = async () => {
-    if (!searchQuery.trim()) return
-    try {
-      setSearching(true)
-      setSearchError(null)
-      const res = await fetch(`/api/products?search=${encodeURIComponent(searchQuery)}&limit=10`)
-      const data = await res.json()
-      if (data.success) {
-        setSearchResults(data.data || [])
-      } else {
-        setSearchError('Could not search products right now. Please try again.')
-      }
-    } catch (err) {
-      console.error('Search error:', err)
-      setSearchError('Could not search products right now. Please try again.')
-    } finally {
-      setSearching(false)
-    }
-  }
-
-  const handleSubmit = async () => {
-    if (!selectedProduct) return
-
-    try {
-      setSubmitting(true)
-      setError(null)
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (token) headers['Authorization'] = `Bearer ${token}`
-
-      const res = await fetch('/api/stock-alerts', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ productId: selectedProduct.id }),
-      })
-      const data = await res.json()
-
-      if (res.ok && data.success) {
-        setSuccess(true)
-      } else {
-        setError(data.error || 'Failed to create restock alert')
-      }
-    } catch (err) {
-      setError('Failed to create alert')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  if (!isAuthenticated) {
-    return <AccountGate title="Sign in to set a restock alert" message="Restock alerts notify your account when a product is back in stock. Sign in to continue." />
-  }
-
-  return (
-    <div className="flex flex-col min-h-screen bg-background">
-      <div className="md:hidden sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-3.5 flex items-center gap-3 shadow-sm">
-        <button onClick={goBack} className="p-1.5 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
-          <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-        </button>
-        <span className="font-bold text-gray-900 dark:text-gray-100 text-base">Back in Stock Notification</span>
-      </div>
-      <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100">Back in Stock Notification</h1>
-
-      <div className="flex-1 px-4 py-6 max-w-xl mx-auto w-full space-y-6 pb-24">
-        {success ? (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-teal-100 text-center space-y-4 shadow-sm">
-            <div className="w-16 h-16 bg-teal-100 text-teal-600 rounded-full flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-            <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">Restock Alert Enabled!</h2>
-            <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500">
-              We will notify you immediately once <strong>{selectedProduct?.name}</strong> is back in stock at supplier factories.
-            </p>
-            <div className="pt-3 flex gap-3 justify-center">
-              <Button
-                onClick={() => navigate('back-in-stock-alerts')}
-                className="bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs"
-              >
-                View Stock Watches
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-100 dark:border-gray-800 shadow-sm space-y-4">
-            {!selectedProduct ? (
-              <>
-                <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">Select Out of Stock Product</h2>
-                <div className="flex gap-2">
-                  <Input
-                    placeholder="Search product..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                    className="text-xs"
-                  />
-                  <Button
-                    onClick={handleSearch}
-                    disabled={searching}
-                    className="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-4"
-                  >
-                    Search
-                  </Button>
-                </div>
-
-                <div className="space-y-2 max-h-60 overflow-y-auto pt-2">
-                  {searchError && (
-                    <p className="text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-950/40 p-3 rounded-xl">{searchError}</p>
-                  )}
-                  {searchResults.map(p => (
-                    <div
-                      key={p.id}
-                      onClick={() => setSelectedProduct(p)}
-                      className="p-3 bg-slate-50 dark:bg-background hover:bg-teal-50 rounded-2xl border border-gray-100 dark:border-gray-800 flex items-center justify-between cursor-pointer transition"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 overflow-hidden flex-shrink-0 flex items-center justify-center">
-                          {p.thumbnailUrl ? (
-                            <img src={p.thumbnailUrl} alt={p.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <Package className="w-5 h-5 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-                          )}
-                        </div>
-                        <div>
-                          <p className="text-xs font-bold text-gray-900 dark:text-gray-100 line-clamp-1">{p.name}</p>
-                          <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500">{formatPrice(p.basePrice)} • Stock: {p.stockQuantity}</p>
-                        </div>
-                      </div>
-                      <span className="text-xs font-bold text-teal-600">Select →</span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">Selected Product</h2>
-                  <button
-                    onClick={() => setSelectedProduct(null)}
-                    className="text-xs font-bold text-teal-600 hover:underline"
-                  >
-                    Change
-                  </button>
-                </div>
-
-                <div className="p-3.5 bg-slate-50 dark:bg-background rounded-2xl border border-gray-100 dark:border-gray-800 flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 overflow-hidden flex-shrink-0 flex items-center justify-center">
-                    {selectedProduct.thumbnailUrl ? (
-                      <img src={selectedProduct.thumbnailUrl} alt={selectedProduct.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <Package className="w-6 h-6 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-gray-900 dark:text-gray-100 truncate">{selectedProduct.name}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                      Wholesale Rate: {formatPrice(selectedProduct.basePrice)}
-                    </p>
-                  </div>
-                </div>
-
-                {error && (
-                  <p className="text-xs font-bold text-red-600 bg-red-50 p-3 rounded-xl">
-                    {error}
-                  </p>
-                )}
-
-                <Button
-                  onClick={handleSubmit}
-                  disabled={submitting}
-                  className="w-full py-3.5 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-2xl shadow-md text-xs sm:text-sm gap-2"
-                >
-                  <Bell className="w-4 h-4" />
-                  {submitting ? 'Setting Alert...' : 'Notify Me When Restocked'}
-                </Button>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  )
+type Variant={id:string;variantName:string;variantValue:string;sku:string|null;stockQuantity:number;priceOverride:number|null}
+type Product={id:string;name:string;stockQuantity:number;unit:string;bundleSize:number|null;basePrice:number;currency:string;variants:Variant[]}
+export function StockAlertCreatePage(){
+  const {isAuthenticated,user}=useAuthStore()
+  const productId=useNavigationStore(s=>s.pageParams?.productId)
+  if(!isAuthenticated)return <AccountGate title="Sign in to view your stock watches" message="Stock watches belong to your account."/>
+  return <WatchForm key={JSON.stringify([user?.id,productId])} initialProduct={productId}/>
 }
-
+function WatchForm({initialProduct}:{initialProduct?:string}){
+  const {t,language}=useWebLocale(), {goBack,navigate}=useNavigationStore()
+  const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[retry,setRetry]=useState(0)
+  const [rows,setRows]=useState<Product[]|null>(null),[productId,choose]=useState(initialProduct??'')
+  const [product,setProduct]=useState<Product|null>(null),[variantId,setVariantId]=useState('')
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  useEffect(()=>{
+    const ctrl=new AbortController()
+    setProduct(null);setVariantId('');setError('');setRows(null);setBusy(false)
+    if(!productId&&!search)return
+    setBusy(true)
+    ;(async()=>{
+      try{
+        const r=await fetch(productId?'/api/products/'+encodeURIComponent(productId):'/api/products?'+new URLSearchParams({search,limit:'10'}),{signal:ctrl.signal,cache:'no-store'})
+        const j=await r.json()
+        if(!r.ok||!j.success||(productId?!j.data?.id:!Array.isArray(j.data)))throw Error()
+        if(!ctrl.signal.aborted){if(productId)setProduct(j.data);else setRows(j.data)}
+      }catch{if(!ctrl.signal.aborted)setError(productId?'Could not load this listing.':'Could not search listings.')}
+      finally{if(!ctrl.signal.aborted)setBusy(false)}
+    })()
+    return ()=>ctrl.abort()
+  },[productId,search,retry])
+  const opt=product?.variants?.find(v=>v.id===variantId)
+  const numerical=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD',{maximumFractionDigits:2})
+  const current=opt?opt.stockQuantity:product?.stockQuantity
+  const unit=product?.bundleSize!=null?t('Bundle')+' ('+numerical(product.bundleSize)+' '+product.unit+')':product?.unit
+  const price=opt?.priceOverride??product?.basePrice
+  return <section className="mx-auto max-w-xl space-y-4 p-4 sm:p-6"><header className="flex items-center gap-2"><Button variant="ghost" size="icon" onClick={goBack} aria-label={t('Go back')} className="min-h-11 min-w-11"><ArrowLeft/></Button><h1 className="text-xl font-bold">{t('Watch a product')}</h1></header>
+    {!productId?<><form className="space-y-2" onSubmit={e=>{e.preventDefault();if(query.trim()){setSearch(query.trim());setRetry(n=>n+1)}}}><label htmlFor="watch-find" className="font-medium">{t('Find a listing')}</label><div className="flex gap-2"><Input id="watch-find" value={query} onChange={e=>setQuery(e.target.value)} className="min-h-11 min-w-0"/><Button disabled={!query.trim()||busy} className="min-h-11">{t('Search')}</Button></div></form>
+    {rows&&<div className="space-y-2"><p className="text-sm text-muted-foreground">{t(rows.length?'Choose a listing from these search results.':'No matching listings.')}</p>{rows.map(p=><button key={p.id} type="button" className="block min-h-11 w-full break-words rounded-xl border p-3 text-left font-semibold hover:bg-muted" onClick={()=>choose(p.id)}>{p.name}</button>)}</div>}</>:<Button variant="outline" className="min-h-11" onClick={()=>choose('')}>{t('Choose another listing')}</Button>}
+    {busy&&<p role="status">{t('Loading…')}</p>}
+    {error&&<p role="alert">{t(error)} <Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button></p>}
+    {product&&<article className="min-w-0 space-y-4 rounded-xl border bg-card p-4"><h2 className="break-words font-semibold">{product.name}</h2>
+      {product.variants?.length>0&&<label className="block space-y-1 text-sm"><span>{t('Watch scope')}</span><select className="block min-h-11 w-full min-w-0 rounded-md border bg-background px-2" value={variantId} onChange={e=>setVariantId(e.target.value)}><option value="">{t('Whole listing')}</option>{product.variants.map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?' · '+v.sku:''}</option>)}</select></label>}
+      <dl className="space-y-1 break-words text-sm"><div><dt className="inline font-medium">{t('Current availability')}: </dt><dd className="inline">{typeof current==='number'&&Number.isFinite(current)?numerical(current)+' '+unit:t('Unknown')}</dd></div>
+      <div><dt className="inline font-medium">{t('Listed price')}: </dt><dd className="inline">{typeof price==='number'&&Number.isFinite(price)&&product.currency?(product.currency==='BDT'?'৳':product.currency+' ')+numerical(price)+' / '+unit:t('Unknown')}</dd></div></dl>
+      {current!==undefined&&current>0?<p role="status" className="text-sm">{t('Already in stock. No new watch is needed.')}</p>:<BackInStockButton productId={product.id} productName={product.name} stockQuantity={product.stockQuantity} variantId={opt?.id} variantLabel={opt?opt.variantName+': '+opt.variantValue:null} variantStock={opt?.stockQuantity} onRequireLogin={()=>navigate('login')} className="min-h-11 h-auto whitespace-normal py-2"/>}
+    </article>}
+    <Button variant="outline" className="min-h-11" onClick={()=>navigate('back-in-stock-alerts')}><Bell aria-hidden/>{t('View my stock watches')}</Button>
+  </section>
+}
 export default StockAlertCreatePage
