@@ -12,6 +12,23 @@ class RfqPurchaseContractTest {
     private val line=sku.copy(quantity=.25,pricePerUnit=120.0,totalPrice=30.0)
     private val quote=RfqDetailQuoteDto(id="q",rfqId="r",supplierId="s",revision=2,offerMode="sku",offer=line,pricePerUnit=120.0,totalPrice=30.0,status="accepted")
     private val detail=RfqDetailDto(id="r",buyerId="b",title="Rice",productId="p",requestedSku=sku,quantity=.25,unit="kg",status="awarded",quotes=listOf(quote))
+    @Test fun markedSingleRoundsHalfPoishaExactlyWhileOriginalSingleRemainsReviewable() {
+        val measured=line.copy(quantity=1.25,pricePerUnit=10.02,totalPrice=12.53,lineTotalRule="integer_hundredths_v1")
+        fun agreed(l:RfqOfferDto,total:Double=l.totalPrice!!,requested:Double=1.25)=
+            detail.copy(quantity=requested,quotes=listOf(quote.copy(offer=l,pricePerUnit=l.pricePerUnit,totalPrice=total))).conversionTerms()
+        assertEquals(12.53,agreed(measured)!!.totalAmount,0.0)
+        assertNull(agreed(measured.copy(totalPrice=12.52)))
+        val old=measured.copy(lineTotalRule=null,totalPrice=12.52)
+        assertEquals(12.52,agreed(old)!!.totalAmount,0.0);assertNull(agreed(old.copy(totalPrice=12.53)))
+        assertNull(agreed(measured.copy(pricePerUnit=10.021)))
+        assertNull(agreed(measured.copy(quantity=1.251),requested=1.251))
+        assertNull(agreed(measured,12.531));assertNull(agreed(measured,requested=1.251))
+        assertNull(agreed(measured.copy(lineTotalRule="unknown_future_rule")))
+        val original=Json.decodeFromString(RfqOfferDto.serializer(),"""{"productId":"p"}""")
+        assertNull(original.lineTotalRule)
+        val archived=Json.decodeFromString(RfqOfferDto.serializer(),"""{"productId":"p","lineTotalRule":"integer_hundredths_v1"}""")
+        assertEquals("integer_hundredths_v1",archived.lineTotalRule)
+    }
     @Test fun exactSingleAndRevision() {
         val terms=detail.toRfqDetail().conversionTerms!!
         assertEquals("b",terms.buyerId);assertEquals(2,terms.revision);assertEquals(listOf(line),terms.lines)

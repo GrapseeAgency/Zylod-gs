@@ -341,4 +341,6 @@ data class RfqOfferDto(
     val pricePerUnit: Double? = null,
     val totalPrice: Double? = null,
     val requestItemId: String? = null,
+    /** Null retains the recorded pre-versioned single-SKU arithmetic. */
+    val lineTotalRule: String? = null,
 )

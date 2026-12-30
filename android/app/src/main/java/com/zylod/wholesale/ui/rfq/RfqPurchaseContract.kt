@@ -58,11 +58,14 @@ private fun matchesRequestedSku(r: RfqOfferDto, o: RfqOfferDto, exactVariant: Bo
 
 private fun validLine(o: RfqOfferDto, supplierId: String?, basket: Boolean): Boolean {
     if (!validSku(o) || o.supplierId != supplierId) return false
-    val qty = if (basket) o.quantity.exactCents() else o.quantity.decimal()
-    val price = if (basket) o.pricePerUnit.exactCents() else o.pricePerUnit.decimal()
+    val marked = o.lineTotalRule != null
+    if (marked && (basket || o.lineTotalRule != "integer_hundredths_v1")) return false
+    val exact = basket || marked
+    val qty = if (exact) o.quantity.exactCents() else o.quantity.decimal()
+    val price = if (exact) o.pricePerUnit.exactCents() else o.pricePerUnit.decimal()
     val total = o.totalPrice.exactCents()
     if (qty == null || price == null || total == null) return false
-    return if (basket) qty.multiply(price).setScale(2, RoundingMode.HALF_UP) == total
+    return if (exact) qty.multiply(price).setScale(2, RoundingMode.HALF_UP) == total
         else (o.quantity!! * o.pricePerUnit!!).rounded() == total
 }
 
@@ -91,11 +94,13 @@ internal fun RfqDetailDto.reviewedQuote(q: RfqDetailQuoteDto): ReviewedRfqQuote?
     if (q.offerMode == "inquiry" || q.offerMode == "basket" || q.lines?.isNotEmpty() == true) return null
     val legacy = q.offer == null
     val offer = q.offer ?: q.legacyOffer ?: return null
-    if (legacy && (q.offerMode != null || offer.variantId != null || offer.bundleSize != null || productId != offer.productId || requestedVariantId != null)) return null
+    if (legacy && (offer.lineTotalRule != null || q.offerMode != null || offer.variantId != null || offer.bundleSize != null || productId != offer.productId || requestedVariantId != null)) return null
     if (!legacy && q.offerMode != null && q.offerMode != "sku") return null
     if (!validLine(offer, q.supplierId, false) || items.size > 1 || offer.pricePerUnit != q.pricePerUnit || offer.totalPrice.rounded() != q.totalPrice.rounded()) return null
+    if (offer.lineTotalRule != null && offer.totalPrice.exactCents() != q.totalPrice.exactCents()) return null
     val requestedQuantity = quantity ?: if (legacy && requestedSku == null && items.size == 1) items.single().quantity else null
-    if (requestedQuantity.rounded()?.compareTo(offer.quantity.decimal() ?: return null) != 0 || unit != offer.unit) return null
+    val requested = if (offer.lineTotalRule == null) requestedQuantity.rounded() else requestedQuantity.exactCents()
+    if (requested?.compareTo(offer.quantity.decimal() ?: return null) != 0 || unit != offer.unit) return null
     if (items.any { it.unit != unit || it.quantity.rounded() != requestedQuantity.rounded() }) return null
     if (productId != null && productId != offer.productId || requestedVariantId != null && requestedVariantId != offer.variantId) return null
     if (requestedSku != null && !matchesRequestedSku(requestedSku, offer, exactVariant = legacy)) return null
