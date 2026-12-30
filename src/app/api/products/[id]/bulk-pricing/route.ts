@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { catalogQuantityTerms } from '@/lib/catalog-quantity-terms'
 import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal'
+import {rfqSku} from '@/lib/rfq-offer'
+import {sampleItem} from '@/lib/sample-request-terms'
+import {isUsableReviewedPurchaseBasis} from '@/lib/purchase-basis-precondition'
 import { isCheckoutBusy } from '@/lib/checkout-write'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -37,9 +40,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       const needsVariant = !variant && variants.length > 0
       const quantity = hundredths === null ? product.moq : hundredths / 100
       const availableStock = Math.min(product.stockQuantity, variant?.stockQuantity ?? product.stockQuantity)
-      const bundleSize = product.bundleSize !== null && product.bundleSize > 1 ? product.bundleSize : null
-      const terms = await catalogQuantityTerms(tx, { productId: id, currency: product.currency, moq: product.moq,
+      const usableBasis=isUsableReviewedPurchaseBasis(product)
+      const bundleSize=usableBasis&&product.bundleSize===1?null:product.bundleSize
+      const sku=usableBasis?rfqSku({...product,supplierId:product.supplier.id},variant):null
+      const reviewedItem=sku?sampleItem(sku,variants.length>0):null
+      const rawTerms = await catalogQuantityTerms(tx, { productId: id, currency: product.currency, moq: product.moq,
         maxOrderQty: product.maxOrderQty, availableStock }, quantity, variant, needsVariant)
+      const terms=reviewedItem?rawTerms:{...rawTerms,issue:'invalid_purchase_basis',unitPrice:null,lineTotal:null,appliedTierId:null,priceSource:null}
       const priceTiers = sourceTiers.map((tier, index) => ({
         id: tier.id, tier: index + 1, minQty: tier.minQty, maxQty: tier.maxQty, pricePerUnit: tier.pricePerUnit,
         discountPercent: product.basePrice > 0 ? Math.round((1 - tier.pricePerUnit / product.basePrice) * 100) : 0,
@@ -52,8 +59,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           availableStock: Math.min(v.stockQuantity, product.stockQuantity), priceOverride: v.priceOverride })),
         stockInfo: { inStock: availableStock > 0, quantity: availableStock, shipsBy: null,
           basis: variant ? 'selected_variant' : needsVariant ? 'product_aggregate' : 'product' },
-        quote: { ...terms, productId: id, variantId: variant?.id ?? null, productSku: product.sku, variantSku: variant?.sku ?? null,
-          supplierId: product.supplier.id, unit: bundleSize ? 'bundle' : product.unit, baseUnit: product.unit, bundleSize,
+        quote: { ...terms,reviewedItem, productId: id, variantId: variant?.id ?? null, productSku: product.sku, variantSku: variant?.sku ?? null,
+          supplierId: product.supplier.id, unit: usableBasis&&bundleSize ? 'bundle' : product.unit, baseUnit: product.unit, bundleSize,
           currency: product.currency, pricingBasis: 'catalog_quantity_before_cart_merges_discounts_or_shipping' },
       }
     }, { maxWait: 5000, timeout: 10000 })

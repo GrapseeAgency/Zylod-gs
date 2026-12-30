@@ -39,6 +39,16 @@ try{
  const added=await buyer('/api/cart/bulk',{items:[{productId:pack.id,quantity:3},{productId:cloth.id,variantId:gloss.id,quantity:2}]});assert.equal(added.s,200)
  const lines=added.d.suppliers.flatMap(s=>s.items)
  check('real cart independently resolves identical variant override and bundle tier, without an order or payment',lines.find(l=>l.productId===pack.id).unitPrice===pkg.quote.unitPrice&&lines.find(l=>l.variantId===gloss.id).unitPrice===alternate.quote.unitPrice&&added.d.totalAmount===401&&await db.orders.count()===0&&await db.payments.count()===0)
+ check('calculator captures the precise reviewed option and purchasing basis for cart submission',pkg.quote.reviewedItem?.selection==='listing'&&pkg.quote.reviewedItem.bundleSize===30&&alternate.quote.reviewedItem?.variantId===gloss.id)
+ const guarded={productId:pack.id,quantity:3,expectedItem:pkg.quote.reviewedItem,expectedCurrency:pkg.quote.currency,expectedUnitPrice:pkg.quote.unitPrice}
+ await db.products.update({where:{id:pack.id},data:{bundleSize:40}})
+ const changed=await buyer('/api/cart/bulk',{items:[guarded]})
+ check('a changed calculator pack refuses its old cart submission',changed.s===200&&changed.j.results?.[0]?.status==='rejected'&&changed.j.results[0].details?.code==='cart_review_changed'&&
+   (await db.cartItems.findFirst({where:{productId:pack.id}}))?.quantity===3)
+ await db.products.update({where:{id:pack.id},data:{bundleSize:0.5}})
+ const unsupported=(await view(pack.id,3)).d
+ check('unsupported prior pack is never priced as a standalone piece',unsupported.quote.issue==='invalid_purchase_basis'&&unsupported.quote.reviewedItem===null&&unsupported.quote.unitPrice===null&&unsupported.quote.lineTotal===null&&unsupported.currentTier===null)
+ await db.products.update({where:{id:pack.id},data:{bundleSize:30}})
  const withdrawn=await admin('/api/admin/products',{productId:pack.id,action:'reject',reason:'Disposable removed catalog item'},'PATCH');assert.equal(withdrawn.s,200)
  check('removed listing cannot produce public procurement terms',(await view(pack.id)).s===404)
  console.log('TALLY',checks.length,'passed')

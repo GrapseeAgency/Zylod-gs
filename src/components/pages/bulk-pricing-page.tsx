@@ -1,6 +1,6 @@
 'use client'
 
-import React,{useEffect,useState} from 'react'
+import React,{useEffect,useRef,useState} from 'react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
@@ -10,21 +10,26 @@ import {useCartStore} from '@/store/cart-store'
 import {useWebLocale} from '@/lib/web-locale'
 import {explicitWholesaleHundredths} from '@/lib/explicit-wholesale-decimal'
 import {bdt} from '@/components/rfq/whole-basket'
+import {parseReviewedSampleItem,type SampleItem} from '@/lib/sample-request-terms'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
+import {readBulkWishlistReceipt} from '@/lib/bulk-wishlist-receipt'
+import {clearCatalogFiling,saveCatalogFiling,storedCatalogFiling,type CatalogBulkFiling} from '@/lib/catalog-bulk-filing'
 import {ArrowLeft,Package,ShoppingCart} from 'lucide-react'
 type Product={id:string;name:string;slug:string;sku:string|null;basePrice:number;unit:string;bundleSize:number|null;currency:string;moq:number;maxOrderQty:number|null;thumbnailUrl:string|null;description:string|null;supplier:{id:string;companyName:string;verificationStatus:string|null}}
 type PriceTier={id:string;minQty:number;maxQty:number|null;pricePerUnit:number;discountPercent:number;label:string}
 type Variant={id:string;sku:string|null;variantName:string;variantValue:string;availableStock:number;priceOverride:number|null}
-type Quote={productId:string;variantId:string|null;productSku:string|null;variantSku:string|null;supplierId:string;quantity:number;unit:string;baseUnit:string;bundleSize:number|null;currency:string;unitPrice:number|null;priceSource:string|null;appliedTierId:string|null;lineTotal:number|null;issue:string|null;pricingBasis:string}
+type Quote={reviewedItem:SampleItem|null;productId:string;variantId:string|null;productSku:string|null;variantSku:string|null;supplierId:string;quantity:number;unit:string;baseUnit:string;bundleSize:number|null;currency:string;unitPrice:number|null;priceSource:string|null;appliedTierId:string|null;lineTotal:number|null;issue:string|null;pricingBasis:string}
 type Data={product:Product;priceTiers:PriceTier[];currentTier:PriceTier|null;variantOptions:Variant[];stockInfo:{quantity:number;inStock:boolean;shipsBy:null;basis:string};quote:Quote}
 const qty=(s:string)=>{const n=explicitWholesaleHundredths(s,10000);return n!=null&&n>0?n/100:null}
-const issueCopy:Record<string,string>={variant_required:'Choose an exact variant to see its current price.',below_current_moq:'Quantity is below today’s minimum order.',above_current_maximum:'Quantity exceeds today’s maximum order.',insufficient_stock:'Quantity exceeds available stock.',invalid_quantity:'Enter a positive quantity up to 10,000 with at most two decimal places.',unsupported_currency:'This listing currency is unsupported.',pricing_unavailable:'The current price is unavailable.'}
+const issueCopy:Record<string,string>={invalid_purchase_basis:'The recorded purchase unit or pack is invalid. Ask the supplier to clarify it.',variant_required:'Choose an exact variant to see its current price.',below_current_moq:'Quantity is below today’s minimum order.',above_current_maximum:'Quantity exceeds today’s maximum order.',insufficient_stock:'Quantity exceeds available stock.',invalid_quantity:'Enter a positive quantity up to 10,000 with at most two decimal places.',unsupported_currency:'This listing currency is unsupported.',pricing_unavailable:'The current price is unavailable.'}
 export function BulkPricingPage({pageParams:_params}:{pageParams?:Record<string,string>}){
  const {t}=useWebLocale(),{navigate,goBack,pageParams:storeParams}=useNavigationStore(),{user,isAuthenticated}=useAuthStore()
  const params=_params??storeParams??{},productId=params.productId??params.id??''
  const [draft,setDraft]=useState(params.quantity??''),[variantId,setVariantId]=useState(params.variantId??'')
  const [data,setData]=useState<Data|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0),[imageFailed,setImageFailed]=useState(false)
- const [adding,setAdding]=useState(false),[addError,setAddError]=useState(''),[ambiguous,setAmbiguous]=useState(false),[receipt,setReceipt]=useState<{quantity:number;unitPrice:number|null;totalPrice:number|null}|null>(null)
- useEffect(()=>{setDraft(params.quantity??'');setVariantId(params.variantId??'');setData(null);setImageFailed(false);setReceipt(null);setAmbiguous(false);setAddError('')},[productId,params.quantity,params.variantId])
+ const [filing,setFiling]=useState<CatalogBulkFiling|null>(null),[missing,setMissing]=useState(false),[locked,setLocked]=useState(false),[recovered,setRecovered]=useState(false),working=useRef(false)
+ const [adding,setAdding]=useState(false),[addError,setAddError]=useState(''),[receipt,setReceipt]=useState<{quantity:number;unit:string;unitPrice:number|null;totalPrice:number|null}|null>(null)
+ useEffect(()=>{setDraft(params.quantity??'');setVariantId(params.variantId??'');setData(null);setImageFailed(false);setReceipt(null);setAddError('');setMissing(false);setRecovered(false);setFiling(null);setLocked(false);if(user?.id&&productId){try{setFiling(storedCatalogFiling(user.id,productId))}catch{setLocked(true)}}},[productId,params.quantity,params.variantId,user?.id])
  useEffect(()=>{
   if(!productId)return
   const n=draft.trim()?qty(draft):null
@@ -40,23 +45,45 @@ export function BulkPricingPage({pageParams:_params}:{pageParams?:Record<string,
   finally{if(!c.signal.aborted)setLoading(false)}},250)
   return()=>{clearTimeout(timer);c.abort()}
  },[productId,draft,variantId,retry,t])
- const product=data?.product,quote=data?.quote,unit=quote?quote.bundleSize?`bundle (${quote.bundleSize} ${quote.baseUnit})`:quote.unit:''
- const exact=!!quote&&!loading&&!error&&qty(draft)===quote.quantity&&(quote.variantId??'')===variantId&&!quote.issue&&quote.unitPrice!==null&&quote.lineTotal!==null
- const add=async()=>{
-  if(!exact||!quote||adding||ambiguous||receipt)return
-  if(!isAuthenticated||user?.userType!=='buyer'){setAddError(t('Sign in as a buyer to add products to your cart.'));return}
-  setAdding(true);setAddError('')
-  try{
-   const r=await fetch('/api/cart/bulk',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:[{productId:quote.productId,variantId:quote.variantId,quantity:quote.quantity}]})}),j=await r.json().catch(()=>null)
-   if(!r.ok||!j?.success||!Array.isArray(j.results)){if(r.status>=500||!j){setAmbiguous(true);setAddError(t('The cart addition could not be confirmed. Review your current cart before adding again.'))}else setAddError(j?.error||'Cart addition rejected');return}
-   const result=j.results.find((x:any)=>x.productId===quote.productId&&(x.variantId??null)===quote.variantId)
-   if(result?.status==='rejected'){setAddError(result.reason||'Cart rejected this line.');return}
-   if(!result||!['added','merged'].includes(result.status)||!Number.isFinite(result.quantity)){setAmbiguous(true);setAddError(t('The cart addition could not be confirmed. Review your current cart before adding again.'));return}
-   const item=(j.data?.suppliers??[]).flatMap((s:any)=>Array.isArray(s.items)?s.items:[]).find((x:any)=>x.productId===quote.productId&&(x.variantId??null)===quote.variantId)
-   setReceipt({quantity:result.quantity,unitPrice:typeof item?.unitPrice==='number'?item.unitPrice:null,totalPrice:typeof item?.totalPrice==='number'?item.totalPrice:null})
-   if(user?.id)void useCartStore.getState().syncWithApi(user.id)
-  }catch{setAmbiguous(true);setAddError(t('The cart addition could not be confirmed. Review your current cart before adding again.'))}
-  finally{setAdding(false)}
+ const product=data?.product,quote=data?.quote,unit=quote?reviewedPurchaseUnitLabel({unit:quote.baseUnit,bundleSize:quote.bundleSize}):''
+ const ambiguous=!!filing||locked
+ const reviewed=quote?parseReviewedSampleItem(quote.reviewedItem):null
+ const exact=!!reviewed&&!!quote&&quote.currency==='BDT'&&!loading&&!error&&qty(draft)===quote.quantity&&(quote.variantId??'')===variantId&&!quote.issue&&quote.unitPrice!==null&&quote.lineTotal!==null
+ const send=async(f:CatalogBulkFiling,mode:'new'|'lookup'|'retry')=>{
+   if(working.current||useAuthStore.getState().user?.id!==f.buyerId)return
+   working.current=true;setAdding(true);setAddError('')
+   try{
+     const r=await fetch('/api/cart/bulk',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':f.key},
+       body:JSON.stringify(mode==='lookup'?{items:f.items,recoverOnly:true}:{items:f.items})}),j=await r.json().catch(()=>null)
+     if(useAuthStore.getState().user?.id!==f.buyerId)return
+     if(!r.ok){
+       if(mode==='lookup'&&r.status===409&&j?.code==='bulk_cart_filing_not_found'){setMissing(true);setAddError(t('No receipt is recorded. This check has not added anything.'));return}
+       if(mode==='new'&&r.status===400){clearCatalogFiling(f,productId);setFiling(null);setAddError(j?.error||t('This cart request was not accepted.'));return}
+       throw Error()
+     }
+     const confirmed=readBulkWishlistReceipt(j,f.items,true),result=confirmed?.results[0];if(!result)throw Error()
+     clearCatalogFiling(f,productId);setFiling(null);setMissing(false)
+     if(result.status==='rejected'){
+       setAddError(result.reason||t('The cart rejected this reviewed line.'))
+       // A rejected precondition changes no merchandise. Never resubmit while
+       // the old quote is still displayed as something the buyer can accept.
+       if(result.reviewChanged){setData(null);setLoading(true);setRetry(v=>v+1)}
+       return
+     }
+     const item=f.items[0].expectedItem
+     setReceipt({quantity:result.quantity,unit:reviewedPurchaseUnitLabel({unit:item.baseUnit,bundleSize:item.bundleSize}),unitPrice:result.quoteAtAdd?.unitPrice??null,totalPrice:result.quoteAtAdd?.lineTotal??null})
+     setRecovered(j.replayed===true);void useCartStore.getState().syncWithApi(f.buyerId)
+   }catch{setAddError(t('The cart addition was not confirmed. Check the original receipt before adding again.'))}
+   finally{working.current=false;setAdding(false)}
+ }
+ const add=()=>{
+   if(!exact||!reviewed||!quote||quote.unitPrice===null||adding||ambiguous||receipt)return
+   if(!isAuthenticated||user?.userType!=='buyer'){setAddError(t('Sign in as a buyer to add products to your cart.'));return}
+   try{
+     const prior=storedCatalogFiling(user.id,productId);if(prior){setFiling(prior);return}
+     const f:CatalogBulkFiling={buyerId:user.id,key:crypto.randomUUID(),items:[{productId:quote.productId,variantId:quote.variantId,quantity:quote.quantity,expectedItem:reviewed,expectedCurrency:'BDT',expectedUnitPrice:quote.unitPrice}]}
+     saveCatalogFiling(f,productId);setFiling(f);setMissing(false);void send(f,'new')
+   }catch{setLocked(true);setAddError(t('Cannot retain the original receipt key in this tab. No new cart request was sent.'))}
  }
  return <div className="min-h-screen bg-background px-4 py-5 pb-24 md:pb-8 max-w-3xl mx-auto space-y-4">
   <Button variant="ghost" onClick={goBack} className="min-h-11 px-2 gap-2"><ArrowLeft className="h-4 w-4" aria-hidden/>{t('Back')}</Button>
@@ -83,7 +110,12 @@ export function BulkPricingPage({pageParams:_params}:{pageParams?:Record<string,
    {data&&<section className="rounded-xl border bg-card p-4 space-y-3"><h2 className="font-semibold">{t('Supplier’s listed price tiers')}</h2><p className="text-xs text-muted-foreground">{t('These are the parent listing’s filed tiers. Only the actual server quote shows the applicable rate.')}</p>
     {!data.priceTiers.length?<p className="text-sm">{t('No listed volume tiers')}</p>:data.priceTiers.map(tier=><div key={tier.id} className={'rounded-lg border p-3 flex items-center justify-between gap-2 '+(exact&&data.currentTier?.id===tier.id?'border-primary bg-primary/5':'')}><div className="min-w-0"><p className="text-sm font-medium">{tier.minQty}{tier.maxQty===null?'+':' – '+tier.maxQty} {unit}</p>{exact&&data.currentTier?.id===tier.id&&<span className="text-xs text-primary">{t('Applicable current tier')}</span>}</div><span className="font-semibold">{bdt(tier.pricePerUnit)} / {unit}</span></div>)}
    </section>}
-   {receipt&&<section className="rounded-xl border p-4 space-y-2" data-testid="bulk-price-receipt"><h2 className="font-bold">{t('Confirmed cart additions')}</h2><p>{t('Cart quantity')}: {receipt.quantity} {unit} · {t('Actual cart unit price')}: {bdt(receipt.unitPrice)}</p><p>{t('Cart line goods amount')}: {bdt(receipt.totalPrice)}</p><Button className="min-h-11 w-full" onClick={()=>navigate('cart')}>{t('View Cart')}</Button></section>}
+   {locked&&<p role="alert">{t('This tab cannot read its original pending action. Check your current cart before adding goods.')}</p>}
+   {filing&&<section className="space-y-2 rounded-xl border p-3"><h2 className="font-semibold">{t('Original calculator request')}</h2>
+     {filing.items.map(v=><p key={v.productId} className="break-words text-sm">{v.expectedItem.productName} · {[v.expectedItem.variantName,v.expectedItem.variantValue].filter(Boolean).join(': ')} {v.quantity} {reviewedPurchaseUnitLabel({unit:v.expectedItem.baseUnit,bundleSize:v.expectedItem.bundleSize})} · {bdt(v.expectedUnitPrice)}</p>)}
+     <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={adding} onClick={()=>void send(filing,'lookup')}>{t('Check original calculator receipt')}</Button>
+     {missing&&<Button disabled={adding} onClick={()=>void send(filing,'retry')}>{t('Retry original quantity with same key')}</Button>}</div></section>}
+   {receipt&&<section className="rounded-xl border p-4 space-y-2" data-testid="bulk-price-receipt"><h2 className="font-bold">{t('Confirmed cart additions')}</h2><p>{t('Cart quantity')}: {receipt.quantity} {receipt.unit} · {t('Recorded cart unit price')}: {receipt.unitPrice===null?'—':bdt(receipt.unitPrice)}</p><p>{t('Cart line goods amount')}: {receipt.totalPrice===null?'—':bdt(receipt.totalPrice)}</p>{recovered&&<p role="status">{t('Original receipt recovered. Nothing was added again.')}</p>}<Button className="min-h-11 w-full" onClick={()=>navigate('cart')}>{t('View Cart')}</Button></section>}
    {addError&&<p role="alert" className="text-sm text-destructive">{addError}</p>}
    {ambiguous?<Button variant="outline" className="min-h-11 w-full" onClick={()=>navigate('cart')}>{t('Review your current cart')}</Button>:!receipt&&<Button className="min-h-11 w-full gap-2" onClick={()=>void add()} disabled={!exact||adding}><ShoppingCart className="h-4 w-4" aria-hidden/>{t(adding?'Submitting…':'Add reviewed lines to cart')}</Button>}
    {product&&<Button variant="outline" className="min-h-11 w-full" onClick={()=>navigate('product-detail',{productId:product.id,variantId})}>{t('View Product')}</Button>}
