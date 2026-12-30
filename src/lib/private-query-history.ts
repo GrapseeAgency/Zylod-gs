@@ -1,7 +1,8 @@
 import type { Prisma, sellerCustomerQueries } from '@prisma/client'
 import { parseRequestedSku, type RfqSku } from './rfq-offer'
 
-type FiledContext = { version: 1; product: RfqSku | null; supplierName: string | null }
+type FiledSelection='listing'|'listing_with_options'|'variant'
+type FiledContext = { version: 1; product: RfqSku | null; supplierName: string | null; selection:FiledSelection|null }
 
 export function parseFiledQueryContext(raw: string | null): FiledContext | null {
   if (!raw) return null
@@ -10,7 +11,9 @@ export function parseFiledQueryContext(raw: string | null): FiledContext | null 
     if (!v || v.version !== 1 || !(v.supplierName === null || typeof v.supplierName === 'string')) return null
     const product = v.product === null ? null : parseRequestedSku(JSON.stringify(v.product))
     if (v.product !== null && !product) return null
-    return { version: 1, product, supplierName: v.supplierName }
+    // Older snapshots have no evidence of whether further options existed.
+    const selection=product && (product.variantId?v.selection==='variant':v.selection==='listing'||v.selection==='listing_with_options')?v.selection as FiledSelection:null
+    return { version: 1, product, supplierName: v.supplierName, selection }
   } catch { return null }
 }
 
@@ -55,5 +58,5 @@ export function publicPrivateQuery(row: sellerCustomerQueries) {
   return { id: row.id, buyerId: row.buyerId, supplierId: row.supplierId, productId: row.productId,
     queryType: row.queryType, subject: row.subject, message: row.message, status: row.status, replyMessage: row.replyMessage,
     repliedAt: row.repliedAt, createdAt: row.createdAt, updatedAt: row.updatedAt,
-    filedProduct: filed?.product ?? null, productEvidence: filed ? filed.product ? 'filing_snapshot' : 'store_only' : row.productId ? 'legacy_live_unverified' : 'legacy_unknown' }
+    filedProduct: filed?.product ?? null, filedSelection:filed?.selection??null, productEvidence: filed ? filed.product ? 'filing_snapshot' : 'store_only' : row.productId ? 'legacy_live_unverified' : 'legacy_unknown' }
 }

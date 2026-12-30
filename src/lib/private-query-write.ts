@@ -4,10 +4,10 @@ import { broadcastToRoom } from './realtime-broadcast'
 import { isCheckoutBusy } from './checkout-write'
 
 export class PrivateQueryError extends Error {
-  constructor(message: string, readonly status = 409) { super(message) }
+  constructor(message: string, readonly status = 409, readonly code?:string) { super(message) }
 }
 export function privateQueryError(error: unknown) {
-  if (error instanceof PrivateQueryError) return NextResponse.json({ error: error.message }, { status: error.status })
+  if (error instanceof PrivateQueryError) return NextResponse.json({ error: error.message,...(error.code?{code:error.code}:{}) }, { status: error.status })
   if (isCheckoutBusy(error)) return NextResponse.json({ error: 'Your query is temporarily busy. Reload and retry.' }, { status: 503, headers: { 'Retry-After': '2' } })
   return null
 }

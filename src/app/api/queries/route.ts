@@ -5,6 +5,9 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { createHash } from 'node:crypto'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { validReviewedPurchaseBasisDigits } from '@/lib/purchase-basis-precondition'
+import { sampleItem, sameSampleItem, parseReviewedSampleItem, type SampleSelection } from '@/lib/sample-request-terms'
 import { rfqSku, type RfqSku } from '@/lib/rfq-offer'
 import { parseFiledQueryContext, queryReplyHistory, replyHistoryInclude, replyWindow } from '@/lib/private-query-history'
 import { privateInquiryPage } from '@/lib/private-inquiry-page'
@@ -39,6 +42,9 @@ const QueryCreateSchema = z
     queryType: z.enum(['pre_order', 'custom_request', 'complaint']),
     subject: z.string().trim().min(3).max(160),
     message: z.string().trim().min(5).max(2000),
+    variantId:z.string().trim().min(1).max(64).nullable().optional(),
+    expectedItem:z.unknown().optional(),
+    recoverOnly:z.boolean().optional(),
   })
   .strict()
   .refine((v) => v.productId || v.supplierId, { message: 'A store or a product is required' })
@@ -53,17 +59,25 @@ export async function POST(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const parsed = QueryCreateSchema.safeParse(await request.json().catch(() => null))
+    const submitted=await readPurchaseInputJson(request).catch(()=>null)
+    const parsed = QueryCreateSchema.safeParse(submitted?.body)
     if (!parsed.success) {
       const flat = parsed.error.issues[0]
       return NextResponse.json({ error: flat?.message || 'Invalid query' }, { status: 400 })
     }
-    const { productId, supplierId, queryType, subject, message } = parsed.data
+    const { productId, supplierId, queryType, subject, message, variantId,expectedItem:rawItem,recoverOnly } = parsed.data
+    const expectedItem=rawItem===undefined?null:parseReviewedSampleItem(rawItem)
+    if((variantId||rawItem!==undefined)&&!productId)throw new PrivateQueryError('Choose a product before reviewing its option and pack.',400)
+    if(rawItem!==undefined&&(!expectedItem||!validReviewedPurchaseBasisDigits(submitted?.reviewedItemBundleSize,{unit:expectedItem.baseUnit,bundleSize:expectedItem.bundleSize})))throw new PrivateQueryError('Provide the exact reviewed product, option and pack.',400)
 
     const buyerId = auth.user.id
     const requestKey = request.headers.get('Idempotency-Key') || null
     if (requestKey && !/^[A-Za-z0-9_-]{16,100}$/.test(requestKey)) return NextResponse.json({ error: 'Invalid inquiry retry key.' }, { status: 400 })
-    const requestHash = requestKey ? createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex') : null
+    if(recoverOnly&&!requestKey)throw new PrivateQueryError('Use the original inquiry retry key to recover a filing.',400)
+    // Spread the historical schema keys in their existing parse order before
+    // appending any opt-in submitted selection; recovery is not new intent.
+    const identity={...(productId!==undefined?{productId}:{}),...(supplierId!==undefined?{supplierId}:{}),queryType,subject,message,...(variantId?{variantId}:{}),...(expectedItem?{expectedItem}:{})}
+    const requestHash = requestKey ? createHash('sha256').update(JSON.stringify(identity)).digest('hex') : null
     const known = async () => requestKey ? db.sellerCustomerQueries.findUnique({
       where: { buyerId_requestKey: { buyerId, requestKey } }, select: { id: true, status: true, requestHash: true },
     }) : null
@@ -84,20 +98,27 @@ export async function POST(request: NextRequest) {
           if (existing.requestHash !== requestHash) throw new PrivateQueryError('This inquiry retry key belongs to a different question.')
           return { row: existing, notice: null, targetSupplierId: null, replayed: true }
         }
-        let targetSupplierId = supplierId, filedProduct: RfqSku | null = null
+        if(recoverOnly)throw new PrivateQueryError('No recorded inquiry matches this attempt. Review the current listing before filing.',409,'inquiry_receipt_not_found')
+        let targetSupplierId = supplierId, filedProduct: RfqSku | null = null, filedSelection:SampleSelection|null=null
         if (productId) {
           const product = await tx.products.findUnique({ where: { id: productId },
-            select: { id: true, supplierId: true, isActive: true, isApproved: true, name: true, sku: true, unit: true, bundleSize: true } })
+            select: { id: true, supplierId: true, isActive: true, isApproved: true, name: true, sku: true, unit: true, bundleSize: true,variants:{select:{id:true,variantName:true,variantValue:true,sku:true}} } })
           if (!product || !product.isActive || !product.isApproved) throw new PrivateQueryError('Product not found', 404)
+          if(expectedItem&&expectedItem.supplierId!==product.supplierId)throw new PrivateQueryError('The reviewed store or listing changed. Review current terms before sending.',409,'inquiry_item_changed')
           if (supplierId && supplierId !== product.supplierId) throw new PrivateQueryError("That store does not own this product — the question goes to the product's own seller", 400)
           targetSupplierId = product.supplierId
-          filedProduct = rfqSku(product)
-          if (!filedProduct) throw new PrivateQueryError('The product purchase basis must be clarified before linking this inquiry.')
+          const variant=variantId?product.variants.find(v=>v.id===variantId):null
+          if(variantId&&!variant)throw new PrivateQueryError('The selected option is no longer available. Review current terms.',expectedItem?409:400,expectedItem?'inquiry_item_changed':undefined)
+          filedProduct = rfqSku(product,variant)
+          if (!filedProduct) throw new PrivateQueryError('The product purchase basis must be clarified before linking this inquiry.',409,expectedItem?'inquiry_item_changed':undefined)
+          const actual=sampleItem(filedProduct,Boolean(product.variants.length))
+          if(expectedItem&&!sameSampleItem(expectedItem,actual))throw new PrivateQueryError('The reviewed store, listing, option or pack changed. Review current terms before sending.',409,'inquiry_item_changed')
+          filedSelection=actual.selection
         }
         if (!targetSupplierId) throw new PrivateQueryError('A store or a product is required', 400)
         const supplier = await tx.supplierProfiles.findUnique({ where: { id: targetSupplierId }, select: { id: true, companyName: true, userId: true } })
         if (!supplier) throw new PrivateQueryError('Store not found', 404)
-        const requestSnapshot = JSON.stringify({ version: 1, product: filedProduct, supplierName: supplier.companyName })
+        const requestSnapshot = JSON.stringify({ version: 1, product: filedProduct, selection:filedSelection, supplierName: supplier.companyName })
         const row = await tx.sellerCustomerQueries.create({ data: {
           supplierId: targetSupplierId, buyerId, productId: productId ?? null, queryType, subject, message, status: 'open',
           requestKey, requestHash, requestSnapshot,
@@ -184,6 +205,7 @@ export async function GET(request: NextRequest) {
           supplierName: filed?.supplierName ?? r.supplier?.companyName ?? null,
           product: filed?.product ? { id: filed.product.productId, name: filed.product.productName } : r.productId ? productMap.get(r.productId) ?? null : null,
           filedProduct: filed?.product ?? null,
+          filedSelection: filed?.selection ?? null,
           productEvidence: filed ? filed.product ? 'filing_snapshot' : 'store_only' : r.productId ? 'legacy_live_unverified' : 'legacy_unknown',
           ...queryReplyHistory(r, replyPage),
         } }),

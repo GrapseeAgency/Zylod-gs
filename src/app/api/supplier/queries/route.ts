@@ -77,6 +77,7 @@ export async function GET(request: NextRequest) {
           productId: q.productId,
           productName: filed?.product?.productName ?? (q.productId ? productById.get(q.productId)?.name || null : null),
           filedProduct: filed?.product ?? null,
+          filedSelection:filed?.selection??null,
           productEvidence: filed ? filed.product ? 'filing_snapshot' : 'store_only' : q.productId ? 'legacy_live_unverified' : 'legacy_unknown',
           queryType: q.queryType,
           subject: q.subject,
