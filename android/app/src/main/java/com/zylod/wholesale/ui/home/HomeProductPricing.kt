@@ -14,13 +14,15 @@ import com.zylod.wholesale.data.api.wholesaleUnitPrice
 internal data class HomeOffer(
     val price: Double?, val from: Boolean, val currency: String,
     val orderUnit: String?, val minimumLabel: String?, val packageLabel: String?,
+    val minimumQuantity:String?=null, val packQuantity:String?=null, val baseUnit:String?=null,
 )
 
 internal fun homeOffer(product: ProductDto): HomeOffer {
     val unit = product.unit?.trim()?.takeIf(String::isNotBlank)
     val bundle = product.bundleSize?.takeIf { it.isFinite() && it > 1.0 }
-    val orderUnit = if (bundle != null) "bundle" else unit
-    val moq = product.moq.takeIf { it.isFinite() && it > 0 &&
+    val supportedBasis = unit != null && (product.bundleSize == null || product.bundleSize == 1.0 || bundle != null)
+    val orderUnit = if (!supportedBasis) null else if (bundle != null) "bundle" else unit
+    val moq = product.moq.takeIf { supportedBasis && it.isFinite() && it > 0 &&
         parseWholesaleQuantity(exactQuantityText(it)) == it }
     fun plural(label: String, count: Double): String = if (count == 1.0) label else when (label.lowercase()) {
         "pack", "set", "bundle", "carton", "bag", "piece" -> label + "s"
@@ -28,7 +30,7 @@ internal fun homeOffer(product: ProductDto): HomeOffer {
         else -> label
     }
     val minimumLabel = moq?.let { qty -> "MOQ: " + exactQuantityText(qty) + (orderUnit?.let { u -> " " + plural(u, qty) } ?: "") }
-    val packageLabel = bundle?.let { count -> "Bundle of " + exactQuantityText(count) + (unit?.let { u -> " " + plural(u, count) } ?: "") }
+    val packageLabel = bundle?.takeIf { supportedBasis }?.let { count -> "Bundle of " + exactQuantityText(count) + (unit?.let { u -> " " + plural(u, count) } ?: "") }
     // Old cached/brief product payloads may not carry the pricing relations.
     // Do not label their base price as the actual MOQ price.
     val tiers = product.priceTiers
@@ -45,5 +47,5 @@ internal fun homeOffer(product: ProductDto): HomeOffer {
     // "from" claim from it; only finite positive amounts are displayable.
     val valid = prices.filter { it.isFinite() && it > 0 }
     return HomeOffer(valid.minOrNull(), valid.distinct().size > 1,
-        product.currency?.takeIf(String::isNotBlank) ?: "BDT", orderUnit, minimumLabel, packageLabel)
+        product.currency?.takeIf(String::isNotBlank) ?: "BDT", orderUnit, minimumLabel, packageLabel, moq?.let(::exactQuantityText), bundle?.takeIf { supportedBasis }?.let(::exactQuantityText),unit)
 }

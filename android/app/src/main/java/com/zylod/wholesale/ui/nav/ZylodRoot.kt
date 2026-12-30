@@ -2,6 +2,7 @@ package com.zylod.wholesale.ui.nav
 
 import android.net.Uri
 import com.zylod.wholesale.BuildConfig
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
 import com.zylod.wholesale.session.PendingNativeAuth
 import com.zylod.wholesale.session.resetLinkOrigin
 import android.util.Log
@@ -586,6 +587,8 @@ fun ZylodRoot() {
             composable("register-buyer") {
                 RegisterBuyerScreen(
                     onOtpSent = { navController.navigate("otp/register") { launchSingleTop = true } },
+                    onSeller = { navController.navigate("register-supplier") { launchSingleTop = true } },
+                    onHelp = { openPage("help-center", "") },
                     onLogin = { backToLogin() },
                 )
             }
@@ -607,6 +610,8 @@ fun ZylodRoot() {
                         }
                     },
                     onCompletedLogin = goHomeAfterAuth,
+                    onHelp = { openPage("help-center", "") },
+                    onLogin = { backToLogin() },
                     // Registration never issues a password-reset credential.
                     onResetToken = { navController.navigate("forgot-password") { launchSingleTop = true } },
                     onBack = { navController.popBackStack() },
@@ -663,12 +668,13 @@ fun ZylodRoot() {
 @Composable
 private fun ZylodBottomBar(activeTab: String, cartBadge: Int, onTab: (TabItem) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val language = LocalZylodLanguage.current
     val dark = colors.background.luminance() < .3f
-    val canvas = if (dark) colors.background else Color(0xFFF8F4F5)
-    val card = if (dark) colors.surfaceContainer else Color(0xFFFFFDFD)
-    val ink = if (dark) colors.onSurface else Color(0xFF171113)
-    val red = if (dark) Color(0xFFFF6371) else Color(0xFFD90018)
-    val pink = if (dark) Color(0xFF432027) else Color(0xFFFFE2E5)
+    val canvas = colors.background
+    val card = if (dark) colors.surfaceContainer else colors.surface
+    val ink = colors.onSurface
+    val red = if (dark) Color(0xFFFF6371) else colors.primary
+    val pink = if (dark) Color(0xFF432027) else Color(0xFFFEDBD7)
     Box(Modifier.fillMaxWidth().background(canvas).navigationBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp)) {
         Surface(shape = RoundedCornerShape(17.dp), color = card, shadowElevation = 1.5.dp,
             border = androidx.compose.foundation.BorderStroke(.8.dp, colors.outline.copy(alpha = .27f)),
@@ -676,6 +682,7 @@ private fun ZylodBottomBar(activeTab: String, cartBadge: Int, onTab: (TabItem) -
             Row(Modifier.fillMaxWidth().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TABS.forEach { tab ->
                     // Search is subordinate to Home rather than a sixth tab.
+                    val label = language.choose(when(tab.id) { "home" -> "হোম"; "categories" -> "ক্যাটাগরি"; "deals" -> "অফার"; "cart" -> "কার্ট"; "profile" -> "প্রোফাইল"; else -> tab.label }, tab.label)
                     val active = tab.id == (if (activeTab == "search") "home" else activeTab)
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -688,15 +695,15 @@ private fun ZylodBottomBar(activeTab: String, cartBadge: Int, onTab: (TabItem) -
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(if (tab.id == "home" && active) ZylodIcons.glyph("HomeActive", filled = true) else tab.icon,
-                                tab.label, tint = if (active) red else ink, modifier = Modifier.size(22.dp))
+                                label, tint = if (active) red else ink, modifier = Modifier.size(22.dp))
                             if (tab.id == "cart" && cartBadge > 0) {
-                                Text(if (cartBadge > 99) "99+" else cartBadge.toString(),
+                                Text(language.digits(if (cartBadge > 99) "99+" else cartBadge.toString()),
                                     fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
                                     modifier = Modifier.align(Alignment.TopEnd).background(red, CircleShape).padding(horizontal = 4.dp, vertical = 1.dp))
                             }
                         }
                         Spacer(Modifier.height(2.dp))
-                        Text(tab.label, fontSize = 11.sp, lineHeight = 13.sp, letterSpacing = 0.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        Text(label, fontSize = 11.sp, lineHeight = 13.sp, letterSpacing = 0.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             color = if (active) red else ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

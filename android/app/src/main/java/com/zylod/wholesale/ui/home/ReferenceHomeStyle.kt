@@ -37,9 +37,9 @@ internal fun homePalette(): HomePalette {
         border = scheme.outline, ink = scheme.onSurface, muted = scheme.onSurfaceVariant,
         red = Color(0xFFFF6371), pink = Color(0xFF432027), hero = Color(0xFF301B20), dark = true,
     ) else HomePalette(
-        canvas = Color(0xFFF8F4F5), card = Color(0xFFFFFDFD), photo = Color(0xFFF4F0F0),
-        border = Color(0xFFEDE7E8), ink = Color(0xFF171113), muted = Color(0xFF655E66),
-        red = Color(0xFFD90018), pink = Color(0xFFFFE2E5), hero = Color(0xFFFFE8E9), dark = false,
+        canvas = Color(0xFFFBFAF9), card = Color(0xFFFEFDFC), photo = Color(0xFFF7F0EB),
+        border = Color(0xFFE6E0DB), ink = Color(0xFF1C130C), muted = Color(0xFF6C6158),
+        red = Color(0xFFC90019), pink = Color(0xFFFEDBD7), hero = Color(0xFFF7F0EB), dark = false,
     )
 }
 
@@ -73,10 +73,10 @@ internal fun ReferenceAction(
     narrow: Boolean = false,
 ) {
     val p = homePalette()
-    // Keep the real 44dp interaction region while matching the smaller,
+    // Keep the real 48dp interaction region while matching the smaller,
     // softer visible circle in 30398.png (the previous 44dp fill looked huge).
     Box(
-        modifier.size(44.dp).clickable(onClickLabel = label, onClick = onClick),
+        modifier.size(48.dp).clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(if (narrow) 30.dp else 33.dp).shadow(.9.dp, CircleShape).clip(CircleShape).background(p.card),

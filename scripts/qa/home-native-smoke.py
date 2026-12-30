@@ -106,7 +106,7 @@ def open_app():
         adb("shell","am","force-stop",PIXEL_LAUNCHER)
 def home():
     wait(home_marker,"native Home search or delivery header",240)
-    has_text("Trending Products")
+    has_text("জনপ্রিয় পণ্য")
 def swipe(direction, area=None):
     # Real physical region. Cart has a fixed checkout summary below its
     # scrollable list; swiping from 76% of the entire tall phone landed in
@@ -233,7 +233,7 @@ def first_fold_purchase_terms():
         minimum=next((n for n in nodes if tag(n)=="home-moq-"+pid),None)
         if minimum is None: continue
         pb,mb=bounds(price),bounds(minimum)
-        if pb[3]-pb[1]>=28 and mb[3]-mb[1]>=24 and max(pb[3],mb[3])<=ceiling and "MOQ:" in label(minimum):
+        if pb[3]-pb[1]>=28 and mb[3]-mb[1]>=24 and max(pb[3],mb[3])<=ceiling and "ন্যূনতম " in label(minimum):
             return pid
     raise AssertionError("Initial Home fold does not expose a complete actual price and MOQ")
 
@@ -241,13 +241,27 @@ def assert_reference_hit_target(node):
     x1,y1,x2,y2=map(int,re.findall(r"\d+",node.get("bounds","")))
     # Real physical density is asserted by screen(); allow only the two-pixel
     # integer rounding margin, not a visibly shrunk control's own bounds.
-    minimum=round(44*(480 if VIEWPORT=="compact" else 420)/160)-2
-    assert x2-x1>=minimum and y2-y1>=minimum, "Reference hit target below 44dp: "+tag(node)
+    minimum=round(48*(480 if VIEWPORT=="compact" else 420)/160)-2
+    assert x2-x1>=minimum and y2-y1>=minimum, "Reference hit target below 48dp: "+tag(node)
 
 def assert_reference_home_targets(pid):
     for name in ("home-search-action","home-delivery-address","home-wholesale-menu","home-scan-action","home-wish-"+pid,"home-buy-"+pid):
         assert_reference_hit_target(by_tag(name,20))
-    record("PASS reference Home's actual header, scan, wishlist and buying controls retain 44dp hit targets")
+    record("PASS reference Home's actual header, scan, wishlist and buying controls retain 48dp hit targets")
+
+def open_home_category_directory():
+    # At 320–360dp or large fonts 7 real >=48dp tiles cannot all fit. Swipe the
+    # real horizontal list; do not shrink the font or tap a clipped sliver.
+    for _ in range(8):
+        rail=by_tag("home-category-rail")
+        l,t,r,b=map(int,re.findall(r"\d+",rail.get("bounds","")))
+        item=next((n for n in ui() if tag(n)=="home-category-more"),None)
+        if item is not None:
+            a,_,c,_=map(int,re.findall(r"\d+",item.get("bounds","")))
+            if c-a>=round(48*(480 if VIEWPORT=="compact" else 420)/160)-2:
+                tap(item);return
+        adb("shell","input","swipe",str(r-8),str((t+b)//2),str(l+8),str((t+b)//2),"300")
+    raise AssertionError("Home category directory control never fully visible")
 
 def category_catalog_for(product, expected_moq, expected_price=None):
     category=product.get("category") or {}
@@ -260,7 +274,7 @@ def category_catalog_for(product, expected_moq, expected_price=None):
     if direct is not None:
         tap(direct)
     else:
-        tap(by_tag("home-category-more"))
+        open_home_category_directory()
         has_text("Categories")
         tap(scroll_to_tag("native-category-"+cid,attempts=12))
     by_tag("native-browse-catalog")
@@ -303,7 +317,7 @@ def verify_complete_category_directory():
     fifth=next(x for x in subtree["children"] if x["id"]==children[-1]["id"])
     assert any(x["id"]==grand["id"] for x in fifth["children"]), "Public category tree missing test grandchild"
     return_home()
-    tap(by_tag("home-category-more"))
+    open_home_category_directory()
     by_tag("native-category-directory")
     scroll_to_tag("native-category-"+children[-1]["id"],attempts=12)
     has_text("Native QA Directory Child 5")
@@ -1107,8 +1121,8 @@ try:
 
     return_home()
     tap(by_tag("home-wholesale-menu"))
-    has_text("Bulk orders"); has_text("Request a quote")
-    tap(has_text("Browse wholesale"))
+    has_text("বাল্ক অর্ডার"); has_text("দরপত্রের অনুরোধ")
+    tap(has_text("পাইকারি পণ্য দেখুন"))
     by_tag("native-browse-catalog")
     visible_product_tag("catalog-product-")
     return_home()

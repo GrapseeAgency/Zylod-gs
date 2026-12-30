@@ -63,7 +63,8 @@ import com.zylod.wholesale.ui.icons.ZylodIcons
 import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
-import com.zylod.wholesale.ui.wallet.formatBdt
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
+import com.zylod.wholesale.ui.theme.zText
 import java.util.Locale
 
 data object HomePageMeta : NativePageMeta() {
@@ -118,7 +119,7 @@ internal fun HomeContent(
         val narrow = maxWidth < 380.dp
         val compact = narrow || maxHeight < 690.dp
         val columns = when { maxWidth >= 760.dp -> 4; maxWidth >= 600.dp -> 3; else -> 2 }
-        val inset = if (maxWidth < 360.dp) 9.dp else 12.dp
+        val inset = if (maxWidth < 360.dp) 14.dp else 16.dp
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = inset, vertical = if (compact) 6.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)) {
@@ -128,10 +129,10 @@ internal fun HomeContent(
             if (state.offline) item(key = "offline") {
                 Surface(color = p.pink, shape = RoundedCornerShape(10.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Catalog may be out of date", color = p.ink, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        Box(Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).testTag("home-offline-retry")
+                        Text(zText("ক্যাটালগের তথ্য পুরনো হতে পারে","Catalog may be out of date"), color = p.ink, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Box(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("home-offline-retry")
                             .clickable(role = Role.Button, onClick = onRetry), contentAlignment = Alignment.Center) {
-                            Text("Retry", color = p.red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(zText("আবার চেষ্টা করুন","Retry"), color = p.red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                 }
@@ -148,9 +149,9 @@ internal fun HomeContent(
                 else -> {
                     item(key = "products-header") {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Trending Products", fontSize = if (narrow) 15.5.sp else 16.5.sp, lineHeight = 21.sp, fontWeight = FontWeight.Black, color = p.ink, modifier = Modifier.weight(1f))
-                            Row(Modifier.heightIn(min = 28.dp).testTag("home-see-all").clickable(role = Role.Button, onClickLabel = "See all products") { openPage("all-products", "") }, verticalAlignment = Alignment.CenterVertically) {
-                                Text("See All", color = p.red, fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Bold)
+                            Text(zText("জনপ্রিয় পণ্য","Trending Products"), fontSize = if (narrow) 15.5.sp else 16.5.sp, lineHeight = 21.sp, fontWeight = FontWeight.Black, color = p.ink, modifier = Modifier.weight(1f))
+                            Row(Modifier.heightIn(min = 48.dp).testTag("home-see-all").clickable(role = Role.Button, onClickLabel = zText("সব পণ্য দেখুন","See all products")) { openPage("all-products", "") }, verticalAlignment = Alignment.CenterVertically) {
+                                Text(zText("সব দেখুন","See All"), color = p.red, fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.width(3.dp))
                                 Icon(ZylodIcons.glyph("ArrowRight"), null, tint = p.red, modifier = Modifier.size(16.dp))
                             }
@@ -179,38 +180,38 @@ internal fun HomeContent(
 private fun DeliveryWholesaleRow(location: String?, openPage: (String, String) -> Unit, narrow: Boolean) {
     val p = homePalette()
     var menu by remember { mutableStateOf(false) }
-    val visualHeight = if (narrow) 34.dp else 36.dp
+    val visualHeight = if (narrow) 36.dp else 38.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).height(44.dp).testTag("home-delivery-address")
-            .clickable(role = Role.Button, onClickLabel = "Choose delivery address") { openPage("address-book", "") },
+        Box(Modifier.weight(1f).heightIn(min = 48.dp).testTag("home-delivery-address")
+            .clickable(role = Role.Button, onClickLabel = zText("ডেলিভারির ঠিকানা বেছে নিন","Choose delivery address")) { openPage("address-book", "") },
             contentAlignment = Alignment.Center) {
             Surface(shape = RoundedCornerShape(13.dp), color = p.card, shadowElevation = .6.dp, border = BorderStroke(.7.dp, p.border),
-                modifier = Modifier.fillMaxWidth().height(visualHeight)) {
+                modifier = Modifier.fillMaxWidth().heightIn(min=visualHeight)) {
                 Row(Modifier.padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(ZylodIcons.glyph("Place"), null, tint = p.red, modifier = Modifier.size(if (narrow) 16.dp else 17.dp))
                     Spacer(Modifier.width(6.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Deliver to", color = p.ink, fontSize = if (narrow) 9.sp else 10.sp, lineHeight = 11.sp, maxLines = 1)
-                        Text(location ?: "Choose address", color = p.ink, fontSize = if (narrow) 10.5.sp else 11.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(zText("ডেলিভারির ঠিকানা","Deliver to"), color = p.ink, fontSize = if (narrow) 9.sp else 10.sp, lineHeight = 11.sp, maxLines = 1)
+                        Text(location ?: zText("ঠিকানা বেছে নিন","Choose address"), color = p.ink, fontSize = if (narrow) 10.5.sp else 11.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Icon(ZylodIcons.glyph("ExpandMore"), null, tint = p.red, modifier = Modifier.size(16.dp))
                 }
             }
         }
         Box(Modifier.width(if (narrow) 116.dp else 124.dp)) {
-            Box(Modifier.fillMaxWidth().height(44.dp).testTag("home-wholesale-menu")
-                .clickable(role = Role.Button, onClickLabel = "Wholesale buying options") { menu = true }, contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-wholesale-menu")
+                .clickable(role = Role.Button, onClickLabel = zText("পাইকারি কেনার বিকল্প","Wholesale buying options")) { menu = true }, contentAlignment = Alignment.Center) {
                 Surface(shape = RoundedCornerShape(13.dp), color = p.pink, shadowElevation = .6.dp,
-                    border = BorderStroke(.7.dp, p.red.copy(alpha = .11f)), modifier = Modifier.fillMaxWidth().height(visualHeight)) {
+                    border = BorderStroke(.7.dp, p.red.copy(alpha = .11f)), modifier = Modifier.fillMaxWidth().heightIn(min=visualHeight)) {
                     Row(Modifier.padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(ZylodIcons.glyph("Package"), null, tint = p.red, modifier = Modifier.size(if (narrow) 18.dp else 20.dp))
-                        Text("Wholesale", fontSize = if (narrow) 10.5.sp else 11.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, color = p.red, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(zText("পাইকারি","Wholesale"), fontSize = if (narrow) 10.5.sp else 11.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, color = p.red, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(ZylodIcons.glyph("ExpandMore"), null, tint = p.red, modifier = Modifier.size(16.dp))
                     }
                 }
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                listOf("Browse wholesale" to "all-products", "Bulk orders" to "bulk-order", "Request a quote" to "rfq-list").forEach { (label, route) ->
+                listOf(zText("পাইকারি পণ্য দেখুন","Browse wholesale") to "all-products", zText("বাল্ক অর্ডার","Bulk orders") to "bulk-order", zText("দরপত্রের অনুরোধ","Request a quote") to "rfq-list").forEach { (label, route) ->
                     DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; openPage(route, "") })
                 }
             }
@@ -259,18 +260,35 @@ private fun primaryCategories(categories: List<CategoryDto>): List<CategoryTile>
 @Composable
 private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, String) -> Unit, narrow: Boolean) {
     val p = homePalette()
-    val tiles = remember(categories) { primaryCategories(categories) }
+    val lang = LocalZylodLanguage.current
+    val tiles = remember(categories,lang) { primaryCategories(categories).map { tile ->
+        val bn = when(tile.category?.slug) {
+            "agriculture-food" -> "মুদিপণ্য"; "textiles-fabrics" -> "কাপড়"; "garments" -> "পোশাক"; "electronics" -> "ইলেকট্রনিক্স"
+            "home-garden" -> "ঘর ও বাগান"; "beauty-personal-care" -> "সৌন্দর্য"; "packaging" -> "মোড়ক"; "led-lighting" -> "আলোকসজ্জা"; "leather" -> "চামড়া"
+            else -> when(tile.kind) { CategoryArtKind.All -> "সকল"; CategoryArtKind.More -> "আরও"; else -> tile.category?.name ?: tile.name }
+        }
+        tile.copy(name=lang.choose(bn,tile.name))
+    } }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gap = 4.dp
-        val width = ((maxWidth - gap * (tiles.size - 1)) / tiles.size).coerceIn(44.dp, 90.dp)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(gap), contentPadding = PaddingValues(vertical = 2.dp)) {
+        val width = ((maxWidth - gap * (tiles.size - 1)) / tiles.size).coerceIn(48.dp, 100.dp)
+        val railWidth = maxWidth
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        LazyRow(modifier=Modifier.testTag("home-category-rail"), horizontalArrangement = Arrangement.spacedBy(gap), contentPadding = PaddingValues(vertical = 2.dp)) {
             items(tiles, key = { it.category?.id ?: it.name }) { tile ->
                 val active = tile.kind == CategoryArtKind.All
+                // Scroll wider tiles rather than neutralizing the system font scale.
+                val weight = if (active) FontWeight.Bold else FontWeight.Medium
+                val required = tile.name.split(' ').maxOf { word ->
+                    with(density) { measurer.measure(AnnotatedString(word),TextStyle(fontSize=10.sp,fontWeight=weight),softWrap=false,maxLines=1).size.width.toDp() }
+                } + 6.dp
+                val tileWidth = maxOf(width,required).coerceAtMost(railWidth)
                 Surface(shape = RoundedCornerShape(13.dp), color = if (active) p.pink else p.card,
                     shadowElevation = 1.dp, border = BorderStroke(.7.dp, if (active) p.red.copy(alpha = .10f) else p.border),
-                    modifier = Modifier.width(width).heightIn(min = if (narrow) 57.dp else 62.dp).testTag("home-category-" + (tile.category?.id ?: tile.kind.name.lowercase())).clickable(role = Role.Button, onClickLabel = tile.category?.name ?: tile.name) {
+                    modifier = Modifier.width(tileWidth).heightIn(min = if (narrow) 57.dp else 62.dp).testTag("home-category-" + (tile.category?.id ?: tile.kind.name.lowercase())).clickable(role = Role.Button, onClickLabel = tile.category?.name ?: tile.name) {
                         when (tile.kind) {
-                            CategoryArtKind.All -> openPage("all-products", "")
+                            CategoryArtKind.All -> openPage("category-browser", "")
                             CategoryArtKind.More -> openPage("category-browser", "")
                             else -> tile.category?.let { openPage("category-products", "category=" + Uri.encode(it.slug ?: it.id)) }
                         }
@@ -278,7 +296,7 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
                     Column(Modifier.padding(horizontal = 2.dp, vertical = if (narrow) 4.dp else 5.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         CategoryArtwork(tile.kind, Modifier.size(if (narrow) 26.dp else 29.dp))
                         Spacer(Modifier.height(if (narrow) 3.dp else 4.dp))
-                        CategoryRailLabel(tile.name, width - 4.dp, if (active) p.red else p.ink,
+                        CategoryRailLabel(tile.name, if (active) p.red else p.ink,
                             if (active) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
@@ -291,27 +309,10 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
  * line split (the previous real compact/tall captures broke Electronics and
  * Packaging). Multi-word names keep their deliberate two-line hierarchy. */
 @Composable
-private fun CategoryRailLabel(name: String, width: Dp, color: Color, weight: FontWeight) {
-    val display = when (name) {
-        "Food & Agro" -> "Food &\nAgro"
-        "Home & Crafts" -> "Home &\nCrafts"
-        "Beauty & Care" -> "Beauty &\nCare"
-        else -> name
-    }
-    val singleWord = display.none { it.isWhitespace() }
-    val parts = if ('\n' in display) display.lines() else display.split(' ')
-    val measurer = rememberTextMeasurer()
-    val maxPx = with(LocalDensity.current) { width.roundToPx() }
-    val font = listOf(9.sp, 8.5.sp, 8.sp, 7.5.sp, 7.sp).firstOrNull { candidate ->
-        parts.all { word ->
-            measurer.measure(AnnotatedString(word), style = TextStyle(fontSize = candidate,
-                fontWeight = weight, letterSpacing = 0.sp), softWrap = false, maxLines = 1).size.width <= maxPx
-        }
-    } ?: 7.sp
-    Box(Modifier.heightIn(min = 21.dp), contentAlignment = Alignment.Center) {
-        Text(display, color = color, fontSize = font, lineHeight = 10.5.sp, letterSpacing = 0.sp,
-            fontWeight = weight, maxLines = if (singleWord) 1 else 2, softWrap = !singleWord,
-            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+private fun CategoryRailLabel(name: String, color: Color, weight: FontWeight) {
+    Box(Modifier.heightIn(min = 22.dp), contentAlignment = Alignment.Center) {
+        Text(name, color=color, fontSize=10.sp, lineHeight=12.sp, letterSpacing=0.sp,
+            fontWeight=weight, maxLines=2, overflow=TextOverflow.Ellipsis, textAlign=TextAlign.Center)
     }
 }
 
@@ -352,8 +353,9 @@ private fun HeroSlideCard(slide: HeroSlide, compact: Boolean, catalogOrigin: Str
     val target = slide.pageId?.takeIf(String::isNotBlank)
     // The real linked banner is the full accessible touch target; the
     // reference's small visual Shop Now capsule does not shrink the hit area.
+    val dealsHeadline = zText("পাইকারি অফার","Wholesale Deals for Your Business")
     val banner = if (target != null) Modifier.fillMaxSize().testTag("home-hero-" + slide.key).clickable(role = Role.Button,
-        onClickLabel = "Shop now") { openPage(target, slide.query) } else Modifier.fillMaxSize()
+        onClickLabel = zText("অফার দেখুন","Shop now")) { openPage(target, slide.query) } else Modifier.fillMaxSize()
     Box(banner) {
         Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.49f)) {
             if (slide.deals) Image(painterResource(R.drawable.home_wholesale_warehouse), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -363,7 +365,7 @@ private fun HeroSlideCard(slide: HeroSlide, compact: Boolean, catalogOrigin: Str
         }
         Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.63f).padding(start = 16.dp, end = 5.dp, top = 6.dp, bottom = 9.dp), verticalArrangement = Arrangement.Center) {
             Text(buildAnnotatedString {
-                if (slide.deals) { append("Wholesale Deals\nfor "); withStyle(SpanStyle(color = p.red)) { append("Your Business") } }
+                if (slide.deals) { append(dealsHeadline) }
                 else {
                     val emphasis = slide.title.indexOf("for your business", ignoreCase = true)
                     if (emphasis >= 0) {
@@ -374,12 +376,12 @@ private fun HeroSlideCard(slide: HeroSlide, compact: Boolean, catalogOrigin: Str
                 }
             }, color = p.ink, fontSize = if (compact) 16.5.sp else 18.sp, lineHeight = if (compact) 18.5.sp else 20.sp,
                 letterSpacing = 0.sp, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            slide.subtitle?.takeIf(String::isNotBlank)?.let { Text(it, color = p.ink, fontSize = if (compact) 10.sp else 11.sp, lineHeight = if (compact) 12.sp else 13.sp,
+            slide.subtitle?.takeIf(String::isNotBlank)?.let { Text(if(slide.deals) zText("পাইকারি সরবরাহকারীদের বর্তমান অফার দেখুন।",it) else it, color = p.ink, fontSize = if (compact) 10.sp else 11.sp, lineHeight = if (compact) 12.sp else 13.sp,
                 letterSpacing = 0.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
             if (target != null) {
                 Row(Modifier.padding(top = 5.dp).clip(RoundedCornerShape(50)).background(p.red)
                     .padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Shop Now", color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(zText("এখনই দেখুন","Shop Now"), color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
                     Icon(ZylodIcons.glyph("ArrowRight"), null, tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
@@ -407,50 +409,49 @@ private fun FeaturedCard(product: ProductDto, catalogOrigin: String?, wished: Bo
     val url = remember(catalogOrigin, product.firstImage) { resolveHomeImage(product.firstImage, catalogOrigin) }
     val open = { openPage("product-detail", "productId=" + Uri.encode(product.id)) }
     val offer = remember(product) { homeOffer(product) }
-    val price = offer.price
-    val unit = offer.orderUnit
+    val language = LocalZylodLanguage.current
+    val display = remember(offer,language) { homeCommercialText(offer,language) }
     Surface(shape = RoundedCornerShape(12.dp), color = p.card, shadowElevation = .6.dp, border = BorderStroke(.6.dp, p.border),
-        modifier = modifier.testTag("home-product-" + product.id).clickable(role = Role.Button, onClickLabel = "View " + product.name, onClick = open)) {
+        modifier = modifier.testTag("home-product-" + product.id).clickable(role = Role.Button, onClickLabel = zText("পণ্য দেখুন: ","View ") + product.name, onClick = open)) {
         Box {
             Column(Modifier.padding(4.dp)) {
                 Box(Modifier.fillMaxWidth().aspectRatio(2.10f).clip(RoundedCornerShape(9.dp)).background(p.photo), contentAlignment = Alignment.Center) {
                     if (url != null) AsyncImage(model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(true).build() },
                         contentDescription = product.name, placeholder = ColorPainter(p.photo), error = ColorPainter(p.photo), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                    else Icon(ZylodIcons.glyph("Package"), "No product image", tint = p.muted.copy(alpha = .6f), modifier = Modifier.size(35.dp))
-                    Box(Modifier.align(Alignment.TopEnd).size(44.dp).testTag("home-wish-" + product.id)
-                        .clickable(enabled = !saving, role = Role.Button, onClickLabel = (if (wished) "Remove from wishlist: " else "Save to wishlist: ") + product.name, onClick = onToggleWish),
+                    else Icon(ZylodIcons.glyph("Package"), zText("পণ্যের ছবি নেই","No product image"), tint = p.muted.copy(alpha = .6f), modifier = Modifier.size(35.dp))
+                    Box(Modifier.align(Alignment.TopEnd).size(48.dp).testTag("home-wish-" + product.id)
+                        .clickable(enabled = !saving, role = Role.Button, onClickLabel = (if (wished) zText("পছন্দের তালিকা থেকে সরান: ","Remove from wishlist: ") else zText("পছন্দের তালিকায় রাখুন: ","Save to wishlist: ")) + product.name, onClick = onToggleWish),
                         contentAlignment = Alignment.Center) {
                         Box(Modifier.size(if (narrow) 21.dp else 23.dp).clip(CircleShape).background(p.card.copy(alpha = .90f)),
                             contentAlignment = Alignment.Center) {
                             if (saving) CircularProgressIndicator(Modifier.size(15.dp), color = p.red, strokeWidth = 2.dp)
-                            else Icon(ZylodIcons.glyph("FavoriteBorder", filled = wished), if (wished) "Saved" else "Wishlist",
+                            else Icon(ZylodIcons.glyph("FavoriteBorder", filled = wished), if (wished) zText("সংরক্ষিত","Saved") else zText("পছন্দের তালিকা","Wishlist"),
                                 tint = if (wished) p.red else p.ink, modifier = Modifier.size(if (narrow) 14.dp else 15.dp))
                         }
                     }
                 }
                 Column(Modifier.padding(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 2.dp)) {
                     Text(product.name, fontSize = if (narrow) 11.sp else 11.5.sp, lineHeight = if (narrow) 13.sp else 14.sp, fontWeight = FontWeight.Bold, color = p.ink, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val details = listOfNotNull(offer.packageLabel, product.category?.name?.takeIf(String::isNotBlank), product.supplier?.companyName?.takeIf(String::isNotBlank)).distinct().joinToString(" · ")
+                    val details = listOfNotNull(display.contents, product.category?.name?.takeIf(String::isNotBlank), product.supplier?.companyName?.takeIf(String::isNotBlank)).distinct().joinToString(" · ")
                     Text(details, fontSize = if (narrow) 8.sp else 8.5.sp, lineHeight = 11.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Column(Modifier.fillMaxWidth().padding(top = 2.dp, end = 44.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(top = 2.dp, end = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(buildAnnotatedString {
-                            if (offer.from) withStyle(SpanStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold)) { append("From ") }
-                            append(price?.let { amount -> if (offer.currency == "BDT") formatBdt(amount) else offer.currency + " " + java.text.NumberFormat.getNumberInstance(Locale.US).format(amount) } ?: "See price")
-                            if (price != null && unit != null) withStyle(SpanStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold)) { append(" / "); append(unit) }
+                            append(display.price)
+                            display.each?.let { unit -> withStyle(SpanStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold)) { append(" / "); append(unit) } }
                         }, fontSize = if (narrow) 13.5.sp else 14.5.sp, lineHeight = 16.sp, letterSpacing = 0.sp, color = p.red, fontWeight = FontWeight.Black,
                             modifier = Modifier.testTag("home-price-" + product.id))
-                        if (offer.minimumLabel != null) Text(offer.minimumLabel, fontSize = 8.5.sp, lineHeight = 10.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink,
+                        if (display.minimum != null) Text(display.minimum, fontSize = 8.5.sp, lineHeight = 10.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink,
                             modifier = Modifier.clip(RoundedCornerShape(30.dp)).background(p.pink).padding(horizontal = 5.dp, vertical = 1.5.dp).testTag("home-moq-" + product.id))
                     }
                 }
             }
             // Reference-sized visible control, a distinct full 44dp target.
             // Its overlay on the full card preserves dense real price/MOQ.
-            Box(Modifier.align(Alignment.BottomEnd).padding(end = 3.dp, bottom = 2.dp).size(44.dp).testTag("home-buy-" + product.id)
-                .clickable(role = Role.Button, onClickLabel = "Choose buying options for " + product.name, onClick = open), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 3.dp, bottom = 2.dp).size(48.dp).testTag("home-buy-" + product.id)
+                .clickable(role = Role.Button, onClickLabel = zText("কেনার বিকল্প দেখুন: ","Choose buying options for ") + product.name, onClick = open), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(if (narrow) 26.dp else 28.dp).clip(RoundedCornerShape(8.dp)).background(p.red),
                     contentAlignment = Alignment.Center) {
-                    Icon(ZylodIcons.glyph("ShoppingCart"), "Buying options", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Icon(ZylodIcons.glyph("ShoppingCart"), zText("কেনার বিকল্প","Buying options"), tint = Color.White, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -464,7 +465,7 @@ private fun CatalogError(message: String, onRetry: () -> Unit) {
         Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Icon(ZylodIcons.glyph("CloudOff"), null, tint = p.muted, modifier = Modifier.size(30.dp))
             Text(message, color = p.ink, fontSize = 13.sp, textAlign = TextAlign.Center)
-            Text("Retry", color = p.red, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            Text(zText("আবার চেষ্টা করুন","Retry"), color = p.red, fontWeight = FontWeight.Bold, fontSize = 13.sp,
                 modifier = Modifier.clickable(role = Role.Button, onClick = onRetry).padding(12.dp))
         }
     }

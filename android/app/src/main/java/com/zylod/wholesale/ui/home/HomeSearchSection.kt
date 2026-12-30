@@ -1,5 +1,8 @@
 package com.zylod.wholesale.ui.home
 
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
+import com.zylod.wholesale.ui.theme.zText
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
@@ -171,9 +174,8 @@ private val MORE_LINKS = listOf(
     QuickTile("Categories", Icons.Outlined.GridView, RED, RED_BG, "category-browser"),
     QuickTile("Coupons", Icons.Outlined.LocalOffer, Color(0xFFC62828), RED_BG, "coupons"),
     QuickTile("Suppliers", Icons.Outlined.Storefront, Color(0xFFE53935), RED_BG, "suppliers"),
-    QuickTile("Trade Assurance", Icons.Outlined.VerifiedUser, RED, DARK_BG, "suppliers"),
-    QuickTile("Easy Payments", Icons.Outlined.AccountBalanceWallet, Color(0xFF388E3C), GREEN_BG, "checkout"),
-    QuickTile("Fast Shipping", Icons.Outlined.LocalShipping, Color(0xFF6A1B9A), PURPLE_BG, "orders"),
+    QuickTile("My cart", Icons.Outlined.AccountBalanceWallet, Color(0xFF388E3C), GREEN_BG, "cart"),
+    QuickTile("My orders", Icons.Outlined.LocalShipping, Color(0xFF6A1B9A), PURPLE_BG, "buyer-orders"),
     QuickTile("Top Deals", Icons.Outlined.LocalFireDepartment, Color(0xFFF57C00), ORANGE_BG, "top-deals"),
     QuickTile("Bulk Orders", Icons.Outlined.Inventory2, Color(0xFF00695C), TEAL_BG, "bulk-order"),
     QuickTile("RFQ", Icons.Outlined.RequestQuote, RED, DARK_BG, "rfq-list"),
@@ -191,12 +193,12 @@ fun HomeHeaderRow(unread: Int, openPage: (pageId: String, query: String) -> Unit
         Spacer(Modifier.width(7.dp))
         Column(Modifier.weight(1f)) {
             Text("Zylod", fontSize = if (narrow) 18.sp else 20.sp, lineHeight = if (narrow) 20.sp else 22.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Black, color = p.ink, maxLines = 1)
-            Text("Wholesale Marketplace", fontSize = if (narrow) 9.sp else 10.sp, lineHeight = if (narrow) 11.sp else 12.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(zText("পাইকারি বাজার","Wholesale Marketplace"), fontSize = if (narrow) 9.sp else 10.sp, lineHeight = if (narrow) 11.sp else 12.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            ReferenceAction(ZylodIcons.glyph("Search"), "Search", { openPage("search-home", "") }, modifier = Modifier.testTag("home-search-action"), narrow = narrow)
-            ReferenceAction(ZylodIcons.glyph("Notifications"), if (unread > 0) "Notifications, $unread unread" else "Notifications", { openPage("notifications", "") }, badge = unread > 0, narrow = narrow)
-            ReferenceAction(ZylodIcons.glyph("Message"), "Messages", { openPage("chat-list", "") }, narrow = narrow)
+            ReferenceAction(ZylodIcons.glyph("Search"), zText("অনুসন্ধান","Search"), { openPage("search-home", "") }, modifier = Modifier.testTag("home-search-action"), narrow = narrow)
+            ReferenceAction(ZylodIcons.glyph("Notifications"), if (unread > 0) zText("বিজ্ঞপ্তি, "+LocalZylodLanguage.current.digits(unread.toString())+"টি অপঠিত", "Notifications, $unread unread") else zText("বিজ্ঞপ্তি","Notifications"), { openPage("notifications", "") }, badge = unread > 0, narrow = narrow)
+            ReferenceAction(ZylodIcons.glyph("Message"), zText("বার্তা","Messages"), { openPage("chat-list", "") }, narrow = narrow)
         }
     }
 }
@@ -242,19 +244,19 @@ fun HomeSearchSection(
     Column(modifier = Modifier.animateContentSize()) {
         // Reference-sized visual capsule sits behind the actual 44dp
         // search, clear and scan hit targets. Do not shrink the controls.
-        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
             Surface(
                 shape = RoundedCornerShape(40.dp), color = p.card, shadowElevation = .7.dp,
                 border = BorderStroke(.8.dp, if (focused) p.red else p.border),
                 modifier = Modifier.fillMaxWidth().height(if (narrow) 34.dp else 38.dp),
             ) {}
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 11.dp, end = 3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 11.dp, end = 3.dp)) {
                 Icon(ZylodIcons.glyph("Search"), contentDescription = null, tint = p.ink, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(7.dp))
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
-                            "Search products, brands, or suppliers…",
+                            zText("পাইকারি পণ্য, ব্র্যান্ড বা সরবরাহকারী খুঁজুন","Search products, brands, or suppliers…"),
                             fontSize = if (narrow) 11.sp else 12.sp,
                             lineHeight = 16.sp,
                             letterSpacing = 0.sp,
@@ -282,13 +284,13 @@ fun HomeSearchSection(
                     )
                 }
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(44.dp).testTag("home-clear-search")) {
-                        Icon(ZylodIcons.glyph("Close"), contentDescription = "Clear search", tint = p.muted, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(48.dp).testTag("home-clear-search")) {
+                        Icon(ZylodIcons.glyph("Close"), contentDescription = zText("অনুসন্ধান মুছুন","Clear search"), tint = p.muted, modifier = Modifier.size(18.dp))
                     }
                 }
                 IconButton(onClick = { keyboard?.hide(); focusManager.clearFocus(); openPage("barcode-scanner", "") },
-                    modifier = Modifier.size(44.dp).testTag("home-scan-action")) {
-                    Icon(ZylodIcons.glyph("Scan"), contentDescription = "Scan barcode or QR code", tint = p.red, modifier = Modifier.size(22.dp))
+                    modifier = Modifier.size(48.dp).testTag("home-scan-action")) {
+                    Icon(ZylodIcons.glyph("Scan"), contentDescription = zText("বারকোড বা কিউআর কোড স্ক্যান করুন","Scan barcode or QR code"), tint = p.red, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -339,7 +341,7 @@ fun HomeSearchSection(
 internal fun HomeSearchTools(openPage: (pageId: String, query: String) -> Unit) {
     val p = homePalette()
     Column {
-        Text("Search tools", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.ink)
+        Text(zText("অনুসন্ধানের উপায়","Search tools"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.ink)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
             items(SEARCH_TOOLS, key = { it.label }) { tool ->
                 Surface(
@@ -351,7 +353,7 @@ internal fun HomeSearchTools(openPage: (pageId: String, query: String) -> Unit) 
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Icon(tool.icon, null, tint = p.red, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text(tool.label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink)
+                        Text(LocalZylodLanguage.current.homeTool(tool.label), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink)
                     }
                 }
             }
@@ -402,11 +404,11 @@ private fun SuggestionRow(suggestion: HomeSuggestion, catalogOrigin: String?, op
             )
             Text(
                 when (suggestion) {
-                    is HomeSuggestion.Product -> suggestion.categoryName ?: "Product"
-                    is HomeSuggestion.Category -> suggestion.slug ?: "Category"
+                    is HomeSuggestion.Product -> suggestion.categoryName ?: zText("পণ্য","Product")
+                    is HomeSuggestion.Category -> zText("ক্যাটাগরি","Category")
                     is HomeSuggestion.Supplier ->
-                        "Rating: ${suggestion.rating?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "N/A"}"
-                    is HomeSuggestion.Term -> "Trending search"
+                        suggestion.rating?.takeIf { it.isFinite() && it > 0 }?.let { zText("রেটিং: ","Rating: ") + LocalZylodLanguage.current.digits(String.format(java.util.Locale.US, "%.1f", it)) } ?: zText("সরবরাহকারী","Supplier")
+                    is HomeSuggestion.Term -> zText("অনুসন্ধানের পরামর্শ","Search suggestion")
                 },
                 fontSize = 9.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -418,7 +420,7 @@ private fun SuggestionRow(suggestion: HomeSuggestion, catalogOrigin: String?, op
             // The typeahead endpoint is a brief base-price row, with no
             // MOQ, pack, stock or variant terms. Don't present it as a
             // purchasable wholesale quote; the real PDP resolves those.
-            Text("View terms", fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+            Text(zText("কেনার শর্ত দেখুন","View terms"), fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary, maxLines = 1)
             Spacer(Modifier.width(4.dp))
         }
@@ -483,7 +485,7 @@ fun HomeQuickAccess(openPage: (pageId: String, query: String) -> Unit) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Quick Access",
+                    zText("দ্রুত প্রবেশ","Quick Access"),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -516,7 +518,7 @@ fun HomeQuickAccess(openPage: (pageId: String, query: String) -> Unit) {
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    "+${MORE_LINKS.size}",
+                                    "+" + LocalZylodLanguage.current.digits(MORE_LINKS.size.toString()),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Black,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -525,7 +527,7 @@ fun HomeQuickAccess(openPage: (pageId: String, query: String) -> Unit) {
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "More",
+                            zText("আরও","More"),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -545,7 +547,7 @@ fun HomeQuickAccess(openPage: (pageId: String, query: String) -> Unit) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "All Services",
+                        zText("সব সেবা","All Services"),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -554,7 +556,7 @@ fun HomeQuickAccess(openPage: (pageId: String, query: String) -> Unit) {
                     IconButton(onClick = { sheetOpen = false }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Outlined.Close,
-                            contentDescription = "Close",
+                            contentDescription = zText("বন্ধ করুন","Close"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
@@ -594,12 +596,12 @@ private fun QuickTileCell(tile: QuickTile, openPage: (pageId: String, query: Str
             modifier = Modifier.size(44.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(tile.icon, contentDescription = tile.label, tint = tile.tint, modifier = Modifier.size(20.dp))
+                Icon(tile.icon, contentDescription = LocalZylodLanguage.current.homeTool(tile.label), tint = tile.tint, modifier = Modifier.size(20.dp))
             }
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            tile.label,
+            LocalZylodLanguage.current.homeTool(tile.label),
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
