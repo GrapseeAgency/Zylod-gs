@@ -1,328 +1,116 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import { ArrowLeft, CheckSquare, Square, ShoppingCart, Info, Loader2 } from 'lucide-react'
-import { toast } from 'sonner'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
-import { AccountGate } from '@/components/shared/account-gate'
-import { PageLoader } from '@/components/ui/page-loader'
+import { resolveClientUnitPrice, useCartStore } from '@/store/cart-store'
+import { Button } from '@/components/ui/button'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
+import { formatSettlementBdt } from '@/lib/settlement-display'
+import { reviewedPurchaseUnitLabel } from '@/lib/purchase-basis-precondition'
+import type { CatalogCardTerms } from '@/lib/search-listing-terms'
+import { readBulkWishlistReceipt, type BulkCartResult } from '@/lib/bulk-wishlist-receipt'
 
-interface BulkResult {
-  productId?: string
-  status?: 'added' | 'merged' | 'rejected'
-  reason?: string
+type Option={id:string;variantName:string;variantValue:string;sku:string|null;stockQuantity:number;priceOverride:number|null}
+type Product={id:string;name:string;unit:string;bundleSize:number|null;moq:number;maxOrderQty:number|null;stockQuantity:number;basePrice:number;
+  priceTiers:{minQty:number;maxQty:number|null;pricePerUnit:number}[];purchaseTerms:CatalogCardTerms|null;requiresVariant:boolean;buyingOptions:Option[]}
+type Entry={id:string;product:Product}
+type Draft={quantity:string;optionId:string}
+type Position={cursor:string;before:string}
+
+function review(p:Product,d:Draft){
+  const qty=exactPurchaseQuantity(d.quantity),option=p.buyingOptions.find(v=>v.id===d.optionId),unit=reviewedPurchaseUnitLabel(p)
+  const fail=(message:string)=>({qty,unit,option,price:null,goods:null,message})
+  if(!p.purchaseTerms?.available)return fail('Minimum unavailable')
+  if(p.requiresVariant&&!option)return fail('Choose a specific option')
+  if(qty===null)return fail('Enter a positive quantity with up to two decimal places')
+  if(qty<p.moq)return fail('Minimum: '+p.moq+' '+unit)
+  const ceiling=Math.min(10000,p.maxOrderQty??10000,p.stockQuantity,option?.stockQuantity??p.stockQuantity)
+  if(qty>ceiling)return fail('Maximum available for this line: '+ceiling+' '+unit)
+  const price=resolveClientUnitPrice({basePrice:p.basePrice,variantPriceOverride:option?.priceOverride,priceTiers:p.priceTiers,quantity:qty})
+  if(exactPurchaseQuantity(price)===null)return fail('Current price unavailable')
+  return {qty,unit,option,price,goods:Math.round(price*qty*100)/100,message:''}
 }
 
-export function BulkAddToCartPage() {
-  const { goBack, navigate } = useNavigationStore()
-  const { isAuthenticated } = useAuthStore()
-  const [items, setItems] = useState<any[]>([])
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [quantities, setQuantities] = useState<Record<string, number>>({})
-  const [loading, setLoading] = useState(true)
-  const [wishlistError, setWishlistError] = useState<string | null>(null)
-  const [adding, setAdding] = useState(false)
-  const [success, setSuccess] = useState<{ added: number; merged: number; rejected: string[] } | null>(null)
-
-  // Guests cannot have a wishlist — stop the loading spinner honestly instead
-  // of spinning forever (the gate below explains the situation).
-  useEffect(() => {
-    if (isAuthenticated) return
-    const t = setTimeout(() => setLoading(false), 1500)
-    return () => clearTimeout(t)
-  }, [isAuthenticated])
-
-  useEffect(() => {
-    if (isAuthenticated) fetchWishlist()
-  }, [isAuthenticated])
-
-  const fetchWishlist = async () => {
-    try {
-      // Real wishlist API — quantities default to each product's MOQ
-      const res = await fetch('/api/wishlist')
-      const json = await res.json().catch(() => null)
-      if (res.ok && json?.success && json.data) {
-        setItems(json.data)
-        const initialQs: Record<string, number> = {}
-        json.data.forEach((item: any) => {
-          initialQs[item.id] = item.product.moq || 1
-        })
-        setQuantities(initialQs)
-      } else {
-        setWishlistError(json?.error || `Could not load your wishlist (HTTP ${res.status}).`)
+export function BulkAddToCartPage(){
+  const {navigate,goBack}=useNavigationStore()
+  const buyer=useAuthStore(s=>s.user),signed=useAuthStore(s=>s.isAuthenticated)
+  const [rows,setRows]=useState<Entry[]>([]),[drafts,setDrafts]=useState<Record<string,Draft>>({})
+  const [chosen,setChosen]=useState<string[]>([]),[next,setNext]=useState<Position|null>(null)
+  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[sending,setSending]=useState(false)
+  const [report,setReport]=useState<BulkCartResult[]>([]),[cartTotal,setCartTotal]=useState<number|null>(null)
+  const [ambiguous,setAmbiguous]=useState(false)
+  const busy=useRef(false)
+  const load=useCallback(async(pos:Position|null,signal?:AbortSignal)=>{
+    setLoading(true);setError('')
+    try{
+      const q=new URLSearchParams({limit:'20',buyingOptions:'1',...(pos??{})})
+      const res=await fetch('/api/wishlist?'+q,{credentials:'include',signal})
+      const out=await res.json()
+      if(!res.ok||!out.success||!Array.isArray(out.data))throw Error('Could not load your wishlist. Try again.')
+      const incoming:Entry[]=out.data
+      setRows(old=>pos?[...old,...incoming.filter(r=>!old.some(x=>x.id===r.id))]:incoming)
+      const init=Object.fromEntries(incoming.map(r=>[r.id,{quantity:String(r.product.moq),optionId:''}]))
+      setDrafts(old=>pos?{...init,...old}:init)
+      setNext(out.meta?.hasMore&&out.meta.nextCursor&&out.meta.nextBefore?{cursor:out.meta.nextCursor,before:out.meta.nextBefore}:null)
+    }catch{if(!signal?.aborted)setError('Could not load your wishlist. Try again.')}
+    finally{if(!signal?.aborted)setLoading(false)}
+  },[])
+  useEffect(()=>{const co=new AbortController();setRows([]);setDrafts({});setChosen([]);setNext(null);setReport([]);setCartTotal(null);setAmbiguous(false)
+    if(signed&&buyer?.id&&buyer.userType==='buyer')void load(null,co.signal);else setLoading(false)
+    return ()=>co.abort()
+  },[buyer?.id,buyer?.userType,signed,load])
+  const selected=rows.filter(r=>chosen.includes(r.id)),input=(r:Entry)=>drafts[r.id]??{quantity:String(r.product.moq),optionId:''}
+  const reviewed=selected.map(r=>review(r.product,input(r)))
+  const valid=reviewed.every(x=>x.goods!==null),sum=reviewed.reduce((minor,v)=>minor+Math.round((v.goods??0)*100),0)/100
+  const change=(id:string,field:keyof Draft,value:string)=>setDrafts(old=>({...old,[id]:{...old[id],[field]:value}}))
+  const toggle=(id:string)=>setChosen(old=>old.includes(id)?old.filter(v=>v!==id):old.length<50?[...old,id]:old)
+  const submit=async()=>{
+    if(busy.current||ambiguous||!valid||!selected.length||selected.length>50)return
+    busy.current=true;setSending(true);setError('');setReport([]);setCartTotal(null)
+    try{
+      const entries=selected.map((r,i)=>({wishlistItemId:r.id,productId:r.product.id,variantId:reviewed[i].option?.id??null,quantity:reviewed[i].qty}))
+      const res=await fetch('/api/cart/bulk',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:entries})})
+      const out=await res.json().catch(()=>null)
+      if(!res.ok){
+        if(res.status>=500)throw Error('ambiguous')
+        setError(out?.error||'The cart did not accept this request.');return
       }
-    } catch (error) {
-      console.error('Failed to fetch wishlist', error)
-      setWishlistError('Network error — your wishlist could not be loaded. Please retry.')
-    } finally {
-      setLoading(false)
-    }
+      const receipt=readBulkWishlistReceipt(out,entries)
+      if(!receipt)throw Error('ambiguous')
+      const {results}=receipt
+      setReport(results);setCartTotal(receipt.total)
+      setChosen(selected.filter((_,i)=>results[i].status==='rejected').map(r=>r.id))
+      if(buyer?.id)void useCartStore.getState().syncWithApi(buyer.id)
+    }catch{setAmbiguous(true);setError('The cart response was not confirmed. Open your cart before submitting again to avoid adding the same goods twice.')}
+    finally{busy.current=false;setSending(false)}
   }
-
-  const toggleSelectAll = () => {
-    if (selectedIds.size === items.length) {
-      setSelectedIds(new Set())
-    } else {
-      setSelectedIds(new Set(items.map(i => i.id)))
-    }
-  }
-
-  const toggleSelect = (id: string) => {
-    const newSelected = new Set(selectedIds)
-    if (newSelected.has(id)) newSelected.delete(id)
-    else newSelected.add(id)
-    setSelectedIds(newSelected)
-  }
-
-  const updateQuantity = (id: string, newQuantity: number) => {
-    const item = items.find(i => i.id === id)
-    const min = item?.product.moq || 1
-    if (newQuantity >= min) {
-      setQuantities(prev => ({ ...prev, [id]: newQuantity }))
-    }
-  }
-
-  const handleBulkAdd = async () => {
-    if (selectedIds.size === 0) return
-    setAdding(true)
-    try {
-      const selectedItems = Array.from(selectedIds).map(id => ({
-        wishlistItemId: id,
-        productId: items.find(i => i.id === id)?.product.id,
-        quantity: quantities[id]
-      }))
-      
-      const res = await fetch('/api/cart/bulk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ items: selectedItems })
-      })
-      const json = await res.json().catch(() => null)
-      if (res.status === 401) {
-        toast.error(json?.error || 'Sign in to add items to your cart')
-        return
-      }
-      if (!res.ok || !json?.success) {
-        toast.error(json?.error || `Bulk add failed (HTTP ${res.status})`)
-        return
-      }
-      // Real per-item outcomes from the API's results[] — never assume success.
-      const results: BulkResult[] = Array.isArray(json.data?.results) ? json.data.results : []
-      const added = results.filter((r) => r.status === 'added').length
-      const merged = results.filter((r) => r.status === 'merged').length
-      const rejected = results
-        .filter((r) => r.status === 'rejected')
-        .map((r) => r.reason || 'Rejected for an unspecified reason')
-      if (added + merged === 0) {
-        toast.error(rejected[0] || 'Nothing could be added to your cart')
-        return
-      }
-      if (rejected.length > 0) {
-        toast.warning(`${rejected.length} item(s) could not be added`, { description: rejected[0] })
-      }
-      setSuccess({ added, merged, rejected })
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Network error while adding to cart')
-      console.error('Failed to add to cart', error)
-    } finally {
-      setAdding(false)
-    }
-  }
-
-  const selectedTotal = Array.from(selectedIds).reduce((sum, id) => {
-    const item = items.find(i => i.id === id)
-    return sum + (item?.product.basePrice || 0) * (quantities[id] || 0)
-  }, 0)
-
-  if (success) {
-    return (
-      <div className="flex flex-col min-h-screen bg-white dark:bg-gray-900 items-center justify-center p-6 md:p-10 text-center space-y-6">
-        <motion.div
-          initial={{ scale: 0.5, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center text-green-600 mb-2"
-        >
-          <ShoppingCart className="w-10 h-10" />
-        </motion.div>
-        <div>
-          <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">Added to Cart!</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500">
-            {success.added} item(s) added, {success.merged} merged into existing lines
-            {success.rejected.length > 0 ? `, ${success.rejected.length} rejected` : ''}.
-          </p>
-          {success.rejected.length > 0 && (
-            <div className="mt-3 bg-amber-50 border border-amber-200 rounded-lg p-3 text-left max-w-sm mx-auto">
-              <p className="text-xs font-semibold text-amber-800 mb-1">Not added:</p>
-              <ul className="text-xs text-amber-700 list-disc list-inside space-y-0.5">
-                {success.rejected.slice(0, 5).map((reason, i) => (
-                  <li key={i}>{reason}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-        <div className="w-full space-y-3 pt-4 md:max-w-xs md:mx-auto">
-          <button 
-            onClick={() => navigate('cart')}
-            className="w-full py-3 bg-primary text-white font-medium rounded-lg active:bg-primary/90"
-          >
-            Go to Cart
-          </button>
-          <button 
-            onClick={goBack}
-            className="w-full py-3 bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-300 font-medium rounded-lg active:bg-gray-200"
-          >
-            Continue Shopping
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  // Honest gate — the wishlist is account-scoped, so a guest never sees the
-  // (fabricated) empty grid.
-  if (!loading && !isAuthenticated) {
-    return (
-      <AccountGate
-        title="Sign in to add to cart"
-        message="Your wishlist is tied to your account. Sign in to select wishlist items and add them to your cart."
-      />
-    )
-  }
-
-  return (
-    <div className="flex flex-col min-h-screen bg-gray-50 dark:bg-gray-950 pb-[calc(var(--bottom-nav-h)+140px)] md:pb-8">
-      <header className="sticky top-0 z-50 bg-white dark:bg-gray-900 border-b flex items-center px-4 h-14 md:hidden">
-        <button onClick={goBack} className="p-2 -ml-2 mr-2 active:bg-gray-100 dark:bg-gray-900 rounded-full">
-          <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-        </button>
-        <div className="flex-1">
-          <h1 className="font-semibold text-gray-900 dark:text-gray-100">Add to Cart</h1>
-          <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{selectedIds.size} selected</div>
-        </div>
-      </header>
-
-      <main className="p-4 space-y-4 md:p-6 md:space-y-5 lg:max-w-6xl lg:mx-auto w-full">
-        {/* Desktop page heading (mobile uses the sticky bar above) */}
-        <div className="hidden md:flex items-center gap-3">
-          <button onClick={goBack} className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800">
-            <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-          </button>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Add to Cart</h1>
-          <span className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500">{selectedIds.size} selected</span>
-        </div>
-
-        <div className="bg-primary/5 border border-primary/20 p-3 rounded-lg flex items-start gap-2">
-          <Info className="w-4 h-4 text-primary mt-0.5 shrink-0" />
-          <p className="text-xs text-primary">Select items and set quantities to add multiple products to your cart at once.</p>
-        </div>
-
-        <div className="flex items-center justify-between px-1">
-          <button onClick={toggleSelectAll} className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-            {selectedIds.size === items.length && items.length > 0 ? (
-              <CheckSquare className="w-5 h-5 text-primary" />
-            ) : (
-              <Square className="w-5 h-5 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-            )}
-            Select All ({items.length})
-          </button>
-        </div>
-
-        {loading ? (
-          <PageLoader />
-        ) : wishlistError ? (
-          <div className="bg-white dark:bg-gray-900 border border-red-200 dark:border-red-900/60 rounded-xl p-6 text-center space-y-2">
-            <p className="text-sm font-semibold text-red-600 dark:text-red-400">{wishlistError}</p>
-            <button onClick={fetchWishlist} className="text-xs font-bold text-primary hover:underline">
-              Retry
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 lg:grid-cols-3">
-            {items.map((item) => (
-              <motion.div
-                key={item.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className={`bg-white dark:bg-gray-900 border rounded-xl p-3 shadow-sm flex gap-3 transition-colors ${selectedIds.has(item.id) ? 'border-primary ring-1 ring-primary/20' : 'border-gray-200 dark:border-gray-800'}`}
-              >
-                <button onClick={() => toggleSelect(item.id)} className="mt-1 shrink-0">
-                  {selectedIds.has(item.id) ? (
-                    <CheckSquare className="w-5 h-5 text-primary" />
-                  ) : (
-                    <Square className="w-5 h-5 text-gray-300" />
-                  )}
-                </button>
-                
-                <div className="w-20 h-20 bg-gray-100 dark:bg-gray-900 rounded-lg overflow-hidden shrink-0">
-                  {item.product.thumbnailUrl ? (
-                    <img src={item.product.thumbnailUrl} alt={item.product.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-gray-300 text-xs">No Image</div>
-                  )}
-                </div>
-                
-                <div className="flex-1 flex flex-col">
-                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100 line-clamp-1">{item.product.name}</h3>
-                  <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-1">{item.product.supplier?.companyName}</div>
-                  
-                  <div className="font-medium text-gray-900 dark:text-gray-100 mb-2">
-                    {item.product.currency} {item.product.basePrice} <span className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 font-normal">/{item.product.unit}</span>
-                  </div>
-                  
-                  <div className="mt-auto flex items-center justify-between">
-                    <div className="flex items-center border rounded-lg bg-gray-50 dark:bg-gray-950">
-                      <button 
-                        onClick={() => updateQuantity(item.id, (quantities[item.id] || 0) - 1)}
-                        className="px-2.5 py-1 text-gray-600 dark:text-gray-400 dark:text-gray-500 active:bg-gray-200"
-                        disabled={quantities[item.id] <= (item.product.moq || 1)}
-                      >-</button>
-                      <div className="px-2 text-sm font-medium min-w-[32px] text-center">{quantities[item.id]}</div>
-                      <button 
-                        onClick={() => updateQuantity(item.id, (quantities[item.id] || 0) + 1)}
-                        className="px-2.5 py-1 text-gray-600 dark:text-gray-400 dark:text-gray-500 active:bg-gray-200"
-                      >+</button>
-                    </div>
-                    {item.product.moq > 1 && (
-                      <div className="text-[10px] font-medium text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded">
-                        Min: {item.product.moq}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        )}
-      </main>
-
-      <div className="fixed bottom-[var(--bottom-nav-h)] left-0 right-0 bg-white dark:bg-gray-900 border-t p-4 shadow-[0_-4px_12px_rgba(0,0,0,0.05)] z-40 md:static md:bottom-auto md:border-0 md:bg-transparent md:p-0 md:shadow-none">
-        <div className="md:max-w-6xl md:mx-auto">
-        <div className="flex justify-between items-center mb-3">
-          <span className="text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500">Total ({selectedIds.size} items)</span>
-          <span className="text-lg font-bold text-gray-900 dark:text-gray-100">${selectedTotal.toFixed(2)}</span>
-        </div>
-        <button
-          onClick={handleBulkAdd}
-          disabled={selectedIds.size === 0 || adding}
-          className="w-full py-3 bg-primary text-white font-medium rounded-lg disabled:opacity-50 disabled:bg-gray-300 disabled:text-gray-500 dark:text-gray-400 dark:text-gray-500 flex items-center justify-center gap-2"
-        >
-          {adding ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <>
-              <ShoppingCart className="w-5 h-5" />
-              Add {selectedIds.size} Items to Cart
-            </>
-          )}
-        </button>
-        </div>
-      </div>
-    </div>
-  )
+  return <section className="mx-auto min-h-screen w-full max-w-5xl space-y-4 px-4 py-5 pb-24">
+    <header className="flex items-start gap-3"><Button variant="outline" onClick={goBack}>Back</Button><div><h1 className="text-xl font-bold">Bulk add from wishlist</h1>
+      <p className="text-sm text-muted-foreground">Set exact quantities and options for up to 50 saved products per request. Nothing is ordered or paid here.</p></div></header>
+    {!signed||buyer?.userType!=='buyer'?<div><p>Sign in as a buyer to use your saved products.</p><Button onClick={()=>navigate('login')}>Sign in</Button></div>:<>
+      {error&&<p role="alert" className="rounded border p-3">{error}</p>}
+      {!rows.length&&!loading&&!error&&<p>No saved products yet.</p>}
+      {!!rows.length&&<div className="flex flex-wrap gap-2"><Button variant="outline" disabled={sending||ambiguous} onClick={()=>setChosen(rows.filter(r=>r.product.purchaseTerms?.available).slice(0,50).map(r=>r.id))}>Select available loaded items (up to 50)</Button>
+        <Button variant="ghost" disabled={sending} onClick={()=>setChosen([])}>Clear selection</Button></div>}
+      <div className="grid gap-3 md:grid-cols-2">{rows.map(r=>{
+        const p=r.product,d=input(r),v=review(p,d),unavailable=!p.purchaseTerms?.available
+        return <article key={r.id} className="min-w-0 space-y-2 rounded-xl border bg-card p-4">
+          <div className="flex items-start gap-3"><input type="checkbox" className="mt-1 size-5 shrink-0" aria-label={'Select '+p.name} disabled={sending||ambiguous||unavailable||(!chosen.includes(r.id)&&chosen.length>=50)} checked={chosen.includes(r.id)} onChange={()=>toggle(r.id)}/>
+            <h2 className="break-words font-semibold">{p.name}</h2></div>
+          <p className="text-sm">Minimum {p.moq} {v.unit}</p>
+          {p.requiresVariant&&!unavailable&&<label className="block text-sm">Buying option<select className="block min-h-11 w-full rounded border bg-background p-2" disabled={sending||ambiguous} value={d.optionId} onChange={e=>change(r.id,'optionId',e.target.value)}><option value="">Choose an option</option>{p.buyingOptions.map(o=><option key={o.id} value={o.id} disabled={Math.min(p.stockQuantity,o.stockQuantity)<p.moq}>{o.variantName}: {o.variantValue}{o.sku?' · '+o.sku:''}{Math.min(p.stockQuantity,o.stockQuantity)<p.moq?' · minimum unavailable':''}</option>)}</select></label>}
+          {!unavailable&&<label className="block text-sm">Requested quantity<input className="block min-h-11 w-full rounded border bg-background px-3" type="text" inputMode="decimal" value={d.quantity} disabled={sending||ambiguous} onChange={e=>change(r.id,'quantity',e.target.value)}/></label>}
+          {v.message?<p className="text-sm text-muted-foreground">{v.message}</p>:<p className="text-sm"><strong>{formatSettlementBdt(v.price!)}</strong> / {v.unit} · {formatSettlementBdt(v.goods!)} goods</p>}
+        </article>
+      })}</div>
+      {loading?<p>Loading saved products…</p>:(next||(!rows.length&&error&&!ambiguous))&&<Button variant="outline" disabled={sending} onClick={()=>void load(next)}>{error?'Retry loading':'Load more saved products'}</Button>}
+      {!!rows.length&&<div className="space-y-2 rounded-xl border bg-card p-4"><h2 className="font-semibold">Selected goods estimate: {valid?formatSettlementBdt(sum):'Unavailable'}</h2>
+        <p className="text-sm text-muted-foreground">For these requested quantities as separate lines, before delivery. Existing cart lines are merged and re-priced by the server.</p>
+        <Button disabled={sending||!selected.length||!valid||ambiguous} onClick={()=>void submit()}>{sending?'Adding…':'Add selected to cart'} ({selected.length})</Button></div>}
+      {!!report.length&&<div role="status" className="space-y-2 rounded-xl border p-4"><h2 className="font-semibold">Cart results</h2><ul>{report.map((v,i)=><li key={i}>{rows.find(r=>r.product.id===v.productId)?.product.name}: {v.status}{v.status==='rejected'?' · '+(v.reason??'Not added'):' · cart quantity '+v.quantity}</li>)}</ul>{cartTotal!==null&&<p>Confirmed cart goods subtotal: {formatSettlementBdt(cartTotal)}</p>}{cartTotal===null&&<p>A complete priced cart subtotal is unavailable. Review your cart.</p>}</div>}
+      {(ambiguous||!!report.length)&&<Button variant="outline" onClick={()=>navigate('cart')}>Open cart</Button>}
+    </>}
+  </section>
 }
-
 export default BulkAddToCartPage

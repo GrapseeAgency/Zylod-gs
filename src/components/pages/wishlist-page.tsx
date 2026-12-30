@@ -96,6 +96,7 @@ export function WishlistPage(){
     </header>
     {guest?<div><p>{label('Sign in to see your saved products.','সংরক্ষিত পণ্য দেখতে সাইন ইন করুন।')}</p><Button onClick={()=>navigate('login')}>{label('Sign in','সাইন ইন')}</Button></div>:<>
       {!!rows.length&&<div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" onClick={()=>navigate('bulk-add-to-cart')}>{label('Bulk quantity worksheet','পাইকারি পরিমাণের ফর্ম')}</Button>
         <Button variant={available?'outline':'default'} aria-pressed={!available} onClick={()=>setAvailable(false)}>{label('All loaded','লোড করা সব')}</Button>
         <Button variant={available?'default':'outline'} aria-pressed={available} onClick={()=>setAvailable(true)}>{label('Available at MOQ','ন্যূনতম পরিমাণে পাওয়া যায়')}</Button>
         <label className="text-sm">{label('Sort loaded items','লোড করা পণ্য সাজান')} <select className="min-h-11 max-w-full rounded border bg-background p-1" value={sort} onChange={e=>setSort(e.target.value)}>

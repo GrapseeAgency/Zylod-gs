@@ -14,6 +14,7 @@ export async function GET(request: NextRequest) {
     const userId = auth.user.id
     const { searchParams } = new URL(request.url)
     const cursor = searchParams.get('cursor')
+    const includeOptions = searchParams.get('buyingOptions') === '1'
     const requested = Number(searchParams.get('limit') || '20')
     const limit = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested,50) : 20
     // Keep id-only cursors for previous clients. The timestamp+id form survives
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
             reviewCount: true,
             thumbnailUrl: true,
             isActive: true, isApproved: true, bundleSize: true, maxOrderQty: true, weightKg: true,
-            variants: { select: {stockQuantity:true,priceOverride:true} },
+            variants: { orderBy:[{variantName:'asc'},{variantValue:'asc'},{id:'asc'}], select: {id:true,variantName:true,variantValue:true,sku:true,stockQuantity:true,priceOverride:true} },
             supplier: {
               select: {
                 id:true, companyName: true,
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest) {
       data: items.map(row=>{
         const {variants,...p}=row.product
         return {...row,product:{...p,requiresVariant:variants.length>0,
+          ...(includeOptions ? {buyingOptions:p.isActive && p.isApproved ? variants : []} : {}),
           purchaseTerms:p.isActive && p.isApproved ? catalogCardTerms(row.product) : null}}
       }),
       meta: {
