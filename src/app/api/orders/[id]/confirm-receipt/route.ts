@@ -5,6 +5,7 @@ import { requireUserType } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { holdEscrowInTx } from '@/lib/escrow'
+import { postBdtCredit, WalletFundingConflict } from '@/lib/payments/bdt-wallet-credit'
 import { sendNotification } from '@/lib/notifications'
 
 const schema = z.object({ subOrderId: z.string().min(1) }).strict()
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
       // release their aggregate hold only after all have been accepted.
       const allConfirmed=matching.every(s=>['delivered','returned'].includes(s.status)&&confirmedIds.has(s.id))
       if (!prior) await tx.auditLogs.create({data:{actorId:userId,action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:subOrderId,metadata:JSON.stringify({orderId:id,supplierId})}})
-      if (!allConfirmed) return {confirmed:true,releasedAmount:0,reason:'Other shipments from this supplier await receipt confirmation',notifyUserId:null}
+      if (!allConfirmed) return {confirmed:true,releasedAmount:0,settlementStatus:'awaiting_other_receipts',reason:'Other shipments from this supplier await receipt confirmation',notifyUserId:null}
       await holdEscrowInTx(tx,id,userId)
       const [holds,received,refunded]=await Promise.all([
         tx.escrowAccounts.findMany({where:{orderId:id,status:{in:['held','released']}}}),
@@ -56,23 +57,31 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
       const held=sellerRows.filter(h=>h.status==='held')
       const allocated=holds.reduce((sum,h)=>sum+cent(h.amount),0)
       if (!sellerRows.length || allocated>cent(received._sum.amount??0)-refunded) {
-        return {confirmed:true,releasedAmount:0,reason:'Receipt confirmed; marketplace finance must reconcile the funded settlement before release.',notifyUserId:null}
+        return {confirmed:true,releasedAmount:0,settlementStatus:'held_for_reconciliation',settlementCode:'funding_requires_review',reason:'Receipt confirmed; marketplace finance must reconcile the funded settlement before release.',notifyUserId:null}
       }
-      if (!held.length) return {confirmed:true,releasedAmount:0,reason:'Settlement already released',notifyUserId:null}
+      if (!held.length) return {confirmed:true,releasedAmount:0,settlementStatus:'already_released',reason:'Settlement already released',notifyUserId:null}
       const profile=await tx.supplierProfiles.findUnique({where:{id:supplierId},select:{userId:true}})
       if (!profile) throw new ConfirmationError('Supplier settlement profile unavailable')
+      const amount=held.reduce((sum,h)=>sum+cent(h.amount),0)/100
+      let posted:Awaited<ReturnType<typeof postBdtCredit>>|null=null
+      if(amount>0){
+        try{posted=await postBdtCredit(tx,{userId:profile.userId,currency:'BDT',amount})}
+        catch(error){
+          if(!(error instanceof WalletFundingConflict))throw error
+          // Buyer acknowledgment is real. Leave funded holds intact rather
+          // than turning BDT into another denomination or concealing receipt.
+          return {confirmed:true,releasedAmount:0,settlementStatus:'held_for_reconciliation',settlementCode:error.code,reason:'Receipt confirmed. Supplier settlement remains held for account reconciliation.',notifyUserId:null}
+        }
+      }
       const changed=await tx.escrowAccounts.updateMany({where:{id:{in:held.map(h=>h.id)},status:'held'},data:{status:'released',releasedAt:new Date()}})
       if(changed.count!==held.length) throw new ConfirmationError('Settlement concurrently changed; retry')
-      const amount=held.reduce((sum,h)=>sum+cent(h.amount),0)/100
-      if(amount===0) return {confirmed:true,releasedAmount:0,reason:'All held supplier proceeds were allocated to recorded refunds',notifyUserId:null}
-      const wallet=await tx.wallets.upsert({where:{userId:profile.userId},update:{},create:{userId:profile.userId,balance:0,currency:'BDT'}})
-      const credited=await tx.wallets.update({where:{id:wallet.id},data:{balance:{increment:amount}}})
-      await tx.walletTransactions.create({data:{walletId:wallet.id,type:'payout',amount,balanceAfter:credited.balance,description:'Buyer-confirmed escrow release',relatedEntityId:id}})
+      if(!posted)return {confirmed:true,releasedAmount:0,settlementStatus:'no_proceeds_remaining',reason:'All held supplier proceeds were allocated to recorded refunds',notifyUserId:null}
+      await tx.walletTransactions.create({data:{walletId:posted.walletId,type:'payout',amount,balanceAfter:posted.balanceAfter,description:'Buyer-confirmed escrow release',relatedEntityId:id}})
       await tx.auditLogs.create({data:{actorId:userId,action:'escrow_buyer_confirmed_release',entityType:'orders',entityId:id,metadata:JSON.stringify({supplierId,amount,subOrderId})}})
-      return {confirmed:true,releasedAmount:amount,reason:'Supplier wallet credited',notifyUserId:profile.userId}
+      return {confirmed:true,releasedAmount:amount,settlementStatus:'released',reason:'Supplier wallet credited',notifyUserId:profile.userId}
     })
     if (data.notifyUserId) void sendNotification({userId:data.notifyUserId,type:'payment',title:'Buyer confirmed receipt',body:'Verified funds were released to your marketplace wallet.',relatedEntityId:id})
-    return NextResponse.json({success:true,data:{confirmed:data.confirmed,releasedAmount:data.releasedAmount,message:data.reason}})
+    return NextResponse.json({success:true,data:{confirmed:data.confirmed,releasedAmount:data.releasedAmount,settlementStatus:data.settlementStatus,...(data.settlementCode?{settlementCode:data.settlementCode}:{}),message:data.reason}})
   } catch(error) {
     if(error instanceof ConfirmationError) return NextResponse.json({error:error.message},{status:error.status})
     console.error('Buyer receipt confirmation failed',error)
