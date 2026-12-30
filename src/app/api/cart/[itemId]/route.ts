@@ -1,3 +1,4 @@
+import { unsupportedPurchaseCurrency } from '@/lib/purchase-currency'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -50,6 +51,8 @@ export async function PUT(
     if (!product.isActive || !product.isApproved) {
       return NextResponse.json({ error: 'Product is not available' }, { status: 409 })
     }
+    const currencyIssue=unsupportedPurchaseCurrency(product.currency)
+    if(currencyIssue)return NextResponse.json({error:currencyIssue,code:'UNSUPPORTED_CURRENCY',currency:product.currency},{status:422})
     if (quantity < product.moq || (product.maxOrderQty != null && quantity > product.maxOrderQty)) {
       return NextResponse.json({ error: 'Quantity is outside the wholesale order limits', moq: product.moq, maxOrderQty: product.maxOrderQty }, { status: 422 })
     }

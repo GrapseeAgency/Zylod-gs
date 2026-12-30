@@ -22,6 +22,8 @@ export interface CartItemData {
   supplierName: string
   supplierSlug: string
   unit: string
+  pricingIssueCode?: string | null
+  listingCurrency?: string | null
   pricingIssue?: string | null
   priceTiers: { minQty: number; maxQty: number | null; pricePerUnit: number }[]
   /** products.basePrice — lets qty changes re-resolve BELOW the first tier back to base (canonical rule step 3). Optional: lines added before this field existed fall back to unitPrice. */
@@ -164,6 +166,8 @@ async function readCart(buyerId: string): Promise<boolean> {
       // the canonical pricing rule — never trust a client-side
       // recomputation from basePrice.
       pricingIssue: item.pricingIssue ?? null,
+      pricingIssueCode: item.pricingIssueCode ?? null,
+      listingCurrency: item.product?.currency ?? null,
       unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : 0,
       totalPrice: typeof item.totalPrice === 'number' ? item.totalPrice : 0,
       moq: item.product?.moq || 1,

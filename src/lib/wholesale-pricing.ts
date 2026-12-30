@@ -1,3 +1,4 @@
+import { unsupportedPurchaseCurrency } from './purchase-currency'
 import type { Prisma } from '@prisma/client'
 
 /**
@@ -22,6 +23,7 @@ import type { Prisma } from '@prisma/client'
 export type PricingErrorCode =
   | 'PRODUCT_NOT_FOUND'
   | 'INVALID_QUANTITY'
+  | 'UNSUPPORTED_CURRENCY'
   | 'BELOW_MOQ'
   | 'ABOVE_MAX_ORDER'
   | 'VARIANT_MISMATCH'
@@ -30,6 +32,7 @@ export type PricingErrorCode =
 const PRICING_ERROR_STATUS: Record<PricingErrorCode, number> = {
   PRODUCT_NOT_FOUND: 404,
   INVALID_QUANTITY: 400,
+  UNSUPPORTED_CURRENCY: 422,
   BELOW_MOQ: 422,
   ABOVE_MAX_ORDER: 422,
   VARIANT_MISMATCH: 400,
@@ -93,6 +96,9 @@ export async function resolveUnitPrice(
   if (!product) {
     throw new PricingError('PRODUCT_NOT_FOUND', `Product ${productId} not found`)
   }
+
+  const currencyIssue=unsupportedPurchaseCurrency(product.currency)
+  if(currencyIssue)throw new PricingError('UNSUPPORTED_CURRENCY',currencyIssue,{currency:product.currency})
 
   if (!Number.isFinite(quantity) || quantity <= 0) {
     throw new PricingError('INVALID_QUANTITY', 'Quantity must be a positive number', {

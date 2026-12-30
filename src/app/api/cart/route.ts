@@ -1,3 +1,4 @@
+import { unsupportedPurchaseCurrency } from '@/lib/purchase-currency'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -68,6 +69,7 @@ export async function GET(request: NextRequest) {
       unitPrice: number | null
       totalPrice: number | null
       priceSource?: string
+      pricingIssueCode?: string
       pricingIssue: string | null
     }
     const pricedItems: PricedLine[] = []
@@ -108,6 +110,7 @@ export async function GET(request: NextRequest) {
             unitPrice: null,
             totalPrice: null,
             pricingIssue: pricingError.message,
+            pricingIssueCode: pricingError.code,
           })
           continue
         }
@@ -141,6 +144,8 @@ export async function GET(request: NextRequest) {
         cartId: cart.id,
         totalItems: cart.items.length,
         totalAmount,
+        totalAmountComplete:pricedItems.every(i=>i.totalPrice!==null),
+        unpricedItems:pricedItems.filter(i=>i.totalPrice===null).length,
         suppliers: Object.values(groupedBySupplier),
       },
     })
@@ -183,12 +188,15 @@ export async function POST(request: NextRequest) {
     // Verify product exists and is active
     const product = await db.products.findUnique({
       where: { id: productId },
-      select: { id: true, isActive: true, isApproved: true, stockQuantity: true, moq: true, maxOrderQty: true, supplierId: true },
+      select: { id: true, isActive: true, isApproved: true, stockQuantity: true, moq: true, maxOrderQty: true, supplierId: true, currency:true },
     })
 
     if (!product || !product.isActive || !product.isApproved) {
       return NextResponse.json({ error: 'Product not available' }, { status: 404 })
     }
+
+    const currencyIssue=unsupportedPurchaseCurrency(product.currency)
+    if(currencyIssue)return NextResponse.json({error:currencyIssue,code:'UNSUPPORTED_CURRENCY',currency:product.currency},{status:422})
 
     // SECURITY: the cart line's supplier always comes from the product row —
     // a client-sent supplierId is never trusted.

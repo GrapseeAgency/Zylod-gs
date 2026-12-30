@@ -1,4 +1,5 @@
 'use client'
+import { unsupportedPurchaseCurrency } from '@/lib/purchase-currency'
 
 import {CartToShelfControl} from '@/components/saved/cart-to-shelf-control'
 import { useWebLocale } from '@/lib/web-locale'
@@ -351,7 +352,7 @@ export function CartPage() {
 
                       {issue&&<p id={"cart-qty-"+item.id} role="alert" className="text-xs text-destructive">{t(issue)}</p>}
                       {unresolved&&<button type="button" className="min-h-11 text-xs underline text-primary" onClick={()=>clearDraft(item.id)}>{t("Use recorded cart quantity")}</button>}
-                      {item.pricingIssue&&<p role="alert" className="text-xs text-destructive">{item.pricingIssue}</p>}
+                      {item.pricingIssue&&<p role="alert" className="text-xs text-destructive">{item.pricingIssueCode==='UNSUPPORTED_CURRENCY' ? unsupportedPurchaseCurrency(item.listingCurrency,language) ?? item.pricingIssue : item.pricingIssue}</p>}
 
                       <CartToShelfControl key={item.id+':'+(useAuthStore.getState().user?.id??'')} item={item} disabled={syncing||unresolved} locked={!!savingIds[item.id]}
                         onLock={v=>setSavingIds(old=>({...old,[item.id]:v}))} onSaved={()=>setSavedNotice(true)} />

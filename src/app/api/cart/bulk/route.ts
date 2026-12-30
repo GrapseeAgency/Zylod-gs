@@ -1,3 +1,4 @@
+import { unsupportedPurchaseCurrency } from '@/lib/purchase-currency'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -210,6 +211,12 @@ export async function POST(request: NextRequest) {
           continue
         }
 
+        const currencyIssue=unsupportedPurchaseCurrency(product.currency)
+        if(currencyIssue){
+          reject(currencyIssue,{code:review?'cart_review_changed':'unsupported_currency',field:'currency',currency:product.currency})
+          continue
+        }
+
         if (!variantId && await tx.productVariants.count({where:{productId:item.productId}})) {
           reject('Choose a specific product variant before adding to cart',review?{code:'cart_review_changed'}:undefined)
           continue
@@ -347,6 +354,7 @@ export async function POST(request: NextRequest) {
       unitPrice: number | null
       totalPrice: number | null
       priceSource?: string
+      pricingIssueCode?: string
       pricingIssue: string | null
     }
 
@@ -374,7 +382,7 @@ export async function POST(request: NextRequest) {
         })
       } catch (pricingError) {
         if (pricingError instanceof PricingError) {
-          pricedItems.push({ ...item, unitPrice: null, totalPrice: null, pricingIssue: pricingError.message })
+          pricedItems.push({ ...item, unitPrice: null, totalPrice: null, pricingIssue: pricingError.message,pricingIssueCode:pricingError.code })
           continue
         }
         throw pricingError
@@ -415,6 +423,8 @@ export async function POST(request: NextRequest) {
         cartId,
         totalItems: pricedItems.length,
         totalAmount,
+        totalAmountComplete:pricedItems.every(i=>i.totalPrice!==null),
+        unpricedItems:pricedItems.filter(i=>i.totalPrice===null).length,
         suppliers: Object.values(groupedBySupplier),
       },
       // Real per-item outcomes — added/merged/rejected with the honest reason.
