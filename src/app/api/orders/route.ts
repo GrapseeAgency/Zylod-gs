@@ -5,7 +5,7 @@ import { ORDINARY_CHECKOUT_METHODS } from '@/lib/ordinary-checkout-methods'
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
-import { pendingBuyerHold } from '@/lib/payouts'
+import { debitOrderWallet, WalletReviewError, WalletInsufficientError } from '@/lib/order-wallet-debit'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactPurchaseQuantity, normalizeExactPurchaseInput, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { CheckoutStockError, checkPurchaseBalance, reserveCheckoutStock } from '@/lib/checkout-stock'
@@ -157,17 +157,6 @@ const createOrderSchema = z.object({
     .max(20, 'Too many shipping choices')
     .optional(),
 })
-
-/** Task 70: thrown inside the transaction when the wallet cannot cover the
- *  server-priced total — carries the REAL balance so the 402 states truth. */
-class WalletInsufficientError extends Error {
-  balance: number
-  constructor(balance: number) {
-    super('Insufficient wallet balance for this order')
-    this.name = 'WalletInsufficientError'
-    this.balance = balance
-  }
-}
 
 /** Task 74: thrown when a submitted couponCode cannot be honored — the 409
  *  carries the REAL reason so the checkout states the truth. */
@@ -717,23 +706,7 @@ export async function POST(request: NextRequest) {
         // write, not at the read).
         let walletLeg: { walletId: string; balanceAfter: number } | null = null
         if (orderTotal <= 0) throw new WalletInsufficientError(0)
-        if (wantsWallet) {
-          const wallet = await tx.wallets.findFirst({ where: { userId: buyerId } })
-          const held = await pendingBuyerHold(tx, buyerId)
-          const available = Math.max(0, (wallet?.balance ?? 0) - held)
-          if (!wallet || available + 1e-8 < orderTotal) {
-            throw new WalletInsufficientError(available)
-          }
-          const debited = await tx.wallets.updateMany({
-            where: { id: wallet.id, balance: { gte: orderTotal + held } },
-            data: { balance: { decrement: orderTotal } },
-          })
-          if (debited.count === 0) {
-            const current = await tx.wallets.findFirst({ where: { userId: buyerId } })
-            throw new WalletInsufficientError(Math.max(0, (current?.balance ?? 0) - held))
-          }
-          walletLeg = { walletId: wallet.id, balanceAfter: wallet.balance - orderTotal }
-        }
+        if (wantsWallet) walletLeg = await debitOrderWallet(tx,buyerId,orderTotal)
 
         const newOrder = await tx.orders.create({
           data: {
@@ -1096,6 +1069,7 @@ export async function POST(request: NextRequest) {
           { status: 409 }
         )
       }
+      if (txError instanceof WalletReviewError) return NextResponse.json({error:txError.message,code:txError.code},{status:409})
       if (txError instanceof WalletInsufficientError) {
         // 402 Payment Required — with the REAL balance so the checkout can
         // state exactly how much is missing.
