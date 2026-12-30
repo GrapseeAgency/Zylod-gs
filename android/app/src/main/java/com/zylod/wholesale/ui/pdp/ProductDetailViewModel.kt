@@ -104,6 +104,7 @@ data class PdpUiState(
     val cartNotFound: Boolean = false,
     val cartJournalError: Boolean = false,
     val pendingCompanionAnchor: String? = null,
+    val cartReceiptId: String? = null,
     val reviewChange: PdpCartReviewChange? = null,
 ) {
     val purchaseReady: Boolean get() = product != null && !loading && !checkingListing && !staleListing && error == null
@@ -171,6 +172,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 cartNotFound = false,
                 cartJournalError = false,
                 pendingCompanionAnchor = null,
+                cartReceiptId = null,
             )
         }
         loadJob = viewModelScope.launch {
@@ -527,11 +529,20 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                     _state.update{it.copy(cartNotFound=absent,toast=if(absent) "No original cart action was recorded. Retry only this exact action if you still want it." else "Could not confirm the original cart action. Check its receipt before trying again.")}
                     return@launch
                 }
-                val result=response.body()?.checkedResult(known)
-                if(result==null){_state.update{it.copy(toast="No verified cart receipt. Recover this original action.")};return@launch}
+                val reply=response.body()
+                val result=reply?.checkedResult(known)
+                val receipt=reply?.filingReceipt
+                if(result==null||receipt==null){_state.update{it.copy(toast="No verified cart receipt. Recover this original action.")};return@launch}
+                val record=RecordedCartAction(receipt,known.line,result,reply?.replayed==true)
+                val receiptStore=CartAddReceiptStore(appContext)
+                // Do not lose the only recoverable key if local receipt
+                // persistence failed after a verified server response.
+                if(!receiptStore.record(scope,record)){
+                    _state.update{it.copy(toast="Could not retain the receipt. Check the original cart action.")};return@launch
+                }
                 val cleared=cartJournal.clear(scope,known.key)
                 if(!pdpCartScopeCurrent(appContext,scope))return@launch
-                _state.update{it.copy(pendingCartAttempt=if(cleared)null else known)}
+                _state.update{it.copy(pendingCartAttempt=if(cleared)null else known,cartReceiptId=receipt.id)}
                 if(result.status=="rejected"){
                     // Recorded rejection creates no line. Price/pack/option
                     // change requires an actual fresh listing and new review.
@@ -549,7 +560,14 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                         ?.firstOrNull{it.mergeKey==mergeKey}
                 }catch(e:CancellationException){throw e}catch(_:Exception){null}
                 if(!pdpCartScopeCurrent(appContext,scope))return@launch
-                if(actual!=null)CartStore.upsertServerLine(actual)
+                if(actual!=null){
+                    CartStore.upsertServerLine(actual)
+                    // A historical result may refer to a removed/recreated
+                    // line. Store the observed current ID separately; never
+                    // rebrand it as returned by the original mutation.
+                    try{receiptStore.record(scope,record.copy(observedCartItemId=actual.id))}
+                    catch(e:CancellationException){throw e}catch(_:Exception){/* immutable initial receipt already stored */}
+                }
                 _state.update{it.copy(justAdded=true,toast=if(recoverOnly)
                     "Recovered the original cart action. Nothing added again."
                     else if(actual!=null)"Added to cart"

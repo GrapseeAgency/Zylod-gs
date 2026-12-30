@@ -287,6 +287,12 @@ fun ProductDetailScreen(
 
             PdpCartRecoveryBanner(state,onRecover=vm::recoverCart,onRetry=vm::retryOriginalCart,
                 onRefresh={vm.load(productId,initialVariantId)})
+            state.cartReceiptId?.let{id->
+                OutlinedButton(onClick={openPage("add-to-cart-confirmation","receiptId="+android.net.Uri.encode(id))},
+                    modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).heightIn(min=48.dp).testTag("pdp-cart-receipt")){
+                    Text(zText("কার্ট কার্যক্রমের রসিদ দেখুন","View cart action receipt"))
+                }
+            }
             state.pendingCompanionAnchor?.let{anchor ->
                 OutlinedButton(onClick={openPage("frequently-bought-together","productId="+android.net.Uri.encode(anchor))},
                     modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).heightIn(min=48.dp).testTag("pdp-companion-recovery")){

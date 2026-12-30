@@ -26,6 +26,7 @@ interface NativePdpCartApi {
 @Serializable data class PdpCartResult(
     val productId:String?=null,val variantId:String?=null,val status:String?=null,val quantity:Double?=null,
     val previousQuantity:Double?=null,val reason:String?=null,val details:JsonObject?=null,val cartQuoteAtAdd:PdpCartQuote?=null,
+    val cartItemId:String?=null,
 )
 @Serializable data class PdpCartReply(val success:Boolean=false,val replayed:Boolean?=null,val filingReceipt:PdpCartReceipt?=null,
     val results:List<PdpCartResult> = emptyList(),val cartProjection:String?=null)
@@ -68,6 +69,7 @@ internal fun PdpCartReply.checkedResult(attempt:PdpCartAttempt):PdpCartResult? {
     // Accepted amount/quantity is the historical addition. Never fabricate a
     // current quote from the old listing if the server omitted its quote.
     if(row.status!="rejected") {
+        if(row.cartItemId!=null&&row.cartItemId.isBlank())return null
         row.cartQuoteAtAdd?.let{quote ->
             val price=decimal(quote.unitPrice)?.takeIf {it.signum()>=0} ?:return null
             val total=decimal(quote.lineTotal)?.takeIf {it.signum()>=0} ?:return null

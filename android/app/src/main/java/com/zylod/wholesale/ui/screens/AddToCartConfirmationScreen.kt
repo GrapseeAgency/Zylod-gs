@@ -1,114 +1,121 @@
 package com.zylod.wholesale.ui.screens
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import com.zylod.wholesale.ui.icons.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zylod.wholesale.ui.pages.NativePageBody
+import com.zylod.wholesale.data.api.*
+import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.ui.nav.RouteOwnership
 import com.zylod.wholesale.ui.pages.NativePageKind
-import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
-import com.zylod.wholesale.ui.pages.NativePageViewModel
+import com.zylod.wholesale.ui.pages.NativePageLink
+import com.zylod.wholesale.ui.pdp.*
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
+import com.zylod.wholesale.ui.theme.zText
+import kotlinx.coroutines.CancellationException
 
-/**
- * t233 — NATIVE Kotlin screen for the SPA pageId "add-to-cart-confirmation"
- * (src/lib/page-loader.ts registry entry, now owned by Compose — the
- * WebView is fallback-only for unregistered ids).
- *
- * No obvious SPA endpoint feeds this page — it renders its curated Kotlin metadata.
-"Add To Cart Confirmation — product discovery and buying on the Zylod marketplace. This long-tail page renders its honest on-device content and links into the live native surfaces around it."
- */
-data object AddToCartConfirmationPageMeta : NativePageMeta() {
-    override val pageId = "add-to-cart-confirmation"
-    override val title = "Add To Cart Confirmation"
-    override val category = "Shopping & Products"
-    override val kind = NativePageKind.CONTENT
-    override val endpoint: String? = null
-    override val summary = "Open a product and add it to your cart — your latest line shows up here."
-    override val tabHint = ""
-    override val bullets = listOf(
-        "Nothing added yet",
-        "Frequently bought by wholesale buyers",
-    )
-    override val related = listOf(
-        NativePageLink("cart", "Cart"),
-        NativePageLink("product-list", "Product List"),
-    )
+data object AddToCartConfirmationPageMeta:NativePageMeta(){
+    override val pageId="add-to-cart-confirmation"
+    override val title="কার্ট কার্যক্রম"
+    override val category="Shopping & Products"
+    override val kind=NativePageKind.CONTENT
+    override val endpoint:String?=null
+    override val summary="Actual scoped cart action receipt, distinct from current cart."
+    override val tabHint=""
+    override val bullets=emptyList<String>()
+    override val related=listOf(NativePageLink("cart","Cart"))
 }
 
-/**
- * Real themed Compose screen: native top bar (back arrow pops the back
- * stack toward Home), sections driven by the shared [NativePageData] model
- * through [NativePageBody] — live data when the endpoint feeds it, the
- * device-saved cache offline, curated Kotlin metadata otherwise, with a
- * working retry state. Stable keys inside the shared renderer.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddToCartConfirmationScreen(
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    val context = LocalContext.current
-    val vm: NativePageViewModel = viewModel(key = "native-page-add-to-cart-confirmation") {
-        NativePageViewModel(context.applicationContext, AddToCartConfirmationPageMeta)
+fun AddToCartConfirmationScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
+    val id=RouteOwnership.queryParam(query,"receiptId").ifBlank{null}
+    val context=LocalContext.current
+    var record by remember(id){mutableStateOf<RecordedCartAction?>(null)}
+    var activeScope by remember(id){mutableStateOf<PdpCartScope?>(null)}
+    val expired by SessionManager.expiredTick.collectAsState()
+    var current by remember(id){mutableStateOf<CartItemData?>(null)}
+    var loading by remember(id){mutableStateOf(true)}
+    var attempt by remember(id){mutableIntStateOf(0)}
+    var readFailed by remember(id){mutableStateOf(false)}
+    val back={if(onBack!=null)onBack()else openPage("home","")}
+    val lang=LocalZylodLanguage.current
+    val title=zText("কার্ট কার্যক্রমের রসিদ","Cart action receipt")
+    LaunchedEffect(id,attempt,expired){
+        loading=true;record=null;current=null;readFailed=false;activeScope=null
+        try{
+            val base=ServerConfig.resolve(context)
+            val active=pdpCartScope(base)
+            if(active!=null){
+                val saved=CartAddReceiptStore(context.applicationContext).read(active,id)
+                if(!pdpCartScopeCurrent(context,active))return@LaunchedEffect
+                activeScope=active;record=saved
+                val itemId=saved?.result?.cartItemId?:saved?.observedCartItemId
+                if(saved!=null&&itemId!=null&&saved.result.status!="rejected"){
+                    val response=ApiClient.cartApi(base).getCart()
+                    if(!pdpCartScopeCurrent(context,active)){record=null;return@LaunchedEffect}
+                    val rows=response.body()?.takeIf{response.isSuccessful&&it.success}?.data?.suppliers
+                        ?.flatMap{g->g.items.mapNotNull{it.toCartItemData(g.supplierName.orEmpty())}}
+                    if(rows==null)readFailed=true
+                    else current=rows.singleOrNull{it.id==itemId&&it.productId==saved.line.productId&&it.variantId==saved.line.variantId}
+                }
+            }
+        }catch(e:CancellationException){throw e}catch(_:Exception){readFailed=true}
+        finally{loading=false}
     }
-    val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refresh(query) }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "Add To Cart Confirmation",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.ArrowBack,
-                                "Go back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            NativePageBody(
-                meta = AddToCartConfirmationPageMeta,
-                state = state,
-                onRetry = { vm.refresh() },
-                openPage = openPage,
-            )
+    val action=record?.takeIf{activeScope?.let{scope->pdpCartScopeCurrent(context,scope)}==true}
+    if(loading||action==null){
+        PdpPanelFrame("design-040-unverified",title,zText("কার্ট দেখুন","View cart"),back,
+            onAction={openPage("cart","")},headerTitle=title){
+            if(loading)CircularProgressIndicator()else{
+                Text(zText("এই অ্যাকাউন্টের যাচাইকৃত কার্ট কার্যক্রমের রসিদ পাওয়া যায়নি।","No verified cart action receipt was found for this account."))
+                if(readFailed)OutlinedButton(onClick={attempt++}){Text(zText("আবার যাচাই করুন","Retry"))}
+            }
+        };return
+    }
+    val accepted=action.result.status!="rejected"
+    val returnedId=action.result.cartItemId
+    val observedId=action.observedCartItemId
+    val statusTitle=if(!accepted)zText("কার্টে যোগ গৃহীত হয়নি","Cart addition rejected")
+        else if(returnedId!=null||observedId!=null)zText("কার্টে যোগের রসিদ পাওয়া গেছে","Cart addition verified")
+        else zText("কার্ট কার্যক্রমের রসিদ পাওয়া গেছে","Cart action recorded")
+    PdpPanelFrame(if(accepted)"design-040-01-confirmed"else"design-040-02-rejected",statusTitle,
+        if(accepted)zText("কার্ট দেখুন","View cart")else zText("পণ্যে ফিরে যান","Return to product"),back,
+        onAction={
+            if(accepted)openPage("cart","")else if(onBack!=null)onBack()
+            else openPage("product-detail","productId="+android.net.Uri.encode(action.line.productId)+
+                action.line.variantId?.let{"&variantId="+android.net.Uri.encode(it)}.orEmpty())
+        },headerTitle=title){
+        Text(if(accepted)"✓"else "!",color=if(accepted)androidx.compose.ui.graphics.Color(0xFF087F4B)else MaterialTheme.colorScheme.error,
+            fontSize=32.sp,fontWeight=FontWeight.Black,modifier=Modifier.testTag("cart-confirmation-status"))
+        PdpPanelCard{
+            PdpPanelRow(zText("পণ্য","Product"),action.line.expectedItem.wireText("productName").orEmpty(),"cart-confirmation-product")
+            action.line.expectedItem.wireText("variantSku")?.let{PdpPanelRow("SKU",it,"cart-confirmation-sku")}
+            val unit=pdpUnit(action.line.expectedItem.wireText("unit")?:"unit")
+            PdpPanelRow(zText("অনুরোধের পরিমাণ","Requested quantity"),lang.digits(exactQuantityText(action.line.quantity))+" "+unit,"cart-confirmation-quantity")
+            action.receipt.id?.let{PdpPanelRow(zText("রসিদ","Receipt"),it,"cart-confirmation-id")}
+            if(accepted)action.result.cartQuoteAtAdd?.lineTotal?.let{PdpPanelRow(zText("রসিদে পণ্যের মূল্য","Recorded cart-line goods"),lang.digits(pdpExactBdt(it)),"cart-confirmation-total")}
+            returnedId?.let{PdpPanelRow(zText("রসিদে কার্ট লাইন","Cart item on receipt"),it,"cart-confirmation-returned-item")}
+        }
+        if(action.replayed)Text(zText("এটি আগের রসিদ; নতুন করে কার্টে যোগ হয়নি।","This is an earlier receipt; nothing was added again."),fontSize=12.sp)
+        if(!accepted){
+            Text(action.result.reason.orEmpty(),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("cart-confirmation-reason"))
+        }else{
+            val row=current
+            if(row!=null){
+                PdpPanelCard{
+                    PdpPanelRow(zText("বর্তমানে কার্টের পরিমাণ","Current cart quantity"),lang.digits(exactQuantityText(row.quantity))+" "+pdpUnit(row.purchaseUnit),"cart-confirmation-current-quantity")
+                    if(row.pricingIssue==null)PdpPanelRow(zText("বর্তমানে কার্টের মূল্য","Current cart goods"),lang.digits(pdpExactBdt(row.totalPrice)),"cart-confirmation-current-total")
+                    else Text(row.pricingIssue,color=MaterialTheme.colorScheme.error)
+                }
+            }else Text(zText("রসিদটি যাচাইকৃত, কিন্তু বর্তমান কার্ট লাইন নিশ্চিত নয়। কার্ট খুলে বর্তমান তথ্য দেখুন।","Receipt is verified, but the current cart item is unconfirmed. Open the cart for current contents."),fontSize=13.sp)
+            if(readFailed)OutlinedButton(onClick={attempt++}){Text(zText("বর্তমান কার্ট আবার যাচাই করুন","Retry current cart read"))}
+            OutlinedButton(onClick={openPage("home","")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(zText("কেনাকাটা চালিয়ে যান","Continue shopping"))}
         }
     }
 }
