@@ -14,7 +14,10 @@ const server=Bun.serve({hostname:'127.0.0.1',port:emulator?3188:0,async fetch(re
   const u=new URL(req.url),r=new NextRequest(req),p=u.pathname
   if(emulator && p==='/qa/wallet-ledger/unchanged' && req.method==='GET')return Response.json({tickets:await db.supportTickets.count(),postings:await db.walletTransactions.count()})
   if(p==='/health/wallet-ledger')return new Response(ready?'ready':'starting',{status:ready?200:503})
-  if(emulator && p==='/api/auth/login' && req.method==='POST')return (await import('../../src/app/api/auth/login/route')).POST(r)
+  if(emulator && p==='/api/payments/history')return (await import('../../src/app/api/payments/history/route')).GET(r)
+  const record=emulator?p.match(/^\/api\/payments\/history\/([^/]+)$/)?.[1]:null
+  if(record)return (await import('../../src/app/api/payments/history/[id]/route')).GET(r,{params:Promise.resolve({id:decodeURIComponent(record)})})
+  if(emulator && p==='/api/auth/login'  && req.method==='POST')return (await import('../../src/app/api/auth/login/route')).POST(r)
   if(emulator && p==='/api/profile/me')return (await import('../../src/app/api/profile/me/route')).GET(r)
   if(p==='/api/profile/language')return (await import('../../src/app/api/profile/language/route')).GET(r)
   if(emulator && p==='/qa/wallet-ledger/interrupt-read' && req.method==='POST'){breakOne=true;return new Response(null,{status:204})}
@@ -79,6 +82,9 @@ try{
     assert.equal(await j.exited,0)
   }
   if(emulator){
+    const order=await db.orders.create({data:{id:'device-pay-order',orderNumber:'BOOK-ORDER-12',buyerId:owner.id,paymentStatus:'paid',totalAmount:15}})
+    await db.payments.create({data:{id:'device-pending-9',orderId:order.id,status:'pending',amount:5.25,method:'bank_transfer',transactionId:'SYNTHETIC-REMIT-9'}})
+    await db.payments.create({data:{id:'device-success-15',orderId:order.id,status:'success',amount:15,method:'wallet',paidAt:new Date('2026-06-11T00:01:00Z')}})
     await db.users.update({where:{id:owner.id},data:{email:'wallet-ledger@example.invalid',isEmailVerified:true,passwordHash:await (await import('bcryptjs')).default.hash('DisposableWalletOnly-5!',10)}})
     ready=true;await new Promise<void>(finish=>{const timer=setTimeout(finish,20*60000);process.once('SIGTERM',()=>{clearTimeout(timer);finish()})})
   }

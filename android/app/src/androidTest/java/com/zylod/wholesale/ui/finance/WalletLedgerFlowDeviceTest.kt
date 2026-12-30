@@ -167,4 +167,15 @@ class WalletLedgerFlowDeviceTest{
             shows("অপারেটরের নথিতে বাহ্যিক নিষ্পত্তি নিশ্চিত।");assertTrue(nodes("০১২৩-৪৫৬৭-৮৯").isEmpty());capture("106-linked-payout")
         }
     }
+
+    @Test fun chosenWalletEntryOpensActualOrderPaymentRegisterAndBack(){
+        signInFixture("wallet-ledger@example.invalid")
+        ActivityScenario.launch<NativeMainActivity>(pageIntent("transaction-detail&id=qa-b-SAME1234")).use{
+            shows("qa-b-SAME1234");click("পেমেন্ট ইতিহাস");shows("অর্ডারের পেমেন্ট রেকর্ড");shows("BOOK-ORDER-12");capture("112-history")
+            click("অন্যান্য");shows("পেমেন্ট ফিল্টার");click("অপেক্ষমাণ");capture("112-01-filter");click("নির্বাচন করুন")
+            shows("৳৫.২৫");click("BOOK-ORDER-12");shows("পেমেন্টের বিবরণ");shows("device-pending-9");shows("SYNTHETIC-REMIT-9");shows("৳১৫.০০");capture("112-02-payment")
+            scrollTo("এটি সফল পেমেন্টের রসিদ নয়।");click("ফিরে যান");shows("৳৫.২৫")
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("qa-b-SAME1234");shows("−৳৮.২৫")
+        }
+    }
 }

@@ -7,6 +7,11 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/*Wallet*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/TransactionDetail*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/WalletApi.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/data/api/PaymentRegisterReads.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/PaymentHistory*.kt'
+      - 'android/app/src/test/java/com/zylod/wholesale/ui/finance/OrderPaymentRegisterTest.kt'
+      - 'src/lib/buyer-payment-register.ts'
+      - 'src/app/api/payments/history/**'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/support/SupportCenterScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/nav/NativeNestedRoute.kt'
       - 'android/app/src/test/java/com/zylod/wholesale/ui/nav/NativeNestedRouteTest.kt'
@@ -41,7 +46,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Compile actual application and wallet Android test APKs
         working-directory: android
-        run: bash gradlew --no-daemon -PstatementQaLoopback=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests 'com.zylod.wholesale.ui.finance.WalletLedgerReadTest' --tests 'com.zylod.wholesale.ui.nav.NativeNestedRouteTest'
+        run: bash gradlew --no-daemon -PstatementQaLoopback=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests 'com.zylod.wholesale.ui.finance.WalletLedgerReadTest' --tests 'com.zylod.wholesale.ui.nav.NativeNestedRouteTest' --tests 'com.zylod.wholesale.ui.finance.OrderPaymentRegisterTest'
       - name: Enable emulator KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

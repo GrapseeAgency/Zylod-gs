@@ -19,7 +19,7 @@ adb install -r "$out/apk/debug/app-debug.apk"
 adb install -r -t "$out/apk/androidTest/debug/app-debug-androidTest.apk"
 runner=$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*androidx.test.runner.AndroidJUnitRunner\).*/\1/p' | head -1)
 test -n "$runner"
-labels=(105-home 105-01-filter 105-02-list 105-03-empty 106-debit 106-01-reference 106-02-issue 106-review-unsent 106-linked-payout)
+labels=(105-home 105-01-filter 105-02-list 105-03-empty 106-debit 106-01-reference 106-02-issue 106-review-unsent 106-linked-payout 112-history 112-01-filter 112-02-payment)
 h=${QA_LEDGER_HEIGHT:?Expected physical framebuffer height}
 case "$h" in 1920|2400) ;; *) exit 2 ;; esac
   adb shell wm size reset
@@ -34,7 +34,7 @@ case "$h" in 1920|2400) ;; *) exit 2 ;; esac
     adb shell run-as com.zylod.wholesale.debug rm -f "cache/qa-wallet-images/$n.png"
   done
   flow_ok=true
-  for method in actualPostingSelectedThroughFiltersAndReviewedWithoutFiling readsOnlyTheCorroboratedMaskedPayout; do
+  for method in actualPostingSelectedThroughFiltersAndReviewedWithoutFiling readsOnlyTheCorroboratedMaskedPayout chosenWalletEntryOpensActualOrderPaymentRegisterAndBack; do
     # Independent signed-in persona/entry cases get independent real app
     # processes. Warm Back, cancellation and the picker are still exercised
     # inside the uninterrupted buyer journey rather than replaced by relaunches.

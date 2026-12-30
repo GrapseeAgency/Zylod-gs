@@ -1,321 +1,121 @@
 package com.zylod.wholesale.ui.finance
-
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.CreditCard
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.ExperimentalMaterial3Api
-import com.zylod.wholesale.ui.icons.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zylod.wholesale.data.api.PaymentHistoryRowDto
-import com.zylod.wholesale.ui.wallet.formatBdt
+import com.zylod.wholesale.data.session.SessionManager
 
-/**
- * SHARED typed payment-history screen (pageId payment-history — the
- * ui/screens delegate calls THIS, so the page keeps its own
- * [PaymentHistoryViewModel]).
- *
- * Data truth: GET api/payments/history via [PaymentHistoryViewModel] — the
- * status chips send the route's REAL wire values (all/success/pending/
- * failed, exact-match semantics), rows render PO number, amount (BDT via
- * WalletFormat), method, the status chip, the transaction id in mono and
- * the paidAt date. Rows tap into the REAL order-invoice document for that
- * order (GET api/orders/{id}/invoice) — a detail target that exists; no
- * fabricated deep-dive. Honest loading / sign-in / empty / error / offline
- * states — nothing fabricated.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PaymentHistoryScreen(
-    pageId: String,
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    val context = LocalContext.current
-    val vm: PaymentHistoryViewModel = viewModel(key = "native-payment-history-$pageId") {
-        PaymentHistoryViewModel(context.applicationContext, pageId)
-    }
-    val state by vm.state.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) { vm.refresh() }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            HistoryTopBar(
-                onBack = onBack,
-                onPending = { openPage("payment-pending", "") },
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            when {
-                state.needsAuth -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                    FinanceAuthGate(
-                        title = "Sign in to view your payment history",
-                        body = "Payment records are listed from your own orders. Sign in to see the real list.",
-                        onSignIn = { openPage("login", "") },
-                    )
-                }
-                state.error != null -> {
-                    val errorMessage = state.error
-                    FinanceErrorCard(message = errorMessage.orEmpty(), onRetry = vm::retry)
-                }
-                else -> PaymentHistoryContent(
-                    state = state,
-                    vm = vm,
-                    openPage = openPage,
-                )
-            }
+internal fun StatementLabels.attemptStatus(s:String?)=when(s){
+    "success"->t("সফল","Successful");"pending"->t("অপেক্ষমাণ","Pending");"failed"->t("ব্যর্থ","Failed");"refunded"->t("ফেরত হিসেবে নথিভুক্ত","Marked refunded")
+    else->s?:t("নথিভুক্ত নেই","Not recorded")
+}
+@Composable private fun PaymentFilterRow(label:String,active:Boolean,action:()->Unit){
+    Surface(shape=RoundedCornerShape(10.dp),border=BorderStroke(1.dp,if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)){
+        Row(Modifier.fillMaxWidth().clickable(role=Role.RadioButton,onClick=action).heightIn(min=48.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            RadioButton(active,null);Text(label)
         }
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HistoryTopBar(onBack: (() -> Unit)?, onPending: () -> Unit) {
-    TopAppBar(
-        title = {
-            Text(
-                "Payment History",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Black,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        },
-        navigationIcon = {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Go back", tint = MaterialTheme.colorScheme.onSurface)
+@Suppress("UNUSED_PARAMETER")
+@Composable fun PaymentHistoryScreen(pageId:String,onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
+    val ctx=LocalContext.current.applicationContext
+    val vm:PaymentHistoryViewModel=viewModel(key="payment-register-$pageId"){PaymentHistoryViewModel(ctx)}
+    val list by vm.state.collectAsStateWithLifecycle();val selected by vm.record.collectAsStateWithLifecycle()
+    val tick by SessionManager.expiredTick.collectAsStateWithLifecycle();val l=statementLabels()
+    var panel by rememberSaveable{mutableStateOf("list")};var draft by remember{mutableStateOf(PaymentReadFilters())}
+    val rows=list.rows.takeIf{vm.current()}.orEmpty()
+    var chosen by rememberSaveable{mutableStateOf<String?>(null)}
+    val row=selected.data?.takeIf{vm.current() && it.id==chosen}
+    LaunchedEffect(tick){vm.enter()}
+    LaunchedEffect(panel,chosen,list.reading,tick){if(panel=="detail" && chosen!=null && vm.current() && selected.id!=chosen)vm.choose(chosen!!)}
+    val filters={draft=list.filters;panel="filters"}
+    val back:()->Unit={if(panel=="list")onBack?.invoke()else{panel="list";vm.clearSelection()}}
+    BackHandler(panel!="list"){back()}
+    val valid=ledgerValidDate(draft.from)&&ledgerValidDate(draft.to)&&(draft.from.isBlank()||draft.to.isBlank()||draft.from<=draft.to)
+    val scroll=rememberLazyListState()
+    var chooseHint by remember{mutableStateOf(false)}
+    fun apply(f:PaymentReadFilters){chosen=null;vm.clearSelection();vm.filter(f);panel="list"}
+    fun choose(id:String){chooseHint=false;chosen=id;vm.choose(id);panel="detail"}
+    val actions:List<Pair<String,()->Unit>> = if(panel=="list")listOf(l.t("পেমেন্ট ফিল্টার","Payment filters") to filters,l.t("আবার পড়ুন","Refresh") to {vm.filter(list.filters)})else emptyList()
+    Scaffold(topBar={StatementHeader(l.t("পেমেন্ট ইতিহাস","Payment history"),l,back,actions=actions)},bottomBar={
+        Surface{Box(Modifier.fillMaxWidth().padding(14.dp)){
+            when(panel){
+                "filters"->StatementButton(l.t("নির্বাচন করুন","Apply filters"),valid){apply(draft)}
+                "detail"->StatementButton(l.t("ফিরে যান","Go back")){back()}
+                else->StatementButton(l.t("বিস্তারিত","Details"),rows.isNotEmpty()){val id=chosen?.takeIf{ref->rows.any{it.id==ref}};if(id!=null)choose(id)else chooseHint=true}
+            }
+        }}
+    }){padding->
+        if(panel=="list")LazyColumn(Modifier.fillMaxSize().padding(padding),state=scroll,contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            item{Text(l.t("অর্ডারের পেমেন্ট রেকর্ড","Order payment records"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
+            item{val dates=ledgerDateRange();Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                for((name,action)in listOf(l.t("সকল","All") to {apply(PaymentReadFilters())},l.t("সাম্প্রতিক","Recent") to {apply(PaymentReadFilters(from=dates.first,to=dates.second))},l.t("অন্যান্য","Other filters") to filters)){
+                    OutlinedButton(onClick=action,modifier=Modifier.heightIn(min=48.dp)){Text(name)}
+                }
+            }}
+            if(chooseHint)item{StatementNotice(l.t("বিস্তারিত দেখতে তালিকা থেকে একটি পেমেন্ট বেছে নিন।","Choose a payment record from this list to view its details."))}
+            items(rows,key={it.id!!}){p->
+                Surface(shape=RoundedCornerShape(11.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+                    Row(Modifier.fillMaxWidth().clickable(role=Role.Button){choose(p.id!!)}.heightIn(min=58.dp).padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f)){Text(p.orderNumber.orEmpty(),fontWeight=FontWeight.Bold);Text(l.ledgerMoney(p.amount,p.currency)+" · "+l.attemptStatus(p.status),style=MaterialTheme.typography.bodySmall)}
+                        Text(l.t("দেখুন","View"),color=MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
-        },
-        actions = {
-            IconButton(onClick = onPending) {
-                Icon(Icons.Outlined.Schedule, "Pending clearances", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if(list.reading)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
+            list.code?.let{code->item{StatementProblem(code,l,vm::retry){openPage("login","")}}}
+            if(!list.reading && list.code==null && rows.isEmpty())item{StatementNotice(l.t("এই নির্বাচনে পেমেন্ট রেকর্ড নেই।","No payment records match this selection."));TextButton(onClick=filters,modifier=Modifier.heightIn(min=48.dp)){Text(l.t("ফিল্টার বদলান","Change filters"))}}
+            if(!list.reading && list.code==null && list.next!=null)item{StatementButton(l.t("আরও পেমেন্ট দেখুন","Load more payment records")){vm.more()}}
+        }else if(panel=="filters")Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(l.t("পেমেন্ট ফিল্টার","Payment filters"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+            Text(l.t("অবস্থা","Payment record status"))
+            for(status in listOf("","success","pending","failed","refunded"))PaymentFilterRow(if(status=="")l.t("সকল","All")else l.attemptStatus(status),draft.status==status){draft=draft.copy(status=status)}
+            Text(l.t("মাধ্যম","Method"));Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                for(method in listOf("","cod","wallet","bank_transfer","mobile_banking","card"))FilterChip(selected=draft.method==method,onClick={draft=draft.copy(method=method)},label={Text(if(method=="")l.t("সকল","All")else l.paymentMethod(method)?:method)},modifier=Modifier.heightIn(min=48.dp))
             }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-    )
-}
-
-@Composable
-private fun PaymentHistoryContent(
-    state: PaymentHistoryUiState,
-    vm: PaymentHistoryViewModel,
-    openPage: (pageId: String, query: String) -> Unit,
-) {
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item(key = "filters") {
-            if (state.offline) {
-                FinanceOfflineBanner("Offline — showing the last saved payment records")
-                Spacer(Modifier.height(10.dp))
-            }
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PAYMENT_HISTORY_FILTERS.forEach { (value, label) ->
-                    FilterChipButton(
-                        label = label,
-                        selected = state.filter == value,
-                        onClick = { vm.setFilter(value) },
-                    )
+            Text(l.t("নথিভুক্ত পরিশোধের তারিখ (ঢাকা)","Recorded payment date (Dhaka)"))
+            for(start in listOf(true,false))OutlinedTextField(value=ledgerDisplayDate(if(start)draft.from else draft.to,l.bn),onValueChange={val x=ledgerLatinDigits(it);if(x.length<=10)draft=if(start)draft.copy(from=x)else draft.copy(to=x)},label={Text(if(start)l.t("শুরু","From")else l.t("শেষ","To"))},placeholder={Text(l.t("বছর-মাস-দিন","YYYY-MM-DD"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+            if(!valid)Text(l.t("সঠিক তারিখসীমা দিন।","Enter a valid date range."),color=MaterialTheme.colorScheme.error)
+            StatementNotice(l.t("তারিখহীন রেকর্ড তারিখ ফিল্টারে দেখানো হয় না।","Undated records are not included when filtering by a payment date."))
+        }else Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Text(l.t("পেমেন্টের বিবরণ","Payment record details"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+            if(selected.loading || (selected.id!=chosen && list.reading))LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if(row==null)StatementProblem(selected.code?:404,l,{chosen?.let(vm::choose)}){openPage("login","")}
+            else{
+                val no=l.t("নথিভুক্ত নেই","Not recorded")
+                StatementSection{
+                    for((k,v)in listOf(
+                        l.t("অর্ডার","Order") to row.orderNumber.orEmpty(),
+                        l.t("পেমেন্ট রেকর্ড আইডি","Payment record ID") to row.id.orEmpty(),
+                        l.t("এই পেমেন্টের পরিমাণ","This payment record") to l.ledgerMoney(row.amount,row.currency),
+                        l.t("পেমেন্টের অবস্থা","Payment record status") to l.attemptStatus(row.status),
+                        l.t("মাধ্যম","Method") to (l.paymentMethod(row.method)?:no),
+                        l.t("প্রদত্ত লেনদেন রেফারেন্স","Submitted remittance reference") to (row.transactionId?:no),
+                        l.t("নথিভুক্ত পরিশোধের সময় (ঢাকা)","Recorded payment time (Dhaka)") to (l.orderDate(row.paidAt)?:no),
+                        l.t("অর্ডারের মোট","Whole order charge") to l.ledgerMoney(row.orderTotal,row.currency),
+                        l.t("অর্ডারের পরিশোধ","Order payment status") to l.status(row.orderStatus)
+                    )){CompactStatementFact(k,v);HorizontalDivider()}
                 }
-            }
-        }
-        when {
-            state.loading -> item(key = "loading") { FinanceSkeleton() }
-            state.rows.isEmpty() -> item(key = "empty") {
-                FinanceEmptyCard(
-                    icon = Icons.Outlined.CreditCard,
-                    title = "No payment records found",
-                    body = "Payments on your wholesale orders — completed, pending, or failed — show up here.",
-                )
-            }
-            else -> items(state.rows, key = { it.stableKey }) { row ->
-                PaymentHistoryRow(
-                    row = row,
-                    onClick = {
-                        val orderId = row.orderId
-                        if (!orderId.isNullOrBlank()) {
-                            openPage("order-invoice", "orderId=$orderId")
-                        }
-                    },
-                    clickable = !row.orderId.isNullOrBlank(),
-                )
-            }
-        }
-    }
-}
-
-/** The exact-match status chip row (the route's real wire values). */
-@Composable
-internal fun FilterChipButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
-    ) {
-        Text(
-            label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-        )
-    }
-}
-
-/** One history row — PO number + status chip, method + transaction, amount. */
-@Composable
-private fun PaymentHistoryRow(row: PaymentHistoryRowDto, onClick: () -> Unit, clickable: Boolean) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                RoundedCornerShape(20.dp),
-            )
-            .then(if (clickable) Modifier.clickable(onClick = onClick) else Modifier),
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(paymentStatusTint(row.status).copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
-            ) {
-                Icon(
-                    Icons.Outlined.CreditCard,
-                    null,
-                    tint = paymentStatusTint(row.status),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "PO #${row.orderNumber.orEmpty()}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    PaymentStatusChip(row.status)
-                }
-                Text(
-                    "Via ${row.method.orEmpty()} · ${row.transactionId.orEmpty()}",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    formatBdt(row.amount ?: 0.0),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    row.paidAt?.let { formatMoneyDate(it) }.takeUnless { it.isNullOrBlank() } ?: "Pending",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                StatementNotice(if(row.hasReceipt())l.t("এই রেকর্ডে পেমেন্ট সফল হিসেবে নথিভুক্ত। অর্ডারের মোট আলাদা।","This row records a successful payment. The whole-order charge is separate.")else l.t("এটি সফল পেমেন্টের রসিদ নয়। এই রেকর্ড দেখে আবার পরিশোধ করবেন না।","This is not a successful payment receipt. Do not pay again based on this record."))
+                StatementButton(l.t("অর্ডারের বিবরণী","Open order statement")){row.orderId?.let{openPage("order-invoice","orderId="+Uri.encode(it))}}
             }
         }
     }
-}
-
-/** The wire's payment status as a small uppercase pill (success/pending/…). */
-@Composable
-internal fun PaymentStatusChip(status: String?) {
-    Surface(
-        color = paymentStatusTint(status).copy(alpha = 0.12f),
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            status?.trim()?.uppercase()?.takeIf(String::isNotEmpty) ?: "UNKNOWN",
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Black,
-            color = paymentStatusTint(status),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
-}
-
-/**
- * The web's three-way status coloring (success → emerald, pending → amber,
- * everything else → rose) mapped onto the theme roles so it reads in dark
- * mode too.
- */
-@Composable
-private fun paymentStatusTint(status: String?): Color = when (status?.trim()?.lowercase()) {
-    "success" -> Color(0xFF2E7D32)
-    "pending" -> Color(0xFFB26A00)
-    else -> MaterialTheme.colorScheme.error
 }

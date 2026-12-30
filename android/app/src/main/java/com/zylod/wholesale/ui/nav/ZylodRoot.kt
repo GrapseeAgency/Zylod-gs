@@ -230,7 +230,7 @@ fun ZylodRoot() {
         // These registered reads own the document footer CTA. The parent
         // scaffold still supplies the system navigation inset and normal Back.
         "invoice-management", "seller-tax-invoices", "order-invoice", "invoice", "order-receipt", "order-invoice-download",
-        "transaction-history", "transaction-detail",
+        "transaction-history", "transaction-detail", "payment-history",
     ))
 
     // ── Navigation contract (round-4: ONE navigation authority) ────────────

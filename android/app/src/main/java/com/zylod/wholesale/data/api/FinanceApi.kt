@@ -73,7 +73,7 @@ import retrofit2.http.Query
  * the wallet transaction DTOs this batch renders live on [WalletApi] and
  * are NOT redeclared here.
  */
-interface FinanceApi : CommercialStatementReads {
+interface FinanceApi : CommercialStatementReads, PaymentRegisterReads {
 
     /* ─── bank accounts (api/bank-accounts) ──────────────────────────────── */
 
@@ -176,7 +176,7 @@ interface FinanceApi : CommercialStatementReads {
 
     /**
      * GET api/payments/history?status= — the payments rows on the caller's
-     * orders (buyer OR supplier-side), take 50. `status` is an EXACT match
+     * own purchases (legacy first 50; the register uses PaymentRegisterReads). `status` is an EXACT match
      * on the payments.status column and is SKIPPED when null/"all" — the
      * real wire values the web chips send are success | pending | failed.
      */
@@ -541,6 +541,8 @@ data class PaymentHistoryRowDto(
     val paidAt: String? = null,
     val orderTotal: Double? = null,
     val orderStatus: String? = null,
+    val currency:String?=null,
+    val receiptState:String?=null,
 ) {
     /** Stable identity for keyed collections (row id, hash fallback). */
     val stableKey: String
