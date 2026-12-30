@@ -165,13 +165,13 @@ class NativeMainActivity : FragmentActivity(), WebViewHost {
         // owned these filters was a second, independent app). ZylodRoot
         // consumes them through the RouteOwnership resolver; links arriving
         // before the app surface exists are held by the bus until it does.
-        DeepLinkBus.open(intent?.data)
+        if (DeepLinkBus.open(intent?.data)) intent?.data = null
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        DeepLinkBus.open(intent.data)
+        if (DeepLinkBus.open(intent.data)) intent.data = null
     }
 
     override fun onPause() {

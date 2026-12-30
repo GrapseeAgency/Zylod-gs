@@ -1,6 +1,9 @@
 package com.zylod.wholesale.ui.nav
 
 import android.net.Uri
+import com.zylod.wholesale.BuildConfig
+import com.zylod.wholesale.session.PendingNativeAuth
+import com.zylod.wholesale.session.resetLinkOrigin
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
@@ -142,11 +145,23 @@ object DeepLinkBus {
     var tick by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
-    fun open(uri: android.net.Uri?) {
-        val parsed = DeepLinkParser.parse(uri) ?: return
+    private var resetPending = false
+    /** No contact, credential or reset URL enters a saved navigation argument. */
+    fun open(uri: android.net.Uri?): Boolean {
+        val parsed = DeepLinkParser.parse(uri) ?: return false
+        if (parsed.targetPage == "reset-password") {
+            PendingNativeAuth.clearReset()
+            val origin = uri?.let { resetLinkOrigin(it.toString(), BuildConfig.SERVER_ENDPOINTS.toList()) }
+            if (origin != null) parsed.params["token"]?.let { PendingNativeAuth.recordReset(it, origin, 3_600_000L) }
+            resetPending = true
+            tick++
+            return true
+        }
         pending.add(parsed)
         tick++
+        return false
     }
+    fun takeReset(): Boolean = resetPending.also { resetPending = false }
 
     /** Consumes every held link (call only when the app surface exists). */
     fun drain(): List<ParsedDeepLink> {
@@ -163,8 +178,7 @@ private const val PDP_ROUTE = "product-detail/{productId}?variantId={variantId}"
 // Native fullscreen routes (web FULLSCREEN_PAGES) — the bottom bar is hidden.
 private val FULLSCREEN_ROUTES = setOf(
     "welcome", "login", "register-buyer", "register-supplier", "forgot-password",
-    "reset-password/{token}", "two-factor/{userId}",
-    "otp/{flow}/{target}", "suspended/{reason}/{reference}/{suspendedAt}?email={email}",
+    "reset-password", "two-factor", "otp/register", "suspended",
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -333,7 +347,7 @@ fun ZylodRoot() {
                     }
                     launchSingleTop = true
                 }
-                .also { Log.i("ZylodDeepLink", "navigate WEB pageId=${destination.pageId} query=${destination.query} from route=$route") }
+                .also { Log.i("ZylodDeepLink", "navigate WEB pageId=${destination.pageId} from route=$route") }
         }
     }
 
@@ -341,6 +355,7 @@ fun ZylodRoot() {
     // decides — an unauthenticated Profile request opens native login, the
     // same behavior as the web bar in a browser.
     val openPage: (String, String) -> Unit = { pageId, query ->
+        if (pageId == "reset-password") PendingNativeAuth.clearReset()
         navigateResolved(
             RouteOwnership.resolve(pageId, query, isAuthenticated = SessionManager.token() != null),
         )
@@ -386,7 +401,12 @@ fun ZylodRoot() {
     // route, and what the resolver returned. Never fatal, debug-only value.
     val deepLinkTick = DeepLinkBus.tick
     LaunchedEffect(route, deepLinkTick) {
-        if (route == HOME_ROUTE || route == "cart") {
+        if (route != null && DeepLinkBus.takeReset()) {
+            // Replace a previous reset form if another link arrived; its old ViewModel
+            // must not submit a replacement grant or restore the earlier password.
+            if (route == "reset-password") navController.popBackStack()
+            navigateResolved(RouteOwnership.resolve("reset-password", "", false))
+        } else if (route == HOME_ROUTE || route == "cart") {
             DeepLinkBus.drain().forEach { link ->
                 // t277-1c: RAW values — the openPage contract is "producers
                 // pass raw, the edge encodes once" (WebScreen's
@@ -399,7 +419,7 @@ fun ZylodRoot() {
                 val query = link.params.entries.joinToString("&") { (k, v) ->
                     "$k=$v"
                 }
-                Log.i("ZylodDeepLink", "drained pageId=${link.targetPage} query=$query route=$route")
+                Log.i("ZylodDeepLink", "drained pageId=${link.targetPage} route=$route")
                 openPage(link.targetPage, query)
             }
         } else {
@@ -554,14 +574,9 @@ fun ZylodRoot() {
             composable("login") {
                 LoginScreen(
                     onAuthenticated = goHomeAfterAuth,
-                    onTwoFactor = { userId ->
-                        navController.navigate("two-factor/${Uri.encode(userId)}") { launchSingleTop = true }
-                    },
-                    onSuspended = { reason, reference, suspendedAt, email ->
-                        navController.navigate(
-                            "suspended/${Uri.encode(reason)}/${Uri.encode(reference)}/${Uri.encode(suspendedAt)}?email=${Uri.encode(email)}",
-                        ) { launchSingleTop = true }
-                    },
+                    onTwoFactor = { navController.navigate("two-factor") { launchSingleTop = true } },
+                    onSuspended = { _, _, _, _ -> navController.navigate("suspended") { launchSingleTop = true } },
+                    onBack = { navController.popBackStack() },
                     onForgotPassword = { navController.navigate("forgot-password") { launchSingleTop = true } },
                     onRegisterBuyer = { navController.navigate("register-buyer") { launchSingleTop = true } },
                     onRegisterSupplier = { navController.navigate("register-supplier") { launchSingleTop = true } },
@@ -570,13 +585,7 @@ fun ZylodRoot() {
             }
             composable("register-buyer") {
                 RegisterBuyerScreen(
-                    onOtpSent = { _ ->
-                        // The OTP screen re-derives the target from the pending
-                        // registration payload (RegisterBuyerScreen stores it).
-                        val pending = PendingRegistration.get()
-                        val target = pending?.phone ?: pending?.email ?: ""
-                        navController.navigate("otp/register/${Uri.encode(target)}") { launchSingleTop = true }
-                    },
+                    onOtpSent = { navController.navigate("otp/register") { launchSingleTop = true } },
                     onLogin = { backToLogin() },
                 )
             }
@@ -586,16 +595,10 @@ fun ZylodRoot() {
                     onLogin = { backToLogin() },
                 )
             }
-            composable(
-                route = "otp/{flow}/{target}",
-                arguments = listOf(
-                    navArgument("flow") { type = NavType.StringType },
-                    navArgument("target") { type = NavType.StringType },
-                ),
-            ) { entry ->
+            composable("otp/register") {
                 OtpVerificationScreen(
-                    flow = entry.arguments?.getString("flow").orEmpty(),
-                    target = entry.arguments?.getString("target").orEmpty(),
+                    flow = "register",
+                    target = PendingRegistration.get()?.let { it.phone?.takeIf(String::isNotBlank) ?: it.email }.orEmpty(),
                     onCompletedRegister = goHomeAfterAuth,
                     onRegisterFailed = {
                         // Back to the register form (payload was cleared on failure).
@@ -604,9 +607,8 @@ fun ZylodRoot() {
                         }
                     },
                     onCompletedLogin = goHomeAfterAuth,
-                    onResetToken = { token ->
-                        navController.navigate("reset-password/${Uri.encode(token)}") { launchSingleTop = true }
-                    },
+                    // Registration never issues a password-reset credential.
+                    onResetToken = { navController.navigate("forgot-password") { launchSingleTop = true } },
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -616,57 +618,25 @@ fun ZylodRoot() {
                     onBack = { navController.popBackStack() },
                 )
             }
-            composable(
-                route = "reset-password/{token}",
-                arguments = listOf(navArgument("token") { type = NavType.StringType }),
-            ) { entry ->
+            composable("reset-password") {
                 ResetPasswordScreen(
-                    resetToken = entry.arguments?.getString("token").orEmpty(),
-                    onSuccess = {
-                        Toast.makeText(
-                            context,
-                            "Password reset successful — please sign in with your new password",
-                            Toast.LENGTH_LONG,
-                        ).show()
-                        // popUpTo login inclusive clears forgot/otp/reset from the stack.
-                        navController.navigate("login") {
-                            popUpTo("login") { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    },
+                    onSuccess = { backToLogin() },
+                    onNewLink = { navController.navigate("forgot-password") { popUpTo("reset-password") { inclusive = true }; launchSingleTop = true } },
                     onBack = { navController.popBackStack() },
                 )
             }
-            composable(
-                route = "two-factor/{userId}",
-                arguments = listOf(navArgument("userId") { type = NavType.StringType }),
-            ) { entry ->
+            composable("two-factor") {
                 TwoFactorAuthScreen(
-                    userId = entry.arguments?.getString("userId").orEmpty(),
+                    userId = PendingNativeAuth.challengeUserId().orEmpty(),
                     onAuthenticated = goHomeAfterAuth,
-                    onSuspended = { reason, reference, suspendedAt ->
-                        navController.navigate(
-                            "suspended/${Uri.encode(reason)}/${Uri.encode(reference)}/${Uri.encode(suspendedAt)}",
-                        ) { launchSingleTop = true }
-                    },
+                    onSuspended = { _, _, _ -> navController.navigate("suspended") { launchSingleTop = true } },
                     onCancel = { navController.popBackStack() },
                 )
             }
-            composable(
-                route = "suspended/{reason}/{reference}/{suspendedAt}?email={email}",
-                arguments = listOf(
-                    navArgument("reason") { type = NavType.StringType },
-                    navArgument("reference") { type = NavType.StringType },
-                    navArgument("suspendedAt") { type = NavType.StringType },
-                    navArgument("email") { type = NavType.StringType; defaultValue = "" },
-                ),
-            ) { entry ->
+            composable("suspended") {
                 AccountSuspendedScreen(
-                    email = entry.arguments?.getString("email").orEmpty(),
-                    reason = entry.arguments?.getString("reason").orEmpty(),
-                    reference = entry.arguments?.getString("reference").orEmpty(),
-                    suspendedAt = entry.arguments?.getString("suspendedAt").orEmpty(),
-                    onSignOut = { backToLogin() },
+                    email = "", reason = "", reference = "", suspendedAt = "",
+                    onSignOut = { backToLogin() }, onSupport = { openPage("help-center", "") },
                 )
             }
         }

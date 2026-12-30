@@ -166,16 +166,10 @@ object RouteOwnership {
                 "register" -> Destination.Auth("register-buyer")
                 else -> Destination.Auth(pageId)
             }
-            // t303 — reset-password joins the native auth suite: the ZylodRoot
-            // route is "reset-password/{token}" (the native ResetPasswordScreen
-            // needs the token from the query, exactly like the web page's
-            // ?token= param). Token-less requests stay on the SPA, whose page
-            // renders the honest invalid-link state.
-            "reset-password" -> {
-                val token = queryParam(query, "token")
-                if (token.isNotBlank()) Destination.Auth("reset-password/$token")
-                else Destination.Web(pageId, query)
-            }
+            // Grant evidence enters memory only from a configured server link.
+            // Both a real reset and the honest missing-link state use the same native owner.
+            "reset-password" -> Destination.Auth("reset-password")
+            "account-suspended" -> Destination.Auth("suspended")
             // t233 native-first: an authenticated profile renders the NATIVE
             // ProfileScreen (guests still get the native login row above).
             "profile" -> if (isAuthenticated) Destination.NativePage(pageId, query) else Destination.Auth("login")

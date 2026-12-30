@@ -11,7 +11,7 @@ internal object PendingNativeAuth {
     @Volatile private var challenge:Challenge?=null
     @Volatile private var suspension:Suspension?=null
     private class Otp(val flow:String,val target:String,val origin:String,val resendElapsed:Long,val expiresElapsed:Long)
-    private class Reset(val token:String,val origin:String,val expiresElapsed:Long)
+    class Reset(val token:String,val origin:String,val expiresElapsed:Long)
     @Volatile private var otp:Otp?=null
     @Volatile private var reset:Reset?=null
     fun begin(userId:String,token:String,origin:String):Boolean {
@@ -37,11 +37,13 @@ internal object PendingNativeAuth {
     fun otpIsFresh(flow:String,origin:String):Boolean=otp?.let{it.flow==flow&&it.origin==origin.trimEnd('/')&&SystemClock.elapsedRealtime()<it.expiresElapsed}==true
     fun otpResendSeconds(flow:String):Int=otp?.takeIf{it.flow==flow}?.let{((it.resendElapsed-SystemClock.elapsedRealtime()).coerceAtLeast(0)+999).div(1000).toInt()}?:0
     fun clearOtp(){otp=null}
-    fun recordReset(token:String,origin:String):Boolean {
+    fun recordReset(token:String,origin:String,maxAgeMillis:Long=900_000L):Boolean {
         if(!token.matches(Regex("[a-f0-9]{64}"))||origin.isBlank())return false
-        reset=Reset(token,origin.trimEnd('/'),SystemClock.elapsedRealtime()+900_000L)
+        reset=Reset(token,origin.trimEnd('/'),SystemClock.elapsedRealtime()+maxAgeMillis.coerceIn(1L,3_600_000L))
         return true
     }
     fun resetToken(origin:String):String?=reset?.takeIf{it.origin==origin.trimEnd('/')&&SystemClock.elapsedRealtime()<it.expiresElapsed}?.token
-    fun clearReset(){reset=null}
+    fun currentReset():Reset?=reset?.takeIf{SystemClock.elapsedRealtime()<it.expiresElapsed}
+    fun challengeUserId():String?=challenge?.takeIf{SystemClock.elapsedRealtime()<it.expiresElapsed}?.userId
+    @Synchronized fun clearReset(expected:Reset?=null){if(expected==null||reset===expected)reset=null}
 }
