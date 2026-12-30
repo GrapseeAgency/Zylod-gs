@@ -1,6 +1,7 @@
 import { cache, type ReactNode } from 'react'
 import type { Metadata } from 'next'
 import { db } from '@/lib/db'
+import { publicListingTerms } from '@/lib/public-listing-terms'
 import { MarketplaceEntry } from '@/components/marketplace-entry'
 
 type SearchParams = Promise<Record<string,string|string[]|undefined>>
@@ -13,7 +14,7 @@ const publicProduct = cache(async (id:string)=>{
   try {
     return await db.products.findFirst({
       where:{isActive:true,isApproved:true,OR:[{id},{slug:id}]},
-      select:{id:true,name:true,description:true,basePrice:true,moq:true,unit:true,thumbnailUrl:true,bundleSize:true,
+      select:{id:true,name:true,description:true,basePrice:true,currency:true,moq:true,unit:true,thumbnailUrl:true,bundleSize:true,
         supplier:{select:{companyName:true,verificationStatus:true}},
         priceTiers:{orderBy:{minQty:'asc'},select:{minQty:true,maxQty:true,pricePerUnit:true}},
         _count:{select:{variants:true}}}
@@ -28,7 +29,7 @@ export async function generateMetadata({searchParams}:{searchParams:SearchParams
   const product=await publicProduct(productId(p))
   if(!product) return {title:'Product unavailable | Zylod',robots:{index:false,follow:true}}
   const title=product.name+' | Zylod Wholesale'
-  const description=[product.description?.trim().slice(0,155), 'Minimum '+product.moq+' '+(product.unit||'units')].filter(Boolean).join(' · ')
+  const description=[publicListingTerms(product).minimum, product.description?.trim().slice(0,155)].filter(Boolean).join(' · ')
   return {title,description,openGraph:{title,description,type:'website'},robots:{index:true,follow:true}}
 }
 export default async function Home({searchParams}:{searchParams:SearchParams}){
@@ -36,10 +37,7 @@ export default async function Home({searchParams}:{searchParams:SearchParams}){
   const product=single(params.page)==='product-detail'?await publicProduct(productId(params)):null
   let fallback: ReactNode=null
   if(product){
-    const tier=product.priceTiers.find(t=>product.moq>=t.minQty && (t.maxQty===null||product.moq<=t.maxQty))
-    const price=tier?.pricePerUnit??product.basePrice
-    const hasVariants=product._count.variants>0
-    const unit=(product.bundleSize??0)>1?'bundle':product.unit
+    const terms=publicListingTerms(product)
     fallback=<main className="mx-auto max-w-4xl p-4 sm:p-8 space-y-4">
       <a href="/?page=home" className="inline-flex min-h-11 items-center text-primary text-sm font-semibold">Zylod marketplace</a>
       <div className="grid sm:grid-cols-2 gap-5">
@@ -47,9 +45,10 @@ export default async function Home({searchParams}:{searchParams:SearchParams}){
         <div className="space-y-3">
           <h1 className="text-xl sm:text-2xl font-bold">{product.name}</h1>
           {product.supplier?.companyName&&<p className="text-sm text-muted-foreground">{product.supplier.companyName}</p>}
-          <p className="font-bold text-primary text-xl">{hasVariants?'Base price: ':''}৳{(hasVariants?product.basePrice:price).toLocaleString('en-US')} / {unit}</p>
-          <p className="text-sm">Minimum order: {product.moq.toLocaleString('en-US')} {unit}</p>
-          {!hasVariants&&<p className="text-sm">Minimum goods cost: ৳{(price*product.moq).toLocaleString('en-US')} before delivery</p>}
+          {terms.priceLabel&&<p className="font-bold text-primary text-xl">{terms.priceLabel}</p>}
+          <p className="text-sm">{terms.minimum}</p>
+          {terms.goods&&<p className="text-sm">Minimum goods cost: {terms.goods} before delivery</p>}
+          {terms.hasOptions&&<p className="text-sm">Choose a variant to confirm its price and available quantity.</p>}
           {product.description&&<p className="text-sm leading-relaxed">{product.description}</p>}
           <p className="text-sm text-muted-foreground">Enable JavaScript to compare current availability and place an order.</p>
         </div>

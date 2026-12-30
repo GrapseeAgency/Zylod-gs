@@ -54,6 +54,14 @@ export async function verifyCatalogMedia(origin,proof) {
     assert.equal(record.thumbnailUrl,proof.assets.photo.url);assert.equal(record.images[0].imageUrl,proof.assets.photo.url)
   }
   assert.equal(detail.videos[0].videoUrl,proof.assets.clip.url)
+  // Verify what a recipient actually receives without running the SPA.
+  const share=await fetch(origin+'/?page=product-detail&productId='+encodeURIComponent(proof.id),{headers:{'User-Agent':'Twitterbot/1.0'}})
+  assert.equal(share.status,200);const html=await share.text()
+  const minimum='Minimum order: '+proof.moq+' bundle ('+proof.bundleSize+' '+proof.unit+')'
+  assert(html.match(/<meta property="og:description" content="([^"]*)"/)?.[1].startsWith(minimum))
+  assert(html.match(/<meta name="description" content="([^"]*)"/)?.[1].startsWith(minimum))
+  const noScript=html.match(/<noscript>(.*?)<\/noscript>/s)?.[1].replace(/<[^>]*>/g,'')
+  assert(noScript?.includes(minimum));assert(noScript.includes('৳149.00 before delivery'))
   for(const [key,asset] of Object.entries(proof.assets)){
     const url=new URL(asset.url,origin);assert.equal(url.origin,origin)
     const r=await fetch(url,{redirect:'error'});assert.equal(r.status,200,asset.url);assert.equal(r.headers.get('content-type'),mime[key]);const bytes=Buffer.from(await r.arrayBuffer())
