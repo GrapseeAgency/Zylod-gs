@@ -20,5 +20,16 @@ export async function verifySavedCartTransfer(origin,buyer,productId){
   assert.equal(twins[0].data.addedQuantity,2);assert.equal(twins[0].data.cartQuantity,view.previousCartQuantity+2)
   const again=await call(move,'POST',request);assert(again.replayed);assert.deepEqual(again.data,twins[0].data)
   await call(base,'GET',undefined,404)
+  const reverse='/api/cart/'+twins[0].data.cartItemId+'/save-for-later'
+  const back=(await call(reverse,'POST',{action:'preview'})).data
+  assert(back.ready&&back.reviewKey);assert.equal(back.purchasingUnit,'bundle (12 pcs)');assert.equal(back.cartQuantity,twins[0].data.cartQuantity)
+  assert.equal(back.previousSavedQuantity,0);assert.equal(back.resultingSavedQuantity,back.cartQuantity)
+  const confirm={action:'confirm',reviewKey:back.reviewKey}
+  const returned=await Promise.all([call(reverse,'POST',confirm),call(reverse,'POST',confirm)])
+  assert.deepEqual(returned.map(x=>x.replayed).sort(),[false,true]);assert.deepEqual(returned[0].data,returned[1].data)
+  const saved=(await call('/api/save-for-later/'+returned[0].data.savedItemId)).data
+  assert.equal(saved.productId,productId);assert.equal(saved.quantity,back.cartQuantity);assert.equal(saved.variantId,null)
+  const stillSaved=await call(reverse,'POST',confirm);assert(stillSaved.replayed);assert.equal(stillSaved.data.savedItemId,saved.id)
+  console.log('PASS cart to shelf preserves the exact pack, one durable receipt and one saved line')
   console.log('PASS saved exact pack/quantity, explicit revised quantity, concurrent move and durable identical receipt without double addition')
 }
