@@ -1,0 +1,7 @@
+# Product comparison: purchase terms and selectable options
+
+The 23ab3305 production site showed “MOQ: 2 pcs” for a minimum of two twelve-piece bundles. It also enabled a generic Add to Cart for options whose individual stocks could not meet their listed minimum.
+
+The side-by-side table and the compare API’s display matrix now use the recorded purchasing unit and the price at the actual MOQ. Choice-dependent listings show a price range over individually eligible choices; the buyer selects a specific option on its product page. Supplier base price, stock and specification fields remain available separately. The selected column order is stable. Recorded goods totals are before delivery; unlike units are not ranked as universally cheaper.
+
+**Verified scope.** The same isolated account and real Chromium at 360px and 1280px compared four actual listings in the explicitly chosen order. The table showed two 12-piece packs at ৳74.50/pack (৳149 goods) and 8.25 kg at the fourth finite tier of ৳4.50/kg (৳37.13 goods). Split-stock options could not be bought; an eligible option range opened the product page without a cart mutation. Adding the pack created one real local cart line with quantity 2, bundle size 12, and total ৳149. Differences-only filtering kept differing totals. The compact table scrolled independently without document overflow with the exact built styles. Direct comparison and the account’s saved comparison returned the same contract. No live orders, payments, suppliers or freight were involved.

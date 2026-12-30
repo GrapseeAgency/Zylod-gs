@@ -4,6 +4,7 @@ import {randomUUID,randomBytes,createHash} from 'node:crypto'
 import {realpath,writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import { verifyListingVideoLimit } from './listing-video-limit.mjs'
+import { verifyComparisonBuying } from './comparison-buying.mjs'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const mime = {photo:'image/png',clip:'video/webm'}
@@ -53,6 +54,9 @@ export async function prepareCatalogMedia({origin,seller,buyer,admin,categoryId}
   const saved=(await wishlist.json()).data.find(row=>row.productId===p.id)?.product
   assert(saved);assert.equal(saved.bundleSize,12);assert.equal(saved.requiresVariant,false)
   assert.deepEqual([saved.purchaseTerms.available,saved.purchaseTerms.min,saved.purchaseTerms.goods],[true,74.5,149])
+  const comparisonItem=await send('/api/supplier/products',seller,{name:'Comparison kg '+randomUUID(),description:'Synthetic commercial comparison',categoryId,unit:'kg',moq:8.25,basePrice:10.5,stockQuantity:20,images:[],variants:[],priceTiers:[{minQty:8,maxQty:9,pricePerUnit:4.5}]})
+  await send('/api/admin/products',admin,{productId:comparisonItem.id,action:'approve',reason:'Disposable comparison fixture'},'PATCH')
+  await verifyComparisonBuying(origin,p.id,comparisonItem.id)
   await verifyListingVideoLimit({origin,seller,categoryId})
   await verifyCatalogMedia(origin,proof)
   await writeFile(db+'.catalog-proof.json',JSON.stringify(proof),{flag:'wx',mode:0o600})

@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { formatSettlementBdt, purchasableUnitLabel } from '@/lib/settlement-display'
+import type { CatalogCardTerms } from '@/lib/search-listing-terms'
 import { useCartStore } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
 import { toast } from 'sonner'
@@ -26,6 +27,11 @@ interface CompareProduct {
   name: string
   slug: string
   basePrice: number
+  bundleSize: number | null
+  maxOrderQty: number | null
+  weightKg: number | null
+  requiresVariant: boolean
+  purchaseTerms: CatalogCardTerms | null
   unit: string
   moq: number
   stockQuantity: number
@@ -61,7 +67,6 @@ function productImage(p: CompareProduct): string | null {
 
 export function ProductComparisonPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const { addItem } = useCartStore()
 
   const pageParams = _pageParams || storeParams || {}
@@ -123,6 +128,11 @@ export function ProductComparisonPage({ pageParams: _pageParams }: { pageParams?
   }
 
   const handleAddToCart = useCallback(async (product: CompareProduct) => {
+    if (!product.purchaseTerms?.available || product.purchaseTerms.min == null) return
+    if (product.requiresVariant) {
+      navigate('product-detail', { productId:product.id })
+      return
+    }
     // t197 ACCOUNT WALL — a guest never grows a cart (PDP parity).
     if (!useAuthStore.getState().isAuthenticated) {
       toast.error('Sign in to add products to your cart')
@@ -139,18 +149,21 @@ export function ProductComparisonPage({ pageParams: _pageParams }: { pageParams?
       variantName: null,
       variantValue: null,
       quantity: product.moq,
-      unitPrice: product.basePrice,
-      totalPrice: product.basePrice * product.moq,
+      unitPrice: product.purchaseTerms.min,
+      totalPrice: product.purchaseTerms.goods ?? product.purchaseTerms.min * product.moq,
       moq: product.moq,
-      maxOrderQty: null,
+      maxOrderQty: product.maxOrderQty,
       supplierId: product.supplier?.id ?? '',
       supplierName: product.supplier?.companyName ?? '',
       supplierSlug: '',
       unit: product.unit,
-      weightKg: (product as { weightKg?: number | null }).weightKg ?? null,
+      weightKg: product.weightKg,
+      bundleSize: product.bundleSize,
+      basePrice: product.basePrice,
       priceTiers: product.priceTiers || [],
     }))) return
-  }, [addItem])
+    toast.success('Minimum quantity added to cart')
+  }, [addItem,navigate])
 
   // Spec rows built ONLY from real data returned by the compare API
   const specSections = useMemo(() => {
@@ -197,12 +210,16 @@ export function ProductComparisonPage({ pageParams: _pageParams }: { pageParams?
         },
         {
           label: 'Min Order Qty (MOQ)',
-          values: products.map((p) => `${p.moq} ${p.unit}`),
+          values: products.map((p) => `${p.moq} ${purchasableUnitLabel(p.unit,p.bundleSize)}`),
         },
         {
-          label: 'Stock Availability',
+          label: 'Goods at minimum, before delivery',
+          values: products.map(p=>p.purchaseTerms?.goods!=null ? formatSettlementBdt(p.purchaseTerms.goods) : p.purchaseTerms?.available && p.requiresVariant ? 'Choose an option' : 'Unavailable'),
+        },
+        {
+          label: 'Stock at minimum quantity',
           values: products.map((p) =>
-            p.stockQuantity > 0 ? `${p.stockQuantity.toLocaleString()} available` : 'Out of stock'
+            p.purchaseTerms?.available ? (p.requiresVariant ? 'At least one option meets the minimum' : 'Minimum available') : 'Minimum unavailable'
           ),
         },
       ],
@@ -240,6 +257,7 @@ export function ProductComparisonPage({ pageParams: _pageParams }: { pageParams?
           <div className="mt-3 flex items-center justify-between p-2.5 bg-slate-50 dark:bg-background rounded-xl border border-slate-200 dark:border-neutral-800">
             <span className="text-xs font-bold text-slate-700 dark:text-neutral-300">Differences Only</span>
             <Switch
+              aria-label="Differences only"
               checked={diffOnly}
               onCheckedChange={setDiffOnly}
               className="data-[state=checked]:bg-primary"
@@ -329,19 +347,21 @@ export function ProductComparisonPage({ pageParams: _pageParams }: { pageParams?
                               {product.name}
                             </h4>
                             <div className="mt-1 text-sm font-black text-primary">
-                              {formatPrice(product.basePrice)}
+                              {product.purchaseTerms?.available && product.purchaseTerms.min!=null && product.purchaseTerms.max!=null ?
+                                <>{formatSettlementBdt(product.purchaseTerms.min)}{product.purchaseTerms.min!==product.purchaseTerms.max?'–'+formatSettlementBdt(product.purchaseTerms.max):''} / {purchasableUnitLabel(product.unit,product.bundleSize)}</> : 'Minimum unavailable'}
                             </div>
                             <div className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium">
-                              MOQ: {product.moq} {product.unit}
+                              MOQ: {product.moq} {purchasableUnitLabel(product.unit,product.bundleSize)}
                             </div>
 
                             {/* Add to Cart Button */}
                             <Button
+                              disabled={!product.purchaseTerms?.available}
                               onClick={() => handleAddToCart(product)}
                               className="mt-3 w-full bg-slate-100 dark:bg-card hover:bg-primary text-slate-800 dark:text-neutral-200 hover:text-white font-bold text-xs h-9 rounded-xl transition-colors shadow-none border border-slate-200 dark:border-neutral-800"
                             >
                               <ShoppingCart className="h-3.5 w-3.5 mr-1" />
-                              Add to Cart
+                              {product.requiresVariant ? 'Choose options' : 'Add minimum to cart'}
                             </Button>
                           </div>
                         </th>

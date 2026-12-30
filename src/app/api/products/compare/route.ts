@@ -1,3 +1,5 @@
+import { catalogCardTerms, type CatalogCardTerms } from '@/lib/search-listing-terms'
+import { formatSettlementBdt, purchasableUnitLabel } from '@/lib/settlement-display'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -73,6 +75,10 @@ export async function GET(request: NextRequest) {
           basePrice: product.basePrice,
           currency: product.currency,
           unit: product.unit,
+          bundleSize: product.bundleSize,
+          weightKg: product.weightKg,
+          requiresVariant: product.variants.length > 0,
+          purchaseTerms: product.isActive && product.isApproved ? catalogCardTerms(product) : null,
           moq: product.moq,
           maxOrderQty: product.maxOrderQty,
           stockQuantity: product.stockQuantity,
@@ -128,7 +134,7 @@ export async function GET(request: NextRequest) {
     const products = await db.products.findMany({
       where: {
         id: { in: productIds },
-        isActive: true,
+        isActive: true, isApproved: true,
       },
       include: {
         supplier: {
@@ -162,7 +168,8 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const enrichedProducts = products.map(product => {
+    const ordered = [...products].sort((a,b) => productIds.indexOf(a.id) - productIds.indexOf(b.id))
+    const enrichedProducts = ordered.map(product => {
       const avgRating = product.reviews.length > 0
         ? product.reviews.reduce((sum, r) => sum + r.rating, 0) / product.reviews.length
         : 0
@@ -176,6 +183,10 @@ export async function GET(request: NextRequest) {
         basePrice: product.basePrice,
         currency: product.currency,
         unit: product.unit,
+        bundleSize: product.bundleSize,
+        weightKg: product.weightKg,
+        requiresVariant: product.variants.length > 0,
+        purchaseTerms: product.isActive && product.isApproved ? catalogCardTerms(product) : null,
         moq: product.moq,
         maxOrderQty: product.maxOrderQty,
         stockQuantity: product.stockQuantity,
@@ -348,9 +359,11 @@ export async function DELETE(request: NextRequest) {
 function buildSpecComparison(
   products: Array<{
     id: string
-    basePrice: number
     moq: number
-    stockQuantity: number
+    unit:string
+    bundleSize:number|null
+    requiresVariant:boolean
+    purchaseTerms:CatalogCardTerms|null
     specifications: Array<{ specName: string; specValue: string; sortOrder: number }>
   }>
 ) {
@@ -378,9 +391,13 @@ function buildSpecComparison(
 
   // Add built-in fields for comparison
   const builtInComparison = [
-    { specName: 'Price', values: Object.fromEntries(products.map(p => [p.id, String(p.basePrice)])) },
-    { specName: 'MOQ', values: Object.fromEntries(products.map(p => [p.id, String(p.moq)])) },
-    { specName: 'Stock', values: Object.fromEntries(products.map(p => [p.id, String(p.stockQuantity)])) },
+    { specName: 'Price', values: Object.fromEntries(products.map(p => {
+      const t = p.purchaseTerms
+      return [p.id, t?.available && t.min != null && t.max != null ?
+        formatSettlementBdt(t.min) + (t.max !== t.min ? '–' + formatSettlementBdt(t.max) : '') + ' / ' + purchasableUnitLabel(p.unit,p.bundleSize) + ' at MOQ' : 'Minimum unavailable']
+    })) },
+    { specName: 'MOQ', values: Object.fromEntries(products.map(p => [p.id, p.moq + ' ' + purchasableUnitLabel(p.unit,p.bundleSize)])) },
+    { specName: 'Stock', values: Object.fromEntries(products.map(p => [p.id, p.purchaseTerms?.available ? (p.requiresVariant ? 'Minimum available on eligible options' : 'Minimum available') : 'Minimum unavailable'])) },
   ]
 
   return [...builtInComparison, ...comparison]
