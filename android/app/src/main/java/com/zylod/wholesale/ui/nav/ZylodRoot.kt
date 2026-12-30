@@ -307,14 +307,7 @@ fun ZylodRoot() {
                     } else {
                         // These detail views are children, not sibling pages. Keep their
                         // parent on the stack so system Back returns to the actual review.
-                        val childDetail = route?.startsWith("native/") == true && (
-                            (webPageId in setOf("notifications","notifications-page","notification-center") && destination.pageId == "notification-detail") ||
-                            (webPageId == "rfq-list" && destination.pageId == "order-detail") ||
-                            (webPageId == "order-detail" && destination.pageId == "reorder") ||
-                            (webPageId in setOf("my-samples","sample-orders") && destination.pageId=="my-samples" && destination.query.startsWith("sampleId=")) ||
-                            (webPageId == "notification-detail" && destination.pageId in setOf("rfq-list","my-samples","ticket-detail","order-detail","seller-ticket-detail","seller-order-detail")) ||
-                            (webPageId in setOf("supplier-orders","seller-orders") && destination.pageId == "seller-order-detail")
-                        )
+                        val childDetail = retainsNativeParent(route,webPageId,destination.pageId,destination.query)
                         if (!childDetail && (route?.startsWith("web/") == true || route?.startsWith("native/") == true)) {
                             popUpTo(HOME_ROUTE) { saveState = false }
                         }
