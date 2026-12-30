@@ -24,8 +24,10 @@ with sync_playwright() as pw:
         # The stored language and live session are source data, not mocked HTTP.
         loc=ctx.request.patch(base+'/api/profile/language',data={'language':'bn' if bn else 'en'},timeout=120000)
         assert loc.ok,loc.status
+        legacy=os.environ.get('ZYLOD_LEGACY_BULK_ENTRY')=='1'
         for flow in ['single','basket']:
-            p.goto(base+'/?page=customer-rfq-inbox&rfqId='+req[flow],wait_until='domcontentloaded',timeout=180000)
+            target=('seller-bulk-order-inquiry&'+('id' if w in (320,768) else 'rfqId') if legacy else 'customer-rfq-inbox&rfqId')+'='+req[flow]
+            p.goto(base+'/?page='+target,wait_until='domcontentloaded',timeout=180000)
             opener=p.get_by_role('button',name=re.compile('Respond with a quote|দরপত্র দিয়ে উত্তর দিন'))
             try: opener.first.wait_for(timeout=120000)
             except Exception:
@@ -75,6 +77,6 @@ with sync_playwright() as pw:
                 assert d['offer']['productId']==f['pid'] and d['offer']['variantId']==f['vid'] and d['offer']['totalPrice']==25,d
             else:
                 assert d['totalPrice']==31 and len(d['lines'])==2 and any(l['variantId']==f['vid'] and l['pricePerUnit']==12.5 for l in d['lines']),d
-            print('PASS actual RFQ',flow,w,'BN' if bn else 'EN','keyboard pagination, exact SKU, retained terms and recorded quote',flush=True)
+            print('PASS actual RFQ',('legacy bulk alias' if legacy else 'canonical'),flow,w,'BN' if bn else 'EN','keyboard pagination, exact SKU, retained terms and recorded quote',flush=True)
         ctx.close()
     b.close()

@@ -1,4 +1,5 @@
 export const bnRfqHistoryMessages:Record<string,string>={
+ "Selected bulk quote request":"নির্বাচিত পাইকারি দরপ্রস্তাবের অনুরোধ",
  "Attach":"সংযুক্ত করুন",
  "Request an exact catalog SKU, or describe a single sourcing need. A seller can attach their own orderable SKU to a freeform quote; quotes without a SKU remain inquiries.":"ক্যাটালগ থেকে নির্দিষ্ট এসকেইউ বেছে নিন, অথবা একটি পণ্যের চাহিদা লিখুন। সরবরাহকারী তার প্রস্তাবে অর্ডারযোগ্য এসকেইউ যুক্ত করতে পারেন। এসকেইউ ছাড়া প্রস্তাব থেকে অর্ডার করা যায় না।",
  "Could not load the public catalog.":"প্রকাশিত পণ্যগুলো লোড করা যায়নি।",
