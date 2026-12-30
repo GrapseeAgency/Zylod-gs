@@ -60,6 +60,11 @@ interface OrderDetailApi {
         @Body payload: OrderDetailPaymentSubmitPayload,
     ): Response<OrderDetailPaymentSubmitEnvelope>
 
+    /** No payment intent, transfer, allocation or receipt is created by this GET. */
+    @GET("api/orders/{orderId}/payments/instructions")
+    suspend fun receivingAccount(@Path("orderId") orderId:String,
+        @retrofit2.http.Query("method") method:String, @retrofit2.http.Query("brand") brand:String?):Response<OrderReceivingEnvelope>
+
     @POST("api/orders/{orderId}/payments/initiate")
     suspend fun initiate(
         @Path("orderId") orderId: String,
@@ -450,3 +455,11 @@ fun parseOrderDetailError(raw: String?): String? {
         ?.error
         ?.takeIf(String::isNotBlank)
 }
+
+@Serializable
+data class OrderReceivingEnvelope(val success:Boolean=false,val data:OrderReceivingRecord?=null)
+@Serializable
+data class OrderReceivingRecord(
+    val orderId:String?=null,val orderNumber:String?=null,val method:String?=null,val brand:String?=null,
+    val bankName:String?=null,val receivingAccount:String?=null,val reference:String?=null,
+)

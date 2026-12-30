@@ -954,6 +954,8 @@ private fun OrderDetailPaymentCard(
         /* ── manual payment leg (Task 56-b) ── */
         if (canSubmit) {
             Spacer(Modifier.height(12.dp))
+            OrderReceivingInstructions(order)
+            Spacer(Modifier.height(8.dp))
             Button(
                 onClick = { vm.openPayDialog() },
                 enabled = !state.paySubmitting,

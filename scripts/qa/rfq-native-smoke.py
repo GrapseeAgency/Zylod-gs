@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 args=argparse.ArgumentParser()
 args.add_argument("--api-preflight",action="store_true")
+args.add_argument("--order-records",action="store_true",help="Use an isolated real RFQ order fixture for independent buyer/seller records device acceptance.")
 opts=args.parse_args()
 BASE=os.environ.get("ZYLOD_RFQ_QA_BASE","http://127.0.0.1:3000")
 assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1"
@@ -476,7 +477,17 @@ def check_partial_statement(b,single):
     old={p["id"]:(p.get("transactionId"),p["method"],p["amount"],p["status"]) for p in payments()}
     ref="QA-STATEMENT-"+oid
     adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://orders/"+oid,"-n",ACTIVITY,timeout=90)
-    has_text(receipt["convertedOrderNumber"]);tap(await_enabled_tag("proof-open","order-detail-scroll"))
+    has_text(receipt["convertedOrderNumber"])
+    tap(await_enabled_tag("receiving-toggle","order-detail-scroll"))
+    tap(await_enabled_tag("receiving-select-BANK","order-detail-scroll"))
+    find_tag("receiving-exact","order-detail-scroll");has_text("QA DISPOSABLE BANK");has_text("TEST-ACCOUNT-NOT-PAYABLE");has_text("Order reference: "+receipt["convertedOrderNumber"])
+    tap(await_enabled_tag("receiving-select-NAGAD","order-detail-scroll"))
+    find_tag("receiving-error","order-detail-scroll");has_text("No receiving account is available for Nagad.")
+    assert not any("TEST-ACCOUNT-NOT-PAYABLE" in label(n) for n in ui()),"Previous method remained visible"
+    tap(await_enabled_tag("receiving-toggle","order-detail-scroll"))
+    assert {p["id"]:(p.get("transactionId"),p["method"],p["amount"],p["status"]) for p in payments()}==old,"Viewing instructions wrote an intent"
+    record("PASS viewing only fictional bank details then unconfigured Nagad shows no old account and creates no payment")
+    tap(await_enabled_tag("proof-open","order-detail-scroll"))
     by_tag("proof-dialog-scroll")
     def form(name):return find_tag(name,"proof-dialog-scroll")
     def put(name,value):
@@ -718,6 +729,17 @@ def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     cmd="am broadcast -a com.zylod.wholesale.DEBUG_SET_SESSION -p "+PKG+" --es token "+shlex.quote(b)+" --es user_json "+shlex.quote(json.dumps(buyer["user"],separators=(",",":")))+" --es user_type buyer"
     adb("shell",cmd)
     adb("shell","am","force-stop",PKG);open_app();home();local_endpoint()
+    if opts.order_records:
+        # Set up one ordinary existing order through its verified procurement
+        # handlers. This run tests the native record screens, NOT RFQ conversion.
+        before=order_ids(b);updated=revise(s,single,q)
+        api("/api/rfq/"+single["id"]+"/quotes/"+q["id"],b,{"action":"accept","expectedRevision":updated["revision"]},method="PATCH")
+        api("/api/rfq/"+single["id"]+"/convert-order",b,{"shippingAddressId":address,"shippingAgreedSeparately":True},status=201)
+        check_order(b,single,updated,address,before)
+        check_partial_statement(b,single)
+        check_bell_handoffs(buyer,s,address,single,q)
+        record("PASS independent native order records and commercial services; not a full app or RFQ sign-off")
+        return
     # Use the real documented native scheme / page router, not a fake view.
     adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://rfq-list","-n",ACTIVITY,timeout=90)
     has_text("My RFQs");by_tag("rfq-list-scroll");local_endpoint()
@@ -764,8 +786,6 @@ def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     link,receipt=review_and_convert(b,sourcing,sq,address,before,"11-sourcing-pack")
     tap(link);native_linked_order(b,receipt,sq,"12-sourcing-pack")
     record("PASS actual native RFQ buyer device flow, no payment or real order")
-    tap(by_tag("tab-home")); check_partial_statement(b,single)
-    check_bell_handoffs(buyer,s,address,single,q)
 
 try:
     buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq=prepare()
