@@ -39,6 +39,8 @@ model users {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
+  registrationPolicyReceipt registrationPolicyReceipts?
+
   // Core relations
   buyerProfile      buyerProfiles?
   supplierProfile   supplierProfiles?
@@ -2679,6 +2681,27 @@ model legalDocuments {
 
   @@index([docType])
   @@index([isActive])
+}
+
+// Deduplicated, immutable copies of the revisions actually acknowledged.
+// No FK to the mutable publication: subsequent edits/deletions do not rewrite a receipt.
+model acknowledgedPolicyRevisions {
+  revisionId String @id
+  snapshot   String
+  termsReceipts registrationPolicyReceipts[] @relation("RegistrationTerms")
+  privacyReceipts registrationPolicyReceipts[] @relation("RegistrationPrivacy")
+}
+
+model registrationPolicyReceipts {
+  id                String @id @default(cuid())
+  userId            String @unique
+  uiLanguage        String
+  termsRevisionId   String
+  privacyRevisionId String
+  acceptedAt        DateTime @default(now())
+  user              users @relation(fields: [userId], references: [id], onDelete: Cascade)
+  terms             acknowledgedPolicyRevisions @relation("RegistrationTerms", fields: [termsRevisionId], references: [revisionId], onDelete: Restrict)
+  privacy           acknowledgedPolicyRevisions @relation("RegistrationPrivacy", fields: [privacyRevisionId], references: [revisionId], onDelete: Restrict)
 }
 
 model faqItems {

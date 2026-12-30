@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { policyRevision } from '@/lib/registration-consent'
 import { db } from '@/lib/db'
 
 /**
@@ -37,7 +38,7 @@ export async function GET(
     return NextResponse.json({
       success: true,
       data: {
-        document: doc,
+        document: { ...doc, revisionId: policyRevision(doc).revisionId },
         faqs,
         related,
         meta: {
