@@ -110,9 +110,9 @@ class CommercialStatementFlowDeviceTest{
             .setData(Uri.parse("https://zylod.com/?page=invoice-management")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ActivityScenario.launch<NativeMainActivity>(intent).use{
             shows("ইনভয়েস পরিচালনা");shows("INV-QA-045");capture("118-archive")
-            click("ফিল্টার");shows("ইনভয়েস ফিল্টার");click("আংশিক পরিশোধিত");capture("118-01-filter")
+            menu("ফিল্টার");shows("ইনভয়েস ফিল্টার");click("আংশিক পরিশোধিত");capture("118-01-filter")
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("INV-QA-045")
-            click("ফিল্টার");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
+            menu("ফিল্টার");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
             click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");capture("118-02-record")
             scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ");capture("069-receipt")
             menu("রসিদের পেমেন্ট অবস্থা")
@@ -160,6 +160,11 @@ class CommercialStatementFlowDeviceTest{
         signInFixture("statement-supplier@example.invalid")
         ActivityScenario.launch<NativeMainActivity>(pageIntent("invoice-management")).use{
             shows("INV-QA-046");shows("INV-BUY-OTHER");assertTrue(nodes("INV-QA-045").isEmpty())
+            val fault=URL("http://127.0.0.1:3000/qa/statement-fixture/refuse-next-archive").openConnection() as HttpURLConnection
+            try{fault.requestMethod="POST";assertEquals(204,fault.responseCode)}finally{fault.disconnect()}
+            menu("চালান নতুন করে পড়ুন");scrollTo("আগে পড়া চালান দেখানো হচ্ছে।")
+            shows("INV-BUY-OTHER");capture("118-refresh-interrupted");click("আবার চেষ্টা করুন");shows("INV-BUY-OTHER")
+            waitFor("archive refresh reconfirmed"){nodes("আগে পড়া চালান দেখানো হচ্ছে।").isEmpty()}
             capture("118-wholesaler-purchases")
             click("INV-BUY-OTHER");click("ইনভয়েস দেখুন")
             shows("৳২৫.০০");scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ")

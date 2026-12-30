@@ -90,7 +90,11 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
     val title=if(seller)l.t("সরবরাহকারীর চালান","Supplier statements")else l.t("ইনভয়েস পরিচালনা","Invoice management")
     val chooseFilter={draft=s.status;panel="filter"}
     fun open(id:String,page:String){openPage(page,"orderId="+Uri.encode(id)+(if(seller)"&statementScope=supplier" else ""))}
-    Scaffold(topBar={StatementHeader(title,l,back,if(panel=="list")chooseFilter else null)},bottomBar={
+    val actions:List<Pair<String,()->Unit>> = if(panel=="list")listOf(
+        l.t("ফিল্টার","Filters") to chooseFilter,
+        l.t("চালান নতুন করে পড়ুন","Refresh statements") to {vm.refresh()}
+    )else emptyList()
+    Scaffold(topBar={StatementHeader(title,l,back,actions=actions)},bottomBar={
         Surface{Box(Modifier.fillMaxWidth().padding(14.dp)){
             when(panel){
                 "filter"->StatementButton(l.t("নির্বাচন করুন","Apply filter")){selected=null;vm.filter(draft,s.recent);panel="list"}
@@ -147,6 +151,7 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
                 }
             }
             if(s.loading)item{CircularProgressIndicator(Modifier.padding(10.dp).size(24.dp))}
+            if(s.error!=null && s.rows.isNotEmpty())item{Text(l.t("আগে পড়া চালান দেখানো হচ্ছে। সর্বশেষ তথ্য পড়তে আবার চেষ্টা করুন।","Showing previously read statements. Retry to read current records."))}
             s.error?.let{code->item{StatementProblem(code,l,vm::retry){openPage("login","")}}}
             if(!s.loading && s.error==null && s.rows.isEmpty())item{Text(l.t("এই নির্বাচনে কোনো চালান নেই।","No statements match this selection."),Modifier.padding(12.dp))}
             if(!s.loading && s.next!=null && s.error==null)item{TextButton(onClick=vm::more,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(l.t("পুরোনো চালান দেখুন","Load older statements"))}}
