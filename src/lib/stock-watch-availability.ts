@@ -1,3 +1,4 @@
+import { watchBasis } from './price-watch-basis'
 import type { Prisma } from '@prisma/client'
 
 export const stockWatchProductSelect = {
@@ -24,6 +25,7 @@ export function stockWatchAvailability(watch:Watch,product:Product|undefined|nul
   const stockQuantity=stockEvidence==='exact_variant'?exactVariant!.stockQuantity:stockEvidence==='listing'?exactProduct!.stockQuantity:0
   const currentPrice=stockEvidence==='exact_variant'?exactVariant!.priceOverride??exactProduct!.basePrice:stockEvidence==='listing'?exactProduct!.basePrice:0
   const variantLabel=exactVariant?`${exactVariant.variantName}: ${exactVariant.variantValue}`.replace(/\s+/g,' ').trim():watch.variantLabel
+  const basis=watchBasis(exactProduct)
   return {
     notificationEvidence:watch.restockNotificationId?'recorded':watch.status==='notified'||watch.lastNotifiedAt?'unknown':'none',
     restockNotificationId:watch.restockNotificationId,
@@ -33,9 +35,9 @@ export function stockWatchAvailability(watch:Watch,product:Product|undefined|nul
     inStock:stockEvidence!=='unknown'&&!!exactProduct?.isActive&&stockQuantity>0,
     variantLabel,
     productImage:watch.productImage??exactProduct?.thumbnailUrl??null,
-    unit:exactProduct?exactProduct.bundleSize!=null?'bundle':exactProduct.unit:null,
+    unit:basis?.unit??null,
     currency:exactProduct?.currency??null,
-    baseUnit:exactProduct?.unit??null,
-    bundleSize:exactProduct?.bundleSize??null,
+    baseUnit:basis?.baseUnit??null,
+    bundleSize:basis?.bundleSize??null,
   }
 }

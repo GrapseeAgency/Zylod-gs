@@ -1,3 +1,4 @@
+import { watchBasis } from '@/lib/price-watch-basis'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
@@ -43,11 +44,12 @@ export async function GET(request: NextRequest) {
             select:{id:true,name:true,basePrice:true,unit:true,bundleSize:true,moq:true}}),
           db.products.count({where}),
         ]):[null,0] as const
+        const basis=watchBasis(match)
         const currentBestPrice=match?.basePrice??null
         return {
           id: alert.id, query,targetPrice,currentBestPrice,
-          bestListing:match?{id:match.id,name:match.name,unit:match.bundleSize!=null?'bundle':match.unit,
-            baseUnit:match.unit,bundleSize:match.bundleSize,moq:match.moq}:null,
+          bestListing:match?{id:match.id,name:match.name,unit:basis?.unit??null,
+            baseUnit:basis?.baseUnit??null,bundleSize:basis?.bundleSize??null,moq:match.moq}:null,
           targetReached:currentBestPrice!==null&&targetPrice!==null?currentBestPrice<=targetPrice:null,
           currency:'BDT',isActive:config.isActive!==false,matchCount,
           createdAt: alert.createdAt.toISOString()

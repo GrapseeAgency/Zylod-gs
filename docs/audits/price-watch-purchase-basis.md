@@ -1,0 +1,9 @@
+# Like-for-like product price watches
+
+Actual prior-handler reproduction: a buyer set a ৳100 threshold on a listing sold per bundle of 12 pieces. The supplier changed it from ৳120/bundle to ৳20/piece. Both the current-unit projection (bundle of one) and the resulting threshold notice were wrong.
+
+New product targets snapshot the approved BDT listing's actual purchase base unit and pack. The listing now supplies an independent current basis. Neither seller price changes nor explicit sweeps can consume the watch unless the two bases match. Null and one for a plain stock unit are equivalent; a missing, malformed or unproven historical basis is not. A changed-basis watch remains active but cannot fire or silently be edited to new terms. Cancel and create a new target against the current listing to change basis. Old receipt markers and trigger prices remain intact.
+
+Both POST and PATCH accept an optional exact reviewed expectedBasis object with unit, baseUnit and bundleSize; a stale expectation returns 409 price_watch_basis_changed, malformed/digit-losing input returns 400. The current projections share normalized units across stock, product and saved-search watches. Search watches still compare nominal listing prices, not tier/variant/stock/freight-adjusted prices. The product list pagination has a stable ID tie-breaker.
+
+Actual authenticated HTTP: nine new checks covering the original failure, pack/piece and currency-aware listing projection, missing-basis history, exact reviewed pack digits, stale new/edit preconditions, same-basis genuine receipt and unchanged historical price/unit/receipt. Fourteen prior receipt checks passed. Upgrade of a copy of the earlier 140-table fixture preserved all three original rows and all preexisting columns (one existing price and one stock watch); no historical unit was backfilled. Scoped TypeScript and lint passed. No live notifications or production data were involved.

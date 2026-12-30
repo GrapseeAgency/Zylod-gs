@@ -1,3 +1,4 @@
+import { compareWatchBases, recordedWatchBasis, watchBasis } from './price-watch-basis'
 import { db } from '@/lib/db'
 import { persistNotification, broadcastPersistedNotification } from '@/lib/notifications'
 import { checkoutTransaction } from '@/lib/checkout-write'
@@ -11,9 +12,9 @@ export async function evaluatePriceWatch(id:string, previousPrice?:number) {
     if(!watch || watch.status!=='active')return null
     const product=await tx.products.findFirst({
       where:{id:watch.productId,isActive:true,isApproved:true,currency:'BDT'},
-      select:{id:true,name:true,basePrice:true},
+      select:{id:true,name:true,basePrice:true,unit:true,bundleSize:true},
     })
-    if(!product || product.basePrice>watch.targetPrice || (previousPrice!==undefined && product.basePrice>=previousPrice))return null
+    if(!product || compareWatchBases(recordedWatchBasis(watch),watchBasis(product))!=='same_basis' || product.basePrice>watch.targetPrice || (previousPrice!==undefined && product.basePrice>=previousPrice))return null
     const notice=await persistNotification(tx,{userId:watch.userId,type:'price_drop',
       title:`Price target met: ${product.name}`,
       body:`The recorded listing price for ${product.name} is ৳${product.basePrice}, meeting your target of ৳${watch.targetPrice}. Review the current pack, quantity and terms before ordering.`,

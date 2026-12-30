@@ -1,3 +1,5 @@
+import { watchBasis, compareWatchBases, reviewedWatchBasis, watchBasisConflict } from '@/lib/price-watch-basis'
+import { positivePageParam } from '@/lib/procurement-history-page'
 import { NextRequest, NextResponse } from 'next/server'
 import { priceWatchProjection, priceWatchProductSelect } from '@/lib/price-watch-projection'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
@@ -28,8 +30,8 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = request.nextUrl
     const status = searchParams.get('status') || ''
-    const page = Math.max(1, Number(searchParams.get('page') || 1))
-    const limit = Math.min(50, Math.max(1, Number(searchParams.get('limit') || 20)))
+    const page = positivePageParam(searchParams.get('page'),1,10_000_000)
+    const limit = positivePageParam(searchParams.get('limit'),20,50)
     const skip = (page - 1) * limit
 
     const where: Record<string, unknown> = { userId: auth.user.id }
@@ -38,7 +40,7 @@ export async function GET(request: NextRequest) {
     const [alerts, total] = await Promise.all([
       db.priceAlerts.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' },{id:'asc'}],
         skip,
         take: limit,
       }),
@@ -57,16 +59,19 @@ export async function GET(request: NextRequest) {
 
     const data = alerts.map(a => {
       const prod = prodMap.get(a.productId)
+      const projection=priceWatchProjection(a,prod)
+      const comparable=projection.comparisonEvidence==='same_basis'&&!!prod
       return {
         id: a.id,
         productId: a.productId,
         productName: a.productName,
-        ...priceWatchProjection(a,prod),
+        ...projection,
         targetPrice: a.targetPrice,
         status: a.status,
-        savings: prod ? Math.max(0, prod.basePrice - a.targetPrice) : 0,
-        savingsPercent: prod && prod.basePrice > 0
-          ? Math.round(((prod.basePrice - a.targetPrice) / prod.basePrice) * 100)
+        amountAboveTargetBDT: comparable ? Math.max(0,prod!.basePrice-a.targetPrice) : null,
+        savings: comparable && prod ? Math.max(0, prod.basePrice - a.targetPrice) : 0,
+        savingsPercent: comparable && prod && prod.basePrice > 0
+          ? Math.max(0,Math.round(((prod.basePrice - a.targetPrice) / prod.basePrice) * 100))
           : 0,
         lastNotifiedAt: a.lastNotifiedAt?.toISOString() ?? null,
         createdAt: a.createdAt.toISOString(),
@@ -102,20 +107,25 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'A product and a positive BDT target with up to two decimal places are required.' }, { status: 400 })
     }
 
+    const supplied=raw?.body?.expectedBasis!==undefined
+    const expected=reviewedWatchBasis(raw?.body?.expectedBasis,raw?.watchExpectedBundleSize)
+    if(supplied&&!expected)return NextResponse.json({error:'Enter the exact reviewed unit and pack.'},{status:400})
     const userId=auth.user.id
     // Check the live listing and existing active threshold in one write transaction.
     const created=await checkoutTransaction(false,async tx=>{
       const product=await tx.products.findFirst({where:{id:productId,isActive:true,isApproved:true},
-        select:{id:true,name:true,thumbnailUrl:true,basePrice:true,currency:true}})
+        select:{id:true,name:true,thumbnailUrl:true,basePrice:true,currency:true,unit:true,bundleSize:true}})
       if(!product)return {status:404,error:'Product not found'} as const
       if(product.currency!=='BDT')return {status:422,error:'This price watch requires a BDT listing.'} as const
+      const basis=watchBasis(product)
+      if(!basis||(expected&&compareWatchBases(expected,basis)!=='same_basis'))return {status:409,...watchBasisConflict} as const
       const existing=await tx.priceAlerts.findFirst({where:{userId,productId,status:'active'},select:{id:true}})
       if(existing)return {status:409,error:'Active price alert already exists for this product'} as const
       const alert=await tx.priceAlerts.create({data:{userId,productId,productName:product.name,
-        productImage:product.thumbnailUrl,currentPrice:product.basePrice,targetPrice,status:'active'}})
+        productImage:product.thumbnailUrl,targetBaseUnit:basis.baseUnit,targetBundleSize:basis.bundleSize,currentPrice:product.basePrice,targetPrice,status:'active'}})
       return {status:201,product,alert} as const
     })
-    if(created.status!==201)return NextResponse.json({error:created.error},{status:created.status})
+    if(created.status!==201)return NextResponse.json({error:created.error,...('code' in created?{code:created.code}:{})},{status:created.status})
     const {product,alert}=created
 
     // Dispatch real in-app price watch confirmation notification

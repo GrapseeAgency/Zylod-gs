@@ -1,3 +1,5 @@
+import { watchBasis, recordedWatchBasis, compareWatchBases, reviewedWatchBasis, watchBasisConflict } from '@/lib/price-watch-basis'
+import { checkoutTransaction } from '@/lib/checkout-write'
 import { NextRequest, NextResponse } from 'next/server'
 import { priceWatchProjection, priceWatchProductSelect } from '@/lib/price-watch-projection'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
@@ -54,13 +56,21 @@ export async function PATCH(
     const targetPrice=exactPurchaseQuantity(raw?.alertTargetPrice)
     if(targetPrice===null)return NextResponse.json({error:'Enter a positive BDT target with up to two decimal places.'},{status:400})
 
-    const existing = await db.priceAlerts.findFirst({ where: { id, userId: auth.user.id } })
-    if (!existing) return NextResponse.json({ error: 'Alert not found' }, { status: 404 })
-
-    const updated=await db.priceAlerts.updateManyAndReturn({where:{id,userId:auth.user.id,status:'active'},data:{targetPrice}})
-    if(!updated.length)return NextResponse.json({error:'Only active targets can be edited.'},{status:409})
-
-    return NextResponse.json({ success: true, data: updated[0] })
+    const supplied=raw?.body?.expectedBasis!==undefined
+    const expected=reviewedWatchBasis(raw?.body?.expectedBasis,raw?.watchExpectedBundleSize)
+    if(supplied&&!expected)return NextResponse.json({error:'Enter the exact reviewed unit and pack.'},{status:400})
+    const userId=auth.user.id
+    const result=await checkoutTransaction(false,async tx=>{
+      const w=await tx.priceAlerts.findFirst({where:{id,userId}})
+      if(!w)return {status:404,value:{error:'Alert not found'}}
+      if(w.status!=='active')return {status:409,value:{error:'Only active targets can be edited.'}}
+      const p=await tx.products.findFirst({where:{id:w.productId,isActive:true,isApproved:true,currency:'BDT'},select:{unit:true,bundleSize:true}})
+      const current=watchBasis(p)
+      if(compareWatchBases(recordedWatchBasis(w),current)!=='same_basis'||(expected&&compareWatchBases(expected,current)!=='same_basis'))return {status:409,value:watchBasisConflict}
+      const updated=await tx.priceAlerts.update({where:{id},data:{targetPrice}})
+      return {status:200,value:{success:true,data:updated}}
+    })
+    return NextResponse.json(result.value,{status:result.status})
   } catch (error) {
     console.error('Price alert PATCH [id] error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

@@ -2328,6 +2328,9 @@ model priceAlerts {
   currentPrice   Float
   // Nullable for pre-receipt history: a legacy timestamp alone did not prove a notice was sent.
   triggerNotificationId String?
+  // Original purchasing basis only on post-upgrade watches; never backfill from today's listing.
+  targetBaseUnit String?
+  targetBundleSize Float?
   targetPrice    Float // alert when price drops to or below this
   // status: active | triggered | expired | cancelled
   status         String    @default("active")
