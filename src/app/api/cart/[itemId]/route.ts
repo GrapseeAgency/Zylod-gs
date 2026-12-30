@@ -37,8 +37,10 @@ export async function PUT(
 
     // Ownership scoped: the line must live in the CALLER's cart (404 for both
     // not-exists and not-yours — no cross-buyer probing).
-    const cartItem = await db.cartItems.findFirst({
-      where: { id: itemId, cart: { buyerId: authResult.user.id } },
+    const buyerId=authResult.user.id
+    return await db.$transaction(async tx=>{
+    const cartItem = await tx.cartItems.findFirst({
+      where: { id: itemId, cart: { buyerId: buyerId } },
       include: { product: true, variant: true },
     })
     if (!cartItem) {
@@ -46,7 +48,7 @@ export async function PUT(
     }
 
     const { product, variant } = cartItem
-    if (!cartItem.variantId && await db.productVariants.count({where:{productId:cartItem.productId}})) {
+    if (!cartItem.variantId && await tx.productVariants.count({where:{productId:cartItem.productId}})) {
       return NextResponse.json({error:'Choose a specific product variant before updating this line'},{status:400})
     }
     if (!product.isActive || !product.isApproved) {
@@ -64,7 +66,7 @@ export async function PUT(
       return NextResponse.json({ error: 'Quantity exceeds current stock' }, { status: 409 })
     }
 
-    const updated = await db.cartItems.update({
+    const updated = await tx.cartItems.update({
       where: { id: cartItem.id },
       data: { quantity },
       include: {
@@ -74,6 +76,7 @@ export async function PUT(
     })
 
     return NextResponse.json({ success: true, data: updated })
+    })
   } catch (error) {
     console.error('Cart item PUT error:', error)
     // Honest failure: the old catch returned success:true on broken requests.

@@ -1,3 +1,5 @@
+import {isReviewedOrdinaryUnitPrice} from '@/lib/ordinary-price-precondition'
+import {cartLineVersion} from '@/lib/cart-quantity-review'
 import { isUsableReviewedPurchaseBasis, unsupportedPurchaseBasisMessage } from '@/lib/purchase-basis-precondition'
 import { unsupportedPurchaseCurrency } from '@/lib/purchase-currency'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -69,13 +71,14 @@ export async function GET(request: NextRequest) {
     type PricedLine = CartLine & {
       unitPrice: number | null
       totalPrice: number | null
+      reviewedLineRevision?: string
       priceSource?: string
       pricingIssueCode?: string
       pricingIssue: string | null
     }
     const pricedItems: PricedLine[] = []
     for (const item of cart.items) {
-      if (!item.product.isActive || !item.product.isApproved) {
+      if (item.product.supplierId!==item.supplierId || !item.product.isActive || !item.product.isApproved) {
         pricedItems.push({
           ...item,
           unitPrice: null,
@@ -97,11 +100,16 @@ export async function GET(request: NextRequest) {
             ? { id: item.variant.id, productId: item.variant.productId, priceOverride: item.variant.priceOverride }
             : null
         )
+        if(!isReviewedOrdinaryUnitPrice(resolved.unitPrice)){
+          pricedItems.push({...item,unitPrice:null,totalPrice:null,pricingIssueCode:'PRICE_UNAVAILABLE',pricingIssue:'The current wholesale unit price is unavailable.'})
+          continue
+        }
         pricedItems.push({
           ...item,
           unitPrice: resolved.unitPrice,
           totalPrice: resolved.unitPrice * item.quantity,
           priceSource: resolved.priceSource,
+          reviewedLineRevision:cartLineVersion(item,resolved),
           pricingIssue: null,
         })
       } catch (pricingError) {
