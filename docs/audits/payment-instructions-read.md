@@ -1,0 +1,7 @@
+# Reading receiving instructions is not initiating a payment
+
+The old Android instruction discovery used the stateful initiate route. A disposable buyer's choice to view mobile instructions created another pending payment row and returned other, unselected account methods.
+
+GET /api/orders/{id}/payments/instructions is a separate buyer-owned, non-cacheable read. Explicitly select method=bank_transfer with no brand or method=mobile_banking with brand=bKash or Nagad. It returns just the configured destination for that method, the order reference and bank name when applicable. Nothing else is offered if the chosen destination is unconfigured (503). It neither decides the amount transferred nor writes a payment intent, proof, escrow, or order. Paid, fully cancelled, refunded, or zero-verified-balance orders do not offer instructions. Existing initiation, evidence submission and verification are separate actions.
+
+The actual loopback script scripts/qa/payment-instructions-read-smoke.mjs requires deliberately synthetic configuration and prints no account values. It compared the former stateful behavior, verified the three explicit choices, rejected ambiguous selectors and unavailable destinations without fallback, exercised partial, paid and cancelled orders, and compared ledger/order state before and after reads. No live account, funds, provider, or external transfer was used or validated.
