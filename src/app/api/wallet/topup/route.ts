@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -57,7 +58,7 @@ const METHOD_TO_PROVIDER: Record<string, string> = {
 
 const claimSchema = z
   .object({
-    amount: z.coerce.number().min(10, 'Amount must be at least ৳10').max(100000, 'Amount must not exceed ৳100,000'),
+    amount: z.preprocess(raw=>exactPurchaseQuantity(raw),z.number({error:'Enter an exact BDT amount up to two decimal places.'}).min(10, 'Amount must be at least ৳10').max(100000, 'Amount must not exceed ৳100,000')),
     method: z.enum(['bKash', 'Nagad', 'Rocket', 'Upay', 'bank_transfer']),
     transactionReference: z
       .string()
@@ -128,16 +129,31 @@ export async function POST(request: NextRequest) {
 
     let topup
     try {
-      topup = await db.walletTopups.create({
-        data: {
-          userId: auth.user.id,
-          provider,
-          reference: transactionReference,
-          amount,
-          currency: 'BDT',
-          status: 'pending',
-          claimDetails: claimDetails as Prisma.InputJsonObject,
-        },
+      const userId=auth.user.id
+      topup=await db.$transaction(async tx=>{
+        const pending=await tx.walletTopups.create({
+          data: {
+            userId,
+            provider,
+            reference: transactionReference,
+            amount,
+            currency: 'BDT',
+            status: 'pending',
+            claimDetails: claimDetails as Prisma.InputJsonObject,
+          },
+        })
+        await tx.auditLogs.create({
+          data: {
+            actorId: userId, action: 'wallet_topup_claimed',
+            entityType: 'walletTopups', entityId: pending.id,
+            metadata: JSON.stringify({
+              amount, currency: 'BDT', provider, method,
+              reference: transactionReference, status: 'pending',
+              note: 'manual claim — wallet balance NOT changed; awaiting admin verification',
+            }),
+          },
+        })
+        return pending
       })
     } catch (error) {
       // Unique-reference race: another request inserted the same reference
@@ -150,23 +166,6 @@ export async function POST(request: NextRequest) {
       }
       throw error
     }
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'wallet_topup_claimed',
-        entityType: 'walletTopups',
-        entityId: topup.id,
-        metadata: JSON.stringify({
-          amount,
-          provider,
-          method,
-          reference: transactionReference,
-          status: 'pending',
-          note: 'manual claim — wallet balance NOT changed; awaiting admin verification',
-        }),
-      },
-    })
 
     // 6) Live tap on every admin's own room (fire-and-forget).
     const admins = await db.users.findMany({ where: { userType: 'admin' }, select: { id: true } })
@@ -196,7 +195,7 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     )
   } catch (error) {
-    console.error('Wallet topup claim POST error:', error)
+    console.error('Wallet claim and audit could not be recorded.')
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

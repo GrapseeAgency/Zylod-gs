@@ -1,6 +1,8 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
+import { assertBdtCreditDestination, WalletFundingConflict } from '@/lib/payments/bdt-wallet-credit'
 import { authenticateRequest } from '@/lib/auth'
 import { createPayment, bkashConfigured } from '@/lib/payments/bkash'
 import { initSession, sslcommerzConfigured } from '@/lib/payments/sslcommerz'
@@ -28,14 +30,18 @@ export async function POST(request: NextRequest) {
 
 
   try {
-    const body = await request.json()
-    const amount = Number(body.amount)
-    const method = String(body.method || '')
+    const body = await request.json().catch(()=>null)
+    const amount = exactPurchaseQuantity(body?.amount)
+    const method = typeof body?.method==='string' ? body.method : ''
 
-    if (!Number.isFinite(amount) || amount < 10 || amount > 100000) {
-      return NextResponse.json({ error: 'Amount must be between ৳10 and ৳100,000' }, { status: 400 })
+    if (amount===null || amount < 10 || amount > 100000) {
+      return NextResponse.json({ error: 'Enter an exact BDT amount from ৳10 to ৳100,000, up to two decimal places.' }, { status: 400 })
     }
 
+    const wallet = await db.wallets.findUnique({where:{userId:auth.user.id},select:{currency:true}})
+    assertBdtCreditDestination(wallet?.currency)
+    // No provider contact/session should be attempted when the resulting
+    // BDT top-up cannot post to the existing wallet.
     // Resolve user contact info for the gateway session
     const user = await db.users.findUnique({
       where: { id: auth.user.id },
@@ -105,7 +111,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: 'Unsupported method. Use bKash, Nagad, Upay, Rocket, or card.' }, { status: 400 })
   } catch (error) {
-    console.error('Topup initiate error:', error)
+    if(error instanceof WalletFundingConflict)return NextResponse.json({error:error.message,code:error.code},{status:error.status})
+    console.error('Top-up session could not be started.')
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Could not start payment. Please try again.' },
       { status: 502 },
