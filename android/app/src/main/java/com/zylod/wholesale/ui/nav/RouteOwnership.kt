@@ -73,7 +73,7 @@ object RouteOwnership {
          * "no page is its own Kotlin" complaint ends here). Tab-like
          * destination: highlights the deals tab; home stays DIRECTLY beneath
          * it on the stack, so both the bottom-bar Home tap and system Back
-         * land on Home. Owns pageIds: flash-deals, daily-deals, hot-deals,
+         * land on Home. Owns pageIds: flash-deals, hot-deals,
          * deals. "flash-sale" deliberately stays WEBVIEW (it is a different
          * SPA page) but still highlights the deals tab via TAB_ALIASES.
          */
@@ -109,9 +109,9 @@ object RouteOwnership {
     private const val PAGE_PRODUCT_DETAIL = "product-detail"
     private const val PAGE_BUYER_ORDERS = "buyer-orders"
 
-    // v2.4.8 native Hot Deals ownership row (one screen, four SPA pageIds —
+    // v2.4.8 native Hot Deals ownership row (one screen, three SPA pageIds —
     // the web bar's deals tab targets "flash-deals", deep links use the rest).
-    private val NATIVE_DEALS_PAGE_IDS = setOf("flash-deals", "daily-deals", "hot-deals", "deals")
+    private val NATIVE_DEALS_PAGE_IDS = setOf("flash-deals", "hot-deals", "deals")
 
     // NOTE: PAGE_HOME is deliberately NOT in the deals set — home has its own
     // dedicated row (t233: NATIVE HomeScreen). The constant survives because
