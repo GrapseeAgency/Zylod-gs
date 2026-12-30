@@ -135,6 +135,32 @@ try{
   const fingerprint=()=>db.orders.findUniqueOrThrow({where:{id:label(1)},select:{financialSnapshot:true,checkoutReceipt:true,totalAmount:true}})
   const before=await fingerprint();await read('/api/orders/QA-001/invoice?scope=supplier');await read(src+'&status=paid');assert.deepEqual(await fingerprint(),before);assert.deepEqual(await db.payments.findMany({orderBy:{id:'asc'}}),paymentsBefore)
   console.log('PASS: 46 tied-date statements; removed anchor; both unpaid statuses; whole-order paid with zero seller released; owned detail; immutable records; legacy 40 row shape.')
+  // A separate buyer and 128 distinct order-time variant lines demonstrate
+  // that archive transfer size does not scale with the complete print body.
+  const wholesaleBuyer=await db.users.create({data:{id:'summary-buyer',userType:'buyer',authProvider:'email'}})
+  const lots=Array.from({length:128},(_,i)=>({id:'qa-lot-'+i,productId:b.id,variantName:'Lot',variantValue:String(i+1),sku:'LOT-'+(i+1),stockQuantity:10}))
+  await db.productVariants.createMany({data:lots})
+  const multi=await db.orders.create({data:{id:'QA-128-OPTIONS',orderNumber:'BUY-128-OPTIONS',buyerId:wholesaleBuyer.id,totalAmount:3200,paymentStatus:'unpaid',subOrders:{create:{
+    supplierId:t.profile.id,subtotal:3200,items:{create:lots.map(x=>({productId:b.id,variantId:x.id,quantity:1.25,unitPrice:20,totalPrice:25}))}
+  }}}})
+  await db.$transaction(tx=>snapshotOrderFinancials(tx,multi.id))
+  const wt=await createSession(wholesaleBuyer.id)
+  const fullBook=await read('/api/invoices?scope=management',wt),shortBook=await read('/api/invoices?scope=management&view=summary',wt)
+  const compact=shortBook.data[0],full=fullBook.data[0],printed=await read('/api/orders/QA-128-OPTIONS/receipt',wt)
+  for(const k of Object.keys(compact))assert.deepEqual(compact[k],full[k],k)
+  assert.equal(compact.itemsCount,128);assert.equal(compact.grandTotal,3200)
+  for(const field of ['items','shippingAddress','company','billTo','shipTo','buyer','seller','verifiedReceived'])assert(!(field in compact),field)
+  assert.equal(printed.data.items.length,128);assert.equal(new Set(printed.data.items.map((x:any)=>x.originalItem?.variantSku)).size,128)
+  const bytes=async(path:string)=>{
+    const r=await fetch(new URL(path,server.url),{headers:{Authorization:'Bearer '+wt,'Accept-Encoding':'identity'}})
+    assert.equal(r.status,200)
+    return (await r.arrayBuffer()).byteLength
+  }
+  const fullBytes=await bytes('/api/invoices?scope=management'),compactBytes=await bytes('/api/invoices?scope=management&view=summary')
+  assert(compactBytes<1500 && compactBytes<fullBytes/20)
+  const scopedSummary=await read(src+'&view=summary&limit=40')
+  assert(scopedSummary.data.every((x:any)=>x.documentType==='supplier_order_statement' && !('items' in x)))
+  console.log('PASS archive payload '+fullBytes+' → '+compactBytes+' bytes for 128 real lot SKUs, exact 160 kg / ৳3,200; opening still returns all original options; legacy payload untouched.')
   if(emulator){
     const hash=await (await import('bcryptjs')).default.hash('DisposableStatementOnly-9!',10)
     await db.users.update({where:{id:buyer.id},data:{email:'statement-buyer@example.invalid',passwordHash:hash,isEmailVerified:true}})

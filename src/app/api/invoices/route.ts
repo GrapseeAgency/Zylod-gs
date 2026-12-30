@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { buildFinancialStatement, financialInclude } from '@/lib/order-financials'
+import { statementArchiveSummary } from '@/lib/statement-archive-summary'
 import type { Prisma } from '@prisma/client'
 
 const bad = () => NextResponse.json({ error: 'Invalid statement archive position' }, { status: 400 })
@@ -50,10 +51,12 @@ export async function GET(request: NextRequest) {
     const more = ids.length > limit
     const page = ids.slice(0,limit)
     const rows = page.length ? await db.orders.findMany({where:{AND:[where,{id:{in:page.map(x=>x.id)}}]}, orderBy:[{createdAt:'desc'},{id:'desc'}], include:financialInclude}) : []
-    const data: Array<Awaited<ReturnType<typeof buildFinancialStatement>>> = []
+    const summaryOnly=params.get('view')==='summary'
+    const data: Array<Awaited<ReturnType<typeof buildFinancialStatement>> | ReturnType<typeof statementArchiveSummary>> = []
     for (const row of rows) {
       const scope = seller && (sellerOnly || user.id !== row.buyerId) ? seller.id : null
-      data.push(await buildFinancialStatement(row,scope))
+      const statement=await buildFinancialStatement(row,scope)
+      data.push(summaryOnly?statementArchiveSummary(statement):statement)
     }
     const anchor = more ? page.at(-1) : null
     return NextResponse.json({success:true,data,meta:{nextCursor:anchor?.id ?? null,nextBefore:anchor?.createdAt.toISOString() ?? null,hasMore:more}})

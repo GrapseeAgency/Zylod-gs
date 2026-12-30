@@ -44,7 +44,9 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
         await page.addInitScript(({id,userType})=>localStorage.setItem('b2b-auth-storage',JSON.stringify({state:{user:{id,userType},isAuthenticated:true,token:null},version:0})),{id,userType})
       }
       await login(sellerToken,'supplier-a','supplier')
+      const archiveRequest=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/invoices')
       await page.goto(pageServer.url.href)
+      assert.equal(new URL((await archiveRequest).url()).searchParams.get('view'),'summary')
       const l=(en:string,bn:string)=>lang==='bn'?bn:en
       const more=page.getByRole('button',{name:l('Load older statements','পুরোনো বিবরণী দেখুন')})
       await more.waitFor();assert.equal(await page.locator('li').count(),20)

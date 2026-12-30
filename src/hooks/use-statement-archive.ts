@@ -23,7 +23,7 @@ export function useStatementArchive(filter:string,sellerOnly=false) {
     controller.current=abort
     const seq=++sequence.current
     setResult(old=>({key,rows:position && old?.key===key?old.rows:[],next:position,loading:true,failed:false,status:0}))
-    const params=new URLSearchParams({status:filter,limit:'20'})
+    const params=new URLSearchParams({status:filter,limit:'20',view:'summary'})
     params.set('scope',sellerOnly?'supplier':'management')
     if (position) {params.set('cursor',position.id);params.set('before',position.before)}
     try {
