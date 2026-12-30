@@ -18,6 +18,19 @@ class CategoryDirectoryModelsTest {
         assertEquals(listOf(0, 1, 1, 1, 1, 1, 2, 1, 0), entries.map { it.depth })
     }
 
+    @Test fun deepDuplicateNamesKeepIdentityAndNeverReenterAnAncestor(){
+        var node=CategoryDto("tail","পোশাক", "end")
+        for(i in 2048 downTo 0)node=CategoryDto("id-$i","পোশাক","slug-$i",children=listOf(node))
+        val all=directoryCategories(listOf(node))
+        assertEquals(2050,all.size);assertEquals(2049,all.last().depth)
+        val children=mutableListOf<CategoryDto>()
+        val parent=CategoryDto("one","দোকান",children=children)
+        children+=parent
+        assertEquals(listOf("one"),directoryCategories(listOf(parent)).map{it.category.id})
+        assertEquals("১২টি সরাসরি পণ্য · ০ জন সরাসরি সরবরাহকারী",directoryCountText(
+            CategoryDto("known","Name",productCount=12,supplierCount=0),com.zylod.wholesale.ui.theme.ZylodLanguage.Bengali))
+    }
+
     @Test fun unknownOmittedCountsAreNotInventedAsZero() {
         // Same uneven tree shape returned by GET /api/categories.
         val root = json.decodeFromString<CategoryDto>(

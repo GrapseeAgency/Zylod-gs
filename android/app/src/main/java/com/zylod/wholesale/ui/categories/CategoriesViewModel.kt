@@ -20,6 +20,7 @@ import kotlinx.serialization.Serializable
 /** Native Categories retains the actual complete public tree, including known
  * empty results. Offline snapshots and in-flight requests belong to one server. */
 data class CategoriesUiState(
+    val savedAt:Long?=null,
     val loading: Boolean = true,
     val categories: List<CategoryDto> = emptyList(),
     val offline: Boolean = false,
@@ -27,7 +28,7 @@ data class CategoriesUiState(
 )
 
 @Serializable
-private data class CategoriesSnapshot(val categories: List<CategoryDto> = emptyList())
+private data class CategoriesSnapshot(val categories: List<CategoryDto> = emptyList(),val savedAt:Long?=null)
 
 class CategoriesViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(CategoriesUiState())
@@ -54,7 +55,7 @@ class CategoriesViewModel(private val appContext: Context) : ViewModel() {
             if (attempt != generation) return@launch
             if (!hasSnapshot && saved != null) {
                 hasSnapshot = true
-                _state.value = CategoriesUiState(loading = false, categories = saved.categories, offline = true)
+                _state.value = CategoriesUiState(loading = false, categories = saved.categories, offline = true,savedAt=saved.savedAt)
             }
             try {
                 val base = ServerConfig.resolve(appContext)
@@ -68,7 +69,7 @@ class CategoriesViewModel(private val appContext: Context) : ViewModel() {
                     if (attempt != generation) return@launch
                     if (saved != null) {
                         hasSnapshot = true
-                        _state.value = CategoriesUiState(loading = false, categories = saved.categories, offline = true)
+                        _state.value = CategoriesUiState(loading = false, categories = saved.categories, offline = true,savedAt=saved.savedAt)
                     }
                 }
                 val envelope = ApiClient.create(base, appContext).categories()
@@ -78,18 +79,19 @@ class CategoriesViewModel(private val appContext: Context) : ViewModel() {
                 if (result.isNotEmpty() && rows.isEmpty()) error("Directory rows unavailable")
                 activeBase = base
                 hasSnapshot = true
-                _state.value = CategoriesUiState(loading = false, categories = rows)
+                val time=System.currentTimeMillis()
+                _state.value = CategoriesUiState(loading = false, categories = rows,savedAt=time)
                 // Preserve successful empty directories, too. A refresh may
                 // never resurrect the former host or an older nonempty result.
-                writeSnapshot(base, rows, attempt)
+                writeSnapshot(base, rows, attempt,time)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
                 if (attempt != generation) return@launch
                 val fallback = if (activeBase == requestedBase && hasSnapshot)
-                    CategoriesSnapshot(_state.value.categories) else saved
+                    CategoriesSnapshot(_state.value.categories,_state.value.savedAt) else saved
                 _state.value = fallback?.let {
-                    CategoriesUiState(loading = false, categories = it.categories, offline = true)
+                    CategoriesUiState(loading = false, categories = it.categories, offline = true,savedAt=it.savedAt)
                 } ?: CategoriesUiState(loading = false, error = "Could not load the category directory. Check your connection and retry.")
             }
         }
@@ -103,10 +105,10 @@ class CategoriesViewModel(private val appContext: Context) : ViewModel() {
         }.getOrNull()
     }
 
-    private suspend fun writeSnapshot(base: String, rows: List<CategoryDto>, attempt: Int) = withContext(Dispatchers.IO) {
+    private suspend fun writeSnapshot(base: String, rows: List<CategoryDto>, attempt: Int,time:Long) = withContext(Dispatchers.IO) {
         if (generation != attempt) return@withContext
         val raw = runCatching {
-            ApiClient.json.encodeToString(CategoriesSnapshot.serializer(), CategoriesSnapshot(rows))
+            ApiClient.json.encodeToString(CategoriesSnapshot.serializer(), CategoriesSnapshot(rows,time))
         }.getOrNull() ?: return@withContext
         // A local disk/cache failure is not a failed live catalog response.
         if (generation == attempt) runCatching {

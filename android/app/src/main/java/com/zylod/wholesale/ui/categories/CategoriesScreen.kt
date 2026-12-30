@@ -1,6 +1,18 @@
 package com.zylod.wholesale.ui.categories
 
 import android.net.Uri
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
+import com.zylod.wholesale.ui.theme.zText
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -102,7 +114,7 @@ fun CategoriesScreen(
             TopAppBar(
                 title = {
                     Text(
-                        "Categories",
+                        zText("ক্যাটাগরি","Categories"),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.primary,
@@ -111,7 +123,7 @@ fun CategoriesScreen(
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Go back", tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, zText("ফিরে যান","Go back"), tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 },
@@ -131,34 +143,59 @@ fun CategoriesScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CategoriesList(
     state: CategoriesUiState,
     openPage: (pageId: String, query: String) -> Unit,
 ) {
-    val rows = remember(state.categories) { directoryCategories(state.categories) }
+    val lang=LocalZylodLanguage.current
+    val t=lang::choose
+    var search by rememberSaveable{mutableStateOf("")}
+    var selected by rememberSaveable{mutableStateOf<String?>(null)}
+    val all=remember(state.categories){directoryCategories(state.categories)}
+    val rows=remember(all,search){ val q=search.trim(); if(q.isBlank())all else all.filter{it.category.name.contains(q,ignoreCase=true)||it.category.slug?.contains(q,ignoreCase=true)==true} }
+    val parent=all.firstOrNull{it.category.id==selected}?.category
+    if(parent!=null)ModalBottomSheet(onDismissRequest={selected=null}){
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(parent.name,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+            Text(t("উপক্যাটাগরি বাছুন","Choose a subcategory"))
+            val source=parent.slug?.takeIf(String::isNotBlank)
+            if(source!=null)Button(onClick={selected=null;openPage("category-products","category="+Uri.encode(source))},
+                modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("directory-all-"+parent.id)){Text(t("বিভাগের সব পণ্য","All products in this department"))}
+            parent.children.filter{it.id.isNotBlank()&&it.name.isNotBlank()&&it.id!=parent.id}.distinctBy{it.id}.forEach{child->
+                val slug=child.slug?.takeIf(String::isNotBlank)
+                OutlinedButton(onClick={if(slug!=null){selected=null;openPage("category-products","category="+Uri.encode(slug))}},enabled=slug!=null,
+                    modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("directory-pick-"+child.id)){Text(child.name)}
+            }
+        }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("native-category-directory"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item(key="directory-search"){
+            OutlinedTextField(value=search,onValueChange={search=it},label={Text(t("ক্যাটাগরি খুঁজুন","Find a category"))},
+                singleLine=true,modifier=Modifier.fillMaxWidth().testTag("directory-search"))
+        }
         if (state.offline) {
-            item(key = "offline-banner", contentType = "banner") { OfflineBanner() }
+            item(key = "offline-banner", contentType = "banner") { OfflineBanner(state.savedAt) }
         }
         item(key = "meta", contentType = "meta") {
             Text(
-                "${rows.size} categories · ${state.categories.size} top-level",
+                t(lang.digits(rows.size.toString())+"টি ক্যাটাগরি · "+lang.digits(state.categories.size.toString())+"টি মূল বিভাগ","${rows.size} categories · ${state.categories.size} top-level"),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (rows.isEmpty()) item(key = "empty") {
-            Text(if (state.offline) "The saved category directory is empty." else "No categories available right now.",
+            Text(if(search.isNotBlank())t("মিলছে এমন ক্যাটাগরি নেই।","No matching categories.") else if (state.offline) t("সংরক্ষিত তালিকায় কোনো ক্যাটাগরি নেই।","The saved category directory is empty.") else t("বর্তমানে কোনো ক্যাটাগরি পাওয়া যাচ্ছে না।","No categories available right now."),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(12.dp).testTag("native-category-empty"))
         }
         items(rows, key = { "cat-${it.category.id}" }, contentType = { "category" }) { row ->
-            CategoryRow(row.category, openPage, depth = row.depth)
+            CategoryRow(row.category, openPage, depth = row.depth,selectChildren={selected=row.category.id})
         }
         item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(4.dp)) }
     }
@@ -169,9 +206,10 @@ private fun CategoryRow(
     category: CategoryDto,
     openPage: (pageId: String, query: String) -> Unit,
     depth: Int = 0,
+    selectChildren:()->Unit,
 ) {
     val slug = category.slug?.takeIf(String::isNotBlank)
-    val counts = directoryCountText(category)
+    val counts = directoryCountText(category,LocalZylodLanguage.current)
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -203,10 +241,12 @@ private fun CategoryRow(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (slug == null) Text("Browse unavailable", fontSize = 11.sp,
+                if (slug == null) Text(zText("পণ্যের তালিকা এখন পাওয়া যাচ্ছে না","Browse unavailable"), fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (slug != null) Icon(
+            if(category.children.any{it.id.isNotBlank()&&it.id!=category.id})IconButton(onClick=selectChildren,modifier=Modifier.size(48.dp).testTag("directory-subcategories-"+category.id)){
+                Icon(ZylodIcons.glyph("ExpandMore"),zText("উপক্যাটাগরি বাছুন","Choose a subcategory"))
+            } else if (slug != null) Icon(
                 ZylodIcons.glyph("ChevronRight"),
                 null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -217,7 +257,9 @@ private fun CategoryRow(
 }
 
 @Composable
-private fun OfflineBanner() {
+private fun OfflineBanner(savedAt:Long?) {
+    val lang=LocalZylodLanguage.current
+    val stamp=savedAt?.takeIf{it>0}?.let{java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT,java.util.Locale.forLanguageTag(if(lang.code=="bn")"bn-BD" else "en")).format(java.util.Date(it))}
     val warning = com.zylod.wholesale.ui.theme.LocalZylodExtra.current.warning
     Surface(
         color = warning.copy(alpha = 0.08f),
@@ -229,7 +271,7 @@ private fun OfflineBanner() {
             Icon(Icons.Outlined.CloudOff, null, tint = warning, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                "You're offline — showing your last saved categories",
+                lang.choose("বর্তমান তালিকা যাচাই করা যায়নি। সংরক্ষিত ক্যাটাগরি","Showing saved categories; the current directory could not be verified")+(stamp?.let{" · "+lang.digits(it)}?:""),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -255,13 +297,13 @@ private fun CategoriesErrorState(onRetry: () -> Unit) {
             Icon(Icons.Outlined.CloudOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
         }
         Text(
-            "Can't load categories",
+            zText("ক্যাটাগরি লোড করা যায়নি","Can't load categories"),
             fontSize = 16.sp,
             fontWeight = FontWeight.Black,
             modifier = Modifier.padding(top = 16.dp),
         )
         Text(
-            "No categories saved on this device yet — connect once to save the directory.",
+            zText("এই ডিভাইসে সংরক্ষিত তালিকা নেই। সংযুক্ত হয়ে আবার চেষ্টা করুন।","No directory is saved on this device. Connect and try again."),
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -278,7 +320,7 @@ private fun CategoriesErrorState(onRetry: () -> Unit) {
                 .padding(top = 24.dp)
                 .height(48.dp),
         ) {
-            Text("Retry", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(zText("আবার চেষ্টা করুন","Retry"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
