@@ -27,7 +27,14 @@ def main():
     assert not any(n.get("class")=="android.widget.EditText" and n.get("package")==h.PKG for n in h.tree())
     h.adb("shell","input","keyevent",4);h.tap(d.revealid("saved-method-"+rid));d.revealtext("•••• ১২৩৪");r.shot("050-02-masked")
     assert not any("01700001234" in n.get("text","") for n in h.tree()) and len(api("/api/payment-methods"))==1 and not api("/api/orders")
-    (r.OUT/(r.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],physical=[r.W,r.H],cases=["wallet review","manual pending","COD eligibility","no enrollment controls","masked real saved reference","zero orders"])))
+    # Return from 050 to the actual 049 parent, not Home. From that warm
+    # read-only screen the next Android VIEW intent must open immediately.
+    h.adb("shell","input","keyevent",4);h.by_id("native-instrument-setup")
+    h.adb("shell","input","keyevent",4);h.by_id("native-ordinary-method")
+    h.adb("shell","am","start","-W","-n",h.ACTIVITY,"-a","android.intent.action.VIEW","-d","zylod://explore")
+    h.by_id("discovery-explore");r.shot("warm-049-to-explore")
+    assert not api("/api/orders") and len(api("/api/payment-methods"))==1
+    (r.OUT/(r.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],physical=[r.W,r.H],cases=["wallet review","manual pending","COD eligibility","no enrollment controls","masked real saved reference","049 retained Back","warm external Explore","zero orders"])))
 if __name__=="__main__":
     try:main()
     except Exception:

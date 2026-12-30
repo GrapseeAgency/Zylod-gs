@@ -160,7 +160,7 @@ object DeepLinkBus {
         }
         pending.add(parsed)
         tick++
-        return false
+        return true // Activity clears a consumed ordinary intent, just as it clears a consumed reset.
     }
     fun takeReset(): Boolean = resetPending.also { resetPending = false }
 
@@ -331,7 +331,9 @@ fun ZylodRoot() {
                     } else {
                         // These detail views are children, not sibling pages. Keep their
                         // parent on the stack so system Back returns to the actual review.
-                        val childDetail = retainsNativeParent(route,webPageId,destination.pageId,destination.query)
+                        val parentQuery = backStackEntry?.arguments?.getString("params")
+                        val childDetail = retainsNativeParent(route,webPageId,destination.pageId,destination.query,parentQuery) ||
+                            retainsCheckoutReviewParent(route,webPageId,destination.pageId,destination.query,parentQuery)
                         if (!childDetail && (route?.startsWith("web/") == true || route?.startsWith("native/") == true)) {
                             popUpTo(HOME_ROUTE) { saveState = false }
                         }
@@ -410,13 +412,13 @@ fun ZylodRoot() {
     // routing decision observable: whether the link DRAINED, on which
     // route, and what the resolver returned. Never fatal, debug-only value.
     val deepLinkTick = DeepLinkBus.tick
-    LaunchedEffect(route, deepLinkTick) {
+    LaunchedEffect(route, webPageId, deepLinkTick) {
         if (route != null && DeepLinkBus.takeReset()) {
             // Replace a previous reset form if another link arrived; its old ViewModel
             // must not submit a replacement grant or restore the earlier password.
             if (route == "reset-password") navController.popBackStack()
             navigateResolved(RouteOwnership.resolve("reset-password", "", false))
-        } else if (route == HOME_ROUTE || route == "cart") {
+        } else if (readyForOrdinaryAppLink(route,webPageId)) {
             DeepLinkBus.drain().forEach { link ->
                 // t277-1c: RAW values — the openPage contract is "producers
                 // pass raw, the edge encodes once" (WebScreen's
