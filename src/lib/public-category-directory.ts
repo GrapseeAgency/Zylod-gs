@@ -8,7 +8,7 @@ type Node=Category&{children:Node[];productCount:number;supplierCount:number;has
 /** Only active records reachable from an actual root may participate. A row
  * has one parent, so a disconnected cycle cannot be reached or become a root.
  * Iteration avoids a fixed number of SQL joins or recursive application calls. */
-function rooted<T extends Edge>(rows:T[]){
+export function rootedPublicCategoryTree<T extends Edge>(rows:T[]){
   const children=new Map<string|null,T[]>()
   for(const row of rows){const group=children.get(row.parentId);if(group)group.push(row);else children.set(row.parentId,[row])}
   const roots=children.get(null)??[],queue=[...roots],reachable=new Map<string,T>()
@@ -23,7 +23,7 @@ function rooted<T extends Edge>(rows:T[]){
 export class CategoryFilterMismatch extends Error {}
 export async function publicCategoryBranch(slug:string|null,id:string|null):Promise<string[]>{
   if(id!==null&&(!id.length||id.length>200))throw new CategoryFilterMismatch()
-  const graph=rooted(await db.categories.findMany({where:{isActive:true},select:{id:true,parentId:true,slug:true}}))
+  const graph=rootedPublicCategoryTree(await db.categories.findMany({where:{isActive:true},select:{id:true,parentId:true,slug:true}}))
   const byId=id?graph.reachable.get(id):undefined
   const bySlug=slug?[...graph.reachable.values()].find(row=>row.slug===slug):undefined
   if(id&&slug&&(!byId||!bySlug||byId.id!==bySlug.id))throw new CategoryFilterMismatch()
@@ -44,7 +44,7 @@ export function cachedPublicCategoryDirectory(){
     })
     const counts=new Map<string,{products:number;suppliers:number}>()
     for(const row of groups){const total=counts.get(row.categoryId)??{products:0,suppliers:0};total.products+=row._count._all;total.suppliers++;counts.set(row.categoryId,total)}
-    const graph=rooted(categories),nodes=new Map<string,Node>()
+    const graph=rootedPublicCategoryTree(categories),nodes=new Map<string,Node>()
     for(const row of graph.reachable.values()){
       const count=counts.get(row.id),childCount=graph.children.get(row.id)?.length??0
       nodes.set(row.id,{...row,productCount:count?.products??0,supplierCount:count?.suppliers??0,

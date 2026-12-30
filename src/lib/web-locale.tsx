@@ -33,7 +33,7 @@ LOCALIZED_SHOPPING_PAGES.add('seller-bulk-order-inquiry')
 LOCALIZED_SHOPPING_PAGES.add('return-policy')
 LOCALIZED_SHOPPING_PAGES.add('refund-policy')
 for (const page of ['buyer-protection-policy','buyer-protection','quality-guarantee','quality-check','trade-assurance','compliance-center']) LOCALIZED_SHOPPING_PAGES.add(page)
-for (const page of ['suppliers','supplier-directory','approved-suppliers','business-directory','featured-suppliers','manufacturing-partners','top-suppliers','verified-suppliers']) LOCALIZED_SHOPPING_PAGES.add(page)
+for (const page of ['supplier-products','supplier-listing','suppliers','supplier-directory','approved-suppliers','business-directory','featured-suppliers','manufacturing-partners','top-suppliers','verified-suppliers']) LOCALIZED_SHOPPING_PAGES.add(page)
 function languageOf(value: unknown): WebLanguage { return value === 'bn' ? 'bn' : 'en' }
 
 type LocaleContextValue = {

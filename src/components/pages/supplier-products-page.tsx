@@ -1,17 +1,15 @@
 'use client'
 
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useMemo, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { PageLoader } from '@/components/ui/page-loader'
 import { useNavigationStore } from '@/store/navigation-store'
 import {StoreInquiryAction} from '@/components/supplier/store-inquiry-action'
 import {useWebLocale} from '@/lib/web-locale'
-import {PublicListingCard,supplierCardData,type SupplierCardData} from '@/components/supplier/public-listing-card'
-import { useInfiniteScrollSentinel } from '@/hooks/use-infinite-products'
+import {PublicCatalogBrowser} from '@/components/supplier/public-catalog-browser'
 import {
-  QrCode, Bell, Star, Store,
-  CheckCircle2, Package, MapPin, AlertCircle, RefreshCw, ChevronDown
+  ArrowLeft, Bell, Star, Store,
+  CheckCircle2, Package, MapPin, AlertCircle, RefreshCw
 } from 'lucide-react'
 
 interface SupplierProfile {
@@ -25,7 +23,6 @@ interface SupplierProfile {
   warehouseDistrict: string
 }
 
-type SupplierProduct=SupplierCardData & {categoryName:string}
 export function SupplierProductsPage({pageParams:_pageParams}:{pageParams?:Record<string,string>}){
   const storeParams=useNavigationStore(s=>s.pageParams),params=_pageParams||storeParams||{}
   const supplierId=params.supplierId||params.id||''
@@ -36,115 +33,24 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
   const {t,language}=useWebLocale(),count=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD')
   const [profile, setProfile] = useState<SupplierProfile | null>(null)
   const [profileError, setProfileError] = useState<string | null>(null)
-  const [products, setProducts] = useState<SupplierProduct[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [activeCategory, setActiveCategory] = useState('all')
-  const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
-  const [totalPages, setTotalPages] = useState(1)
-  const [loadingMore, setLoadingMore] = useState(false)
-  // t230: the infinite-scroll observer and the manual button can now fire
-  // the same append concurrently — a ref guard (same pattern as the shared
-  // useInfiniteProducts hook) prevents duplicate fetches/duplicated rows.
-  const loadingMoreRef = useRef(false)
-
-  const PAGE_SIZE = 12
-
-  const mapProduct=(raw:Record<string,unknown>):SupplierProduct|null=>{
-    const item=supplierCardData(raw),category=raw.category as {name?:string}|null
-    return item?{...item,categoryName:category?.name||''}:null
-  }
-
   const fetchProfile = useCallback(async () => {
     if (!supplierId) return
     setProfileError(null)
     try {
-      const res = await fetch(`/api/suppliers/${supplierId}`)
+      const res = await fetch(`/api/suppliers/${encodeURIComponent(supplierId)}`,{cache:'no-store'})
       const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        setProfileError(data?.error || `Failed to load supplier (${res.status})`)
+      if (!res.ok || !data?.success || data.data?.id!==supplierId) {
+        setProfileError(res.status===404?'This supplier is unavailable.':'Could not load the supplier profile.')
         setProfile(null)
         return
       }
       setProfile(data?.data || null)
-    } catch (e) {
-      setProfileError(e instanceof Error ? e.message : 'Network error while loading supplier')
+    } catch {
+      setProfile(null);setProfileError('Could not load the supplier profile.')
     }
   }, [supplierId])
 
-  const fetchProducts = useCallback(async (pageNum: number, append: boolean) => {
-    if (!supplierId) return
-    if (append) {
-      if (loadingMoreRef.current) return
-      loadingMoreRef.current = true
-      setLoadingMore(true)
-    } else {
-      setLoading(true)
-      setError(null)
-    }
-    try {
-      const res = await fetch(`/api/products?supplierId=${encodeURIComponent(supplierId)}&limit=${PAGE_SIZE}&page=${pageNum}`)
-      const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        setError(data?.error || `Failed to load supplier products (${res.status})`)
-        if (!append) setProducts([])
-        return
-      }
-      const items = Array.isArray(data?.data) ? data.data : []
-      const mapped:SupplierProduct[]=items.map(mapProduct).filter((p:SupplierProduct|null):p is SupplierProduct=>p!==null)
-      // t230: append is id-dedupe safe (same pattern as the shared infinite-
-      // scroll hook) — a retry after a partial failure can't double rows.
-      setProducts((prev) => {
-        if (!append) return mapped
-        const seen = new Set(prev.map((p) => p.id))
-        return [...prev, ...mapped.filter((p) => !seen.has(p.id))]
-      })
-      setTotal(typeof data?.pagination?.total === 'number' ? data.pagination.total : mapped.length)
-      setTotalPages(typeof data?.pagination?.totalPages === 'number' ? data.pagination.totalPages : 1)
-      setPage(pageNum)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Network error while loading supplier products')
-      if (!append) setProducts([])
-    } finally {
-      loadingMoreRef.current = false
-      setLoading(false)
-      setLoadingMore(false)
-    }
-  }, [supplierId])
-
-  useEffect(() => {
-    if (!supplierId) {
-      setLoading(false)
-      return
-    }
-    fetchProfile()
-    fetchProducts(1, false)
-  }, [supplierId, fetchProfile, fetchProducts])
-
-  /* Category filter derived from the supplier's real product categories */
-  const availableCategories = useMemo(() => {
-    const names = new Set<string>()
-    for (const p of products) if (p.categoryName) names.add(p.categoryName)
-    return Array.from(names)
-  }, [products])
-
-  // t230: auto-append — when the sentinel (rendered just above the manual
-  // Load More button) nears the viewport, fire the SAME append the button
-  // performs. The button stays as the fallback for observers that never
-  // fire. handleLoadMore's identity changes when a page is appended, which
-  // re-arms the observer so loading continues while the sentinel is visible
-  // (same pattern as the shared useInfiniteProducts hook).
-  const handleLoadMore = useCallback(() => {
-    void fetchProducts(page + 1, true)
-  }, [fetchProducts, page])
-  const canLoadMore = !loading && !error && page < totalPages
-  const loadMoreSentinelRef = useInfiniteScrollSentinel(handleLoadMore, canLoadMore)
-
-  const filteredProducts = useMemo(() => {
-    if (activeCategory === 'all') return products
-    return products.filter((p) => p.categoryName === activeCategory)
-  }, [products, activeCategory])
+  useEffect(()=>{if(supplierId)void fetchProfile()},[supplierId,fetchProfile])
 
   const initials = useMemo(() => {
     if (!profile?.companyName) return ''
@@ -164,15 +70,15 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
           <div className="w-20 h-20 mx-auto rounded-full bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 flex items-center justify-center mb-4">
             <Store className="h-9 w-9 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
           </div>
-          <h1 className="text-base font-black text-slate-900 dark:text-neutral-100">No supplier selected</h1>
+          <h1 className="text-base font-black text-slate-900 dark:text-neutral-100">{t('No supplier selected')}</h1>
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs mx-auto leading-relaxed">
-            Open a supplier profile to browse their live product listings.
+            {t('Open a supplier profile to browse their live product listings.')}
           </p>
           <Button
-            onClick={() => navigate('explore')}
+            onClick={() => navigate('suppliers')}
             className="mt-6 bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 px-6 rounded-2xl shadow-md"
           >
-            Explore Suppliers
+            {t('Verified suppliers')}
           </Button>
         </main>
       </div>
@@ -184,11 +90,11 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
       {/* Top Header */}
       <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
         <div className="flex items-center justify-between mb-1">
-          <button onClick={() => navigate('home')} className="p-1 text-slate-700 dark:text-neutral-300" title="QR">
-            <QrCode className="h-6 w-6 text-primary" />
+          <button onClick={() => navigate('seller-storefront',{supplierId})} className="grid h-11 w-11 place-items-center text-slate-700 dark:text-neutral-300" aria-label={t('Back to supplier storefront')}>
+            <ArrowLeft className="h-6 w-6 text-primary" />
           </button>
           <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
-          <button onClick={() => navigate("notifications")} className="p-1 text-slate-700 dark:text-neutral-300" title="Notifications" aria-label="Notifications">
+          <button onClick={() => navigate("notifications")} className="p-1 text-slate-700 dark:text-neutral-300" title={t('Notifications')} aria-label={t('Notifications')}>
             <Bell className="h-6 w-6" />
           </button>
         </div>
@@ -204,8 +110,8 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
                 <AlertCircle className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-xs font-black text-slate-900 dark:text-neutral-100">Couldn&apos;t load this supplier</h3>
-                <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 leading-relaxed">{profileError}</p>
+                <h3 className="text-xs font-black text-slate-900 dark:text-neutral-100">{t('Could not load the supplier profile.')}</h3>
+                <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 leading-relaxed">{t(profileError)}</p>
               </div>
             </div>
             <Button
@@ -214,7 +120,7 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
               className="h-9 px-4 rounded-xl text-xs font-bold bg-white dark:bg-gray-900 text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 flex items-center gap-1.5"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Try Again
+              {t('Try again')}
             </Button>
           </div>
         ) : !profile ? (
@@ -251,8 +157,8 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
                 </div>
                 <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
                   {profile.verificationStatus === 'approved'
-                    ? 'Verified supplier'
-                    : `Verification status: ${profile.verificationStatus}`}
+                    ? t('Verified supplier')
+                    : t('Supplier verification is not approved.')}
                 </p>
               </div>
             </div>
@@ -297,113 +203,7 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
           </div>
         )}
 
-        {/* Category Pills — derived from this supplier's real products */}
-        {availableCategories.length >= 2 && (
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
-            <button
-              onClick={() => setActiveCategory('all')}
-              className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                activeCategory === 'all'
-                  ? 'bg-primary text-white shadow-xs'
-                  : 'bg-white dark:bg-gray-900 text-slate-600 dark:text-neutral-400 border border-slate-200 dark:border-neutral-800 hover:bg-slate-50 dark:hover:bg-card'
-              }`}
-            >
-              {t('All Products')}
-            </button>
-            {availableCategories.map((name) => (
-              <button
-                key={name}
-                onClick={() => setActiveCategory(name)}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                  activeCategory === name
-                    ? 'bg-primary text-white shadow-xs'
-                    : 'bg-white dark:bg-gray-900 text-slate-600 dark:text-neutral-400 border border-slate-200 dark:border-neutral-800 hover:bg-slate-50 dark:hover:bg-card'
-                }`}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Products Header */}
-        <div className="flex items-center justify-between pt-1">
-          <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">
-            {activeCategory==='all'?t('Published listings')+': '+count(total):t('Loaded listings in this category')+': '+count(filteredProducts.length)}
-          </h2>
-          <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-semibold">
-            <span>{t('Newest first')}</span>
-            <ChevronDown className="h-3.5 w-3.5" />
-          </div>
-        </div>
-
-        {/* Error */}
-        {error && (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-rose-200 shadow-2xs flex flex-col items-start gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-                <AlertCircle className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-xs font-black text-slate-900 dark:text-neutral-100">Couldn&apos;t load products</h3>
-                <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 leading-relaxed">{error}</p>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              onClick={() => fetchProducts(1, false)}
-              className="h-9 px-4 rounded-xl text-xs font-bold bg-white dark:bg-gray-900 text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 flex items-center gap-1.5"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Try Again
-            </Button>
-          </div>
-        )}
-
-        {/* Loading */}
-        {loading && <PageLoader />}
-
-        {/* Empty — honest */}
-        {!loading && !error && filteredProducts.length === 0 && (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center">
-            <div className="w-20 h-20 mx-auto rounded-full bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 flex items-center justify-center mb-4">
-              <Package className="h-9 w-9 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-            </div>
-            <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">
-              {products.length === 0 ? 'No products listed yet' : 'No products in this category'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-sm mx-auto leading-relaxed">
-              {products.length === 0
-                ? 'This supplier hasn\u2019t published any approved listings yet. Their products will appear here as soon as they go live.'
-                : 'Try the “All Products” filter to see everything this supplier lists.'}
-            </p>
-          </div>
-        )}
-
-        {/* Product Grid */}
-        {!loading && !error && filteredProducts.length > 0 && (
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            {filteredProducts.map(p=><PublicListingCard key={p.id} item={p}/>)}
-          </div>
-        )}
-
-        {/* Infinite-scroll sentinel — auto-fires the same fetch as the
-            Load More button below it when it nears the viewport */}
-        {canLoadMore && <div ref={loadMoreSentinelRef} className="h-px" aria-hidden />}
-
-        {/* Load More — real pagination (manual fallback) */}
-        {!loading && !error && page < totalPages && (
-          <div className="pt-2">
-            <Button
-              variant="outline"
-              onClick={() => fetchProducts(page + 1, true)}
-              disabled={loadingMore}
-              className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold text-xs h-11 rounded-2xl shadow-xs disabled:opacity-60"
-            >
-              {loadingMore?t('Loading…'):t('Load more listings')+' ('+count(Math.max(0,total-products.length))+')'}
-            </Button>
-          </div>
-        )}
+        {profile?.id===supplierId&&<PublicCatalogBrowser supplierId={supplierId}/>}
       </main>
     </div>
   )

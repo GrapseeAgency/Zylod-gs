@@ -1,4 +1,10 @@
 export const bnSupplierCatalogMessages:Record<string,string>={
+ "Back to supplier storefront":"সরবরাহকারীর দোকানে ফিরুন","Could not load the supplier profile.":"সরবরাহকারীর পরিচিতি লোড করা যায়নি।","This supplier is unavailable.":"এ সরবরাহকারী এখন উপলভ্য নয়।","Supplier verification is not approved.":"এ সরবরাহকারীর যাচাই অনুমোদিত হয়নি।","Verified supplier":"যাচাইকৃত সরবরাহকারী","Search results for":"অনুসন্ধানের ফলাফল",
+ "Supplier catalog":"সরবরাহকারীর ক্যাটালগ","Search this supplier by product or SKU":"এই সরবরাহকারীর পণ্য বা SKU খুঁজুন","Filter by supplier category":"সরবরাহকারীর বিভাগ বাছুন","Clear category":"বিভাগ সরান",
+ "Find a category in this catalog":"এই ক্যাটালগের বিভাগ খুঁজুন","Category counts include this supplier’s published listings in subcategories, before keyword search.":"বিভাগের সংখ্যায় এ সরবরাহকারীর উপবিভাগের প্রকাশিত পণ্যও আছে। এখানে অনুসন্ধানের শব্দ প্রয়োগ করা হয়নি।",
+ "Could not read supplier categories.":"সরবরাহকারীর বিভাগ পড়া যায়নি।","Matching categories":"মিল পাওয়া বিভাগ","No categories match this search.":"এই অনুসন্ধানে কোনো বিভাগ পাওয়া যায়নি।","Supplier catalog category pages":"সরবরাহকারীর ক্যাটালগ বিভাগের পৃষ্ঠাসমূহ",
+ "Previous categories":"আগের বিভাগ","Next categories":"পরের বিভাগ","Matching listings":"মিল পাওয়া পণ্য","Could not load this catalog page.":"ক্যাটালগের এই পৃষ্ঠা লোড করা যায়নি।","No published listings match these filters.":"এই শর্তে কোনো প্রকাশিত পণ্য মেলেনি।",
+ "This supplier has no published listings.":"এ সরবরাহকারীর কোনো প্রকাশিত পণ্য নেই।","Matched option price at the minimum":"ন্যূনতম পরিমাণে মিলে যাওয়া ভ্যারিয়েন্টের দর","No supplier selected":"কোনো সরবরাহকারী বাছাই করা হয়নি","Open a supplier profile to browse their live product listings.":"প্রকাশিত পণ্য দেখতে একটি সরবরাহকারীর পরিচিতি খুলুন।",
  "Select":"বাছুন",
  "Selected":"বাছাই করা হয়েছে",
  "Featured listings":"নির্বাচিত পণ্য",
