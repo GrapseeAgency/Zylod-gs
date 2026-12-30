@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { catalogCardTerms } from '@/lib/search-listing-terms'
 import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
 
 /**
@@ -13,7 +14,8 @@ import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
 export async function GET(request: NextRequest) {
   try {
     const q = (request.nextUrl.searchParams.get('q') || '').trim().slice(0, 100)
-    const limit = Math.min(8, Math.max(1, Number(request.nextUrl.searchParams.get('limit') || 8)))
+    const requestedLimit=Number(request.nextUrl.searchParams.get('limit') || 8)
+    const limit=Number.isSafeInteger(requestedLimit)?Math.min(8,Math.max(1,requestedLimit)):8
 
     if (!q) {
       return NextResponse.json({ success: true, data: { products: [], categories: [], suppliers: [], fallbackSuggestions: [] } })
@@ -30,9 +32,12 @@ export async function GET(request: NextRequest) {
         },
         select: {
           id: true, name: true, basePrice: true, thumbnailUrl: true,
+          currency:true,unit:true,bundleSize:true,moq:true,maxOrderQty:true,stockQuantity:true,
+          priceTiers:{orderBy:{minQty:'desc'},select:{minQty:true,maxQty:true,pricePerUnit:true}},
+          variants:{select:{stockQuantity:true,priceOverride:true}},
           category: { select: { name: true } },
         },
-        orderBy: { soldCount: 'desc' },
+        orderBy: [{soldCount:'desc'},{id:'asc'}],
         take: limit,
       }),
       db.categories.findMany({
@@ -58,7 +63,7 @@ export async function GET(request: NextRequest) {
     if (fallbackSuggestions.length === 0 && products.length === 0 && categories.length === 0 && suppliers.length === 0) {
       const anyProducts = await db.products.findMany({
         where: { isActive: true, isApproved: true },
-        orderBy: { soldCount: 'desc' },
+        orderBy: [{soldCount:'desc'},{id:'asc'}],
         select: { name: true },
         take: limit,
       })
@@ -71,7 +76,9 @@ export async function GET(request: NextRequest) {
         products: products.map(p => ({
           id: p.id,
           name: p.name,
-          basePrice: p.basePrice,
+          basePrice: p.basePrice, // existing listing metadata; not an eligible purchase quotation
+          currency:p.currency,unit:p.unit,bundleSize:p.bundleSize,moq:p.moq,
+          requiresVariant:p.variants.length>0,purchaseTerms:catalogCardTerms(p),
           thumbnailUrl: p.thumbnailUrl,
           category: p.category,
         })),

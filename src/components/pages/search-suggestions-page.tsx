@@ -3,12 +3,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Search, Clock, ArrowLeft, TrendingUp, X, Tag } from 'lucide-react'
 import { useDebounce } from '@/hooks/use-debounce'
 
-interface SuggestionProduct {
+interface SuggestionProduct extends SuggestionPurchaseQuote {
   id: string
   name: string
   basePrice: number
@@ -43,7 +43,6 @@ interface HistoryItem {
 
 export function SearchSuggestionsPage() {
   const { navigate, goBack, pageParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const initialQuery = pageParams.query || ''
   const [query, setQuery] = useState(initialQuery)
   const [suggestions, setSuggestions] = useState<SuggestionsData | null>(null)
@@ -67,27 +66,23 @@ export function SearchSuggestionsPage() {
     fetchHistory()
   }, [])
 
-  async function fetchSuggestions(q: string) {
-    setLoading(true)
-    try {
-      const res = await fetch(`/api/search/suggestions?q=${encodeURIComponent(q)}&limit=6`)
-      if (res.ok) {
-        const json = await res.json()
-        setSuggestions(json.data || null)
-      }
-    } catch {}
-    setLoading(false)
-  }
-
   useEffect(() => {
-    if (debouncedQuery.trim().length > 0) {
-      fetchSuggestions(debouncedQuery)
-    } else {
-      setSuggestions(null)
+    setSuggestions(null)
+    if(!query.trim() || debouncedQuery!==query){setLoading(false);return}
+    const controller=new AbortController()
+    setLoading(true)
+    async function load(){
+      try {
+        const res=await fetch(`/api/search/suggestions?q=${encodeURIComponent(debouncedQuery)}&limit=6`,{signal:controller.signal})
+        if(!res.ok)return
+        const json=await res.json()
+        if(!controller.signal.aborted)setSuggestions(json.data??null)
+      } catch { /* An obsolete or unavailable lookup is not a quote. */ }
+      finally {if(!controller.signal.aborted)setLoading(false)}
     }
-  }, [debouncedQuery])
-
-
+    void load()
+    return ()=>controller.abort()
+  },[debouncedQuery,query])
 
   function handleSearch(q: string) {
     if (!q.trim()) return
@@ -111,22 +106,22 @@ export function SearchSuggestionsPage() {
       {/* Header with live input */}
       <div className="sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 pt-4 pb-3 md:px-6">
         <div className="flex items-center gap-3">
-          <button onClick={goBack} className="md:hidden p-1.5 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 dark:bg-gray-900">
+          <button aria-label="Back" onClick={goBack} className="md:hidden p-1.5 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 dark:bg-gray-900">
             <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
           </button>
-          <div className="flex-1 flex items-center gap-2 bg-gray-100 dark:bg-gray-900 rounded-xl px-3 py-2.5">
+          <div className="min-w-0 flex-1 flex items-center gap-2 bg-gray-100 dark:bg-gray-900 rounded-xl px-3 py-2.5">
             <Search className="w-4 h-4 text-red-500 flex-shrink-0" />
             <input
               ref={inputRef}
               type="text"
               placeholder="Search wholesale products..."
-              className="flex-1 bg-transparent text-sm outline-none text-gray-800 dark:text-gray-200 placeholder:text-gray-400 dark:text-gray-500"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none text-gray-800 dark:text-gray-200 placeholder:text-gray-400 dark:text-gray-500"
               value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && handleSearch(query)}
             />
             {query && (
-              <button onClick={() => setQuery('')}>
+              <button aria-label="Clear search" onClick={() => setQuery('')}>
                 <X className="w-4 h-4 text-gray-400 dark:text-gray-500" />
               </button>
             )}
@@ -270,7 +265,7 @@ export function SearchSuggestionsPage() {
                       <p className="text-sm text-gray-800 dark:text-gray-200 line-clamp-1">{product.name}</p>
                       <p className="text-xs text-gray-400 dark:text-gray-500">{product.category?.name}</p>
                     </div>
-                    <span className="text-sm font-bold text-red-600 flex-shrink-0">{formatPrice(product.basePrice)}</span>
+                    <SuggestionPurchaseTerms quote={product}/>
                   </motion.button>
                 ))}
               </div>

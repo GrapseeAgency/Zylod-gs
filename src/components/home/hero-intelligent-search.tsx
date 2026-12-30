@@ -1,5 +1,7 @@
 'use client'
 
+import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
+import { catalogCardTerms } from '@/lib/search-listing-terms'
 import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
@@ -29,10 +31,9 @@ export { parseWholesaleProductQuery } from '@/lib/wholesale-search-query'
 export type { ParsedProductQuery } from '@/lib/wholesale-search-query'
 
 // Suggestions are actual catalog rows, never hardcoded landing-page fixtures.
-interface SuggestedProduct {
+interface SuggestedProduct extends SuggestionPurchaseQuote {
   id: string
   name: string
-  basePrice: number
   moq: number
   unit: string
   thumbnailUrl: string | null
@@ -152,7 +153,7 @@ export function HeroIntelligentSearch() {
         if (!Array.isArray(data?.data)) throw new Error('Invalid catalog response')
         setSuggestions(data.data.filter((p: any) => p.id && p.name && p.unit &&
           Number.isFinite(p.basePrice) && Number.isFinite(p.moq)).map((p: any) => ({
-          id: p.id, name: p.name, basePrice: p.basePrice, moq: p.moq,
+          id: p.id, name: p.name, moq: p.moq, currency:p.currency, bundleSize:p.bundleSize, purchaseTerms:catalogCardTerms(p),
           unit: p.unit, thumbnailUrl: p.thumbnailUrl ?? p.images?.[0]?.imageUrl ?? null,
           ratingAvg: Number.isFinite(p.ratingAvg) ? p.ratingAvg : 0,
           supplierName: p.supplier?.companyName,
@@ -431,14 +432,8 @@ export function HeroIntelligentSearch() {
                             {highlightMatch(product.name.replace(/\n/g, ' '), parsedQuery.cleanQuery || query)}
                           </p>
                           <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                            <span className="text-[12px] font-bold text-[#E31C3D]">
-                              ৳{product.basePrice.toLocaleString()}{' '}
-                              <span className="text-[10px] text-gray-500 font-normal">/ {product.unit}</span>
-                            </span>
-                            <span className="text-[10px] font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 px-1.5 py-0.5 rounded">
-                              {t("MOQ:")}{" "}{product.moq} {product.unit}
-                            </span>
-                            {product.ratingAvg && (
+                            <SuggestionPurchaseTerms quote={product}/>
+                            {product.ratingAvg>0 && (
                               <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-amber-600">
                                 <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
                                 {product.ratingAvg.toFixed(1)}

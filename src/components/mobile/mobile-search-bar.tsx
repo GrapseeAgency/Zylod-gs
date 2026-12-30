@@ -3,7 +3,7 @@
 import { Search, Camera, QrCode, Package, Factory, Wrench, X, Loader2, ChevronRight, Sparkles, ScanLine, FileText, Mic } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerFooter, DrawerClose } from '@/components/ui/drawer'
 import { Button } from '@/components/ui/button'
 
@@ -14,7 +14,7 @@ interface Suggestion {
   name: string
   subtitle?: string
   category?: string
-  price?: number
+  quote?: SuggestionPurchaseQuote
 }
 
 /* ─── Search tools ─── */
@@ -42,12 +42,12 @@ export function MobileSearchBar() {
   const [isFocused, setIsFocused] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
 
   /* ─── Suggestions state ─── */
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
+  const suggestionRevision=useRef(0)
   const suggestionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const suggestionsRef = useRef<HTMLDivElement>(null)
 
@@ -67,7 +67,8 @@ export function MobileSearchBar() {
   }, [])
 
   /* ─── Fetch suggestions (debounced) ─── */
-  const fetchSuggestions = useCallback(async (searchQuery: string) => {
+  const fetchSuggestions = useCallback(async (searchQuery: string, revision:number) => {
+    if(revision!==suggestionRevision.current)return
     if (!searchQuery || searchQuery.length < 1) {
       setSuggestions([])
       setShowSuggestions(false)
@@ -79,6 +80,7 @@ export function MobileSearchBar() {
       const res = await fetch(`/api/search/suggestions?q=${encodeURIComponent(searchQuery)}&limit=8`)
       if (res.ok) {
         const data = await res.json()
+        if(revision!==suggestionRevision.current)return
         const result: Suggestion[] = []
 
         if (data.data?.fallbackSuggestions?.length > 0) {
@@ -94,7 +96,7 @@ export function MobileSearchBar() {
               id: p.id,
               name: p.name,
               subtitle: p.category?.name,
-              price: p.basePrice,
+              quote: p,
             })
           })
         }
@@ -132,22 +134,27 @@ export function MobileSearchBar() {
         setShowSuggestions(result.length > 0)
       }
     } catch {
+      if(revision!==suggestionRevision.current)return
       // API failed — no suggestions
       setSuggestions([])
       setShowSuggestions(false)
     } finally {
-      setSuggestionsLoading(false)
+      if(revision===suggestionRevision.current)setSuggestionsLoading(false)
     }
   }, [])
 
   /* ─── Handle input change with debounce ─── */
   const handleInputChange = (value: string) => {
+    const revision=++suggestionRevision.current
+    setSuggestions([])
+    setShowSuggestions(false)
+    setSuggestionsLoading(false)
     setQuery(value)
     if (suggestionsTimerRef.current) {
       clearTimeout(suggestionsTimerRef.current)
     }
     suggestionsTimerRef.current = setTimeout(() => {
-      fetchSuggestions(value)
+      fetchSuggestions(value,revision)
     }, 300)
   }
 
@@ -214,7 +221,7 @@ export function MobileSearchBar() {
           {query && (
             <button
               type="button"
-              onClick={() => { setQuery(''); setSuggestions([]); setShowSuggestions(false) }}
+              onClick={() => handleInputChange('')}
               className="p-0.5 mr-1"
             >
               <X className="w-3.5 h-3.5 text-muted-foreground" />
@@ -284,9 +291,7 @@ export function MobileSearchBar() {
                   <p className="text-[10px] text-muted-foreground">{suggestion.subtitle}</p>
                 )}
               </div>
-              {suggestion.price && (
-                <span className="text-xs font-semibold text-primary shrink-0">{formatPrice(suggestion.price)}</span>
-              )}
+              {suggestion.type==='product' && <SuggestionPurchaseTerms quote={suggestion.quote}/>}
               <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
             </button>
           ))}

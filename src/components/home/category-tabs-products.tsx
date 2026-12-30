@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ProductCardSkeleton } from '@/components/shared/loading-skeletons'
 import { useNavigationStore } from '@/store/navigation-store'
+import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
 import { useCurrencyStore } from '@/store/currency-store'
 import {
   Package,
@@ -73,13 +74,13 @@ interface Suggestion {
   name: string
   subtitle?: string
   category?: string
-  price?: number
+  quote?: SuggestionPurchaseQuote
   slug?: string
 }
 
 export function CategoryTabsAndProducts() {
   const { setCurrentPage, navigate } = useNavigationStore()
-  const { formatPrice, currentCurrency } = useCurrencyStore()
+  const { currentCurrency } = useCurrencyStore()
   const [activeSearchTab, setActiveSearchTab] = useState('products')
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<MainProduct[] | null>(null)
@@ -114,6 +115,7 @@ export function CategoryTabsAndProducts() {
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [suggestionsLoading, setSuggestionsLoading] = useState(false)
   const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(-1)
+  const suggestionRevision=useRef(0)
   const suggestionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const suggestionsRef = useRef<HTMLDivElement>(null)
@@ -157,7 +159,8 @@ export function CategoryTabsAndProducts() {
   }, [])
 
   /* ─── Fetch suggestions (debounced) ─── */
-  const fetchSuggestions = useCallback(async (query: string) => {
+  const fetchSuggestions = useCallback(async (query: string, revision:number) => {
+    if(revision!==suggestionRevision.current)return
     if (!query || query.length < 1) {
       setSuggestions([])
       setShowSuggestions(false)
@@ -169,6 +172,7 @@ export function CategoryTabsAndProducts() {
       const res = await fetch(`/api/search/suggestions?q=${encodeURIComponent(query)}&mode=${activeSearchTab}&limit=8`)
       if (res.ok) {
         const data = await res.json()
+        if(revision!==suggestionRevision.current)return
         const result: Suggestion[] = []
 
         // Add fallback suggestions first (always available)
@@ -186,7 +190,7 @@ export function CategoryTabsAndProducts() {
               id: p.id,
               name: p.name,
               subtitle: p.category?.name,
-              price: p.basePrice,
+              quote: p,
               slug: p.slug,
             })
           })
@@ -230,7 +234,7 @@ export function CategoryTabsAndProducts() {
               id: p.id,
               name: p.name,
               subtitle: p.category,
-              price: p.price,
+
             })
           })
         }
@@ -239,6 +243,7 @@ export function CategoryTabsAndProducts() {
         setShowSuggestions(result.length > 0)
       }
     } catch {
+      if(revision!==suggestionRevision.current)return
       // On error, do local matching
       const q = query.toLowerCase()
       const localMatches = products.filter(p =>
@@ -251,16 +256,20 @@ export function CategoryTabsAndProducts() {
         id: p.id,
         name: p.name,
         subtitle: p.category,
-        price: p.price,
+
       }))
       setSuggestions(result)
       setShowSuggestions(result.length > 0)
     }
-    setSuggestionsLoading(false)
+    if(revision===suggestionRevision.current)setSuggestionsLoading(false)
   }, [activeSearchTab, products])
 
   /* ─── Handle search input change with debounce ─── */
   const handleSearchInputChange = (value: string) => {
+    const revision=++suggestionRevision.current
+    setSuggestions([])
+    setShowSuggestions(false)
+    setSuggestionsLoading(false)
     setSearchQuery(value)
     setSelectedSuggestionIndex(-1)
 
@@ -278,7 +287,7 @@ export function CategoryTabsAndProducts() {
 
     // Debounce: 300ms for suggestions
     suggestionsTimerRef.current = setTimeout(() => {
-      fetchSuggestions(value.trim())
+      fetchSuggestions(value.trim(),revision)
     }, 300)
   }
 
@@ -360,7 +369,7 @@ export function CategoryTabsAndProducts() {
 
   /* ─── Clear search results ─── */
   const clearSearch = () => {
-    setSearchQuery('')
+    handleSearchInputChange('')
     setSearchResults(null)
     setSuggestions([])
     setShowSuggestions(false)
@@ -463,7 +472,7 @@ export function CategoryTabsAndProducts() {
                   onClick={() => {
                     setActiveSearchTab(tab.id)
                     setSearchResults(null)
-                    setSearchQuery('')
+                    handleSearchInputChange('')
                     setSuggestions([])
                     setShowSuggestions(false)
                   }}
@@ -551,9 +560,7 @@ export function CategoryTabsAndProducts() {
                           <p className="text-xs text-gray-400 dark:text-gray-500 truncate">{suggestion.subtitle}</p>
                         )}
                       </div>
-                      {suggestion.price && (
-                        <span className="text-sm font-semibold text-red-600 shrink-0">{formatPrice(suggestion.price)}</span>
-                      )}
+                      {suggestion.type==='product' && <SuggestionPurchaseTerms quote={suggestion.quote}/>}
                       <span className="text-[10px] text-gray-300 uppercase shrink-0">{suggestion.type}</span>
                     </button>
                   ))}
