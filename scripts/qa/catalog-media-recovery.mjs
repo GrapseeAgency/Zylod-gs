@@ -65,7 +65,7 @@ export async function prepareCatalogMedia({origin,seller,buyer,admin,categoryId}
   const comparisonItem=await send('/api/supplier/products',seller,{name:'Comparison kg '+randomUUID(),description:'Synthetic commercial comparison',categoryId,unit:'kg',moq:8.25,basePrice:10.5,stockQuantity:20,images:[],variants:[],priceTiers:[{minQty:8,maxQty:9,pricePerUnit:4.5}]})
   await send('/api/admin/products',admin,{productId:comparisonItem.id,action:'approve',reason:'Disposable comparison fixture'},'PATCH')
   await verifyComparisonBuying(origin,p.id,comparisonItem.id)
-  await verifySavedCartTransfer(origin,buyer,p.id)
+  await verifySavedCartTransfer(origin,buyer,p.id,comparisonItem.id)
   await verifyListingVideoLimit({origin,seller,categoryId})
   await verifyCatalogMedia(origin,proof)
   await writeFile(db+'.catalog-proof.json',JSON.stringify(proof),{flag:'wx',mode:0o600})

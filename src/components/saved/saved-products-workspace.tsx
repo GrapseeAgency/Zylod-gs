@@ -12,31 +12,40 @@ type Saved={id:string;productId:string;variantId:string|null;quantity:number;cre
   savedTerms:{purchasingUnit:string|null;variantName:string|null;variantValue:string|null;variantSku:string|null;productSku:string|null;currentUnitPrice:number|null;savedLineGoods:number|null;reason:string|null}}
 type Review={savedItemId:string;productId:string;variantId:string|null;savedQuantity:number;requestedQuantity:number;purchasingUnit:string|null;currentUnitPrice:number|null;
   previousCartQuantity:number;cartQuantity:number;cartLineGoods:number|null;ready:boolean;reason:string|null;reviewKey:string|null}
+type Position={before:string;cursor:string}
 type Receipt={savedItemId:string;productId:string;variantId:string|null;addedQuantity:number;cartQuantity:number;currentUnitPrice:number;cartLineGoods:number}
 export function SavedProductsWorkspace({itemId,detail=false}:{itemId?:string;detail?:boolean}){
   const {navigate,goBack}=useNavigationStore()
   const buyer=useAuthStore(s=>s.user),sync=useCartStore(s=>s.syncWithApi)
   const [rows,setRows]=useState<Saved[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[guest,setGuest]=useState(false)
-  const [limit,setLimit]=useState(20),[sort,setSort]=useState('date'),[draft,setDraft]=useState<Record<string,string>>({})
+  const [next,setNext]=useState<Position|null>(null),[moreBusy,setMoreBusy]=useState(false),paging=useRef(false),generation=useRef(0)
+  const [sort,setSort]=useState('date'),[draft,setDraft]=useState<Record<string,string>>({})
   const [reviews,setReviews]=useState<Record<string,Review|null>>({}),[messages,setMessages]=useState<Record<string,string>>({})
   const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),work=useRef(false)
-  const load=useCallback(async(signal?:AbortSignal)=>{
-    setLoading(true);setError('')
+  const load=useCallback(async(signal?:AbortSignal,pos:Position|null=null)=>{
+    const pass=generation.current,owner=useAuthStore.getState().user?.id
+    const current=()=>!signal?.aborted&&generation.current===pass&&useAuthStore.getState().user?.id===owner
+    if(pos){if(paging.current)return;paging.current=true;setMoreBusy(true)}else{setLoading(true);setNext(null);setRows([])}
+    setError('')
     if(detail&&!itemId){setError('No saved item selected.');setLoading(false);return}
     try{
-      const res=await fetch('/api/save-for-later'+(detail?'/'+encodeURIComponent(itemId!):''),{credentials:'include',signal,cache:'no-store'})
-      if(res.status===401){setGuest(true);setRows([]);return}
+      const res=await fetch('/api/save-for-later'+(detail?'/'+encodeURIComponent(itemId!):'?'+new URLSearchParams({limit:'20',...(pos??{})})),{credentials:'include',signal,cache:'no-store'})
+      if(!current())return
+      if(res.status===401){setGuest(true);setRows([]);setNext(null);return}
       if(!res.ok)throw Error(res.status===404?'This item is no longer saved.':'Could not load saved items. Please retry.')
       const out=await res.json();if(!out.success)throw Error('Could not load saved items. Please retry.')
-      const next:Saved[]=detail?[out.data]:out.data
-      if(!Array.isArray(next)||next.some(r=>!r?.savedTerms))throw Error('Saved item terms are unavailable. Please retry.')
-      setGuest(false);setRows(next);setDraft(Object.fromEntries(next.map(r=>[r.id,String(r.quantity)])))
-      setReviews({});setMessages({});setNotice('')
-    }catch(e){if(!signal?.aborted)setError(e instanceof Error?e.message:'Could not load saved items.')}
-    finally{if(!signal?.aborted)setLoading(false)}
+      const incoming:Saved[]=detail?[out.data]:out.data
+      if(!Array.isArray(incoming)||incoming.some(r=>!r?.savedTerms))throw Error('Saved item terms are unavailable. Please retry.')
+      if(!current())return
+      setGuest(false);setRows(old=>pos?[...old,...incoming.filter(r=>!old.some(x=>x.id===r.id))]:incoming)
+      setNext(!detail&&out.meta?.hasMore&&out.meta.nextCursor&&out.meta.nextBefore?{cursor:out.meta.nextCursor,before:out.meta.nextBefore}:null)
+      const added=Object.fromEntries(incoming.map(r=>[r.id,String(r.quantity)]));setDraft(old=>pos?{...added,...old}:added)
+      if(!pos){setReviews({});setMessages({});setNotice('')}
+    }catch(e){if(current())setError(e instanceof Error?e.message:'Could not load saved items.')}
+    finally{if(current()){if(pos){paging.current=false;setMoreBusy(false)}else setLoading(false)}}
   },[detail,itemId])
-  useEffect(()=>{const c=new AbortController();void load(c.signal);return ()=>c.abort()},[load,buyer?.id])
-  const visible=[...rows].sort((a,b)=>sort==='name'?a.product.name.localeCompare(b.product.name):sort==='price'?(a.savedTerms.currentUnitPrice??Infinity)-(b.savedTerms.currentUnitPrice??Infinity):0).slice(0,limit)
+  useEffect(()=>{const c=new AbortController();generation.current++;paging.current=false;setMoreBusy(false);void load(c.signal);return ()=>{generation.current++;c.abort()}},[load,buyer?.id])
+  const visible=[...rows].sort((a,b)=>sort==='name'?a.product.name.localeCompare(b.product.name):sort==='price'?(a.savedTerms.currentUnitPrice??Infinity)-(b.savedTerms.currentUnitPrice??Infinity):0)
   const say=(id:string,text:string)=>setMessages(old=>({...old,[id]:text}))
   const reviewOne=async(r:Saved)=>{
     const raw=draft[r.id]??String(r.quantity)
@@ -86,10 +95,10 @@ export function SavedProductsWorkspace({itemId,detail=false}:{itemId?:string;det
   return <section className="mx-auto min-h-screen w-full max-w-4xl space-y-4 px-4 py-5 pb-24">
     <header className="flex items-start gap-3"><Button variant="outline" onClick={goBack}>Back</Button><div><h1 className="text-xl font-bold">{detail?'Saved item details':'Saved for later'}</h1>
       <p className="text-sm text-muted-foreground">Review the saved selection against current terms before moving it into your cart. This does not place an order.</p></div></header>
-    {notice&&<p role="status">{notice}</p>}{error&&<div role="alert">{error} <Button variant="outline" onClick={()=>void load()}>Retry</Button></div>}
+    {notice&&<p role="status">{notice}</p>}{error&&<div role="alert">{error} <Button variant="outline" onClick={()=>void load(undefined,next)}>Retry</Button></div>}
     {guest?<div><p>Sign in to see your saved items.</p><Button onClick={()=>navigate('login')}>Sign in</Button></div>:loading?<p>Loading saved items…</p>:<>
-      {!error&&!rows.length&&<div><p>{detail?'This item is no longer on your saved list.':'No saved items.'}</p><Button variant="outline" onClick={()=>navigate('cart')}>Open cart</Button></div>}
-      {!detail&&!!rows.length&&<div className="flex flex-wrap items-center gap-2"><label>Sort <select className="min-h-11 rounded border bg-background" value={sort} onChange={e=>setSort(e.target.value)}><option value="date">Recently saved</option><option value="name">Name</option><option value="price">Current unit price at saved quantity</option></select></label>
+      {!error&&!rows.length&&!next&&<div><p>{detail?'This item is no longer on your saved list.':'No saved items.'}</p><Button variant="outline" onClick={()=>navigate('cart')}>Open cart</Button></div>}
+      {!detail&&!!rows.length&&<div className="flex flex-wrap items-center gap-2"><label>Sort loaded items <select className="min-h-11 rounded border bg-background" value={sort} onChange={e=>setSort(e.target.value)}><option value="date">Recently saved</option><option value="name">Name</option><option value="price">Current unit price at saved quantity</option></select></label>
         <Button variant="outline" disabled={busy} onClick={()=>void execute('review',visible)}>Review shown items ({visible.length})</Button>
         <Button disabled={busy||!reviewedRows.length} onClick={()=>void execute('confirm',reviewedRows)}>Move reviewed items ({reviewedRows.length})</Button></div>}
       <div className="grid gap-3">{visible.map(r=>{const t=r.savedTerms,rev=reviews[r.id],active=r.product.isActive&&r.product.isApproved
@@ -111,7 +120,8 @@ export function SavedProductsWorkspace({itemId,detail=false}:{itemId?:string;det
             <Button variant="ghost" disabled={busy} onClick={()=>void execute('remove',[r])}>Remove saved item</Button>
           </div></article>
       })}</div>
-      {rows.length>visible.length&&<Button variant="outline" onClick={()=>setLimit(n=>n+20)}>Show more saved items</Button>}
+      {next&&<Button variant="outline" disabled={busy||moreBusy} onClick={()=>void load(undefined,next)}>{moreBusy?'Loading more…':'Show more saved items'}</Button>}
+      {!detail&&!!rows.length&&<p className="text-xs text-muted-foreground">{rows.length} saved items loaded{next?' · More available':''}. Sorting and review apply to loaded items.</p>}
       {!!rows.length&&<Button variant="outline" onClick={()=>navigate('cart')}>Open cart</Button>}
     </>}
   </section>

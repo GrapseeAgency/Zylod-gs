@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 // Existing isolated catalog recovery fixture supplies an approved 12-piece pack at BDT 74.50.
-export async function verifySavedCartTransfer(origin,buyer,productId){
+export async function verifySavedCartTransfer(origin,buyer,productId,secondProductId){
   const b=new URL(origin);assert(process.env.ZYLOD_QA_DISPOSABLE_DB==='1'&&b.protocol==='http:'&&['127.0.0.1','localhost'].includes(b.hostname))
   const call=async(path,method='GET',body,status=200)=>{
     const r=await fetch(b.origin+path,{method,headers:{Authorization:'Bearer '+buyer,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)})
@@ -30,6 +30,17 @@ export async function verifySavedCartTransfer(origin,buyer,productId){
   const saved=(await call('/api/save-for-later/'+returned[0].data.savedItemId)).data
   assert.equal(saved.productId,productId);assert.equal(saved.quantity,back.cartQuantity);assert.equal(saved.variantId,null)
   const stillSaved=await call(reverse,'POST',confirm);assert(stillSaved.replayed);assert.equal(stillSaved.data.savedItemId,saved.id)
+  if(secondProductId){
+    const sibling=(await call('/api/save-for-later','POST',{productId:secondProductId,quantity:2})).data
+    const first=await call('/api/save-for-later?limit=1')
+    assert.equal(first.data.length,1);assert(first.meta.hasMore&&first.meta.nextCursor&&first.meta.nextBefore)
+    const cursor=first.data[0].id;assert.equal(first.meta.nextCursor,cursor)
+    await call('/api/save-for-later/'+cursor,'DELETE')
+    const next=await call('/api/save-for-later?'+new URLSearchParams({limit:'1',cursor,before:first.meta.nextBefore}))
+    assert.equal(next.data.length,1);assert.equal(next.data[0].id,cursor===sibling.id?saved.id:sibling.id);assert.equal(next.meta.hasMore,false)
+    await call('/api/save-for-later?limit=20&cursor=only','GET',undefined,400)
+    console.log('PASS saved shelf cursor resolves exact next item even after deleting its original boundary')
+  }
   console.log('PASS cart to shelf preserves the exact pack, one durable receipt and one saved line')
   console.log('PASS saved exact pack/quantity, explicit revised quantity, concurrent move and durable identical receipt without double addition')
 }

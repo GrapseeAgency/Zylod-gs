@@ -17,17 +17,17 @@ export async function GET(request: NextRequest) {
   try {
     const userId = auth.user.id
 
-    const items = await db.savedForLater.findMany({
-      where: { userId },
-      include:{product:savedProduct},
-      orderBy: [{createdAt:'desc'},{id:'desc'}],
-    })
-
-    return NextResponse.json({
-      success: true,
-      data: items.map(projectSaved),
-      meta: { count: items.length },
-    })
+    const q=request.nextUrl.searchParams,raw=q.get('limit'),before=q.get('before'),cursor=q.get('cursor')
+    const bounded=raw!==null||before!==null||cursor!==null
+    const limit=raw===null?20:Number(raw),when=before?new Date(before):null
+    if(bounded&&(!Number.isSafeInteger(limit)||limit<1||limit>50||(before===null)!==(cursor===null)||(cursor!==null&&(!cursor.trim()||cursor.length>160||!when||!Number.isFinite(when.getTime())))))
+      return NextResponse.json({error:'Use 1–50 items and a complete saved-list position.'},{status:400})
+    const where={userId,...(when&&cursor?{OR:[{createdAt:{lt:when}},{createdAt:when,id:{lt:cursor}}]}:{})}
+    const items=await db.savedForLater.findMany({where,include:{product:savedProduct},orderBy:[{createdAt:'desc'},{id:'desc'}],...(bounded?{take:limit+1}:{})})
+    const more=bounded&&items.length>limit;if(more)items.pop()
+    const last=items.at(-1)
+    return NextResponse.json({success:true,data:items.map(projectSaved),meta:{count:items.length,...(bounded?{hasMore:more,
+      nextCursor:more&&last?last.id:null,nextBefore:more&&last?last.createdAt.toISOString():null}:{})}})
   } catch (error) {
     console.error('SaveForLater GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
