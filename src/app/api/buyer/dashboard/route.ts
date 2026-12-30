@@ -1,3 +1,4 @@
+import { buyerDashboardFinances } from '@/lib/buyer-dashboard-finances'
 import { followedSupplierWindow } from '@/lib/followed-supplier-window'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -16,25 +17,16 @@ export async function GET(request: NextRequest) {
 
   try {
     const userId = auth.user.id
-    const now = new Date()
-    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1)
 
     const [
-      ordersCount,
-      totalSpentAgg,
-      activeOrdersCount,
+      finances,
       recentOrders,
       wishlistCount,
       wishlistItems,
       favoriteSuppliersRaw,
       recentSearches,
-      spendingByMonth,
-      couponSavings,
-      boundCouponSavings,
     ] = await Promise.all([
-      db.orders.count({ where: { buyerId: userId } }),
-      db.orders.aggregate({ where: { buyerId: userId }, _sum: { totalAmount: true } }),
-      db.orders.count({ where: { buyerId: userId, paymentStatus: 'unpaid' } }),
+      buyerDashboardFinances(userId),
       db.orders.findMany({
         where: { buyerId: userId },
         orderBy: { placedAt: 'desc' },
@@ -86,42 +78,12 @@ export async function GET(request: NextRequest) {
         take: 6,
         select: { id: true, query: true, createdAt: true },
       }),
-      db.orders.findMany({
-        where: { buyerId: userId, placedAt: { gte: sixMonthsAgo } },
-        select: { placedAt: true, totalAmount: true },
-      }),
-      db.userCoupons.aggregate({
-        where: { userId, status: 'used' },
-        _sum: { savingsBDT: true },
-        _count: { _all: true },
-      }),
-      // Task 143: earned bound vouchers (points redemption) live in the
-      // coupons table — used ones are single-use rows with usedCount ≥ 1.
-      // Face-value savings convention matches the userCoupons stat above.
-      db.coupons.aggregate({
-        where: { userId, usageLimit: { not: null }, usedCount: { gte: 1 } },
-        _sum: { discountPercent: true },
-        _count: { _all: true },
-      }),
     ])
 
     // Who the buyer follows is an explicit relationship, not a guess based on orders.
     const favoriteSuppliers=favoriteSuppliersRaw.items.map(s=>({id:s.id,name:s.name,
       location:[...new Set([s.city,s.district].filter(Boolean))].join(', '),rating:s.rating??0,
       orderCount:s.orderCount,available:s.available}))
-
-    // Spending chart (6 months)
-    const monthLabels: string[] = []
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-      monthLabels.push(d.toLocaleString('en-US', { month: 'short' }))
-    }
-    const spendingTally = new Array(6).fill(0)
-    for (const o of spendingByMonth) {
-      const mIdx = (o.placedAt.getFullYear() - sixMonthsAgo.getFullYear()) * 12 + (o.placedAt.getMonth() - sixMonthsAgo.getMonth())
-      if (mIdx >= 0 && mIdx < 6) spendingTally[mIdx] += o.totalAmount
-    }
-    const spendingData = monthLabels.map((month, i) => ({ month, amount: Math.round(spendingTally[i]) }))
 
     // Recent activity
     const recentActivity: { type: string; text: string; time: string }[] = []
@@ -136,13 +98,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        stats: {
-          totalOrders: ordersCount,
-          totalSpentBDT: totalSpentAgg._sum.totalAmount || 0,
-          activeOrders: activeOrdersCount,
-          wishlistCount,
-          totalSavingsBDT: (couponSavings._sum.savingsBDT || 0) + (boundCouponSavings._sum.discountPercent || 0),
-        },
+        ...finances,
+        stats: { ...finances.stats, wishlistCount },
         recentOrders: recentOrders.map((o) => ({
           id: o.id,
           orderNumber: o.orderNumber,
@@ -155,7 +112,6 @@ export async function GET(request: NextRequest) {
           supplier: o.subOrders[0]?.items[0]?.product.supplier?.companyName || 'Supplier',
           thumbnailUrl: o.subOrders[0]?.items[0]?.product.images[0]?.imageUrl || null,
         })),
-        spendingData,
         favoriteSuppliers,
         wishlistItems: wishlistItems.map((w) => ({
           id: w.id,
@@ -171,7 +127,6 @@ export async function GET(request: NextRequest) {
           query: s.query,
           date: s.createdAt.toISOString(),
         })),
-        couponSavings: couponSavings._count._all,
         recentActivity,
       },
     })

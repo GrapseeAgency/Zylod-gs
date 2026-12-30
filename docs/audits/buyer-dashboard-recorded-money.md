@@ -1,0 +1,17 @@
+# Buyer dashboard: booked amounts are not money received
+
+## Reproduction and scope
+
+In a disposable SQLite fixture the dashboard reported ৳1,955.67 as buyer spend, although the four orders included a ৳950 unpaid order and a historical paid marker with no payment row. The old six monthly bars summed to ৳985 (order placement dates, whole taka); the “6-month” footer reused the all-time order value. Used voucher percentages and face values were also added as if each one were realized taka savings.
+
+GET /api/buyer/dashboard preserves the legacy numeric shapes. totalSpentBDT and spendingData[].amount now mean **net recorded order payments**: successful payment rows minus processed return refunds and separately recorded cancellation refunds. A transfer backing a return refund, or its funding allocations, is not another refund. No external payment receipt, newly incurred liability or settlement is inferred. The money object explicitly separates gross, refunds, pending payment entries (never cash received), and current stored order totals (not merchandise-only or the original pre-cancellation price). A paid/refunded marker without a success row is counted separately instead of being treated as money received. The order statement remains the place to check an individual balance.
+
+Monthly rows and footer cover the current and five previous calendar months in Dhaka. Payment records use paidAt. Return refunds use their recording timestamp, cancellation transfers their recorded settlement date. Undated successful payments appear explicitly in the all-time figures only. Dashboard monetary buckets preserve per-order rounding across periods for old sub-poisha entries. A month can be negative.
+
+Active orders count an order once if **any** shipment awaits delivery. Paid open shipments count; a cancelled/unpaid terminal shipment does not. Coupon savings represent reductions to goods and freight actually recorded at original ordinary checkout, not cash received or rewards at face value. Only a successfully filed receipt bound to the same order with recognizable coupon fields is comparable. The API exposes the coverage count; older or unsupported receipts remain unknown.
+
+## Repeatable local proof
+
+Create a fresh /tmp/zylod-buyer-dashboard-money-<id>.sqlite with Prisma db push --skip-generate, set DATABASE_URL and ZYLOD_QA_DISPOSABLE_DB=1, run scripts/qa/buyer-dashboard-money-fixture.mjs with Bun, then run scripts/qa/buyer-dashboard-money-browser.py against a loopback Next instance with that database. CHROMIUM_BINARY may point to a local compatible Chromium binary. The browser is restricted to local document/API access; no production data, orders, money movement, external provider or deployment is involved.
+
+The two buyers’ evidence is separate. The main fixture has ৳90.58 successfully recorded, ৳21.24 refunded and ৳16.07 pending: ৳69.34 net overall, but only ৳26.14 for the six calendar months. The test checks a 1ms Dhaka month boundary, undated ৳3.09, negative months, and two applied coupon reductions of ৳4.33 and ৳2.22 instead of ৳120 face value. The API figures are compared with the four individual order statements. The signed-in buyer reaches real orders by keyboard from the dashboard at 320/360/768/1440 widths in English and Bangla. Financial source rows must remain byte-for-byte equal after the exercise. This is scoped web evidence, not native or live financial acceptance.

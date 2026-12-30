@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useEffect, useState, useRef } from 'react'
+import React, { useEffect, useState } from 'react'
+import {BuyerDashboardMoney,useMoneyWords,type BuyerMoney,type BuyerMonth} from './buyer-dashboard-money'
 import { useWebLocale } from '@/lib/web-locale'
 import { motion } from 'framer-motion'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -18,43 +19,18 @@ import {
   ArrowRight, MapPin, Award, BarChart3, Truck, Tag, Search, FileText,
   ChevronRight, Percent, Wallet, MessageCircleQuestion,
 } from 'lucide-react'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 
 // ─── Types ────────────────────────────────────────────────────
 interface DashboardData {
   stats: { totalOrders: number; totalSpentBDT: number; activeOrders: number; wishlistCount: number; totalSavingsBDT: number }
   recentOrders: { id: string; orderNumber: string; date: string; status: string; paymentStatus: string; totalAmount: number; itemCount: number; summary: string; supplier: string; thumbnailUrl: string | null }[]
-  spendingData: { month: string; amount: number }[]
+  money: BuyerMoney
+  spendingData: BuyerMonth[]
   favoriteSuppliers: { id: string; name: string; location: string; rating: number; orderCount: number; available?:boolean }[]
   wishlistItems: { id: string; productId: string; name: string; price: number; moq: number; supplier: string; thumbnailUrl: string | null }[]
   recentSearches: { id: string; query: string; date: string }[]
   couponSavings: number
   recentActivity: { type: string; text: string; time: string }[]
-}
-
-// ─── Animated Counter Hook ────────────────────────────────────
-function useAnimatedCounter(target: number, duration = 1200) {
-  const [count, setCount] = useState(0)
-  const ref = useRef<number>(0)
-  useEffect(() => {
-    let start = 0
-    const step = target / (duration / 16)
-    const timer = setInterval(() => {
-      start += step
-      if (start >= target) { setCount(target); clearInterval(timer) }
-      else { setCount(Math.floor(start)) }
-    }, 16)
-    ref.current = target
-    return () => clearInterval(timer)
-  }, [target, duration])
-  return count
-}
-
-function AnimatedStat({ value, isCurrency = false }: { value: number; isCurrency?: boolean }) {
-  const animated = useAnimatedCounter(value)
-  const { formatPrice } = useCurrencyStore()
-  if (isCurrency) return <span>{formatPrice(value)}</span>
-  return <span>{animated.toLocaleString('en-BD')}</span>
 }
 
 function timeAgo(iso: string): string {
@@ -90,6 +66,7 @@ const getStatusColor = (status: string) => {
 // ─── Component ────────────────────────────────────────────────
 export default function BuyerDashboardPage() {
   const { t }=useWebLocale()
+  const {word,amount,number}=useMoneyWords()
   const { navigate } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
   const { token, isAuthenticated, user } = useAuthStore()
@@ -111,10 +88,10 @@ export default function BuyerDashboardPage() {
   },[token,isAuthenticated,user?.id,user?.userType,retry])
 
   const stats = data ? [
-    { title: 'Total Orders', value: data.stats.totalOrders, icon: ShoppingCart, color: 'text-primary', bg: 'bg-red-50' },
-    { title: 'Total Spent', value: data.stats.totalSpentBDT, isCurrency: true, icon: CreditCard, color: 'text-primary', bg: 'bg-red-50' },
-    { title: 'Pending Deliveries', value: data.stats.activeOrders, icon: Truck, color: 'text-amber-600', bg: 'bg-amber-50' },
-    { title: 'Saved Amount', value: data.stats.totalSavingsBDT, isCurrency: true, icon: Percent, color: 'text-green-600', bg: 'bg-green-50' },
+    { title: t('Total Orders'), value: data.stats.totalOrders, icon: ShoppingCart, color: 'text-primary', bg: 'bg-red-50' },
+    { title: word('Net recorded payments','নথিভুক্ত নিট পেমেন্ট'), value: data.stats.totalSpentBDT, isCurrency: true, icon: CreditCard, color: 'text-primary', bg: 'bg-red-50' },
+    { title: word('Orders awaiting delivery','ডেলিভারির অপেক্ষায় অর্ডার'), value: data.stats.activeOrders, icon: Truck, color: 'text-amber-600', bg: 'bg-amber-50' },
+    { title: word('Recorded coupon discounts','নথিভুক্ত কুপন ছাড়'), value: data.stats.totalSavingsBDT, isCurrency: true, icon: Percent, color: 'text-green-600', bg: 'bg-green-50' },
   ] : []
 
   const activityIcon = (type: string) => {
@@ -172,7 +149,7 @@ export default function BuyerDashboardPage() {
           [1, 2, 3, 4].map(i => <Skeleton key={i} className="h-32 rounded-xl" />)
         ) : (
           stats.map((stat, index) => (
-            <motion.div key={t(stat.title)} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.1 }}>
+            <motion.div key={stat.title} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.1 }}>
               <Card className="hover:shadow-md transition-shadow border-red-100">
                 <CardContent className="p-6">
                   <div className="flex items-center justify-between mb-3">
@@ -181,9 +158,9 @@ export default function BuyerDashboardPage() {
                     </div>
                   </div>
                   <p className="text-2xl font-bold">
-                    {stat.isCurrency ? formatPrice(stat.value) : <AnimatedStat value={stat.value} />}
+                    {stat.isCurrency ? amount(stat.value) : number(stat.value)}
                   </p>
-                  <p className="text-sm text-muted-foreground mt-1">{t(stat.title)}</p>
+                  <p className="text-sm text-muted-foreground mt-1">{stat.title}</p>
                 </CardContent>
               </Card>
             </motion.div>
@@ -212,62 +189,8 @@ export default function BuyerDashboardPage() {
         ))}
       </div>
 
-      {/* Spending Overview & Savings */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-2 border-red-100">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle className="flex items-center gap-2"><BarChart3 className="h-5 w-5 text-primary" />{" "}{t("Monthly Spending")}</CardTitle>
-              <Button size="sm" variant="outline" className="min-h-11 border-primary text-primary hover:bg-red-50" onClick={() => navigate('buyer-credit')}>{t("View Details")}</Button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {loading ? (
-              <Skeleton className="h-[220px]" />
-            ) : (
-              <>
-                <div className="h-[220px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={data?.spendingData ?? []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                      <XAxis dataKey="month" stroke="#999" fontSize={12} />
-                      <YAxis stroke="#999" fontSize={12} tickFormatter={(v) => formatPrice(v)} />
-                      <Tooltip formatter={(value: number) => [formatPrice(value), 'Spending']} contentStyle={{ borderRadius: '8px', border: '1px solid #E5393520' }} />
-                      <Bar dataKey="amount" fill="#E53935" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="mt-4 pt-4 border-t flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">{t("Total 6-month spending")}</span>
-                  <span className="text-lg font-bold text-primary">{formatPrice(data?.stats.totalSpentBDT ?? 0)}</span>
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="border-red-100">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2"><Wallet className="h-5 w-5 text-primary" />{" "}{t("Savings")}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {loading ? (
-              <Skeleton className="h-32 rounded-xl" />
-            ) : (
-              <div className="text-center mb-4 p-4 bg-gradient-to-br from-red-50 to-green-50 rounded-xl">
-                <p className="text-xs text-muted-foreground">{t("Total Coupon Savings")}</p>
-                <p className="text-3xl font-bold text-green-600">
-                  <AnimatedStat value={data?.stats.totalSavingsBDT ?? 0} isCurrency />
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">{data?.couponSavings ?? 0}{" "}{t("coupons redeemed")}</p>
-              </div>
-            )}
-            <Button variant="outline" size="sm" className="w-full border-primary text-primary hover:bg-red-50" onClick={() => navigate('coupons')}>
-              {t("View All Coupons & Deals")}
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      {loading ? <Skeleton className="h-64 rounded-xl" /> : data && <BuyerDashboardMoney money={data.money} months={data.spendingData}
+        savings={data.stats.totalSavingsBDT} savedOrders={data.couponSavings} onOrders={()=>navigate('orders')} onCoupons={()=>navigate('coupons')} />}
 
       {/* Recent Orders */}
       <Card className="border-red-100">
@@ -301,7 +224,7 @@ export default function BuyerDashboardPage() {
                       <td className="px-3 text-sm font-medium"><button type="button" onClick={()=>navigate('order-detail',{orderId:order.id})} className="min-h-11 text-primary text-left whitespace-nowrap rounded focus-visible:outline-2 focus-visible:outline-primary" aria-label={`${t("View order")} ${order.orderNumber}`}>{order.orderNumber}</button></td>
                       <td className="py-3 px-3 text-sm">{order.supplier}</td>
                       <td className="py-3 px-3 text-sm max-w-[200px] truncate">{order.summary}</td>
-                      <td className="py-3 px-3 text-sm font-medium">{formatPrice(order.totalAmount)}</td>
+                      <td className="py-3 px-3 text-sm font-medium">{amount(order.totalAmount)}</td>
                       <td className="py-3 px-3">
                         <Badge className={`text-xs border ${getStatusColor(order.paymentStatus)}`}>{t(order.paymentStatus)}</Badge>
                       </td>
