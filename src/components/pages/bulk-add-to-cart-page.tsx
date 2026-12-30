@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 import { reviewedPurchaseUnitLabel } from '@/lib/purchase-basis-precondition'
-import type {SampleItem} from '@/lib/sample-request-terms'
+import {parseReviewedSampleItem,type SampleItem} from '@/lib/sample-request-terms'
 import type { CatalogCardTerms } from '@/lib/search-listing-terms'
 import { readBulkWishlistReceipt, type BulkCartResult } from '@/lib/bulk-wishlist-receipt'
 
@@ -18,6 +18,17 @@ type Product={reviewedItem:SampleItem|null;currency:string;id:string;name:string
 type Entry={id:string;product:Product}
 type Draft={quantity:string;optionId:string}
 type Position={cursor:string;before:string}
+type Frozen={wishlistItemId:string;productId:string;variantId:string|null;quantity:number;expectedItem:SampleItem;expectedUnitPrice:number;expectedCurrency:'BDT'}
+type Filing={buyerId:string;key:string;items:Frozen[]}
+const storageKey=(id:string)=>'zylod:bulk-wishlist:pending:v1:'+id
+function pendingFiling(id:string):Filing|null{
+  const raw=sessionStorage.getItem(storageKey(id));if(!raw)return null
+  const f=JSON.parse(raw)
+  if(f?.buyerId!==id||typeof f.key!=='string'||!/^[-A-Za-z0-9_]{16,100}$/.test(f.key)||!Array.isArray(f.items)||!f.items.length||f.items.length>50||
+     !f.items.every((x:Frozen)=>typeof x?.wishlistItemId==='string'&&!!x.wishlistItemId&&typeof x.productId==='string'&&x.expectedCurrency==='BDT'&&x.expectedUnitPrice>0&&
+       exactPurchaseQuantity(x.quantity)!==null&&parseReviewedSampleItem(x.expectedItem)?.productId===x.productId&&x.expectedItem.variantId===x.variantId))throw Error('Unreadable pending cart action.')
+  return f as Filing
+}
 
 function review(p:Product,d:Draft){
   const qty=exactPurchaseQuantity(d.quantity),option=p.buyingOptions.find(v=>v.id===d.optionId),unit=reviewedPurchaseUnitLabel(p)
@@ -42,7 +53,9 @@ export function BulkAddToCartPage(){
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[sending,setSending]=useState(false)
   const [report,setReport]=useState<BulkCartResult[]>([]),[cartTotal,setCartTotal]=useState<number|null>(null)
   const [stale,setStale]=useState<string[]>([])
-  const [ambiguous,setAmbiguous]=useState(false)
+  const [filing,setFiling]=useState<Filing|null>(null),[missing,setMissing]=useState(false),[locked,setLocked]=useState(false)
+  const [names,setNames]=useState<Record<string,string>>({}),[recovered,setRecovered]=useState(false)
+  const ambiguous=!!filing||locked
   const busy=useRef(false)
   const load=useCallback(async(pos:Position|null,signal?:AbortSignal)=>{
     setLoading(true);setError('')
@@ -59,8 +72,11 @@ export function BulkAddToCartPage(){
     }catch{if(!signal?.aborted)setError('Could not load your wishlist. Try again.')}
     finally{if(!signal?.aborted)setLoading(false)}
   },[])
-  useEffect(()=>{const co=new AbortController();setRows([]);setDrafts({});setChosen([]);setNext(null);setReport([]);setCartTotal(null);setAmbiguous(false);setStale([])
-    if(signed&&buyer?.id&&buyer.userType==='buyer')void load(null,co.signal);else setLoading(false)
+  useEffect(()=>{const co=new AbortController();setRows([]);setDrafts({});setChosen([]);setNext(null);setReport([]);setCartTotal(null);setFiling(null);setMissing(false);setLocked(false);setRecovered(false);setNames({});setStale([])
+    if(signed&&buyer?.id&&buyer.userType==='buyer'){
+      try{setFiling(pendingFiling(buyer.id))}catch{setLocked(true);setError('The original pending cart request cannot be read in this tab. Check your cart before taking any further action.')}
+      void load(null,co.signal)
+    }else setLoading(false)
     return ()=>co.abort()
   },[buyer?.id,buyer?.userType,signed,load])
   const selected=rows.filter(r=>chosen.includes(r.id)),input=(r:Entry)=>drafts[r.id]??{quantity:String(r.product.moq),optionId:''}
@@ -82,35 +98,54 @@ export function BulkAddToCartPage(){
     }catch{setError('Could not refresh this saved product. Its previous terms cannot be submitted.')}
     finally{busy.current=false;setSending(false)}
   }
-  const submit=async()=>{
-    if(busy.current||ambiguous||!valid||!selected.length||selected.length>50)return
-    busy.current=true;setSending(true);setError('');setReport([]);setCartTotal(null)
+  const send=async(f:Filing,mode:'new'|'lookup'|'retry')=>{
+    if(busy.current||useAuthStore.getState().user?.id!==f.buyerId)return
+    busy.current=true;setSending(true);setError('');setReport([]);setCartTotal(null);setRecovered(false)
     try{
-      const entries=selected.map((r,i)=>({wishlistItemId:r.id,productId:r.product.id,variantId:reviewed[i].option?.id??null,quantity:reviewed[i].qty,expectedItem:reviewed[i].option?.reviewedItem??r.product.reviewedItem,expectedUnitPrice:reviewed[i].price,expectedCurrency:'BDT'}))
-      const res=await fetch('/api/cart/bulk',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:entries})})
+      const res=await fetch('/api/cart/bulk',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':f.key},
+        body:JSON.stringify(mode==='lookup'?{items:f.items,recoverOnly:true}:{items:f.items})})
       const out=await res.json().catch(()=>null)
+      if(useAuthStore.getState().user?.id!==f.buyerId)return
       if(!res.ok){
-        if(res.status>=500)throw Error('ambiguous')
-        setError(out?.error||'The cart did not accept this request.');return
+        if(mode==='lookup'&&res.status===409&&out?.code==='bulk_cart_filing_not_found'){setMissing(true);setError('No recorded receipt yet. Nothing was added by this check. You can retry the original reviewed lines using the same key.');return}
+        if(res.status===400&&mode==='new'){sessionStorage.removeItem(storageKey(f.buyerId));setFiling(null);setError(out?.error||'The reviewed request was not accepted.');return}
+        throw Error()
       }
-      const receipt=readBulkWishlistReceipt(out,entries)
-      if(!receipt)throw Error('ambiguous')
-      const {results}=receipt
-      setReport(results);setCartTotal(receipt.total)
-      setStale(old=>[...new Set([...old,...selected.filter((_,i)=>results[i].reviewChanged).map(v=>v.id)])])
-      setChosen(selected.filter((_,i)=>results[i].status==='rejected').map(r=>r.id))
-      if(buyer?.id)void useCartStore.getState().syncWithApi(buyer.id)
-    }catch{setAmbiguous(true);setError('The cart response was not confirmed. Open your cart before submitting again to avoid adding the same goods twice.')}
-    finally{busy.current=false;setSending(false)}
+      const receipt=readBulkWishlistReceipt(out,f.items,true);if(!receipt)throw Error()
+      setNames(Object.fromEntries(f.items.map(x=>[x.productId,x.expectedItem.productName])))
+      setReport(receipt.results);setCartTotal(receipt.total);setRecovered(out.replayed===true)
+      setChosen(f.items.filter((_,i)=>receipt.results[i].status==='rejected').map(x=>x.wishlistItemId))
+      setDrafts(old=>({...old,...Object.fromEntries(f.items.filter((_,i)=>receipt.results[i].status==='rejected').map(x=>[x.wishlistItemId,{quantity:String(x.quantity),optionId:x.variantId??''}]))}))
+      setStale(old=>[...new Set([...old,...f.items.filter((_,i)=>receipt.results[i].reviewChanged).map(x=>x.wishlistItemId)])])
+      sessionStorage.removeItem(storageKey(f.buyerId));setFiling(null);setMissing(false)
+      void useCartStore.getState().syncWithApi(f.buyerId)
+    }catch{
+      setError('The original cart response was not confirmed. Check its receipt before adding anything else.')
+    }finally{busy.current=false;setSending(false)}
+  }
+  const submit=()=>{
+    if(busy.current||ambiguous||!valid||!selected.length||selected.length>50||!buyer?.id)return
+    const items=selected.map((r,i)=>({wishlistItemId:r.id,productId:r.product.id,variantId:reviewed[i].option?.id??null,quantity:reviewed[i].qty!,
+      expectedItem:(reviewed[i].option?.reviewedItem??r.product.reviewedItem)!,expectedUnitPrice:reviewed[i].price!,expectedCurrency:'BDT' as const}))
+    try{
+      const prior=pendingFiling(buyer.id);if(prior){setFiling(prior);return}
+      const f:Filing={buyerId:buyer.id,key:crypto.randomUUID(),items}
+      sessionStorage.setItem(storageKey(buyer.id),JSON.stringify(f));setFiling(f);setMissing(false);void send(f,'new')
+    }catch{setLocked(true);setError('This tab cannot safely retain the receipt key. No cart request was sent.')}
   }
   return <section className="mx-auto min-h-screen w-full max-w-5xl space-y-4 px-4 py-5 pb-24">
     <header className="flex items-start gap-3"><Button variant="outline" onClick={goBack}>Back</Button><div><h1 className="text-xl font-bold">Bulk add from wishlist</h1>
       <p className="text-sm text-muted-foreground">Set exact quantities and options for up to 50 saved products per request. Nothing is ordered or paid here.</p></div></header>
     {!signed||buyer?.userType!=='buyer'?<div><p>Sign in as a buyer to use your saved products.</p><Button onClick={()=>navigate('login')}>Sign in</Button></div>:<>
+      {locked&&<p role="status">This tab cannot recover its pending cart request. Open your cart to check its current contents.</p>}
+      {filing&&<div className="space-y-2 rounded-xl border p-4"><h2 className="font-semibold">Original cart request</h2><p>These exact lines are saved in this tab until their receipt is confirmed. Checking a receipt cannot add goods.</p>
+        <ul>{filing.items.map(x=><li key={x.wishlistItemId} className="break-words">{x.expectedItem.productName}{x.expectedItem.variantId?' · '+[x.expectedItem.variantName,x.expectedItem.variantValue].filter(Boolean).join(': '):''}: {x.quantity} {reviewedPurchaseUnitLabel({unit:x.expectedItem.baseUnit,bundleSize:x.expectedItem.bundleSize})} at {formatSettlementBdt(x.expectedUnitPrice)}</li>)}</ul>
+        <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={sending} onClick={()=>void send(filing,'lookup')}>Check original receipt</Button>
+        {missing&&<Button disabled={sending} onClick={()=>void send(filing,'retry')}>Retry original request with same key</Button>}</div></div>}
       {error&&<p role="alert" className="rounded border p-3">{error}</p>}
       {!rows.length&&!loading&&!error&&<p>No saved products yet.</p>}
       {!!rows.length&&<div className="flex flex-wrap gap-2"><Button variant="outline" disabled={sending||ambiguous} onClick={()=>setChosen(rows.filter(r=>r.product.purchaseTerms?.available).slice(0,50).map(r=>r.id))}>Select available loaded items (up to 50)</Button>
-        <Button variant="ghost" disabled={sending} onClick={()=>setChosen([])}>Clear selection</Button></div>}
+        <Button variant="ghost" disabled={sending||ambiguous} onClick={()=>setChosen([])}>Clear selection</Button></div>}
       <div className="grid gap-3 md:grid-cols-2">{rows.map(r=>{
         const p=r.product,d=input(r),v=review(p,d),unavailable=!p.purchaseTerms?.available
         return <article key={r.id} className="min-w-0 space-y-2 rounded-xl border bg-card p-4">
@@ -127,7 +162,7 @@ export function BulkAddToCartPage(){
       {!!rows.length&&<div className="space-y-2 rounded-xl border bg-card p-4"><h2 className="font-semibold">Selected goods estimate: {valid?formatSettlementBdt(sum):'Unavailable'}</h2>
         <p className="text-sm text-muted-foreground">For these requested quantities as separate lines, before delivery. Existing cart lines are merged and re-priced by the server.</p>
         <Button disabled={sending||!selected.length||!valid||ambiguous} onClick={()=>void submit()}>{sending?'Adding…':'Add selected to cart'} ({selected.length})</Button></div>}
-      {!!report.length&&<div role="status" className="space-y-2 rounded-xl border p-4"><h2 className="font-semibold">Cart results</h2><ul>{report.map((v,i)=><li key={i}>{rows.find(r=>r.product.id===v.productId)?.product.name}: {v.status}{v.status==='rejected'?' · '+(v.reason??'Not added'):' · cart quantity '+v.quantity}</li>)}</ul>{cartTotal!==null&&<p>Confirmed cart goods subtotal: {formatSettlementBdt(cartTotal)}</p>}{cartTotal===null&&<p>A complete priced cart subtotal is unavailable. Review your cart.</p>}</div>}
+      {!!report.length&&<div role="status" className="space-y-2 rounded-xl border p-4"><h2 className="font-semibold">Cart results</h2><ul>{report.map((v,i)=><li key={i}>{names[v.productId]??rows.find(r=>r.product.id===v.productId)?.product.name??v.productId}: {v.status}{v.status==='rejected'?' · '+(v.reason??'Not added'):' · cart quantity '+v.quantity}{v.quoteAtAdd&&<p>At the time of this addition: {formatSettlementBdt(v.quoteAtAdd.unitPrice)} / {reviewedPurchaseUnitLabel(v.quoteAtAdd)} · {formatSettlementBdt(v.quoteAtAdd.lineTotal)} for the resulting line.</p>}</li>)}</ul>{cartTotal!==null&&<p>Confirmed cart goods subtotal: {formatSettlementBdt(cartTotal)}</p>}{cartTotal===null&&<p>{recovered?'Original receipt recovered. No items were added again. Open your cart for its current total.':'A complete priced cart subtotal is unavailable. Review your cart.'}</p>}</div>}
       {(ambiguous||!!report.length)&&<Button variant="outline" onClick={()=>navigate('cart')}>Open cart</Button>}
     </>}
   </section>
