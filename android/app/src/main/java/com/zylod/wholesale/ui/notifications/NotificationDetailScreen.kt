@@ -34,6 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +92,7 @@ interface NotificationDetailApi {
     @GET("api/notifications/{id}")
     suspend fun detail(@Path("id") id: String): Response<NotificationDetailEnvelope>
 
+    @GET("api/samples") suspend fun buyerSample(@retrofit2.http.Query("sampleId") id:String,@retrofit2.http.Query("limit") limit:Int=1):Response<com.zylod.wholesale.data.api.BuyerSamplesEnvelope>
     @GET("api/rfq/{id}") suspend fun buyerRfq(@Path("id") id: String): Response<NoticeRelatedEnvelope>
     @GET("api/support/tickets/{id}") suspend fun buyerTicket(@Path("id") id: String): Response<NoticeRelatedEnvelope>
     @GET("api/supplier/support/{id}") suspend fun supplierTicket(@Path("id") id: String): Response<NoticeRelatedEnvelope>
@@ -123,8 +127,13 @@ class NotificationDetailViewModel(private val appContext: Context) : ViewModel()
         if (role != "buyer" && role != "supplier") return null
         val typed=n.recordedNotice()
         if(typed!=null) {
-            val rfqId=typed.rfqId ?: return null
             if(role!="buyer") return null
+            typed.sampleId?.let {id ->
+                val response=try {api.buyerSample(id)} catch(c:CancellationException){throw c} catch(_:Exception){return null}
+                val exact=response.body()?.takeIf {response.isSuccessful && it.success}?.data?.samples?.singleOrNull()
+                return if(exact?.id==id) "my-samples" to ("sampleId="+android.net.Uri.encode(id)) else null
+            }
+            val rfqId=typed.rfqId ?: return null
             val owner=com.zylod.wholesale.ui.orderdetail.parseBuyerId(SessionManager.userJson()) ?: return null
             val response=try { api.buyerRfq(rfqId) } catch(c: CancellationException){throw c} catch(_: Exception){return null}
             val current=response.body()?.takeIf {response.isSuccessful && it.success}?.data ?: return null
@@ -226,7 +235,7 @@ class NotificationDetailViewModel(private val appContext: Context) : ViewModel()
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class,ExperimentalComposeUiApi::class)
 @Composable
 fun NotificationDetailScreen(
     onBack: (() -> Unit)?,
@@ -334,11 +343,12 @@ fun NotificationDetailScreen(
                             onClick = { openPage(targetPage, targetQuery) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(if(targetPage=="rfq-list") "View current request and quotes" else "View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(if(targetPage=="my-samples") "View sample request" else if(targetPage=="rfq-list") "View current request and quotes" else "View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     var confirmRemoval by androidx.compose.runtime.remember(n.id) { androidx.compose.runtime.mutableStateOf(false) }
                     if(confirmRemoval) androidx.compose.material3.AlertDialog(
+                        modifier=Modifier.semantics { testTagsAsResourceId=true },
                         onDismissRequest={confirmRemoval=false}, title={Text("Remove this notification?")},
                         text={Text("This removes the message from your inbox, not the linked order or request.")},
                         dismissButton={androidx.compose.material3.TextButton(onClick={confirmRemoval=false},modifier=Modifier.testTag("notice-keep")){Text("Keep")}},

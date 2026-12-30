@@ -73,7 +73,7 @@ data class NativeNotificationDto(
 
 /** A typed relation is never a generic ticket/order. The recorded notice
  * describes the event; it does not claim the referenced revision is current. */
-internal data class NoticeReference(val facts: List<String>, val rfqId: String?=null, val quoteId: String?=null, val revision: Int?=null)
+internal data class NoticeReference(val facts: List<String>, val rfqId: String?=null, val quoteId: String?=null, val revision: Int?=null, val sampleId:String?=null)
 internal fun NativeNotificationDto.recordedReference(): List<String>? = recordedNotice()?.facts
 
 internal fun NativeNotificationDto.recordedNotice(): NoticeReference? {
@@ -113,7 +113,7 @@ internal fun NativeNotificationDto.recordedNotice(): NoticeReference? {
     val order = field("orderId")
     val shipment = field("shipmentId")
     return when {
-        type == "service" && field("kind") == "sample" && id != null -> NoticeReference(listOf("Sample request: $id"))
+        type == "service" && field("kind") == "sample" && id != null -> NoticeReference(listOf("Sample request: $id"),sampleId=id)
         type == "service" && field("kind") == "inspection" && id != null && order != null -> NoticeReference(listOf("Inspection: $id", "Order: $order"))
         type == "complaint" && field("kind") == "complaint" && id != null -> NoticeReference(listOf("Complaint: $id"))
         type == "complaint" && field("kind") == "shipment" && order != null && shipment != null -> NoticeReference(listOf("Shipment: $shipment", "Order: $order"))

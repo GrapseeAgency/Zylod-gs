@@ -521,7 +521,24 @@ def check_bell_handoffs(buyer,s,address,single,q):
     adb("shell","input","keyevent","4");has_text("Recorded event: declined")
     adb("shell","input","keyevent","4");by_tag("notifications-list")
     record("PASS actual owned RFQ notice opens its current exact quote without deciding it, Back restores event then feed")
-    check(notice(b,lambda n:(n.get("serviceTarget") or {}).get("id")==sample),["Sample request: "+sample])
+    sample_notice=notice(b,lambda n:(n.get("serviceTarget") or {}).get("id")==sample)
+    tap(find_tag("notice-row-"+sample_notice["id"],"notifications-list"));has_text("Sample request: "+sample)
+    tap(has_text("View sample request"));by_tag("buyer-samples-scroll")
+    actual=api("/api/samples?sampleId="+sample+"&limit=1",b)["data"]["samples"]
+    assert len(actual)==1 and actual[0]["id"]==sample and actual[0]["status"]=="shipped"
+    assert actual[0]["requestedItem"]["variantSku"]=="NATIVE-QA-NATURAL" and actual[0]["valueDeclarationEvidence"]=="explicit"
+    has_text("Requested: 1.25 kg");has_text("Option SKU: NATIVE-QA-NATURAL")
+    find_tag("review-sample-"+sample,"buyer-samples-scroll")
+    tap(find_tag("review-sample-"+sample,"buyer-samples-scroll"));tap(by_tag("sample-keep"))
+    def sample_status():return api("/api/samples?sampleId="+sample+"&limit=1",b)["data"]["samples"][0]["status"]
+    assert sample_status()=="shipped"
+    before_sample_confirm=order_ids(b)
+    tap(find_tag("review-sample-"+sample,"buyer-samples-scroll"));tap(by_tag("sample-confirm-action"))
+    has_text("Sample receipt confirmed.");assert sample_status()=="delivered" and order_ids(b)==before_sample_confirm
+    screenshot("12a-received-exact-sample")
+    adb("shell","input","keyevent","4");has_text("Sample request: "+sample)
+    adb("shell","input","keyevent","4");by_tag("notifications-list")
+    record("PASS buyer notice opened exact current sample: original option and 1.25 kg, Keep left shipped, conscious receipt persisted, no bulk order")
     check(notice(b,lambda n:n.get("type")=="system" and n.get("relatedId")==ticket),["Confirmed the recorded receipt","View ticket detail"])
     # A new genuine support reply guarantees an unread row; only this
     # disposable notification is removed. The linked ticket must survive.

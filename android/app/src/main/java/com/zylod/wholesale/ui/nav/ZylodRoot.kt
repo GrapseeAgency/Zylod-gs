@@ -311,7 +311,7 @@ fun ZylodRoot() {
                             (webPageId in setOf("notifications","notifications-page","notification-center") && destination.pageId == "notification-detail") ||
                             (webPageId == "rfq-list" && destination.pageId == "order-detail") ||
                             (webPageId == "order-detail" && destination.pageId == "reorder") ||
-                            (webPageId == "notification-detail" && destination.pageId == "rfq-list") ||
+                            (webPageId == "notification-detail" && destination.pageId in setOf("rfq-list","my-samples")) ||
                             (webPageId in setOf("supplier-orders","seller-orders") && destination.pageId == "seller-order-detail")
                         )
                         if (!childDetail && (route?.startsWith("web/") == true || route?.startsWith("native/") == true)) {
