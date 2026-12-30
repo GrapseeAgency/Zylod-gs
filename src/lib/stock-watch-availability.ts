@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client'
 
 export const stockWatchProductSelect = {
-  id:true,name:true,basePrice:true,stockQuantity:true,thumbnailUrl:true,isActive:true,unit:true,bundleSize:true,
+  id:true,name:true,basePrice:true,stockQuantity:true,thumbnailUrl:true,isActive:true,isApproved:true,currency:true,unit:true,bundleSize:true,
 } as const satisfies Prisma.productsSelect
 export const stockWatchVariantSelect = {
   id:true,productId:true,variantName:true,variantValue:true,stockQuantity:true,priceOverride:true,
@@ -17,7 +17,7 @@ type Watch={productId:string;variantId:string|null;variantLabel:string|null;prod
 export function stockWatchAvailability(watch:Watch,product:Product|undefined|null,variant:Variant|undefined|null) {
   const variantWatch=watch.variantId!==null||watch.variantLabel!==null
   const exactVariant=variantWatch&&variant?.id===watch.variantId&&variant.productId===watch.productId?variant:null
-  const exactProduct=product?.id===watch.productId?product:null
+  const exactProduct=product?.id===watch.productId&&product.isActive&&product.isApproved?product:null
   const stockEvidence=exactProduct?(variantWatch?exactVariant?'exact_variant':'unknown':'listing'):'unknown'
   // Numeric zero is the pre-existing wire fallback for older clients only.
   // When stockEvidence is unknown it is NOT a measured quantity or price.
@@ -32,6 +32,8 @@ export function stockWatchAvailability(watch:Watch,product:Product|undefined|nul
     variantLabel,
     productImage:watch.productImage??exactProduct?.thumbnailUrl??null,
     unit:exactProduct?exactProduct.bundleSize!=null?'bundle':exactProduct.unit:null,
+    currency:exactProduct?.currency??null,
+    baseUnit:exactProduct?.unit??null,
     bundleSize:exactProduct?.bundleSize??null,
   }
 }

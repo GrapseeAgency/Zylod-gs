@@ -1,5 +1,7 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
+import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 
@@ -26,44 +28,28 @@ export async function GET(request: NextRequest) {
 
     const data = await Promise.all(
       alerts.map(async (alert) => {
-        let config: any = {}
-        try { config = JSON.parse(alert.filterConfig) } catch {}
-
-        const query = config.query || alert.name.replace('[ALERT]', '').trim()
-        const targetPrice = config.targetPrice || 2500
-
-        // Find cheapest matching product in DB
-        const match = await db.products.findFirst({
-          where: {
-            isActive: true,
-            OR: [
-              { name: { contains: query } },
-              { description: { contains: query } },
-              { brand: { contains: query } }
-            ]
-          },
-          orderBy: { basePrice: 'asc' },
-          select: { basePrice: true }
-        })
-
-        const matchCount = await db.products.count({
-          where: {
-            isActive: true,
-            OR: [
-              { name: { contains: query } },
-              { description: { contains: query } }
-            ]
-          }
-        })
-
+        let config: Record<string,unknown> = {}
+        try { const parsed=JSON.parse(alert.filterConfig);if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))config=parsed } catch {}
+        const query = typeof config.query==='string' && config.query.trim() ? config.query.trim() : alert.name.slice('[ALERT]'.length).trim()
+        const targetPrice = exactPurchaseQuantity(config.targetPrice)
+        // A search watch is a saved BDT listing-price comparison, not a confirmed
+        // stock, variant, tier, delivery or dispatched-notice guarantee. Return the
+        // purchasing basis of the first actual match; never price an empty result.
+        const where={isActive:true,isApproved:true,currency:'BDT',OR:[
+          {name:{contains:query}},{description:{contains:query}},{brand:{contains:query}},
+        ]}
+        const [match,matchCount]=query?await db.$transaction([
+          db.products.findFirst({where,orderBy:[{basePrice:'asc'},{id:'asc'}],
+            select:{id:true,name:true,basePrice:true,unit:true,bundleSize:true,moq:true}}),
+          db.products.count({where}),
+        ]):[null,0] as const
+        const currentBestPrice=match?.basePrice??null
         return {
-          id: alert.id,
-          query,
-          targetPrice,
-          currentBestPrice: match?.basePrice || targetPrice * 1.1,
-          currency: 'BDT',
-          isActive: config.isActive !== false,
-          matchCount,
+          id: alert.id, query,targetPrice,currentBestPrice,
+          bestListing:match?{id:match.id,name:match.name,unit:match.bundleSize!=null?'bundle':match.unit,
+            baseUnit:match.unit,bundleSize:match.bundleSize,moq:match.moq}:null,
+          targetReached:currentBestPrice!==null&&targetPrice!==null?currentBestPrice<=targetPrice:null,
+          currency:'BDT',isActive:config.isActive!==false,matchCount,
           createdAt: alert.createdAt.toISOString()
         }
       })
@@ -95,11 +81,11 @@ export async function POST(request: NextRequest) {
     if (!rl.ok) return rateLimitResponse(rl)
 
 
-    const body = await request.json()
-    const { query, targetPrice } = body
-
-    if (!query || !targetPrice) {
-      return NextResponse.json({ error: 'Query and targetPrice are required' }, { status: 400 })
+    const raw=await readPurchaseInputJson(request).catch(()=>null)
+    const query=typeof raw?.body?.query==='string'?raw.body.query.trim():''
+    const targetPrice=exactPurchaseQuantity(raw?.alertTargetPrice)
+    if (!query || targetPrice===null) {
+      return NextResponse.json({error:'Enter a search term and a positive BDT target with up to two decimal places.'},{status:400})
     }
 
     const alert = await db.searchFilters.create({
@@ -108,7 +94,7 @@ export async function POST(request: NextRequest) {
         name: `[ALERT] ${query.trim()}`,
         filterConfig: JSON.stringify({
           query: query.trim(),
-          targetPrice: Number(targetPrice),
+          targetPrice,
           isActive: true
         }),
         isDefault: false

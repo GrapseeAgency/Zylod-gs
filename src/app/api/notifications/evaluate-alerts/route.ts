@@ -2,7 +2,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
-import { notifyPriceDropTriggered } from '@/lib/notifications'
+import { evaluatePriceWatch } from '@/lib/price-alerts'
 import { evaluateRestockWatch } from '@/lib/stock-alerts'
 
 /**
@@ -57,34 +57,10 @@ async function evaluateAlerts() {
     results.priceAlertsChecked = activePriceAlerts.length
 
     for (const alert of activePriceAlerts) {
-      const product = await db.products.findUnique({
-        where: { id: alert.productId },
-        select: { id: true, name: true, basePrice: true, isActive: true },
-      })
-
-      if (product && product.isActive && product.basePrice <= alert.targetPrice) {
-        // Trigger condition met!
-        await db.priceAlerts.update({
-          where: { id: alert.id },
-          data: {
-            status: 'triggered',
-            lastNotifiedAt: new Date(),
-            currentPrice: product.basePrice,
-          },
-        })
-
-        const notif = await notifyPriceDropTriggered(
-          alert.userId,
-          product.id,
-          product.name,
-          product.basePrice,
-          alert.targetPrice
-        )
-
-        if (notif) {
-          results.priceAlertsTriggered++
-          results.notificationsSent.push(`PriceDrop: ${product.name}`)
-        }
+      const triggered=await evaluatePriceWatch(alert.id)
+      if(triggered){
+        results.priceAlertsTriggered++
+        results.notificationsSent.push(`PriceDrop: ${triggered.productName}`)
       }
     }
 

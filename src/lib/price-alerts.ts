@@ -1,83 +1,39 @@
 import { db } from '@/lib/db'
-import { sendNotification } from '@/lib/notifications'
+import { persistNotification, broadcastPersistedNotification } from '@/lib/notifications'
+import { checkoutTransaction } from '@/lib/checkout-write'
 
-/**
- * Event-driven price-drop evaluation (Task 138) — the PRICE mirror of
- * src/lib/stock-alerts.ts (Task 65).
- *
- * Owner doctrine: NO CRON. The stock family already evaluates inline in
- * every stock-restoring writer; the price family had WRITE rails (PDP
- * price-alert create + the alerts console) and a full-sweep engine
- * (/api/notifications/evaluate-alerts, reachable only from a buried manual
- * button) — but NOTHING evaluated a watch when the seller actually dropped
- * the price. A buyer watching a product at ৳2,000 with a ৳1,500 target
- * learned about the drop never. This evaluator closes that gap the same
- * way the stock family did: the price-changing writer calls it AFTER its
- * transaction commits, exactly like the realtime broadcast.
- *
- * Honest scope (mirrors notifyBackInStock):
- *   • Gated on the products row: active + the edit is a GENUINE decrease
- *     (newPrice < previousPrice). Increases and no-ops never notify — a
- *     "price dropped" push that is not a drop is a lie, same doctrine as
- *     "only a genuine RESTOCK completes back-in-stock watches".
- *   • Only alerts whose targetPrice >= the NEW price fire (the buyer's
- *     threshold is actually met — not merely that the seller moved).
- *   • Flip-first race guard: updateMany's status filter means a concurrent
- *     evaluator (the full sweep or another edit) can never notify the same
- *     subscriber twice.
- *   • One real notification per subscriber through the shared
- *     preference-respecting dispatcher; relatedEntityId carries the
- *     product (the Task 64 deep-link contract — the notification detail
- *     pages resolve it to the live product).
- *
- * Fire-and-forget: NEVER blocks or fails the price write it follows. Any
- * error is logged and swallowed — the price truth is already committed;
- * alerts are a courtesy rail, not a correctness rail.
- */
+/** Record a met listing-price threshold and its real in-app notice together.
+ * The manual sweep can observe a met target without evidence of a prior drop;
+ * seller hooks require a real decrease. Neither path promises external delivery. */
+export async function evaluatePriceWatch(id:string, previousPrice?:number) {
+  const result = await checkoutTransaction(true, async tx => {
+    const watch=await tx.priceAlerts.findUnique({where:{id}})
+    if(!watch || watch.status!=='active')return null
+    const product=await tx.products.findFirst({
+      where:{id:watch.productId,isActive:true,isApproved:true,currency:'BDT'},
+      select:{id:true,name:true,basePrice:true},
+    })
+    if(!product || product.basePrice>watch.targetPrice || (previousPrice!==undefined && product.basePrice>=previousPrice))return null
+    const notice=await persistNotification(tx,{userId:watch.userId,type:'price_drop',
+      title:`Price target met: ${product.name}`,
+      body:`The recorded listing price for ${product.name} is ৳${product.basePrice}, meeting your target of ৳${watch.targetPrice}. Review the current pack, quantity and terms before ordering.`,
+      relatedEntityId:product.id,
+    })
+    if(!notice)return null
+    const changed=await tx.priceAlerts.updateMany({where:{id,status:'active',targetPrice:watch.targetPrice},
+      data:{status:'triggered',currentPrice:product.basePrice,lastNotifiedAt:notice.createdAt,triggerNotificationId:notice.id}})
+    // Roll back the notice as well if the watch changed.
+    if(changed.count!==1)throw new Error('Price watch changed during evaluation')
+    return {notice,productName:product.name}
+  })
+  if(result)broadcastPersistedNotification(result.notice)
+  return result
+}
 
-export function notifyPriceDrop(productId: string, previousPrice: number, newPrice: number): void {
-  void (async () => {
-    try {
-      if (!(newPrice < previousPrice)) return
-
-      const product = await db.products.findUnique({
-        where: { id: productId },
-        select: { id: true, name: true, basePrice: true, isActive: true },
-      })
-      // Re-read REAL persisted state — a concurrent write may have moved the
-      // price again; notify against the committed truth, never the request.
-      if (!product || !product.isActive) return
-      if (!(product.basePrice < previousPrice)) return
-
-      const activeAlerts = await db.priceAlerts.findMany({
-        where: { productId, status: 'active', targetPrice: { gte: product.basePrice } },
-        select: { id: true, userId: true, targetPrice: true },
-      })
-      if (activeAlerts.length === 0) return
-
-      // Flip first — updateMany's status filter is the race guard against a
-      // concurrent evaluator notifying the same subscriber twice.
-      const flipped = await db.priceAlerts.updateMany({
-        where: { id: { in: activeAlerts.map((a) => a.id) }, status: 'active' },
-        data: {
-          status: 'triggered',
-          lastNotifiedAt: new Date(),
-          currentPrice: product.basePrice,
-        },
-      })
-      if (flipped.count === 0) return
-
-      for (const alert of activeAlerts) {
-        await sendNotification({
-          userId: alert.userId,
-          type: 'price_drop',
-          title: `Price Drop Alert: ${product.name}`,
-          body: `${product.name} has dropped to ৳${product.basePrice.toLocaleString()}, meeting your alert target of ৳${alert.targetPrice.toLocaleString()}.`,
-          relatedEntityId: product.id,
-        })
-      }
-    } catch (error) {
-      console.error('Price-drop evaluation error:', error)
-    }
-  })()
+export function notifyPriceDrop(productId:string,previousPrice:number,newPrice:number):void {
+  if(!(newPrice<previousPrice))return
+  void (async()=>{
+    const active=await db.priceAlerts.findMany({where:{productId,status:'active'},select:{id:true}})
+    for(const watch of active)await evaluatePriceWatch(watch.id,previousPrice)
+  })().catch(error=>console.error('Price-drop evaluation error:',error))
 }

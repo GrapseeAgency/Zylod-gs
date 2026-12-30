@@ -114,10 +114,10 @@ export async function POST(request: NextRequest) {
 
     const product = await db.products.findUnique({
       where: { id: productId },
-      select: { id: true, name: true, thumbnailUrl: true, stockQuantity: true, isActive: true, supplierId: true },
+      select: { id: true, name: true, thumbnailUrl: true, stockQuantity: true, isActive: true, isApproved:true, supplierId: true },
     })
 
-    if (!product || !product.isActive) {
+    if (!product || !product.isActive || !product.isApproved) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 })
     }
 
@@ -141,13 +141,13 @@ export async function POST(request: NextRequest) {
     if (variantRow) {
       if (variantRow.stockQuantity > 0) {
         return NextResponse.json(
-          { error: 'This variant is already in stock — there is nothing to watch' },
+          { code:'already_in_stock',error: 'This variant is already in stock — there is nothing to watch' },
           { status: 409 }
         )
       }
     } else if (product.stockQuantity > 0) {
       return NextResponse.json(
-        { error: 'This product is already in stock — there is nothing to watch' },
+        { code:'already_in_stock',error: 'This product is already in stock — there is nothing to watch' },
         { status: 409 }
       )
     }
@@ -163,7 +163,7 @@ export async function POST(request: NextRequest) {
       },
     })
     if (existing) {
-      return NextResponse.json({ error: 'Active stock alert already exists for this product' }, { status: 409 })
+      return NextResponse.json({ code:'watch_already_active',error: 'Active stock alert already exists for this product' }, { status: 409 })
     }
 
     const variantLabel = variantRow
