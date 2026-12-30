@@ -1,3 +1,4 @@
+import {parseRfqReview,reviewedLinkedRfqSku} from '@/lib/rfq-reviewed-item'
 import {newRfqFilingRecord, previousRfqFiling, rfqFilingFingerprint, rfqFilingProof, validRfqFilingKey, type RfqFilingIntent} from '@/lib/rfq-filing-receipt'
 import { parsePurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactRfqGridToken } from '@/lib/rfq-negotiated-price'
@@ -152,13 +153,18 @@ export async function POST(request: NextRequest) {
     const raw=await request.text()
     let submitted:ReturnType<typeof parsePurchaseInputJson>
     try{submitted=parsePurchaseInputJson(raw)}catch{return NextResponse.json({error:'Enter a valid RFQ request.'},{status:400})}
-    const body=submitted.body
+    const incoming=submitted.body
+    if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))return NextResponse.json({error:'Enter a valid RFQ request.'},{status:400})
+    const {recoverOnly,...body}=incoming
+    if(recoverOnly!==undefined&&typeof recoverOnly!=='boolean')return NextResponse.json({error:'Use a boolean recovery mode.'},{status:400})
     const key=request.headers.get('Idempotency-Key')
     if(key!==null&&!validRfqFilingKey(key))return NextResponse.json({error:'Use a valid sourcing request retry key.'},{status:400})
+    if(recoverOnly&&!key)return NextResponse.json({error:'Use the original RFQ filing key to recover this request.'},{status:400})
     if(key){
       filing={buyerId,key,fingerprint:rfqFilingFingerprint(raw,body)}
       release=await acquireCheckoutKey('rfq-filing:'+buyerId,key)
       const earlier=await previousRfqFiling(filing);if(earlier)return earlier
+      if(recoverOnly)return NextResponse.json({error:'No earlier RFQ filing was recorded. Review current terms before filing again.',code:'rfq_filing_not_found'},{status:409})
     }
     if(body && Object.hasOwn(body,'sourcingLines')){
       const parsed=sourcingRequestSchema.safeParse(body)
@@ -177,7 +183,7 @@ export async function POST(request: NextRequest) {
       if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid basket request'},{status:400})
       if(parsed.data.basketLines.some((line,index)=>!exactRfqGridToken(submitted.rfqBasketQuantities[index]??line.quantity,line.quantity)))
         return NextResponse.json({error:'Enter exact positive basket quantities with at most two decimal places.'},{status:400})
-      const rfq=await checkoutTransaction(Boolean(filing),tx=>createBasket(tx,buyerId,parsed.data,newRfqFilingRecord(filing)))
+      const rfq=await checkoutTransaction(Boolean(filing),tx=>createBasket(tx,buyerId,parsed.data,newRfqFilingRecord(filing),submitted.rfqBasketReviewedPackSizes))
       return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)},...(filing?{filingReceipt:rfqFilingProof(rfq),replayed:false}:{})},{status:201})
     }
     const { title, description, categorySlug, quantity, unit, targetPrice, deliveryCity, deadline, items } = body
@@ -194,10 +200,12 @@ export async function POST(request: NextRequest) {
     }
     const parsedVariantId = productIdSchema.safeParse(body.variantId)
     if (!parsedVariantId.success || (parsedVariantId.data && !parsedProductId.data)) return NextResponse.json({error:'Choose a valid variant of the linked product'},{status:400})
+    const reviewed=parseRfqReview(body.expectedItem,submitted.reviewedItemBundleSize)
+    if(reviewed&&!parsedProductId.data)return NextResponse.json({error:'Choose a linked product before supplying reviewed catalog terms.'},{status:400})
     let safeProductId: string | null = null
     let requestedVariantId: string | null = null
     let requestedSkuSnapshot: string | null = null
-    if (parsedProductId.data) {
+    if (parsedProductId.data&&!reviewed) {
       const linked = await db.products.findUnique({ where: { id: parsedProductId.data } })
       if (!linked) {
         return NextResponse.json({ error: 'The linked product does not exist' }, { status: 400 })
@@ -236,16 +244,14 @@ export async function POST(request: NextRequest) {
     const safeQuantity=normalizeQty(submitted.quantity??quantity)??(safeItems?.length===1?safeItems[0].quantity:null)
     const safeUnit=unit||(safeItems?.length===1?safeItems[0].unit:'pcs')
 
-    const rfq = await db.rfqRequests.create({
+    const insert=(client:Prisma.TransactionClient,linked:{productId:string|null;requestedVariantId:string|null;requestedSkuSnapshot:string|null})=>client.rfqRequests.create({
       data: {
         buyerId,
         ...newRfqFilingRecord(filing),
         title,
         description,
         categorySlug: categorySlug || null,
-        productId: safeProductId,
-        requestedVariantId,
-        requestedSkuSnapshot,
+        ...linked,
         quantity: safeQuantity,
         unit: safeUnit,
         targetPrice: targetPrice || null,
@@ -264,6 +270,12 @@ export async function POST(request: NextRequest) {
       include: { items: true },
     })
 
+    // Compare the reviewed live SKU inside the same transaction that writes
+    // the request, immutable snapshot and optional filing receipt.
+    const rfq=reviewed&&parsedProductId.data?await checkoutTransaction(Boolean(filing),async tx=>{
+      const sku=await reviewedLinkedRfqSku(tx,parsedProductId.data!,parsedVariantId.data??null,safeUnit,reviewed)
+      return insert(tx,{productId:sku.productId,requestedVariantId:sku.variantId,requestedSkuSnapshot:JSON.stringify(sku)})
+    }):await insert(db,{productId:safeProductId,requestedVariantId,requestedSkuSnapshot})
     return NextResponse.json({ success:true,data:rfq,...(filing?{filingReceipt:rfqFilingProof(rfq),replayed:false}:{}) }, { status:201 })
   } catch (error) {
     if(filing&&(isCheckoutBusy(error)||(error&&typeof error==='object'&&'code'in error&&error.code==='P2002'))){

@@ -3,6 +3,7 @@ import { stockSteps } from './rfq-stock'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { parseRequestedSku, rfqSku, sameRfqSku, offerSchema } from './rfq-offer'
+import {parseRfqReview,assertRfqReview,RfqReviewedItemChanged} from './rfq-reviewed-item'
 import { RfqContractError } from './rfq-write'
 
 const decimal = z.number().positive().refine(n => {
@@ -11,7 +12,7 @@ const decimal = z.number().positive().refine(n => {
 }, 'Use a positive value with no more than two decimal places')
 const id = z.string().min(1)
 const unit = z.string().trim().min(1).max(100)
-const requestedLine = z.object({productId:id, variantId:id.nullable().optional(), quantity:decimal, unit}).strict()
+const requestedLine = z.object({productId:id, variantId:id.nullable().optional(), quantity:decimal, unit,expectedItem:z.unknown().optional()}).strict()
 export const basketRequestSchema = z.object({
   title:z.string().trim().min(1).max(250), description:z.string().trim().min(1).max(10000),
   categorySlug:z.string().min(1).max(160).nullable().optional(), deliveryCity:z.string().max(160).nullable().optional(),
@@ -54,11 +55,15 @@ function catalogLine(product:LiveProduct|undefined,variantId:string|null){
   if(!sku)throw new RfqContractError('The catalog purchase unit is not available.')
   return {sku,product,variant:variant??null}
 }
-export async function createBasket(tx:Prisma.TransactionClient,buyerId:string,input:z.infer<typeof basketRequestSchema>,filing:ReturnType<typeof newRfqFilingRecord>={}){
+export async function createBasket(tx:Prisma.TransactionClient,buyerId:string,input:z.infer<typeof basketRequestSchema>,filing:ReturnType<typeof newRfqFilingRecord>={},rawPacks:unknown[]=[]){
   const products=await loadProducts(tx,input.basketLines.map(l=>l.productId))
   const seen=new Set<string>(),suppliers=new Set<string>()
-  const items=input.basketLines.map(line=>{
-    const {sku}=catalogLine(products.find(p=>p.id===line.productId),line.variantId??null)
+  const items=input.basketLines.map((line,index)=>{
+    const review=parseRfqReview(line.expectedItem,rawPacks[index])
+    const product=products.find(p=>p.id===line.productId)
+    if(review&&(!product||(line.variantId&&!product.variants.some(v=>v.id===line.variantId))||(!line.variantId&&product.variants.length)))throw new RfqReviewedItemChanged()
+    if(review&&product)assertRfqReview(review,rfqSku(product,product.variants.find(v=>v.id===line.variantId)),product.variants.length>0)
+    const {sku}=catalogLine(product,line.variantId??null)
     if(sku.unit!==line.unit)throw new RfqContractError('Use the exact purchase unit shown on the listing. Bundles cannot be converted into pieces.',400)
     const key=JSON.stringify([sku.productId,sku.variantId])
     if(seen.has(key))throw new RfqContractError('Combine duplicate SKU quantities into one request line.',400)

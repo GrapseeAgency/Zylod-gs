@@ -51,6 +51,7 @@ export function parsePurchaseInputJson(text: string) {
     rfqPricePerUnit: originalReviewedPrice(sourceBody,'pricePerUnit'),
     rfqLinePrices: Array.isArray(sourceBody?.lines)?sourceBody.lines.map((row:unknown)=>originalReviewedPrice(row,'pricePerUnit')) as unknown[]:[] as unknown[],
     rfqRevisionTargetPrices: Array.isArray(sourceBody?.targets)?sourceBody.targets.map((row:unknown)=>originalReviewedPrice(row,'targetPricePerUnit')) as unknown[]:[] as unknown[],
+    rfqBasketReviewedPackSizes: Array.isArray(sourceBody?.basketLines)?sourceBody.basketLines.map((r:{expectedItem?:unknown})=>originalReviewedPrice(r?.expectedItem,'bundleSize')) as unknown[]:[] as unknown[],
     rfqBasketQuantities: Array.isArray(sourceBody?.basketLines)?sourceBody.basketLines.map(original) as unknown[]:[] as unknown[],
     rfqSourcingQuantities: Array.isArray(sourceBody?.sourcingLines)?sourceBody.sourcingLines.map(original) as unknown[]:[] as unknown[],
     rfqSourcingBundleSizes: Array.isArray(sourceBody?.sourcingLines)?sourceBody.sourcingLines.map((row:unknown)=>originalReviewedPrice(row,'bundleSize')) as unknown[]:[] as unknown[],
