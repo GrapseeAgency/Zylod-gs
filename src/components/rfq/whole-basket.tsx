@@ -1,5 +1,6 @@
 'use client'
 
+import {SellerQuoteCatalogSearch,useSellerQuoteCatalog,type SellerQuoteListing} from './seller-quote-catalog'
 import React, {useEffect,useRef,useState} from 'react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
@@ -223,34 +224,14 @@ export function basketQuotePayload(mode:BasketRequestMode,items:BasketRequestedI
  }
  return {lines:result,total:totalCents/100}
 }
-type SellerProduct=CatalogProduct & {isApproved:boolean;isActive:boolean}
+type SellerProduct=SellerQuoteListing
 const matchesPack=(p:SellerProduct,item:BasketRequestedItem)=>purchaseUnit(p)===item.unit&&p.unit===item.requestedBaseUnit&&(p.bundleSize&&p.bundleSize>1?p.bundleSize:null)===(item.requestedBundleSize??null)
 export function BasketQuoteEditor({mode,items,draft,onDraft,disabled,stale=false,onRefreshed}:{stale?:boolean;onRefreshed?:()=>void;mode:BasketRequestMode;items:BasketRequestedItem[];draft:BasketDraftPrices;onDraft:React.Dispatch<React.SetStateAction<BasketDraftPrices>>;disabled:boolean}){
  const {t}=useWebLocale(),sourcing=mode==='sourcing-basket'
- const [query,setQuery]=useState(''),[catalog,setCatalog]=useState<SellerProduct[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0)
- const [refreshing,setRefreshing]=useState(false),refreshOp=useRef(0)
+ const model=useSellerQuoteCatalog(sourcing?items.map(i=>i.id).join(','):'',Object.values(draft).map(d=>d.productId))
+ const catalog=model.rows,loading=model.loading,lookupFailed=model.error
+ const [error,setError]=useState(''),[refreshing,setRefreshing]=useState(false),refreshOp=useRef(0)
  useEffect(()=>()=>{refreshOp.current++},[])
- const pinnedKey=Object.values(draft).map(d=>d.productId).filter(Boolean).sort().join(',')
- // Keep actual selected products when a seller searches for another line. Recheck
- // every quoted product/variant's exact pack against the API on the server.
- useEffect(()=>{
-  if(!sourcing)return
-  const controller=new AbortController()
-  setLoading(true);setError('')
-  const timer=setTimeout(async()=>{try{
-   const params=new URLSearchParams({status:'approved',limit:'40',page:'1',...(query.trim()?{search:query.trim()}:{})})
-   const res=await fetch('/api/supplier/products?'+params,{credentials:'include',signal:controller.signal}),j=await res.json()
-   if(!res.ok||!Array.isArray(j.data?.items))throw Error(j.error||'Could not load your approved catalog.')
-   let rows:SellerProduct[]=j.data.items
-   for(const id of [...new Set(pinnedKey.split(',').filter(Boolean))])if(!rows.some(p=>p.id===id)){
-    const r=await fetch('/api/supplier/products/'+encodeURIComponent(id),{credentials:'include',signal:controller.signal}),one=await r.json().catch(()=>null)
-    if(r.ok&&one?.data)rows.push(one.data)
-   }
-   if(!controller.signal.aborted)setCatalog(rows.filter(p=>p?.isActive&&p?.isApproved&&Array.isArray(p.variants)))
-  }catch(e){if(!controller.signal.aborted){setCatalog([]);setError(e instanceof Error?e.message:'Could not load your approved catalog.')}}
-  finally{if(!controller.signal.aborted)setLoading(false)}},250)
-  return()=>{clearTimeout(timer);controller.abort()}
- },[sourcing,query,retry,pinnedKey])
  useEffect(()=>{
   if(!sourcing)return
   onDraft(prev=>{let changed=false;const next={...prev};for(const item of items){
@@ -258,10 +239,10 @@ export function BasketQuoteEditor({mode,items,draft,onDraft,disabled,stale=false
    const p=catalog.find(p=>p.id===d.productId),v=p?.variants.find(v=>v.id===d.variantId)
    const current=p?reviewedServiceItem(parseServiceListing(p,p.id),d.variantId||''):null
    const review=d.review??current
-   const ready=!stale&&!loading&&!refreshing&&!!p&&!!review&&!!current&&sameSampleItem(review,current)&&matchesPack(p,item)&&item.quantity<=p.stockQuantity&&(!p.variants.length?!d.variantId:!!v&&item.quantity<=v.stockQuantity)
+   const ready=!stale&&!loading&&!lookupFailed&&!refreshing&&!!p&&!!review&&!!current&&sameSampleItem(review,current)&&matchesPack(p,item)&&item.quantity<=p.stockQuantity&&(!p.variants.length?!d.variantId:!!v&&item.quantity<=v.stockQuantity)
    if(d.ready!==ready||(!d.review&&!!review)){next[item.id]={...d,ready,review};changed=true}
   }return changed?next:prev})
- },[sourcing,catalog,items,onDraft,draft,stale,loading,refreshing])
+ },[sourcing,catalog,items,onDraft,draft,stale,loading,lookupFailed,refreshing])
  const refreshSelections=async()=>{
   if(disabled||refreshing||loading)return
   const seq=++refreshOp.current,ids=[...new Set(Object.values(draft).map(d=>d.productId).filter(Boolean))]
@@ -278,7 +259,7 @@ export function BasketQuoteEditor({mode,items,draft,onDraft,disabled,stale=false
     }));fresh.push(...group.filter((p):p is SellerProduct=>!!p))
    }
    if(seq!==refreshOp.current)return
-   setCatalog(prev=>[...prev.filter(p=>!ids.includes(p.id)),...fresh]);onRefreshed?.()
+   model.replace(ids,fresh);onRefreshed?.()
   }catch{if(seq===refreshOp.current)setError(t('The selected catalog lines could not be refreshed. Nothing was quoted.'))}
   finally{if(seq===refreshOp.current)setRefreshing(false)}
  }
@@ -286,14 +267,13 @@ export function BasketQuoteEditor({mode,items,draft,onDraft,disabled,stale=false
  const calculated=basketQuotePayload(mode,items,draft)
  return <section className="space-y-3" data-testid="rfq-basket-quote-editor"><h3 className="text-sm font-bold">{t('Price every requested line in BDT')}</h3><p className="text-xs text-muted-foreground">{t('The complete quoted basket is reviewed and accepted together. Prices exclude delivery.')}</p>
   {sourcing&&stale&&<div role="alert" className="rounded-lg border p-3 space-y-2"><p className="text-sm">{t('A selected SKU changed. Reload the selected lines before sending the whole quote.')}</p><Button type="button" variant="outline" className="min-h-11" onClick={()=>void refreshSelections()} disabled={disabled||refreshing||loading}>{t('Reload selected catalog lines')}</Button></div>}
-  {sourcing&&<div className="space-y-1.5"><Label htmlFor="basket-owned-search">{t('Search your approved listings')}</Label><Input id="basket-owned-search" value={query} onChange={e=>setQuery(e.target.value)} className="min-h-11" disabled={disabled}/>
-   {loading&&<p role="status" className="text-xs text-muted-foreground">{t('Loading your approved listings…')}</p>}{error&&<div role="alert" className="text-sm text-destructive"><p>{error}</p><Button type="button" variant="outline" className="min-h-11" onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button></div>}
-  </div>}
+  {sourcing&&<SellerQuoteCatalogSearch id="basket-owned-search" model={model} disabled={disabled}/>}
+  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
   {items.map((item,i)=>{const d=draft[item.id]??{price:'',productId:'',variantId:'',ready:false},p=catalog.find(p=>p.id===d.productId),current=p?reviewedServiceItem(parseServiceListing(p,p.id),d.variantId||''):null,price=basketPrice(d.price),total=price===null?null:basketLineTotal(item.quantity,price);return <fieldset key={item.id} className="rounded-xl border p-3 min-w-0 space-y-2">
    <legend className="font-semibold px-1">{t('Requested line')} {i+1}</legend><BasketRequestLineDetails item={item}/>
-   {sourcing&&<><Label htmlFor={'basket-offer-product-'+i}>{t('Exact offered listing *')}</Label><select id={'basket-offer-product-'+i} value={d.productId} onChange={e=>update(item.id,{productId:e.target.value,variantId:'',ready:false,review:null})} disabled={disabled||loading} className="w-full min-h-11 rounded-lg border bg-background p-2 text-sm">
-    <option value="">{t('Choose your matching SKU')}</option>{catalog.filter(p=>matchesPack(p,item)).map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?' · '+p.sku:''} · {purchaseLabel(p)}</option>)}
-   </select>{!!p?.variants.length&&<><Label htmlFor={'basket-offer-variant-'+i}>{t('Exact offered variant *')}</Label><select id={'basket-offer-variant-'+i} value={d.variantId} onChange={e=>update(item.id,{variantId:e.target.value,ready:false,review:null})} disabled={disabled||loading} className="w-full min-h-11 rounded-lg border bg-background p-2 text-sm"><option value="">{t('Choose the exact SKU')}</option>{p.variants.map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?' · '+v.sku:''} ({v.stockQuantity})</option>)}</select></>}
+   {sourcing&&<><Label htmlFor={'basket-offer-product-'+i}>{t('Exact offered listing *')}</Label><select id={'basket-offer-product-'+i} value={d.productId} onChange={e=>update(item.id,{productId:e.target.value,variantId:'',ready:false,review:null})} disabled={disabled||loading||lookupFailed} className="w-full min-h-11 rounded-lg border bg-background p-2 text-sm">
+    <option value="">{t('Choose your matching SKU')}</option>{catalog.filter(p=>(model.ids.includes(p.id)||p.id===d.productId)&&matchesPack(p,item)).map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?' · '+p.sku:''} · {purchaseLabel(p)}</option>)}
+   </select>{!!p?.variants.length&&<><Label htmlFor={'basket-offer-variant-'+i}>{t('Exact offered variant *')}</Label><select id={'basket-offer-variant-'+i} value={d.variantId} onChange={e=>update(item.id,{variantId:e.target.value,ready:false,review:null})} disabled={disabled||loading||lookupFailed} className="w-full min-h-11 rounded-lg border bg-background p-2 text-sm"><option value="">{t('Choose the exact SKU')}</option>{p.variants.map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?' · '+v.sku:''} ({v.stockQuantity})</option>)}</select></>}
     {!stale&&!!d.review&&current&&!sameSampleItem(d.review,current)&&<div role="alert" className="border rounded-lg p-2 text-xs space-y-2 break-words"><p>{t('Previously reviewed SKU')}: {d.review.productName} · {d.review.variantSku??d.review.productSku} {d.review.variantValue} · {offerUnitLabel(d.review)}</p><p>{t('Current catalog SKU')}: {current.productName} · {current.variantSku??current.productSku} {current.variantValue} · {offerUnitLabel(current)}</p><Button variant="outline" type="button" className="min-h-11" disabled={disabled||loading||refreshing} onClick={()=>update(item.id,{review:current,ready:false})}>{t('Use this current selection')}</Button></div>}
     {d.productId&&!d.ready&&!loading&&<p className="text-xs text-destructive">{t('Choose an exact matching pack and available variant.')}</p>}
     <p className="text-xs text-muted-foreground">{t('The buyer reviews the actual listed product against their specifications.')}</p>

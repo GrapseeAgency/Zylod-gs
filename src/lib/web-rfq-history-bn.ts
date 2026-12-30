@@ -1,4 +1,10 @@
 export const bnRfqHistoryMessages:Record<string,string>={
+ "Product name, listing SKU or variant SKU":"পণ্যের নাম, তালিকার এসকেইউ বা বিকল্পের এসকেইউ",
+ "Could not load your approved catalog.":"আপনার অনুমোদিত পণ্যগুলো লোড করা যায়নি।",
+ "Catalog page":"ক্যাটালগের পৃষ্ঠা",
+ "Matching listings on this page":"এই পৃষ্ঠায় মিলে যাওয়া পণ্য",
+ "Previous listings":"আগের পণ্যগুলো",
+ "Next listings":"পরের পণ্যগুলো",
  "This tab keeps the submitted terms until the server confirms a receipt, so a retry does not publish a second request.":"সার্ভার রসিদ নিশ্চিত না করা পর্যন্ত জমা দেওয়া শর্তগুলো এই ট্যাবে থাকে, যাতে আবার চেষ্টা করলে একই অনুরোধ দ্বিতীয়বার প্রকাশিত না হয়।",
  "Catalog base price before options and tiers":"বিকল্প ও পরিমাণভিত্তিক দর প্রয়োগের আগের ক্যাটালগ মূল্য",
  "Review your earlier quote request":"আগের দরপ্রস্তাবের অনুরোধ যাচাই করুন",

@@ -35,6 +35,7 @@
  */
 
 import { useWebLocale } from '@/lib/web-locale'
+import {SellerQuoteCatalogSearch,useSellerQuoteCatalog,type SellerQuoteListing} from '@/components/rfq/seller-quote-catalog'
 import {SupplierQuoteArchive} from '@/components/rfq/supplier-quote-archive'
 import {RfqFulfillmentReference,type ConvertedFulfillment} from '@/components/rfq/fulfillment-reference'
 import {SubmittedQuoteHistory} from '@/components/rfq/submitted-quote-history'
@@ -42,7 +43,7 @@ import {SellerRevisionRequest,RevisionSummary,type RevisionRequest} from '@/comp
 import {BasketOfferDetails,BasketRequestLineDetails,BasketQuoteEditor,reviewFromBasketOffer,basketQuotePayload,hasWholeBasket,isBasketRequest,bdt,type BasketDraftPrices,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {supplierQuotePrice} from '@/lib/supplier-quote-input'
-import {sampleItem} from '@/lib/sample-request-terms'
+import {sampleItem,sameSampleItem,type SampleItem} from '@/lib/sample-request-terms'
 import {serviceUnitText} from '@/components/product/use-reviewed-service-item'
 import { offerUnitLabel, rfqSku, negotiatedLineTotal, orderableRequestQuantity, type RfqOffer, type RfqSku } from '@/lib/rfq-offer'
 import { Button } from '@/components/ui/button'
@@ -117,9 +118,13 @@ interface ApiRfq {
   updatedAt: string
 }
 
-interface OfferProduct {
-  id:string;supplierId:string;name:string;sku:string|null;unit:string;bundleSize:number|null;stockQuantity:number;isActive:boolean;isApproved:boolean
-  variants:{id:string;variantName:string;variantValue:string;sku:string|null;stockQuantity:number}[]
+type OfferProduct=SellerQuoteListing
+function reviewedChoice(p:OfferProduct|undefined,variantId:string){
+  if(!p)return null
+  const variant=p.variants.find(v=>v.id===variantId)
+  if(p.variants.length&&!variant)return null
+  const sku=rfqSku(p,variant)
+  return sku?sampleItem(sku,p.variants.length>0):null
 }
 const effectiveUnit=(p:OfferProduct)=>p.bundleSize&&p.bundleSize>1?'bundle':p.unit
 
@@ -328,15 +333,16 @@ function RfqOpportunityInbox() {
   const [message, setMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
-  const [offerProducts,setOfferProducts]=useState<OfferProduct[]>([])
   const [offerProductId,setOfferProductId]=useState('')
   const [offerVariantId,setOfferVariantId]=useState('')
-  const [offerQuery,setOfferQuery]=useState('')
-  const [offerLoading,setOfferLoading]=useState(false)
+  const [reviewLoading,setOfferLoading]=useState(false)
   const [offerError,setOfferError]=useState('')
   const basketMode=respondRfq&&isBasketRequest(respondRfq.requestMode)?respondRfq.requestMode:null
   const basketPayload=basketMode&&respondRfq?basketQuotePayload(basketMode,respondRfq.items,basketDraft):null
   const offerQuantity=respondRfq&&!basketMode?orderableRequestQuantity(respondRfq):null
+  const model=useSellerQuoteCatalog(respondRfq&&!basketMode&&offerQuantity!==null?respondRfq.id:'',[offerProductId,respondRfq?.productId||''],!!respondRfq?.productId)
+  const offerProducts=model.rows,offerLoading=model.loading||reviewLoading
+  const [captured,setCaptured]=useState<SampleItem|null>(null)
   const offerProduct=offerProducts.find(p=>p.id===offerProductId)
   const offerVariant=offerProduct?.variants.find(v=>v.id===offerVariantId)
   const [offerStale,setOfferStale]=useState(false)
@@ -345,31 +351,11 @@ function RfqOpportunityInbox() {
   const sku=offerProduct&&typeof offerProduct.supplierId==='string'?rfqSku(offerProduct,offerVariant):null
   const review=sku&&(!offerProduct!.variants.length||offerVariant)?sampleItem(sku,offerProduct!.variants.length>0):null
   const newPrice=supplierQuotePrice(pricePerUnit,!!offerProductId),newGoodsTotal=offerProductId&&offerQuantity!==null&&newPrice!==null?negotiatedLineTotal(offerQuantity,newPrice):null
-  const offerBlocked=!!offerProductId && (offerStale || !review || offerLoading || !offerProduct || offerQuantity===null || effectiveUnit(offerProduct)!==respondRfq?.unit || (offerProduct.variants.length>0&&!offerVariant) || offerQuantity>Math.min(offerProduct.stockQuantity,offerVariant?.stockQuantity??offerProduct.stockQuantity))
-
-  useEffect(()=>{
-    if(!respondRfq||offerQuantity===null)return
-    const controller=new AbortController()
-    const pinned=respondRfq.productId||respondRfq.myQuote?.offer?.productId||''
-    const search=new URLSearchParams({status:'approved',limit:'30',page:'1',...(offerQuery.trim()?{search:offerQuery.trim()}:{})})
-    setOfferLoading(true);setOfferError('')
-    const timer=setTimeout(async()=>{
-      try{
-        const res=await fetch(respondRfq.productId?`/api/supplier/products/${encodeURIComponent(respondRfq.productId)}`:`/api/supplier/products?${search}`,{credentials:'include',signal:controller.signal})
-        const json=await res.json().catch(()=>null)
-        if(!res.ok||!json?.success)throw new Error(json?.error||'Could not load your approved catalog.')
-        let list:OfferProduct[]=respondRfq.productId?[json.data]:(json.data?.items??[])
-        if(pinned&&!list.some(p=>p.id===pinned)){
-          const one=await fetch(`/api/supplier/products/${encodeURIComponent(pinned)}`,{credentials:'include',signal:controller.signal});const data=await one.json().catch(()=>null)
-          if(one.ok&&data?.data)list=[data.data,...list]
-        }
-        if(controller.signal.aborted)return
-        setOfferProducts(prev=>{const actual=list.filter(p=>p?.isActive&&p?.isApproved&&Array.isArray(p.variants));const chosen=prev.find(p=>p.id===offerProductId);return chosen&&!actual.some(p=>p.id===chosen.id)?[chosen,...actual]:actual})
-      }catch(e){if(!controller.signal.aborted)setOfferError(e instanceof Error?e.message:'Could not load your approved catalog.')}
-      finally{if(!controller.signal.aborted)setOfferLoading(false)}
-    },200)
-    return()=>{clearTimeout(timer);controller.abort()}
-  },[respondRfq,offerQuery,offerQuantity])
+  const offerDrift=!!captured&&!!review&&!sameSampleItem(captured,review)
+  const offerBlocked=!!offerProductId && (offerStale || offerDrift || !review || model.error || offerLoading || !offerProduct || offerQuantity===null || effectiveUnit(offerProduct)!==respondRfq?.unit || (offerProduct.variants.length>0&&!offerVariant) || offerQuantity>Math.min(offerProduct.stockQuantity,offerVariant?.stockQuantity??offerProduct.stockQuantity))
+  // Paging/searching must not silently update the SKU, option or pack the
+  // supplier reviewed. A subsequent change requires a deliberate review.
+  useEffect(()=>{if(!captured&&review&&!offerLoading&&!model.error)setCaptured(review)},[captured,review,offerLoading,model.error])
 
   const openRespond = (rfq: ApiRfq) => {
     const my = rfq.myQuote ?? null
@@ -379,7 +365,7 @@ function RfqOpportunityInbox() {
     setDeliveryDays(my && my.deliveryDays != null ? String(my.deliveryDays) : '')
     setMessage(my?.message ?? '')
     const eligible=!isBasketRequest(rfq.requestMode)&&orderableRequestQuantity(rfq)!==null
-    setOfferProducts([]);setOfferQuery('');setOfferError('');setOfferLoading(false)
+    model.reset();setCaptured(null);setOfferError('');setOfferLoading(false)
     setOfferProductId(eligible?(my?.offer?.productId??(my?'':rfq.productId??'')):'')
     setOfferVariantId(eligible?(my?.offer?.variantId??rfq.requestedVariantId??''):'')
     setFormError('');setOfferStale(false)
@@ -400,7 +386,7 @@ function RfqOpportunityInbox() {
       if(activeReview.current!==scope)return
       const current=j?.data as OfferProduct|undefined
       if(!response.ok||!j?.success||!current||current.id!==id||!current.isActive||!current.isApproved||!Array.isArray(current.variants))throw Error()
-      setOfferProducts(prev=>[current,...prev.filter(p=>p.id!==id)])
+      model.replace([id],[current]);setCaptured(null)
       if(offerVariantId&&!current.variants.some(v=>v.id===offerVariantId))setOfferVariantId('')
       setOfferStale(false);setFormError('')
     }catch{if(activeReview.current===scope)setOfferError(t('The selected listing could not be verified. Choose another listing or an inquiry-only quote.'))}
@@ -879,16 +865,17 @@ function RfqOpportunityInbox() {
             <div className="rounded-xl border p-3 space-y-2">
               <Label htmlFor="quote-offer-product" className="text-xs font-bold">{t("Specific marketplace SKU (optional)")}</Label>
               {offerQuantity===null ? <p className="text-xs text-muted-foreground">{t("This request has no one unambiguous quantity and unit. You can send an inquiry-only quote; it cannot be converted to a marketplace order.")}</p> : <>
-                {!respondRfq?.productId && <Input value={offerQuery} onChange={e=>setOfferQuery(e.target.value)} placeholder={t("Search your approved listings")} className="h-11 text-xs" aria-label={t("Search your approved listings")} />}
-                <select id="quote-offer-product" value={offerProductId} onChange={e=>{setOfferStale(false);setFormError('');setOfferProductId(e.target.value);setOfferVariantId(respondRfq?.requestedVariantId??'')}} disabled={submitting} className="w-full min-h-11 rounded-lg border bg-background p-2 text-xs">
+                {!respondRfq?.productId && <SellerQuoteCatalogSearch id="offer-catalog-search" model={model} disabled={submitting}/>}
+                <select id="quote-offer-product" value={offerProductId} onChange={e=>{const id=e.target.value,v=respondRfq?.requestedVariantId??'';setCaptured(reviewedChoice(offerProducts.find(p=>p.id===id),v));setOfferStale(false);setFormError('');setOfferProductId(id);setOfferVariantId(v)}} disabled={submitting||offerLoading} className="w-full min-h-11 rounded-lg border bg-background p-2 text-xs">
                   <option value="">{t("Inquiry only — no orderable SKU")}</option>
-                  {offerProducts.filter(p=>!respondRfq?.productId||p.id===respondRfq.productId).filter(p=>effectiveUnit(p)===respondRfq?.unit || p.id===offerProductId).map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?` · ${p.sku}`:''} · {p.bundleSize&&p.bundleSize>1?`bundle of ${p.bundleSize} ${p.unit}`:p.unit}</option>)}
+                  {offerProducts.filter(p=>respondRfq?.productId?p.id===respondRfq.productId:(model.ids.includes(p.id)||p.id===offerProductId)).filter(p=>effectiveUnit(p)===respondRfq?.unit || p.id===offerProductId).map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?` · ${p.sku}`:''} · {p.bundleSize&&p.bundleSize>1?`bundle of ${p.bundleSize} ${p.unit}`:p.unit}</option>)}
                 </select>
-                {offerLoading&&<p className="text-xs text-muted-foreground">{t("Loading your approved listings…")}</p>}
+                {respondRfq?.productId&&offerLoading&&<p className="text-xs text-muted-foreground">{t("Loading your approved listings…")}</p>}
+                {respondRfq?.productId&&model.error&&<div role="alert"><p className="text-xs">{t('Could not load your approved catalog.')}</p><Button type="button" variant="outline" onClick={model.retry}>{t('Retry')}</Button></div>}
                 {offerError&&<p className="text-xs text-destructive" role="alert">{offerError}</p>}
                 {!!offerProduct?.variants.length&&<>
                   <Label htmlFor="quote-offer-variant" className="text-xs font-bold">{t("Exact offered variant *")}</Label>
-                  <select id="quote-offer-variant" value={offerVariantId} onChange={e=>setOfferVariantId(e.target.value)} className="w-full min-h-11 rounded-lg border bg-background p-2 text-xs" disabled={submitting}>
+                  <select id="quote-offer-variant" value={offerVariantId} onChange={e=>{setCaptured(reviewedChoice(offerProduct,e.target.value));setOfferVariantId(e.target.value)}} className="w-full min-h-11 rounded-lg border bg-background p-2 text-xs" disabled={submitting}>
                     <option value="">{t("Choose the exact SKU")}</option>
                     {offerProduct.variants.filter(v=>!respondRfq?.requestedVariantId||v.id===respondRfq.requestedVariantId).map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?` · ${v.sku}`:''} ({v.stockQuantity} available)</option>)}
                   </select>
@@ -897,7 +884,7 @@ function RfqOpportunityInbox() {
               </>}
             </div>
             <div className="space-y-1.5">
-              {offerStale&&<Button variant="outline" className="min-h-11 w-full" onClick={()=>void reviewCurrentOffer()} disabled={offerLoading||submitting}>{t('Review the current offered item')}</Button>}
+              {(offerStale||offerDrift)&&<Button variant="outline" className="min-h-11 w-full" onClick={()=>void reviewCurrentOffer()} disabled={offerLoading||submitting}>{t('Review the current offered item')}</Button>}
               <Label htmlFor="quote-price" className="text-[11px] font-bold">{t('Price per unit')} (BDT / {review?serviceUnitText(review,language==='bn'):respondRfq?.unit||t('Not recorded')}) *</Label>
               <Input
                 id="quote-price"
