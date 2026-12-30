@@ -1,7 +1,7 @@
 /** Disposable staging-copy validation only. Source opened read-only; all
  * outputs are new, separate temporary files. No live DB or unknown media. */
 import {DatabaseSync,backup} from 'node:sqlite'
-import {mkdtemp,cp,realpath,chmod,writeFile} from 'node:fs/promises'
+import {mkdtemp,cp,realpath,chmod,writeFile,readFile} from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {recordSqlite,recordMedia,checkPrivateMediaReferences} from './sqlite-restore-record.mjs'
@@ -30,7 +30,26 @@ try{
  await cp(path.join(dir,'media-backup'),restoredMedia,{recursive:true,errorOnExist:true,force:false})
  await chmod(restoredMedia,0o700)
  assert.deepEqual(await recordMedia(restoredMedia),mediaManifest)
- if(output)await writeFile(output,JSON.stringify({restoredDatabase:restoredFile,restoredMediaDir:restoredMedia,record:expected,mediaManifest}),{flag:'wx',mode:0o600})
+ let publicCatalog
+ if(process.argv[5]){
+   // Optional additive proof: the known generated seller photo and clip from
+   // the same isolated writer-stopped fixture. Never scan a live media host.
+   const publicSource=await realpath(process.argv[5])
+   assert(publicSource.startsWith(root+'/') && publicSource!==media &&
+     !publicSource.startsWith(media+'/')&&!media.startsWith(publicSource+'/'))
+   const proof=JSON.parse(await readFile(source+'.catalog-proof.json','utf8'))
+   const manifest=await recordMedia(publicSource)
+   for(const asset of Object.values(proof.assets)) {
+     const entry=manifest.find(([name])=>name===path.basename(asset.url))
+     assert(entry && entry[1]===asset.digest,'Associated uploaded file absent or changed before backup')
+   }
+   const publicBackup=path.join(dir,'public-product-backup'),publicRestored=path.join(dir,'public-product-restored')
+   await cp(publicSource,publicBackup,{recursive:true,errorOnExist:true,force:false})
+   await cp(publicBackup,publicRestored,{recursive:true,errorOnExist:true,force:false})
+   assert.deepEqual(await recordMedia(publicRestored),manifest)
+   publicCatalog={proof,manifest,dir:publicRestored}
+ }
+ if(output)await writeFile(output,JSON.stringify({publicCatalog,restoredDatabase:restoredFile,restoredMediaDir:restoredMedia,record:expected,mediaManifest}),{flag:'wx',mode:0o600})
  console.log('PASS complete SQLite schema/row and associated private media restore; tables='+Object.keys(expected.counts).length+' files='+mediaManifest.length+' orders='+expected.counts.orders+' payments='+(expected.counts.payments??0))
  console.log('Restored test database: '+restoredFile)
 }finally{db.close()}

@@ -145,4 +145,8 @@ token=buyerToken;assert.equal((await call('buyer releases net affected seller pr
 assert.equal((await call('buyer releases unrelated seller in full','/api/orders/'+ao+'/confirm-receipt',{subOrderId:bsh.id})).data.releasedAmount,100)
 assert.equal(balance(suppliers[0].uid)-beforeA,30);assert.equal(balance(suppliers[1].uid)-beforeB,100)
 console.log('REFUND FUNDING PASS',JSON.stringify({paid:150,recordedRefund:20,netSellerRelease:[30,100],unrelatedSupplierUntouched:true,operatorEvidence:true}));
+if(process.env.ZYLOD_QA_CATALOG_RECOVERY==='1'){
+ const {prepareCatalogMedia}=await import('./catalog-media-recovery.mjs')
+ await prepareCatalogMedia({origin:url,seller:suppliers[0].token,admin:adminToken,categoryId:cid})
+}
 db.close()

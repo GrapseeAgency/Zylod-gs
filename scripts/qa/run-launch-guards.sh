@@ -42,6 +42,8 @@ run() {
   if [[ "$test" == backend-* ]]; then
     export ZYLOD_DISPOSABLE_FINANCE_TEST=1 PAYMENT_WEBHOOK_SECRET=local-fixture-webhook-never-production
   fi
+  unset ZYLOD_QA_CATALOG_RECOVERY
+  if [[ "$test" == backend-finance ]]; then export ZYLOD_QA_CATALOG_RECOVERY=1; fi
   start_server "$test" '/api/health/ready'
   local script="scripts/qa/$test-smoke.mjs"
   if [[ "$test" == backend-* ]]; then script="scripts/qa/$test-regression.mjs"; fi
@@ -83,12 +85,19 @@ stop_server
 restore_candidate() {
   local test="$1"
   local manifest="$root/$test-restore-manifest.json"
-  node scripts/qa/restore-validation.mjs "$root/$test.db" "$root/$test-media" "$manifest"
+  local public=()
+  if [[ "$test" == backend-finance ]]; then public=("$root/$test-product-media"); fi
+  node scripts/qa/restore-validation.mjs "$root/$test.db" "$root/$test-media" "$manifest" "${public[@]}"
   local restored media
   restored="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).restoredDatabase" "$manifest")"
   media="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).restoredMediaDir" "$manifest")"
   node scripts/qa/deployment-preflight.mjs "$restored" "$media"
   export DATABASE_URL="file:$restored" KYC_PRIVATE_DIR="$media"
+  unset PRODUCT_MEDIA_UPLOAD_DIR
+  if [[ "$test" == backend-finance ]]; then
+    PRODUCT_MEDIA_UPLOAD_DIR="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).publicCatalog.dir" "$manifest")"
+    export PRODUCT_MEDIA_UPLOAD_DIR
+  fi
   start_server "$test-restored" '/api/health/ready'
   node scripts/qa/restored-candidate-smoke.mjs "$manifest" || { tail -40 "$root/$test-restored.log"; exit 1; }
   stop_server

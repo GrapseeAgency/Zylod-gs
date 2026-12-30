@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { writeFile, mkdir } from 'fs/promises'
 import path from 'path'
 import crypto from 'crypto'
+import { productMediaDirectory } from '@/lib/product-media-storage'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
@@ -146,7 +147,7 @@ export async function POST(request: NextRequest) {
     // delete unlinks from it, so a video written to /uploads/products/ could
     // never be attached (the drill caught the seam). Images stay in products/.
     const uploadDir =
-      process.env.PRODUCT_MEDIA_UPLOAD_DIR || path.join(process.cwd(), 'public', 'uploads', isVideo ? 'videos' : 'products')
+      productMediaDirectory(isVideo ? 'videos' : 'products')
     await mkdir(uploadDir, { recursive: true })
     await writeFile(path.join(uploadDir, filename), Buffer.from(await file.arrayBuffer()))
 

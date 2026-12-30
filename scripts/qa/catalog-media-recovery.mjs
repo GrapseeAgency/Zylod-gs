@@ -1,0 +1,64 @@
+// Synthetic public media only. Never read an external URL or contact a supplier.
+import assert from 'node:assert/strict'
+import {randomUUID,randomBytes,createHash} from 'node:crypto'
+import {realpath,writeFile} from 'node:fs/promises'
+import path from 'node:path'
+
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+const mime = {photo:'image/png',clip:'video/webm'}
+
+function localOrigin(url) {
+  const base = new URL(url)
+  assert(process.env.ZYLOD_QA_DISPOSABLE_DB === '1' && base.protocol === 'http:' &&
+    ['127.0.0.1','localhost'].includes(base.hostname) && base.href === base.origin+'/')
+  return base.origin
+}
+
+// The clip is an original synthesized single solid-color frame in WebM/VP9, not external media.
+const clip = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAGyEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggGc7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiEBEAAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODhAJiWgDgkLCBELqBEJqBAlWwhFW5gQESVMNn1HNz0WPAi2PFiAAAAAAAAAABZ8icRaOHRU5DT0RFUkSHj0xhdmMgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuMDQwMDAwMDAwAB9DtnWr54EAo6aBAACAgkmDQgAA8AD2ADgkHBhKAAAwYAAAE+/5AH////V8//8EABxTu2uRu4+zgQC3iveBAfGCAWzwgQM=','base64')
+
+export async function prepareCatalogMedia({origin,seller,admin,categoryId}) {
+  origin=localOrigin(origin)
+  const root=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP?await realpath(process.env.RUNNER_TEMP):'/tmp'
+  const db=await realpath(process.env.DATABASE_URL.slice(5)), dir=await realpath(process.env.PRODUCT_MEDIA_UPLOAD_DIR)
+  assert(process.env.DATABASE_URL==='file:'+db && db.startsWith(root+'/') && dir.startsWith(path.dirname(db)+'/'))
+  const sharp=(await import('sharp')).default
+  const png=await sharp(randomBytes(8*8*3),{raw:{width:8,height:8,channels:3}}).png().toBuffer()
+  const proof={name:'Recovery '+randomUUID(),assets:{},unit:'pcs',bundleSize:12,moq:2,basePrice:74.5}
+  for (const [key,bytes] of [['photo',png],['clip',clip]]) {
+    const form=new FormData();form.append('file',new Blob([bytes],{type:mime[key]}),'synthetic.'+(key==='photo'?'png':'webm'))
+    const r=await fetch(origin+'/api/uploads/product-media',{method:'POST',headers:{Authorization:'Bearer '+seller},body:form})
+    assert.equal(r.status,200);const j=await r.json()
+    assert.match(j.url,key==='photo'?/^\/uploads\/products\/[a-f0-9-]+\.png$/:/^\/uploads\/videos\/[a-f0-9-]+\.webm$/)
+    proof.assets[key]={url:j.url,digest:digest(bytes),size:bytes.length}
+  }
+  const send=async(endpoint,token,body,method='POST')=>{
+    const r=await fetch(origin+endpoint,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)})
+    const j=await r.json();assert(r.ok,endpoint+' '+JSON.stringify(j));return j.data
+  }
+  const filter={name:proof.name,description:'Synthetic public media recovery item',categoryId,unit:proof.unit,bundleSize:proof.bundleSize,moq:proof.moq,basePrice:proof.basePrice,stockQuantity:7,images:[{imageUrl:proof.assets.photo.url,sortOrder:0}],videos:[{url:proof.assets.clip.url,title:'Synthetic clip',sortOrder:0}],variants:[],priceTiers:[]}
+  const p=await send('/api/supplier/products',seller,filter)
+  proof.id=p.id
+  await send('/api/admin/products',admin,{productId:p.id,action:'approve',reason:'Disposable media recovery fixture'},'PATCH')
+  await verifyCatalogMedia(origin,proof)
+  await writeFile(db+'.catalog-proof.json',JSON.stringify(proof),{flag:'wx',mode:0o600})
+}
+
+export async function verifyCatalogMedia(origin,proof) {
+  origin=localOrigin(origin)
+  const json=async endpoint=>{const r=await fetch(origin+endpoint);assert.equal(r.status,200,endpoint);return (await r.json()).data}
+  const list=await json('/api/products?search='+encodeURIComponent(proof.name))
+  const card=list.find(p=>p.id===proof.id),detail=await json('/api/products/'+encodeURIComponent(proof.id))
+  for(const record of [card,detail]){
+    assert(record);for(const key of ['id','name','unit','bundleSize','moq','basePrice'])assert.equal(record[key],proof[key],key)
+    assert.equal(record.thumbnailUrl,proof.assets.photo.url);assert.equal(record.images[0].imageUrl,proof.assets.photo.url)
+  }
+  assert.equal(detail.videos[0].videoUrl,proof.assets.clip.url)
+  for(const [key,asset] of Object.entries(proof.assets)){
+    const url=new URL(asset.url,origin);assert.equal(url.origin,origin)
+    const r=await fetch(url,{redirect:'error'});assert.equal(r.status,200,asset.url);assert.equal(r.headers.get('content-type'),mime[key]);const bytes=Buffer.from(await r.arrayBuffer())
+    assert.equal(bytes.length,asset.size);assert.equal(digest(bytes),asset.digest)
+    if(key==='clip'){const partial=await fetch(url,{headers:{Range:'bytes=0-15'},redirect:'error'});assert.equal(partial.status,206);assert.equal(partial.headers.get('content-range'),'bytes 0-15/'+asset.size);assert.deepEqual(Buffer.from(await partial.arrayBuffer()),bytes.subarray(0,16))}
+  }
+  console.log('PASS exact approved buyer catalog card and detail terms; both uploaded public media URLs returned original file bytes, clip seek served correct range')
+}

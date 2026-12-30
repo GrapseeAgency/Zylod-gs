@@ -25,6 +25,13 @@ try{
  const p=db.prepare('SELECT p.id,p.stockQuantity FROM products p JOIN supplierProfiles s ON p.supplierId=s.id JOIN users u ON u.id=s.userId WHERE p.isActive=1 AND p.isApproved=1 AND s.verificationStatus=\'approved\' AND u.accountStatus=\'active\' ORDER BY p.id LIMIT 1').get()
  assert(p,'Restored fixture should contain an actual approved synthetic product')
  const detail=await call('/api/products/'+encodeURIComponent(p.id));assert.equal(detail.success,true);assert.equal(detail.data.id,p.id);assert.equal(detail.data.stockQuantity,p.stockQuantity)
+ if(manifest.publicCatalog){
+   const catalog=manifest.publicCatalog
+   assert(catalog.dir.startsWith(root+'/') && realpathSync(process.env.PRODUCT_MEDIA_UPLOAD_DIR)===catalog.dir)
+   assert.deepEqual(await recordMedia(catalog.dir),catalog.manifest)
+   const {verifyCatalogMedia}=await import('./catalog-media-recovery.mjs')
+   await verifyCatalogMedia(base.origin,catalog.proof)
+ }
  assert.deepEqual(recordSqlite(db),manifest.record,'Read-only boot/probes changed restored database rows or schema')
  assert.deepEqual(await recordMedia(media),manifest.mediaManifest,'Read-only boot/probes changed restored private media')
  console.log('PASS restored exact candidate booted and served preserved approved product stock; full row/schema and associated private media hashes unchanged')
