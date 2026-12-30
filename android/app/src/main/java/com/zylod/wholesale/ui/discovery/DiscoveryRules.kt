@@ -104,3 +104,7 @@ internal fun validBrand(row: DiscoveryBrandDto): Boolean =
     !row.name.isNullOrBlank() && row.productCount > 0 && !row.representativeProduct?.id.isNullOrBlank()
 internal fun validSupplier(row: SupplierCoreSupplierRow): Boolean =
     !row.id.isNullOrBlank() && !row.companyName.isNullOrBlank()
+
+internal fun validBrandDirectoryPage(p: DiscoveryBrandDirectoryPosition?, expectedPage: Int, previousCursor: String?): Boolean =
+    p != null && p.page == expectedPage && p.limit in 1..100 && p.total >= 0 && p.totalPages >= 0 &&
+        if (p.hasMore) !p.nextCursor.isNullOrBlank() && p.nextCursor != previousCursor else p.nextCursor == null

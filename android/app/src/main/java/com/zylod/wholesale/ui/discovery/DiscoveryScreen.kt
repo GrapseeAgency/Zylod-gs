@@ -101,6 +101,7 @@ internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPag
     val showBrands = mode == DiscoveryMode.BRAND && s.filter.brand == null
     val showSuppliers = mode == DiscoveryMode.SUPPLIERS
     val showProductFilters = !showBrands && !showSuppliers
+    val hasMore = if (showBrands) s.brandHasMore else s.page < s.totalPages
     val currentRowsEnabled = !s.loading && !s.stale && s.origin != null
     val back = {
         if (mode == DiscoveryMode.BRAND && s.filter.brand != null) {
@@ -150,7 +151,7 @@ internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPag
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (mode in setOf(DiscoveryMode.EXPLORE, DiscoveryMode.SEASONAL, DiscoveryMode.BRAND, DiscoveryMode.SUPPLIERS)) {
                         OutlinedTextField(
-                            value = searchDraft, onValueChange = { searchDraft = it },
+                            value = searchDraft, onValueChange = { searchDraft = if (showBrands) it.take(120) else it.take(200) },
                             placeholder = { Text(if (showBrands) zText("ব্র্যান্ড খুঁজুন", "Search brands")
                                 else if (showSuppliers) zText("সরবরাহকারী খুঁজুন", "Search suppliers")
                                 else zText("পণ্য বা ব্র্যান্ড খুঁজুন", "Search products or brands")) },
@@ -257,11 +258,11 @@ internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPag
             item(span = { GridItemSpan(maxLineSpan) }, key = "pager") {
                 val count = when { showBrands -> s.brands.size; showSuppliers -> s.suppliers.size; else -> s.products.size }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!s.loading && !s.error && count == 0 && s.page >= s.totalPages) DiscoveryMessage(zText("মিলেছে এমন পণ্য বা রেকর্ড নেই।", "No matching records."))
-                    if (!s.loading && !s.error && count == 0 && s.page < s.totalPages) DiscoveryMessage(zText("এ পর্যন্ত মেলেনি। পরবর্তী ফলাফল দেখুন।", "No matches in the pages checked yet. Continue to more results."))
+                    if (!s.loading && !s.error && count == 0 && !hasMore) DiscoveryMessage(zText("মিলেছে এমন পণ্য বা রেকর্ড নেই।", "No matching records."))
+                    if (!s.loading && !s.error && count == 0 && hasMore) DiscoveryMessage(zText("এ পর্যন্ত মেলেনি। পরবর্তী ফলাফল দেখুন।", "No matches in the pages checked yet. Continue to more results."))
                     if (s.appending) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     if (s.appendError) DiscoveryMessage(zText("পরের ফলাফল লোড হয়নি। আগের ফল অক্ষত আছে।", "Could not load the next results. Earlier results are kept."))
-                    if (s.page < s.totalPages) OutlinedButton(onClick = vm::loadMore, enabled = !s.loading && !s.appending && !s.stale,
+                    if (hasMore) OutlinedButton(onClick = vm::loadMore, enabled = !s.loading && !s.appending && !s.stale,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("discovery-more")) {
                         Text(if (s.appendError) zText("আবার চেষ্টা করুন", "Retry") else zText("আরও ফলাফল", "More results"))
                     }
@@ -372,6 +373,9 @@ internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPag
             Text(brand.name.orEmpty(), fontWeight = FontWeight.Bold, fontSize = 15.sp)
             brand.representativeProduct?.categoryName?.takeIf(String::isNotBlank)?.let { Text(it, fontSize = 12.sp, color = p.muted) }
             Text(language.digits(brand.productCount.toString()) + " " + zText("পণ্য", "products"), fontSize = 12.sp)
+            brand.supplierCount?.takeIf { it >= 0 }?.let { suppliers ->
+                Text(language.digits(suppliers.toString()) + " " + zText("সরবরাহকারী", "suppliers"), fontSize = 12.sp, color = p.muted)
+            }
         }
     }
 }

@@ -48,4 +48,13 @@ class DiscoveryCatalogContractTest {
         assertEquals(ScheduledStatus.PAUSED, scheduledStatus(ScheduledOfferResponse(true,ScheduledOfferProgram(false))))
         assertEquals(ScheduledStatus.UNKNOWN, scheduledStatus(ScheduledOfferResponse(true,null)))
     }
+    @Test fun stableBrandCursorNotNominalPageCapacity() {
+        val first = DiscoveryBrandDirectoryPosition(1,24,69,81,3,true,"cursor-a")
+        assertTrue(validBrandDirectoryPage(first,1,null))
+        assertFalse(validBrandDirectoryPage(first.copy(nextCursor=null),1,null))
+        assertFalse(validBrandDirectoryPage(first.copy(page=2),2,"cursor-a"))
+        // Cursor remains valid when withdrawals shrink current page totals.
+        assertTrue(validBrandDirectoryPage(first.copy(page=3,total=30,totalPages=2,hasMore=false,nextCursor=null),3,"cursor-b"))
+        assertFalse(validBrandDirectoryPage(first.copy(hasMore=false),1,null))
+    }
 }

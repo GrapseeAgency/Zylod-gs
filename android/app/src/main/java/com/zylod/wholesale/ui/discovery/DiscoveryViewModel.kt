@@ -22,6 +22,7 @@ internal data class DiscoveryState(
     val availableBases: List<DiscoveryBasis> = emptyList(),
     val supplierSort: String = "newest",
     val page: Int = 0, val totalPages: Int = 0, val total: Int = 0,
+    val brandCursor: String? = null, val brandHasMore: Boolean = false,
     val loading: Boolean = true, val appending: Boolean = false,
     val error: Boolean = false, val appendError: Boolean = false,
     val stale: Boolean = false, val categoryError: Boolean = false,
@@ -36,7 +37,8 @@ internal class DiscoveryViewModel(private val context: Context, private val mode
     private var generation = 0
     private var brandDirectory: DiscoveryState? = null
 
-    fun start(filter: DiscoveryFilter = _state.value.filter, sort: String = _state.value.supplierSort) {
+    fun start(requested: DiscoveryFilter = _state.value.filter, sort: String = _state.value.supplierSort) {
+        val filter = if (mode == DiscoveryMode.BRAND && requested.brand == null) requested.copy(search = requested.search?.take(120)) else requested
         val before = _state.value
         val same = filter == before.filter && sort == before.supplierSort
         job?.cancel()
@@ -87,7 +89,8 @@ internal class DiscoveryViewModel(private val context: Context, private val mode
     fun loadMore() {
         val s = _state.value
         val bound = api ?: return
-        if (s.loading || s.appending || s.stale || s.page <= 0 || s.page >= s.totalPages) return
+        val hasMore = if (mode == DiscoveryMode.BRAND && s.filter.brand == null) s.brandHasMore && s.brandCursor != null else s.page < s.totalPages
+        if (s.loading || s.appending || s.stale || s.page <= 0 || !hasMore) return
         val attempt = generation
         _state.update { it.copy(appending = true, appendError = false) }
         viewModelScope.launch {
@@ -122,15 +125,17 @@ internal class DiscoveryViewModel(private val context: Context, private val mode
         val filter = s.filter
         when {
             mode == DiscoveryMode.BRAND && filter.brand == null -> {
-                val response = api.brands(filter.search, page)
+                val previousCursor = if (append) s.brandCursor else null
+                val response = api.brands(filter.search, page, cursor = previousCursor)
                 val body = response.body()?.takeIf { response.isSuccessful && it.success } ?: return fail(attempt, append)
                 val raw = body.data ?: return fail(attempt, append)
                 val rows = raw.filter(::validBrand)
                 if (raw.isNotEmpty() && rows.isEmpty()) return fail(attempt, append)
-                val p = body.pagination?.takeIf { validDiscoveryPage(it, page) } ?: return fail(attempt, append)
+                val p = body.pagination?.takeIf { validBrandDirectoryPage(it, page, previousCursor) } ?: return fail(attempt, append)
                 if (attempt != generation) return
                 _state.update { it.copy(brands = appendDistinct(if (append) it.brands else emptyList(), rows) { b -> b.name.orEmpty() },
-                    page = p.page, totalPages = p.totalPages, total = p.total, loading = false, appending = false, error = false, appendError = false, stale = false) }
+                    page = p.page, totalPages = p.totalPages, total = p.total, brandCursor = p.nextCursor, brandHasMore = p.hasMore,
+                    loading = false, appending = false, error = false, appendError = false, stale = false) }
             }
             mode == DiscoveryMode.SUPPLIERS -> {
                 val response = api.suppliers(filter.search, s.supplierSort, page)
