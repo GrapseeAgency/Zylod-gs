@@ -8,6 +8,8 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { useNavigationStore } from '@/store/navigation-store'
+import {overallOrderStatus} from '@/lib/order-overall-status'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 import {StatementProcurement,type StatementProcurementReference} from '@/components/rfq/statement-procurement-reference'
 import { useAuthStore } from '@/store/auth-store'
@@ -121,22 +123,10 @@ const PAYMENT_METHOD_OPTIONS: { value: string; brand?: string; label: string }[]
   { value: 'mobile_banking', brand: 'Rocket', label: 'Rocket (mobile banking)' },
   { value: 'bank_transfer', label: 'Bank transfer' },
   { value: 'cod', label: 'Cash on Delivery' },
-  { value: 'wallet', label: 'Wallet' },
-  { value: 'card', label: 'Card' },
 ]
 
 const TRXID_PATTERN = /^[A-Za-z0-9\-_]{6,64}$/
 const SENDER_PATTERN = /^\+?[0-9]{6,20}$/
-
-/** Derive the display status purely from real sub-order statuses (mirror of backend logic). */
-function deriveStatus(subOrders: ApiSubOrder[]): 'processing' | 'shipped' | 'delivered' | 'cancelled' {
-  const statuses = subOrders.map((s) => (s.status || 'pending').toLowerCase())
-  if (statuses.length === 0) return 'processing'
-  if (statuses.every((s) => s === 'delivered')) return 'delivered'
-  if (statuses.some((s) => s === 'cancelled')) return 'cancelled'
-  if (statuses.some((s) => s === 'shipped')) return 'shipped'
-  return 'processing'
-}
 
 function PlaceholderImage() {
   return (
@@ -235,12 +225,16 @@ function ShipmentTimeline({ rows }: { rows: ApiTracking[] }) {
   )
 }
 
-export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const {t}=useWebLocale()
-  const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const user = useAuthStore((s) => s.user)
-  const pageParams = _pageParams || storeParams || {}
-  const orderId = pageParams.orderId || pageParams.id || ''
+export function OrderDetailPage({pageParams:given}:{pageParams?:Record<string,string>}){
+  const stored=useNavigationStore(s=>s.pageParams),owner=useAuthStore(s=>s.user?.id)
+  const pageParams=given??stored??{}
+  return <OrderDetailBody key={JSON.stringify([owner,pageParams.orderId||pageParams.id||''])} pageParams={pageParams}/>
+}
+function OrderDetailBody({pageParams}:{pageParams:Record<string,string>}) {
+  const {t,language}=useWebLocale()
+  const {navigate,goBack}=useNavigationStore()
+  const user=useAuthStore(s=>s.user)
+  const orderId=pageParams.orderId||pageParams.id||''
   // Task 68-c: a payment notification deep-link carries the exact payments
   // row (?page=order-detail&orderId=X&payment=Y) — the matching chip is
   // highlighted and scrolled into view when the order loads.
@@ -257,6 +251,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
   // ── Submit-payment dialog state (Task 56-b) ──────────────────────────
   const [payDialogOpen, setPayDialogOpen] = useState(false)
   const [payMethodIdx, setPayMethodIdx] = useState(0)
+  const [payAmount,setPayAmount]=useState('')
   const [payTrxId, setPayTrxId] = useState('')
   const [paySender, setPaySender] = useState('')
   const [payNote, setPayNote] = useState('')
@@ -267,7 +262,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
   const [payInstructions, setPayInstructions] = useState<Record<string, string> | null>(null)
   const [payInstructionsLoading, setPayInstructionsLoading] = useState(false)
   const [payInstructionsError, setPayInstructionsError] = useState('')
-  const instructionsCacheRef = useRef<Record<string, Record<string, string>>>({})
+  const instructionRequest=useRef(0)
   // Task 128-c: real receipt (GET orders/[id]/receipt) rendered in a dialog.
   const [receiptOpen, setReceiptOpen] = useState(false)
   const [receiptLoading, setReceiptLoading] = useState(false)
@@ -358,7 +353,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
   },[loading,order,orderId,highlightShipmentId,highlightPaymentId])
 
   const openPayDialog = () => {
-    setPayMethodIdx(0)
+    setPayAmount('');setPayMethodIdx(0)
     setPayTrxId('')
     setPaySender('')
     setPayNote('')
@@ -372,55 +367,27 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
   // The initiate route reuses an existing pending payment for the same method,
   // so repeated opens never stack rows. Unset env accounts produce an honest
   // 503 — shown verbatim, never papered over.
-  const fetchPayInstructions = useCallback(async (method: 'bank_transfer' | 'mobile_banking') => {
-    if (!order) return
-    const cached = instructionsCacheRef.current[method]
-    if (cached) {
-      setPayInstructions(cached)
-      setPayInstructionsError('')
-      return
-    }
-    setPayInstructionsLoading(true)
-    setPayInstructionsError('')
-    try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}/payments/initiate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ method }),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok) {
-        setPayInstructions(null)
-        setPayInstructionsError(json?.error || `Could not load payment details (HTTP ${res.status})`)
-        return
-      }
-      const data = json?.data
-      if (data?.instructions && typeof data.instructions === 'object') {
-        instructionsCacheRef.current[method] = data.instructions as Record<string, string>
-        setPayInstructions(data.instructions as Record<string, string>)
-      } else {
-        setPayInstructionsError('Payment details response was malformed — try again.')
-      }
-    } catch {
-      setPayInstructionsError('Network error while loading payment details. Check your connection and retry.')
-    } finally {
-      setPayInstructionsLoading(false)
-    }
-  }, [order])
-
-  // The instructions rail only covers the two real transfer methods — COD,
-  // wallet and card legs need no receiving-account details.
-  useEffect(() => {
-    if (!payDialogOpen) return
-    const selected = PAYMENT_METHOD_OPTIONS[payMethodIdx]
-    if (selected && (selected.value === 'bank_transfer' || selected.value === 'mobile_banking')) {
-      void fetchPayInstructions(selected.value)
-    } else {
-      setPayInstructions(null)
-      setPayInstructionsError('')
-    }
-  }, [payDialogOpen, payMethodIdx, fetchPayInstructions])
+  const fetchPayInstructions=async()=>{
+    const selected=PAYMENT_METHOD_OPTIONS[payMethodIdx]
+    if(!order||!selected||!['bank_transfer','mobile_banking'].includes(selected.value))return
+    const seq=++instructionRequest.current
+    setPayInstructions(null);setPayInstructionsLoading(true);setPayInstructionsError('')
+    try{
+      const r=await fetch('/api/orders/'+encodeURIComponent(order.id)+'/payments/initiate',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',body:JSON.stringify({method:selected.value})})
+      const j=await r.json()
+      if(seq!==instructionRequest.current)return
+      if(!r.ok||!j.success||j.data?.orderId!==order.id){setPayInstructionsError(j.error||t('Receiving details are unavailable.'));return}
+      const key=selected.value==='bank_transfer'?'bank':selected.brand
+      const channel=typeof key==='string'?j.data?.instructions?.[key]:null
+      if(!key||typeof channel!=='string'||!channel.trim()){setPayInstructionsError(t('No receiving account is configured for this method.'));return}
+      setPayInstructions({[key]:channel})
+    }catch{if(seq===instructionRequest.current)setPayInstructionsError(t('Receiving details are unavailable.'))}
+    finally{if(seq===instructionRequest.current)setPayInstructionsLoading(false)}
+  }
+  useEffect(()=>{
+    instructionRequest.current++;setPayInstructions(null);setPayInstructionsLoading(false);setPayInstructionsError('')
+    return ()=>{instructionRequest.current++}
+  },[payDialogOpen,payMethodIdx,orderId])
 
   // Task 128-c: load the real receipt document for paid / partially-paid orders.
   const openReceipt = async () => {
@@ -445,6 +412,8 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
 
   const submitPayment = async () => {
     if (!order) return
+    const amount=exactPurchaseQuantity(payAmount)
+    if(amount===null||amount>remainingDue){setPayError(t('Enter the amount actually paid in BDT, up to the verified remaining balance, using at most two decimal places.'));return}
     const trimmedTrx = payTrxId.trim()
     if (!TRXID_PATTERN.test(trimmedTrx)) {
       setPayError('Transaction ID must be 6-64 characters (letters, numbers, dash or underscore).')
@@ -462,12 +431,11 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
       const body: Record<string, unknown> = {
         method: method.value,
         transactionId: trimmedTrx,
+        amount,
       }
       if (method.brand) body.brand = method.brand
       if (trimmedSender) body.senderNumber = trimmedSender
       if (payNote.trim()) body.note = payNote.trim()
-      // On a PARTIAL order the buyer pays the remaining due, not the full total.
-      if (order.paymentStatus === 'partial') body.amount = remainingDue
       const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}/payment-submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -475,12 +443,12 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
         body: JSON.stringify(body),
       })
       const json = await res.json().catch(() => null)
-      if (!res.ok) {
+      if (res.status!==201||!json?.success||!json.data?.paymentId||json.data?.status!=='pending') {
         setPayError(json?.error || `Submission failed (HTTP ${res.status})`)
         return
       }
       toast.success('Payment submitted for verification', {
-        description: `Reference ${trimmedTrx} — the seller will verify it shortly.`,
+        description: `${trimmedTrx} · ${t('Awaiting verification. This is not a confirmed payment.')}`,
       })
       setPayDialogOpen(false)
       loadOrder()
@@ -608,19 +576,18 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
   // ── Real derived values ───────────────────────────────────────────────
   const isBuyerOwner = !!user && user.id === order.buyerId
   // Honest remaining due: total minus what verification has actually accepted.
-  const verifiedPaid = order.payments
-    .filter((p) => p.status === 'success')
-    .reduce((sum, p) => sum + (typeof p.amount === 'number' ? p.amount : 0), 0)
-  const remainingDue = Math.max(0, order.totalAmount - verifiedPaid)
-  const canSubmitPayment =
-    isBuyerOwner && order.paymentStatus === 'unpaid'
+  const receipts=order.payments.filter(p=>p.status==='success')
+  const amountsKnown=Number.isFinite(order.totalAmount)&&(order.paymentStatus!=='partial'||receipts.length>0)&&receipts.every(p=>typeof p.amount==='number'&&Number.isFinite(p.amount)&&p.amount>0)
+  const remainingDue=amountsKnown?Math.max(0,Math.round(order.totalAmount*100)-receipts.reduce((sum,p)=>sum+Math.round(p.amount*100),0))/100:0
+  const canRecordCod=order.payments.some(p=>p.method==='cod'&&p.status==='pending')&&order.subOrders.some(s=>s.status==='delivered')&&order.subOrders.every(s=>['delivered','cancelled'].includes(s.status))
+  const canSubmitPayment=isBuyerOwner&&['unpaid','partial'].includes(order.paymentStatus)&&remainingDue>0&&order.subOrders.some(s=>s.status&&s.status!=='cancelled')
   // Task 57-a: mirror of the API guards — money not verified yet AND nothing
   // has moved past confirmed. A cancelled order shows no cancel button.
   const canCancelOrder =
-    canSubmitPayment &&
+    isBuyerOwner && order.paymentStatus==='unpaid' &&
     order.subOrders.length > 0 &&
     order.subOrders.every((so) => ['pending', 'confirmed'].includes((so.status || 'pending').toLowerCase()))
-  const hasPendingVerification = order.payments.some((p) => p.status === 'pending')
+  const hasPendingVerification = order.payments.some((p) => p.status === 'pending' && !!p.transactionId)
   const confirmReceipt = async (shipmentId: string) => {
     if (!window.confirm('Confirm that this shipment has arrived and you accept it? Eligible verified funds will be released to the supplier. Report any problems before confirming.')) return
     setConfirmingReceipt(shipmentId)
@@ -633,7 +600,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
     } catch { toast.error('Could not confirm receipt. Try again.') }
     finally { setConfirmingReceipt(null) }
   }
-  const status = deriveStatus(order.subOrders)
+  const status = order.subOrders.length&&order.subOrders.every(s=>['pending','confirmed','packed','shipped','delivered','cancelled','returned'].includes(s.status))?overallOrderStatus(order.subOrders.map(s=>s.status)):'unknown'
   const subtotal = order.subOrders.reduce((sum, so) => sum + (typeof so.subtotal === 'number' ? so.subtotal : 0), 0)
   const shipping = order.subOrders.reduce((sum, so) => sum + (typeof so.shippingCost === 'number' ? so.shippingCost : 0), 0)
   const separateShippingCount = order.subOrders.filter(so => so.shippingCost === null && so.status !== 'cancelled').length
@@ -642,11 +609,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
     new Set(order.subOrders.map((so) => so.shippingMethodName).filter((n): n is string => typeof n === 'string' && n.length > 0))
   )
   const allItems = order.subOrders.flatMap((so) => so.items || [])
-  const estDelivery = order.subOrders
-    .map((so) => so.estimatedDelivery)
-    .filter((d): d is string => typeof d === 'string' && d.length > 0)
-    .sort()[0] || null
-  const statusLabel = status.charAt(0).toUpperCase() + status.slice(1)
+  const statusLabel=t(status==='partial'?'Partial fulfillment':status.charAt(0).toUpperCase()+status.slice(1))
   const paymentStatusLabel = (order.paymentStatus || 'unpaid').toUpperCase()
 
   // Stepper progress from real statuses only
@@ -693,10 +656,10 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="bg-slate-100 dark:bg-card dark:bg-card text-slate-700 dark:text-neutral-300 text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider">
+            <span data-order-status={status} className="bg-slate-100 dark:bg-card dark:bg-card text-slate-700 dark:text-neutral-300 text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider">
               {statusLabel}
             </span>
-            <span className={`text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider ${
+            <span data-payment-status={order.paymentStatus} className={`text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider ${
               order.paymentStatus === 'paid'
                 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400'
                 : 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-400'
@@ -711,12 +674,11 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
           </div>
 
           <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-            {estDelivery
-              ? <>Estimated Delivery: <span className="font-bold text-slate-700 dark:text-neutral-300">{new Date(estDelivery).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></>
-              : 'Estimated delivery: to be scheduled by the supplier'}
+            {t('Delivery estimates are shown on individual shipments when recorded.')}
           </p>
 
-          {/* 4-Step Stepper */}
+          {/* The summary is the order's aggregate state; mixed progress stays in the individual shipment cards. */}
+          {['partial','cancelled','returned','unknown'].includes(status)?null:(
           <div className="flex items-center justify-between px-2 pt-2">
             {/* Step 1: Placed */}
             <div className="flex flex-col items-center">
@@ -755,7 +717,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
               </div>
               <span className={`text-[10px] font-bold mt-1 ${stepDelivered ? 'text-primary' : 'text-slate-400 dark:text-neutral-500'}`}>Delivered</span>
             </div>
-          </div>
+          </div>)}
         </div>
 
         {!!order.procurement&&<div className="lg:col-span-2 min-w-0"><OrderProcurementDetails source={order.procurement}/></div>}
@@ -782,6 +744,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                     className={'rounded-2xl border border-slate-100 dark:border-neutral-800 p-3 space-y-3'+(so.id===highlightShipmentId?' ring-2 ring-primary':'')}>
                     {so.id===highlightShipmentId&&<p className="text-sm font-semibold text-primary">{t('Shipment linked from your notice')}</p>}
                     {!so.items?.length&&<p className="text-xs text-muted-foreground">{t('No items recorded for this shipment.')}</p>}
+                    {so.estimatedDelivery&&!['cancelled','returned','delivered'].includes(soStatus)&&Number.isFinite(new Date(so.estimatedDelivery).getTime())&&<p className="text-sm">{t('Shipment delivery estimate')}: {new Date(so.estimatedDelivery).toLocaleDateString(language==='bn'?'bn-BD':'en-BD',{year:'numeric',month:'short',day:'numeric'})}</p>}
                     {/* Shipment header: supplier + real status + per-shipment cancel */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -902,6 +865,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
           </div>
 
           {/* Manual payment submission (Task 56-b) — buyer's own open orders */}
+          {isBuyerOwner&&order.paymentStatus==='partial'&&!amountsKnown&&<p role="status" className="text-sm">{t('The outstanding balance cannot be verified from the recorded receipts.')}</p>}
           {canSubmitPayment && (
             <div className="pt-3">
               <Button
@@ -914,7 +878,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                   : 'Submit payment'}
               </Button>
               <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-1.5 leading-relaxed">
-                Paid outside the app? Send money to the seller&apos;s bKash / bank, then submit the transaction reference here. The seller verifies it before the order is marked paid.
+                {t('Record an existing payment reference. Only verified receipts reduce the outstanding balance.')}
               </p>
             </div>
           )}
@@ -968,7 +932,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                     <span className="text-right">
                       <span className="font-bold text-slate-900 dark:text-neutral-100 block">{formatSettlementBdt(p.amount)}</span>
                       <span className={`text-[10px] uppercase ${p.status === 'pending' ? 'text-sky-600 dark:text-sky-400 font-bold' : 'text-slate-400 dark:text-neutral-500'}`}>
-                        {p.status === 'pending' ? 'verification pending' : (p.status || '--')}
+                        {p.status === 'pending' ? t(p.transactionId?'Verification pending':'Payment intent; no reference submitted') : (p.status || '--')}
                       </span>
                     </span>
                   </div>
@@ -1119,7 +1083,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
           <DialogHeader>
             <DialogTitle className="text-sm font-black">Submit payment for order #{order?.orderNumber || '--'}</DialogTitle>
             <DialogDescription className="text-xs">
-              Record how you paid outside the app. The seller verifies the reference before the order is marked paid — false references are rejected and audited.
+              {t('Record the amount actually paid and its reference. A submitted reference is not a confirmed payment.')}
             </DialogDescription>
           </DialogHeader>
 
@@ -1131,14 +1095,15 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
               <span className="text-lg font-black text-primary">{formatSettlementBdt(order?.paymentStatus === 'partial' ? remainingDue : (order?.totalAmount ?? 0))}</span>
             </div>
 
+            <label className="block space-y-1 text-sm font-semibold">{t('Amount actually paid (BDT)')}<Input required inputMode="decimal" className="min-h-11" value={payAmount} onChange={e=>setPayAmount(e.target.value)}/></label>
             <div className="space-y-1">
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">Method *</label>
+              <label htmlFor="buyer-payment-method" className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">{t('Method')} *</label>
               <select
-                value={payMethodIdx}
+                id="buyer-payment-method" value={payMethodIdx}
                 onChange={(e) => setPayMethodIdx(Number(e.target.value))}
                 className="h-10 w-full rounded-xl border border-input bg-white dark:bg-gray-900 px-3 text-xs font-bold"
               >
-                {PAYMENT_METHOD_OPTIONS.map((m, idx) => (
+                {PAYMENT_METHOD_OPTIONS.map((m, idx) => m.value==='cod'&&!canRecordCod?null:(
                   <option key={`${m.value}-${m.brand ?? ''}`} value={idx}>{m.label}</option>
                 ))}
               </select>
@@ -1152,6 +1117,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                 <span className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                   <Landmark className="h-3.5 w-3.5" /> Where to send the money
                 </span>
+                <Button type="button" variant="outline" className="min-h-11 h-auto whitespace-normal" disabled={payInstructionsLoading} onClick={()=>void fetchPayInstructions()}>{t('Show receiving details for this method')}</Button>
                 {payInstructionsLoading && (
                   <span className="flex items-center gap-2 text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 font-bold py-1">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading payment details…
@@ -1171,7 +1137,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                       </div>
                     ))}
                     <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-bold pt-1 border-t border-emerald-100 dark:border-emerald-900">
-                      Payment is confirmed only when the gateway/webhook or a site admin verifies the transaction — the order stays UNPAID until then.
+                      {t('A submitted reference does not change the verified balance.')}
                     </p>
                   </div>
                 )}
@@ -1179,9 +1145,9 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
             )}
 
             <div className="space-y-1">
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">Transaction / reference ID *</label>
+              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block" htmlFor="buyer-transfer-reference">{t('Transaction / reference ID')} *</label>
               <Input
-                value={payTrxId}
+                id="buyer-transfer-reference" value={payTrxId}
                 onChange={(e) => setPayTrxId(e.target.value)}
                 placeholder="e.g. bKash TrxID or bank reference (6-64)"
                 className="h-10 rounded-xl text-xs"
@@ -1213,7 +1179,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
             </div>
 
             {payError && (
-              <div className="flex items-start gap-2 text-xs text-red-600 dark:text-red-400 font-bold bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-900 rounded-xl px-3 py-2">
+              <div role="alert" className="flex items-start gap-2 text-xs text-red-600 dark:text-red-400 font-bold bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-900 rounded-xl px-3 py-2">
                 <XCircle className="h-4 w-4 shrink-0 mt-0.5" /> {payError}
               </div>
             )}
@@ -1225,7 +1191,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
             </Button>
             <Button
               onClick={submitPayment}
-              disabled={paySubmitting || !payTrxId.trim()}
+              disabled={paySubmitting || !payTrxId.trim() || !payAmount.trim()}
               className="h-10 px-5 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-white"
             >
               {paySubmitting ? 'Submitting…' : 'Submit payment'}
@@ -1253,7 +1219,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
           )}
 
           {!receiptLoading && receiptError && (
-            <div className="flex items-start gap-2 text-xs text-red-600 dark:text-red-400 font-bold bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-900 rounded-xl px-3 py-2">
+            <div role="alert" className="flex items-start gap-2 text-xs text-red-600 dark:text-red-400 font-bold bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-900 rounded-xl px-3 py-2">
               <XCircle className="h-4 w-4 shrink-0 mt-0.5" /> {receiptError}
             </div>
           )}
