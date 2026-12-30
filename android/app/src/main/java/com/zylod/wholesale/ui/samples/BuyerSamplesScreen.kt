@@ -25,7 +25,7 @@ import com.zylod.wholesale.ui.nav.RouteOwnership.queryParam
 
 @OptIn(ExperimentalMaterial3Api::class,ExperimentalComposeUiApi::class)
 @Composable
-fun BuyerSamplesScreen(onBack:(()->Unit)?,query:String) {
+fun BuyerSamplesScreen(onBack:(()->Unit)?,query:String,openPage:(String,String)->Unit) {
     val app=LocalContext.current.applicationContext
     val vm:BuyerSamplesViewModel=viewModel(key="buyer-samples:"+query) {BuyerSamplesViewModel(app)}
     val st by vm.state.collectAsStateWithLifecycle()
@@ -35,6 +35,9 @@ fun BuyerSamplesScreen(onBack:(()->Unit)?,query:String) {
         onBack?.let {IconButton(onClick=it){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Go back")}}
     })}) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("buyer-samples-scroll"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            val draftId=queryParam(query,"requestProductId").takeIf(String::isNotBlank)
+            val optionId=queryParam(query,"optionId").takeIf(String::isNotBlank)
+            if(st.exact==null) item {SampleFilingPanel(draftId,optionId){id->openPage("my-samples","sampleId="+android.net.Uri.encode(id))}}
             item {
                 Text("Supplier-coordinated samples",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
                 Text("A sample request is not a bulk order, payment or stock reservation.")
@@ -46,6 +49,9 @@ fun BuyerSamplesScreen(onBack:(()->Unit)?,query:String) {
             }
             st.report?.let {item {Text(it,Modifier.testTag("sample-action-result"),color=MaterialTheme.colorScheme.primary)}}
             st.error?.let {item {Text(it,color=MaterialTheme.colorScheme.error)}}
+            if(st.error!=null && com.zylod.wholesale.data.session.SessionManager.token().isNullOrBlank()) item {
+                OutlinedButton(onClick={openPage("login","")}){Text("Sign in as buyer")}
+            }
             if(st.loading) item {LinearProgressIndicator(Modifier.fillMaxWidth())}
             if(!st.loading && st.error==null && st.rows.isEmpty()) item {Text(if(st.exact!=null) "No matching request in your buyer account." else "No sample requests in this view.")}
             if(st.rows.isNotEmpty() && st.exact==null) item {Text("Showing "+st.rows.size+(st.total?.let {" of "+it}.orEmpty()))}

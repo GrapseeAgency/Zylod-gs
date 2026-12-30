@@ -20,5 +20,5 @@ data object SampleOrdersPageMeta : NativePageMeta() {
 
 @Composable
 fun SampleOrdersScreen(onBack: (() -> Unit)?,openPage: (pageId: String, query: String) -> Unit,query: String) {
-    BuyerSamplesScreen(onBack,query)
+    BuyerSamplesScreen(onBack,query,openPage)
 }

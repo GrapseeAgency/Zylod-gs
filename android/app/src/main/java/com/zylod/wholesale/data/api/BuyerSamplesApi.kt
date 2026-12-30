@@ -20,7 +20,8 @@ interface BuyerSamplesApi {
     val selection:String?=null,val variantId:String?=null,val variantName:String?=null,val variantValue:String?=null,val variantSku:String?=null,
     val unit:String?=null,val baseUnit:String?=null,val bundleSize:Double?=Double.NaN)
 @Serializable data class BuyerSampleAddress(val label:String?=null,val addressLine1:String?=null,val addressLine2:String?=null,
-    val city:String?=null,val district:String?=null,val postalCode:String?=null)
+    val city:String?=null,val district:String?=null,val postalCode:String?=null,val country:String?=null,
+    val companyName:String?=null,val contactName:String?=null,val contactPhone:String?=null)
 @Serializable data class BuyerSampleRecord(val id:String,val quantity:Double?=null,val status:String?=null,val samplePrice:Double?=null,
     val declaredValueStatus:String?=null,val valueDeclarationEvidence:String?=null,val itemEvidence:String?=null,
     val requestedItem:BuyerSampleTerms?=null,val product:BuyerSampleProduct?=null,val addressEvidence:String?=null,

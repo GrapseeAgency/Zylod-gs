@@ -455,6 +455,12 @@ def check_partial_statement(b,single):
         adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://orders/"+oid,"-n",ACTIVITY,timeout=90)
         has_text(receipt["convertedOrderNumber"]);tap(await_enabled_tag("view-recorded-receipt","order-detail-scroll"))
         by_tag("order-statement-scroll")  # Dialog window appears before its authenticated statement finishes loading.
+    def close_statement():
+        tap(has_text("Close"))
+        # The alert owns a separate Android window. Sending OS Back while it is
+        # dismissing was consumed by the same window, leaving the real order
+        # detail visible. Re-observe the parent before using its explicit Home.
+        by_tag("order-detail-scroll");tap(by_tag("tab-home"));home()
     def shown(key):return label(find_tag("statement-"+key,"order-statement-scroll"))
     def money(x):return "৳"+format(d(x).normalize(),"f")
     def validate(statement):
@@ -464,7 +470,8 @@ def check_partial_statement(b,single):
     unpaid=api("/api/orders/"+oid+"/receipt",b)["data"]
     assert unpaid["paymentStatus"]=="unpaid" and d(unpaid["verifiedReceived"])==0 and d(unpaid["balanceDue"])==d(unpaid["total"])
     open_statement();validate(unpaid)
-    tap(has_text("Close"));adb("shell","input","keyevent","4");home()
+    record("PASS unpaid commercial statement separately shows goods, freight, actual zero received and full balance")
+    close_statement()
     admin=login("market@zylod.bd")["token"]
     pending=api("/api/orders/"+oid+"/payment-submit",b,{"method":"bank_transfer","transactionId":"QA-STATEMENT-"+oid,"amount":10},status=201)["data"]
     api("/api/admin/payments/"+pending["paymentId"]+"/verify",admin,{"action":"verify"})
@@ -473,7 +480,7 @@ def check_partial_statement(b,single):
     assert d(statement["balanceDue"])==d(statement["total"])-10 and statement["shipping"]==0
     open_statement();validate(statement)
     screenshot("13-real-partial-order-statement")
-    tap(has_text("Close"));adb("shell","input","keyevent","4");home()
+    close_statement()
     record("PASS actual separate-freight native statement shows server-recorded charge, synthetic partial receipt and remaining balance")
 
 def check_bell_handoffs(buyer,s,address,single,q):
@@ -546,6 +553,40 @@ def check_bell_handoffs(buyer,s,address,single,q):
     adb("shell","input","keyevent","4");has_text("Sample request: "+sample)
     adb("shell","input","keyevent","4");by_tag("notifications-list")
     record("PASS buyer notice opened exact current sample: original option and 1.25 kg, Keep left shipped, conscious receipt persisted, no bulk order")
+    # The received sample releases the listing for another consciously filed request.
+    # Enter through normal Home search and the real PDP, not a prepared request deep link.
+    adb("shell","input","keyevent","4");home();local_endpoint()
+    tap(by_tag("home-search-input"));adb("shell","input","text","Native%sQA%sFractional")
+    tap(by_tag("home-suggestion-product-"+pid));by_tag("native-pdp-scroll")
+    tap(await_enabled_tag("pdp-variant-"+vid,"native-pdp-scroll"))
+    tap(await_enabled_tag("pdp-request-sample","native-pdp-scroll"));by_tag("sample-filing-panel")
+    def type_quantity(value):
+        tap(find_tag("sample-filing-quantity","buyer-samples-scroll"));adb("shell","input","keyevent","123")
+        adb("shell","input","keyevent",*["67"]*12);adb("shell","input","text",value)
+        # Hide only a verified IME (hardware Back on a closed keyboard would leave the page).
+        ime=adb("shell","dumpsys","input_method").decode(errors="replace")
+        if "mInputShown=true" in ime or "mIsInputViewShown=true" in ime:adb("shell","input","keyevent","4")
+    type_quantity("1.251");assert not enabled(find_tag("sample-file-review","buyer-samples-scroll"))
+    type_quantity("1.25")
+    tap(await_enabled_tag("sample-filing-address-"+address,"buyer-samples-scroll"))
+    tap(await_enabled_tag("sample-file-review","buyer-samples-scroll"))
+    has_text("Sample quantity: 1.25 kg");has_text("Option SKU: NATIVE-QA-NATURAL");has_text("Disposable RFQ selected address")
+    before_filing=order_ids(b)
+    tap(await_enabled_tag("sample-file-confirm","buyer-samples-scroll"))
+    row=find_tag("sample-filing-receipt","buyer-samples-scroll");new_id=label(row).split("Filing receipt: ",1)[1].strip()
+    assert new_id and new_id!=sample and order_ids(b)==before_filing
+    created=api("/api/samples?sampleId="+new_id+"&limit=1",b)["data"]["samples"][0]
+    assert created["id"]==new_id and created["status"]=="requested" and d(created["quantity"])==Decimal("1.25")
+    assert created["requestedItem"]["variantId"]==vid and created["requestedItem"]["variantSku"]=="NATIVE-QA-NATURAL"
+    assert created["addressEvidence"]=="request_snapshot" and created["shippingAddress"]["addressLine1"]=="Disposable RFQ selected address"
+    tap(await_enabled_tag("sample-filing-open","buyer-samples-scroll"));has_text("Request: "+new_id)
+    tap(await_enabled_tag("review-sample-"+new_id,"buyer-samples-scroll"));tap(by_tag("sample-confirm-action"))
+    has_text("Sample request cancelled.")
+    assert api("/api/samples?sampleId="+new_id+"&limit=1",b)["data"]["samples"][0]["status"]=="cancelled"
+    assert order_ids(b)==before_filing
+    screenshot("12b-native-pdp-sample-receipt")
+    record("PASS real Home search -> chosen PDP option -> no rounded third decimals -> conscious sample of 1.25 kg to actual chosen address -> immutable receipt, cancellation, no order")
+    adb("shell","am","force-stop",PKG);open_app();open_bell()
     inspection_notice=notice(b,lambda n:(n.get("serviceTarget") or {}).get("id")==inspection and "inspection completed" in (n.get("title") or "").lower())
     tap(find_tag("notice-row-"+inspection_notice["id"],"notifications-list"));tap(has_text("View order inspection"))
     by_tag("inspection-record-"+inspection);has_text("Inspection completed · no pass verdict implied")

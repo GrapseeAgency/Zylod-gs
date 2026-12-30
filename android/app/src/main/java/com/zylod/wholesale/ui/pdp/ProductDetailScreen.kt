@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -269,7 +270,7 @@ fun ProductDetailScreen(
                 state.error != null -> PdpError(state.error.orEmpty()) { vm.load(productId, initialVariantId) }
                 product != null -> LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("native-pdp-scroll"),
                 ) {
                     item(key = "gallery") { Gallery(product) }
                     item(key = "info") {
@@ -298,6 +299,12 @@ fun ProductDetailScreen(
                             onAddToCart = vm::addToCart,
                             onBuyNow = vm::buyNow,
                         )
+                    }
+                    item(key = "sample") {
+                        OutlinedButton(enabled=state.purchaseReady,onClick={
+                            if(!state.authed) openPage("login","") else openPage("my-samples","requestProductId="+android.net.Uri.encode(product.id)+
+                                state.selectedVariantId?.let {"&optionId="+android.net.Uri.encode(it)}.orEmpty())
+                        },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).testTag("pdp-request-sample")) {Text("Request a supplier sample")}
                     }
                     item(key = "tabs") {
                         // t229e: same confinement as the info item — the tabs

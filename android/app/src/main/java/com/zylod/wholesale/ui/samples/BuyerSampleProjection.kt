@@ -32,7 +32,12 @@ internal fun BuyerSampleRecord.sampleFacts():List<String> = buildList {
     })
     product?.supplierName?.takeIf(String::isNotBlank)?.let {add("Supplier: "+it)}
     val address=shippingAddress
-    val where=address?.let {listOfNotNull(it.addressLine1,it.addressLine2,it.city,it.district,it.postalCode).filter(String::isNotBlank).distinct().joinToString(", ")}.orEmpty()
+    val where=address?.let {listOfNotNull(it.addressLine1,it.addressLine2,it.city,it.district,it.postalCode,it.country).filter(String::isNotBlank).distinct().joinToString(", ")}.orEmpty()
+    if(addressEvidence=="request_snapshot") {
+        address?.companyName?.takeIf(String::isNotBlank)?.let {add("Company at request: "+it)}
+        address?.contactName?.takeIf(String::isNotBlank)?.let {add("Recipient at request: "+it)}
+        address?.contactPhone?.takeIf(String::isNotBlank)?.let {add("Contact at request: "+it)}
+    }
     add(when {
         addressEvidence=="request_snapshot" && where.isNotBlank() -> "Address at request: "+where
         addressEvidence=="live_unverified" && where.isNotBlank() -> "Current address-book entry (not verified as original): "+where

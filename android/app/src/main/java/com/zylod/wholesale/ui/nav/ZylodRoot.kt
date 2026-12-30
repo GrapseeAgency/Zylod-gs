@@ -311,6 +311,7 @@ fun ZylodRoot() {
                             (webPageId in setOf("notifications","notifications-page","notification-center") && destination.pageId == "notification-detail") ||
                             (webPageId == "rfq-list" && destination.pageId == "order-detail") ||
                             (webPageId == "order-detail" && destination.pageId == "reorder") ||
+                            (webPageId in setOf("my-samples","sample-orders") && destination.pageId=="my-samples" && destination.query.startsWith("sampleId=")) ||
                             (webPageId == "notification-detail" && destination.pageId in setOf("rfq-list","my-samples","ticket-detail","order-detail","seller-ticket-detail","seller-order-detail")) ||
                             (webPageId in setOf("supplier-orders","seller-orders") && destination.pageId == "seller-order-detail")
                         )
