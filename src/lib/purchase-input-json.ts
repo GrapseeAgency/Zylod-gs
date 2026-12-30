@@ -45,6 +45,7 @@ export function parsePurchaseInputJson(text: string) {
     expectedUnitPrice: originalReviewedPrice(sourceBody,'expectedUnitPrice'),
     reviewedItemBundleSize: originalReviewedPrice(sourceBody?.expectedItem,'bundleSize'),
     watchExpectedBundleSize: originalReviewedPrice(sourceBody?.expectedBasis,'bundleSize'),
+    rfqItemTargetPrices: Array.isArray(sourceBody?.items)?sourceBody.items.map((row:unknown)=>originalReviewedPrice(row,'targetPrice')) as unknown[]:[] as unknown[],
     alertTargetPrice: originalReviewedPrice(sourceBody,'targetPrice'),
     samplePrice: originalReviewedPrice(sourceBody,'samplePrice'),
     supportRating: originalReviewedPrice(sourceBody,'rating'),

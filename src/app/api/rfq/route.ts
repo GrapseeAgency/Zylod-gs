@@ -1,6 +1,7 @@
 import {parseRfqReview,reviewedLinkedRfqSku} from '@/lib/rfq-reviewed-item'
 import {newRfqFilingRecord, previousRfqFiling, rfqFilingFingerprint, rfqFilingProof, validRfqFilingKey, type RfqFilingIntent} from '@/lib/rfq-filing-receipt'
 import { parsePurchaseInputJson } from '@/lib/purchase-input-json'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import { exactRfqGridToken } from '@/lib/rfq-negotiated-price'
 import { explicitRfqDeadlineCalendarValid } from '@/lib/explicit-calendar-date'
 import type { Prisma } from '@prisma/client'
@@ -240,7 +241,14 @@ export async function POST(request: NextRequest) {
     const allowedUnit=(u:unknown)=>typeof u==='string'&&u.length<=100&&!!u.trim()
     if(unit!=null&&!allowedUnit(unit))return NextResponse.json({error:'Choose a supported purchase unit'},{status:400})
     if(Array.isArray(items)&&items.some((i,index)=>!i||typeof i.productName!=='string'||!i.productName.trim()||normalizeQty(submitted.itemQuantities[index]??i.quantity)===null||(i.unit!=null&&!allowedUnit(i.unit))))return NextResponse.json({error:'Each RFQ line needs a real product description, positive quantity and supported unit'},{status:400})
-    const safeItems=Array.isArray(items)?items.map((item:{productName:string;specifications?:string;quantity:number;unit?:string;targetPrice?:number},index:number)=>({...item,quantity:normalizeQty(submitted.itemQuantities[index]??item.quantity)!,unit:item.unit||unit||'pcs'})):undefined
+    // The original buyer-facing form promises positive BDT hundredths per
+    // requested purchasing unit. These are nonbinding targets, not quotes.
+    const safeTarget=targetPrice==null?null:exactPurchaseQuantity(submitted.alertTargetPrice??targetPrice)
+    if(targetPrice!=null&&safeTarget===null)return NextResponse.json({error:'Enter a positive target price in exact BDT hundredths.'},{status:400})
+    const targets=Array.isArray(items)?items.map((item,index)=>item.targetPrice==null?null:exactPurchaseQuantity(submitted.rfqItemTargetPrices[index]??item.targetPrice)):[]
+    if(Array.isArray(items)&&items.some((item,index)=>item.targetPrice!=null&&targets[index]===null))
+      return NextResponse.json({error:'Enter each optional item target in positive, exact BDT hundredths.'},{status:400})
+    const safeItems=Array.isArray(items)?items.map((item:{productName:string;specifications?:string;quantity:number;unit?:string;targetPrice?:number},index:number)=>({...item,targetPrice:targets[index],quantity:normalizeQty(submitted.itemQuantities[index]??item.quantity)!,unit:item.unit||unit||'pcs'})):undefined
     const safeQuantity=normalizeQty(submitted.quantity??quantity)??(safeItems?.length===1?safeItems[0].quantity:null)
     const safeUnit=unit||(safeItems?.length===1?safeItems[0].unit:'pcs')
 
@@ -254,11 +262,11 @@ export async function POST(request: NextRequest) {
         ...linked,
         quantity: safeQuantity,
         unit: safeUnit,
-        targetPrice: targetPrice || null,
+        targetPrice: safeTarget,
         deliveryCity: deliveryCity || null,
         deadline: due,
         items: safeItems
-          ? { create: safeItems.map((item: { productName: string; specifications?: string; quantity: number; unit?: string; targetPrice?: number }) => ({
+          ? { create: safeItems.map((item: { productName: string; specifications?: string; quantity: number; unit?: string; targetPrice?: number|null }) => ({
               productName: item.productName,
               specifications: item.specifications || null,
               quantity: item.quantity,
