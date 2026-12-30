@@ -14,12 +14,13 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
     import {createRoot} from 'react-dom/client'
     import {useNavigationStore} from '@/store/navigation-store'
     import {WebLocaleProvider} from '@/lib/web-locale'
+    import {OrderReceiptPage} from '@/components/pages/order-receipt-page'
     import {OrderInvoicePage} from '@/components/pages/order-invoice-page'
     import {InvoiceManagementPage} from '@/components/pages/invoice-management-page'
     import Seller from '@/components/pages/seller-tax-invoices-page'
     const initial=new URLSearchParams(location.search).get('page')||'seller-tax-invoices'
-    useNavigationStore.setState({currentPage:initial})
-    function Shell(){const page=useNavigationStore(s=>s.currentPage);return <WebLocaleProvider>{page==='order-invoice'?<OrderInvoicePage/>:page==='invoice-management'?<InvoiceManagementPage/>:<Seller/>}</WebLocaleProvider>}
+    useNavigationStore.setState({currentPage:initial,pageParams:Object.fromEntries(new URLSearchParams(location.search))})
+    function Shell(){const page=useNavigationStore(s=>s.currentPage);return <WebLocaleProvider>{page==='order-receipt'?<OrderReceiptPage/>:page==='order-invoice'?<OrderInvoicePage/>:page==='invoice-management'?<InvoiceManagementPage/>:<Seller/>}</WebLocaleProvider>}
     createRoot(document.getElementById('app')).render(<Shell/>)
   `,resolveDir:process.cwd(),loader:'tsx'},jsx:'automatic',bundle:true,write:false,tsconfig:'tsconfig.json',platform:'browser',define:{'process.env.NODE_ENV':'"production"'}})
   const file=resolve('src/app/globals.css')
@@ -61,6 +62,8 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
       await paid.getByRole('button',{name:l('Open statement','বিবরণী খুলুন')}).click()
       await page.locator('[data-commercial-statement-print]').waitFor()
       assert((await page.locator('[data-commercial-statement-print]').innerText()).includes('goods-A'));assert(!(await page.locator('[data-commercial-statement-print]').innerText()).includes('goods-B'))
+      const line=page.locator('[data-statement-line]')
+      assert.equal(await line.count(),1);assert((await line.innerText()).includes('Option SKU: A-INDIGO'));assert((await line.innerText()).includes('1 × bundle (12 pcs)'));assert(!(await line.innerText()).includes('OPT-TODAY'))
       assert(new URL(page.url()).searchParams.get('statementScope')==='supplier')
       await ctx.close()
       console.log('PASS Chromium '+width+' '+lang+': keyboard pagination, recoverable network interruption, oldest real record, whole-order vs escrow, exact scoped printable statement.')
@@ -76,7 +79,22 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
     await more.click();await p.getByText('Order #QA-001',{exact:true}).first().waitFor()
     const unpaid=p.getByRole('button',{name:'Unpaid',exact:true});await unpaid.click();await more.waitFor()
     assert(!(await p.locator('body').innerText()).includes('Order #QA-001'))
+    // Open a fresh full book to verify the real dialog rather than a duplicated mock card.
+    await p.getByRole('button',{name:'All Invoices'}).click();await p.getByRole('button',{name:'View statement'}).first().click()
+    const dialog=p.getByRole('dialog')
+    await dialog.locator('[data-statement-line]').first().waitFor()
+    const dialogText=await dialog.innerText()
+    assert(dialogText.includes('1 × bundle (12 pcs)'));assert(dialogText.includes('Option SKU: A-INDIGO'));assert(dialogText.includes('1.25 × kg'))
+    for (const [id,kind] of [['QA-001','captured'],['QA-003','legacy'],['QA-004','old snapshot']]){
+      await p.goto(pageServer.url.origin+'/?page=order-receipt&orderId='+id)
+      await p.locator('[data-statement-line]').first().waitFor()
+      const sheet=p.locator('[data-commercial-statement-print]'),copy=await sheet.innerText()
+      if(kind==='captured'){assert(copy.includes('1 × bundle (12 pcs)'));assert(copy.includes('1.25 × kg'));assert(copy.includes('Option SKU: A-INDIGO'));assert(!copy.includes('OPT-TODAY'))}
+      else if(kind==='legacy'){assert(copy.includes('Original item identity not verified'));assert(copy.includes('Original purchase unit or pack not verified'));assert(!copy.includes('24 pcs'));assert(!copy.includes('OPT-TODAY'))}
+      else{assert(copy.includes('Recorded SKU: A-INDIGO'));assert(copy.includes('Original purchase unit or pack not verified'));assert(!copy.includes('24 pcs'))}
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    }
     await ctx.close()
-    console.log('PASS Chromium 390: buyer archive reaches oldest statement and resets cursor on Unpaid filter.')
+    console.log('PASS Chromium 390: buyer archive paging/filter, actual preview and printable receipt show original pack/weight, and unknown historical records do not borrow today’s SKU.')
   }finally{await browser.close();pageServer.stop()}
 }

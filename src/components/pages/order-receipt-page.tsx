@@ -1,4 +1,5 @@
 'use client'
+import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
 import React, { useEffect, useState } from 'react'
@@ -19,7 +20,7 @@ interface ApiReceipt {
   orderDate: string
   paymentMethod: string
   paymentStatus: string
-  items: { id: string; productName: string; sku: string; quantity: number; unitPrice: number; total: number }[]
+  items: (StatementLine & {total:number})[]
   subtotal: number
   shipping: number
   tax: number
@@ -262,14 +263,7 @@ export function OrderReceiptPage({ pageParams: _pageParams }: { pageParams?: Rec
             <div className="divide-y divide-slate-100 dark:divide-neutral-800 space-y-3">
               {receipt.items.map((item) => (
                 <div key={item.id} className="space-y-1 pt-1 first:pt-0">
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-neutral-100 leading-snug">{item.productName}</h4>
-                  <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">SKU: {item.sku}</p>
-                  <div className="flex flex-wrap justify-between gap-2 items-baseline text-xs pt-1">
-                    <span className="text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                      Qty: {item.quantity} · Price: {formatPrice(item.unitPrice)}
-                    </span>
-                    <span className="font-black text-slate-900 dark:text-neutral-100">{formatPrice(item.total)}</span>
-                  </div>
+                  <div className="flex flex-wrap justify-between gap-2 items-baseline"><StatementLineItem line={item}/><span className="font-black">{formatPrice(item.total)}</span></div>
                 </div>
               ))}
             </div>

@@ -8,14 +8,14 @@ import {execFileSync} from 'node:child_process'
 const scratch=mkdtempSync(join(tmpdir(),'zylod-statement-archive-'))
 process.env.DATABASE_URL='file:'+join(scratch,'records.sqlite')
 execFileSync('node',['node_modules/prisma/build/index.js','db','push','--skip-generate'],{stdio:'pipe',env:{...process.env,DATABASE_URL:'file:'+join(scratch,'records.sqlite')}})
-const [{db},{createSession},{NextRequest},archive,detail,{snapshotOrderFinancials},language]=await Promise.all([
-  import('../../src/lib/db'),import('../../src/lib/auth'),import('next/server'),import('../../src/app/api/invoices/route'),import('../../src/app/api/orders/[id]/invoice/route'),import('../../src/lib/order-financials'),import('../../src/app/api/profile/language/route')])
+const [{db},{createSession},{NextRequest},archive,detail,{snapshotOrderFinancials},language,receipt]=await Promise.all([
+  import('../../src/lib/db'),import('../../src/lib/auth'),import('next/server'),import('../../src/app/api/invoices/route'),import('../../src/app/api/orders/[id]/invoice/route'),import('../../src/lib/order-financials'),import('../../src/app/api/profile/language/route'),import('../../src/app/api/orders/[id]/receipt/route')])
 const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){
   const path=new URL(req.url).pathname,request=new NextRequest(req)
   if(path==='/api/profile/language')return language.GET(request)
   if(path==='/api/invoices')return archive.GET(request)
-  const match=path.match(/^\/api\/orders\/([^/]+)\/invoice$/)
-  return match?detail.GET(request,{params:Promise.resolve({id:match[1]})}):new Response(null,{status:404})
+  const match=path.match(/^\/api\/orders\/([^/]+)\/(invoice|receipt)$/)
+  return match?(match[2]==='receipt'?receipt:detail).GET(request,{params:Promise.resolve({id:match[1]})}):new Response(null,{status:404})
 }})
 try{
   const supplier=async(id:string)=>{
@@ -28,21 +28,32 @@ try{
   const cat=await db.categories.create({data:{name:'Synthetic',slug:'synthetic'}})
   const product=(sId:string,n:string,basePrice:number)=>db.products.create({data:{supplierId:sId,categoryId:cat.id,name:n,slug:n,sku:n,description:'Disposable fixture',basePrice,stockQuantity:1000}})
   const [a,b]=await Promise.all([product(s.profile.id,'goods-A',12.25),product(t.profile.id,'goods-B',25)])
+  await db.products.update({where:{id:a.id},data:{unit:'pcs',bundleSize:12}})
+  await db.products.update({where:{id:b.id},data:{unit:'kg',basePrice:20}})
+  const option=await db.productVariants.create({data:{productId:a.id,variantName:'Shade',variantValue:'Indigo',sku:'A-INDIGO',stockQuantity:100}})
   const date=new Date('2025-05-01T12:01:00.000Z')
   const label=(i:number)=>'QA-'+String(i).padStart(3,'0')
   for(let i=1;i<=46;i++) {
     const order=await db.orders.create({data:{id:label(i),orderNumber:label(i),buyerId:i===46?s.user.id:buyer.id,totalAmount:37.25,paymentStatus:i===1?'paid':i===2?'pending':i===3?'partial':'unpaid',createdAt:date,placedAt:date,subOrders:{create:[
-      {supplierId:s.profile.id,subtotal:12.25,items:{create:{productId:a.id,quantity:1,unitPrice:12.25,totalPrice:12.25}}},
-      {supplierId:t.profile.id,subtotal:25,items:{create:{productId:b.id,quantity:1,unitPrice:25,totalPrice:25}}}
+      {supplierId:s.profile.id,subtotal:12.25,items:{create:{productId:a.id,variantId:option.id,quantity:1,unitPrice:12.25,totalPrice:12.25}}},
+      {supplierId:t.profile.id,subtotal:25,items:{create:{productId:b.id,quantity:1.25,unitPrice:20,totalPrice:25}}}
     ]}}})
     await db.$transaction(tx=>snapshotOrderFinancials(tx,order.id))
   }
+  // Rename and repack the actual synthetic catalog after snapshots exist.
+  await db.products.update({where:{id:a.id},data:{name:'Current renamed goods',sku:'CAT-TODAY',bundleSize:24}})
+  await db.productVariants.update({where:{id:option.id},data:{variantValue:'Current blue',sku:'OPT-TODAY'}})
+  await db.orders.update({where:{id:label(3)},data:{financialSnapshot:null}})
+  const legacy=JSON.parse((await db.orders.findUniqueOrThrow({where:{id:label(4)}})).financialSnapshot!)
+  legacy.version=1
+  for(const ship of legacy.shipments)for(const item of ship.items){delete item.baseUnit;delete item.bundleSize;delete item.variantSku;delete item.productSku}
+  await db.orders.update({where:{id:label(4)},data:{financialSnapshot:JSON.stringify(legacy)}})
   await db.escrowAccounts.create({data:{orderId:label(1),buyerId:buyer.id,supplierId:t.profile.id,amount:25,status:'released'}})
   const [sellerToken,buyerToken]=await Promise.all([createSession(s.user.id),createSession(buyer.id)])
   const read=async(path:string,token=sellerToken)=>{const r=await fetch(new URL(path,server.url),{headers:{Authorization:'Bearer '+token}});return {status:r.status,...await r.json()}}
   const src='/api/invoices?scope=supplier'
-  const legacy=await read('/api/invoices',buyerToken)
-  assert.equal(legacy.data.length,40)
+  const legacyList=await read('/api/invoices',buyerToken)
+  assert.equal(legacyList.data.length,40)
   const page1=await read(src+'&limit=20')
   assert.equal(page1.data.length,20);assert.equal(page1.data[0].id,label(46));assert.equal(page1.meta.nextCursor,label(27))
   const after=(p:any)=>'&cursor='+encodeURIComponent(p.meta.nextCursor)+'&before='+encodeURIComponent(p.meta.nextBefore)
@@ -55,6 +66,16 @@ try{
   assert.equal(old.id,label(1));assert.equal(old.paymentStatus,'paid');assert.equal(old.releasedSupplierProceeds,0);assert.equal(old.grandTotal,12.25);assert.equal(old.taxDocumentIssued,false);assert.equal(old.mushakNumber,null)
   const sellerDetail=await read('/api/orders/QA-046/invoice?scope=supplier'),normalDetail=await read('/api/orders/QA-046/invoice')
   assert.equal(sellerDetail.data.grandTotal,12.25);assert.deepEqual(sellerDetail.data.items.map(x=>x.productName),['goods-A']);assert.equal(normalDetail.data.grandTotal,37.25)
+  const buyerInvoice=await read('/api/orders/QA-001/invoice',buyerToken),buyerReceipt=await read('/api/orders/QA-001/receipt',buyerToken)
+  assert.deepEqual(buyerInvoice.data.items,buyerReceipt.data.items)
+  const packed=buyerReceipt.data.items.find(x=>x.originalItem?.variantSku==='A-INDIGO'),weighed=buyerReceipt.data.items.find(x=>x.originalBasis?.baseUnit==='kg')
+  assert.equal(packed.originalItem.productSku,'goods-A');assert.equal(packed.originalItem.variantLabel,'Shade: Indigo');assert.equal(packed.originalBasis.bundleSize,12);assert.equal(packed.quantity,1);assert.equal(packed.unitPrice,12.25)
+  assert.equal(weighed.quantity,1.25);assert.equal(weighed.unitPrice,20);assert.equal(weighed.total,25)
+  const unmapped=await read('/api/orders/QA-003/invoice',buyerToken),oldPack=await read('/api/orders/QA-004/receipt',buyerToken)
+  assert(unmapped.data.items.every(x=>x.originalItem===null&&x.originalBasis===null))
+  assert(oldPack.data.items.every(x=>x.originalItem?.evidence==='order_time'&&x.originalBasis===null))
+  assert.equal(oldPack.data.items.find(x=>x.originalItem?.variantLabel)?.originalItem.recordedSku,'A-INDIGO')
+  console.log('PASS: receipt and invoice retain the original option, 12-piece pack and 1.25 kg; v1 and snapshotless rows never acquire the renamed 24-piece pack.')
   const unpaid=await read(src+'&status=awaiting_payment&limit=40'),rest=await read(src+'&status=awaiting_payment&limit=40'+after(unpaid))
   const statuses=[...unpaid.data,...rest.data].map(x=>x.paymentStatus)
   assert.equal(statuses.length,43);assert.equal(statuses.filter(x=>x==='pending').length,1);assert.equal(statuses.filter(x=>x==='unpaid').length,42)

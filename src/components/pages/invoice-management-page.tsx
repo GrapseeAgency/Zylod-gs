@@ -1,5 +1,6 @@
 'use client'
 import {useStatementArchive} from '@/hooks/use-statement-archive'
+import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
 import React, { useState, useCallback } from 'react'
@@ -26,7 +27,7 @@ interface MushakDoc {
   date: string
   buyer: { name: string; email: string | null; phone: string | null; address: string; tin: string }
   seller: { name: string; tin: string; bin: string; address: string }
-  items: Array<{ name: string; quantity: number; unitPrice: number; totalPrice: number; unit: string }>
+  items: Array<StatementLine & {totalPrice:number}>
   subtotal: number
   vatRate: string | null
   discount: number
@@ -342,7 +343,7 @@ export function InvoiceManagementPage() {
                 <tbody>
                   {mushakDoc.items.map((it, i) => (
                     <tr key={i} className="border-b border-slate-50">
-                      <td className="py-1.5 font-bold">{it.name}<span className="block text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{formatPrice(it.unitPrice)} / {it.unit}</span></td>
+                      <td className="py-1.5"><StatementLineItem line={it}/></td>
                       <td className="py-1.5 text-right font-semibold">{it.quantity}</td>
                       <td className="py-1.5 text-right font-bold">{formatPrice(it.totalPrice)}</td>
                     </tr>

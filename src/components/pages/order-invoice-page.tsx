@@ -1,4 +1,5 @@
 'use client'
+import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
 import React, { useCallback, useEffect, useState } from 'react'
@@ -15,7 +16,7 @@ import {
 //    document endpoint; Task 132 swapped the old order-detail fetch for it so
 //    every number on this sheet is SERVER-computed: VAT, discount derivation,
 //    platform billing identity, buyer of record) ────────────────────────────
-interface InvoiceApiItem {
+interface InvoiceApiItem extends StatementLine {
   id: string
   productName: string
   productImage: string | null
@@ -305,11 +306,8 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
                   <div key={item.id} className="flex pt-2 text-xs">
                     <span className="w-6 sm:w-8 font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{idx + 1}</span>
                     <div className="flex-1 min-w-0 pr-2">
-                      <p className="font-bold break-words">{item.productName}</p>
-                      <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                        {item.variant || ''}
-                        {item.supplier ? `${item.variant ? ' · ' : ''}${item.supplier}` : ''}
-                      </p>
+                      <StatementLineItem line={item}/>
+                      {item.supplier && <p className="text-xs text-muted-foreground">{item.supplier}</p>}
                     </div>
                     <span className="w-10 sm:w-14 text-right font-semibold">{item.quantity}</span>
                     <span className="w-20 sm:w-24 text-right font-bold">{formatPrice(item.total)}</span>
