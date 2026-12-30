@@ -126,7 +126,7 @@ private fun rfqCredentialStamp(token: String): String = MessageDigest.getInstanc
 private fun RfqBuyerSession.visibility() = RfqListVisibility(buyerId, base.trimEnd('/'), rfqCredentialStamp(token))
 private class RfqReviewException(override val message: String, val auth: Boolean = false) : Exception(message)
 
-class RfqListViewModel(private val appContext: Context) : ViewModel() {
+class RfqListViewModel(private val appContext: Context, private val notice: NoticeRfqRequest? = null) : ViewModel() {
 
     private val _state = MutableStateFlow(RfqListUiState())
     val state: StateFlow<RfqListUiState> = _state.asStateFlow()
@@ -253,6 +253,8 @@ class RfqListViewModel(private val appContext: Context) : ViewModel() {
         if (detail == null) throw RfqReviewException(parseErrorBody(response.errorBody()).error ?: body?.error
             ?: "Could not load the actual RFQ (HTTP ${response.code()}).", response.code() == 401)
         if (detail.id != rfqId || detail.buyerId != session.buyerId) throw RfqReviewException("This request does not belong to your current buyer account.", true)
+        if(notice!=null && rfqId==notice.rfqId) return detail.forNotice(notice)
+            ?: throw RfqReviewException("The quote in this notice is no longer available.")
         return detail
     }
 
@@ -517,6 +519,13 @@ class RfqListViewModel(private val appContext: Context) : ViewModel() {
         try {
             Log.i(TAG, "fetch buyer rfqs page=$pageNumber status=${s.statusFilter.ifBlank { "all" }}")
             val session = readSession(refreshOrigin = replace && pageNumber == 1)
+            if(notice!=null) {
+                val current=actualDetail(session,notice.rfqId)
+                visibleScope=session.visibility()
+                _state.update { it.copy(loading=false,refreshing=false,loadingMore=false,needsAuth=false,offline=false,offlineFromCache=false,
+                    rows=listOf(current.noticeRow()),page=1,totalPages=1,total=1,error=null,expandedRfqId=current.id,detail=current,detailLoading=false) }
+                return
+            }
             val api = pinned(session).create(RfqApi::class.java)
             val response = api.list(
                 page = pageNumber,
@@ -649,6 +658,11 @@ class RfqListViewModel(private val appContext: Context) : ViewModel() {
      * (the date/amount formatters are main-thread JVM helpers).
      */
     private suspend fun degrade(message: String) {
+        if(notice!=null) {
+            visibleScope=null
+            _state.update { it.copy(loading=false,refreshing=false,loadingMore=false,offline=false,offlineFromCache=false,
+                rows=emptyList(),detail=null,expandedRfqId=null,error=message) };return
+        }
         clearPreviousRowsIfNeeded()
         if (_state.value.rows.isNotEmpty() && visibleScope != null) {
             _state.update {

@@ -35,4 +35,12 @@ class NativeNoticeReferenceTest {
         for (value in listOf(false,null)) org.junit.Assert.assertFalse(noticeMutationRecorded(true,value))
         for (value in listOf(true,false,null)) org.junit.Assert.assertFalse(noticeMutationRecorded(false,value))
     }
+
+    @Test fun routableRfqEvidenceRetainsExactIdentityAndRecordedRevision() {
+        fun ref(fields:String)=json.decodeFromString(NativeNotificationDto.serializer(),"""{"id":"n",$fields}""").recordedNotice()
+        val target=ref(""" "rfqRevisionTarget":{"evidence":"recorded","rfqId":"r2","quoteId":"q3","revision":4,"revisionRequestId":"change","event":"declined"} """)
+        assertEquals("r2",target?.rfqId);assertEquals("q3",target?.quoteId);assertEquals(4,target?.revision)
+        assertNull(ref(""" "rfqRevisionTarget":{"rfqId":"r2","quoteId":"q3"} """)?.rfqId)
+        assertNull(ref(""" "serviceTarget":{"kind":"sample","id":"r2","evidence":"recorded"} """)?.rfqId)
+    }
 }

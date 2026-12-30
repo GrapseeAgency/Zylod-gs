@@ -509,7 +509,16 @@ def check_bell_handoffs(buyer,s,address,single,q):
         for term in terms:has_text(term)
         adb("shell","input","keyevent","4");by_tag("notifications-list")
     open_bell()
-    check(notice(b,lambda n:rev(n,"declined")),["RFQ: "+rfq["id"],"Quote: "+quote_row["id"],"Recorded revision: "+str(quote_row["revision"]),"Recorded event: declined"])
+    recorded=notice(b,lambda n:rev(n,"declined"))
+    check(recorded,["RFQ: "+rfq["id"],"Quote: "+quote_row["id"],"Recorded revision: "+str(quote_row["revision"]),"Recorded event: declined"])
+    tap(find_tag("notice-row-"+recorded["id"],"notifications-list"))
+    tap(has_text("View current request and quotes"));by_tag("rfq-notice-context")
+    has_text("Current request: "+rfq["id"]);has_text("Referenced quote: "+quote_row["id"])
+    find_tag("rfq-quote-"+quote_row["id"],"rfq-list-scroll")
+    assert current_quote(b,rfq,quote_row["id"])["status"]=="pending","Opening a notice changed the quote decision"
+    adb("shell","input","keyevent","4");has_text("Recorded event: declined")
+    adb("shell","input","keyevent","4");by_tag("notifications-list")
+    record("PASS actual owned RFQ notice opens its current exact quote without deciding it, Back restores event then feed")
     check(notice(b,lambda n:(n.get("serviceTarget") or {}).get("id")==sample),["Sample request: "+sample])
     check(notice(b,lambda n:n.get("type")=="system" and n.get("relatedId")==ticket),["Confirmed the recorded receipt","View ticket detail"])
     # A new genuine support reply guarantees an unread row; only this

@@ -73,11 +73,14 @@ data class NativeNotificationDto(
 
 /** A typed relation is never a generic ticket/order. The recorded notice
  * describes the event; it does not claim the referenced revision is current. */
-internal fun NativeNotificationDto.recordedReference(): List<String>? {
+internal data class NoticeReference(val facts: List<String>, val rfqId: String?=null, val quoteId: String?=null, val revision: Int?=null)
+internal fun NativeNotificationDto.recordedReference(): List<String>? = recordedNotice()?.facts
+
+internal fun NativeNotificationDto.recordedNotice(): NoticeReference? {
     val targets = listOf("revision" to rfqRevisionTarget, "outcome" to rfqOutcome,
         "service" to serviceTarget, "complaint" to complaintTarget).filter { it.second != null && it.second != JsonNull }
     if (targets.isEmpty()) return null
-    val unknown = listOf("No exact destination available for this notification.")
+    val unknown = NoticeReference(listOf("No exact destination available for this notification."))
     if (targets.size != 1) return unknown
     val (type, raw) = targets.single()
     val obj = raw as? JsonObject ?: return unknown
@@ -87,13 +90,13 @@ internal fun NativeNotificationDto.recordedReference(): List<String>? {
     when (type) {
         "revision" -> {
             val rfq = field("rfqId") ?: return unknown
-            if (evidence == "legacy_exact_request") return listOf("RFQ: $rfq")
+            if (evidence == "legacy_exact_request") return NoticeReference(listOf("RFQ: $rfq"),rfqId=rfq)
             val quote = field("quoteId") ?: return unknown
             val rev = revision() ?: return unknown
             val request = field("revisionRequestId") ?: return unknown
             val event = field("event")?.takeIf { it in setOf("requested","declined","revised") } ?: return unknown
             if (evidence != "recorded") return unknown
-            return listOf("RFQ: $rfq", "Quote: $quote", "Recorded revision: $rev", "Revision request: $request", "Recorded event: $event")
+            return NoticeReference(listOf("RFQ: $rfq", "Quote: $quote", "Recorded revision: $rev", "Revision request: $request", "Recorded event: $event"),rfq,quote,rev)
         }
         "outcome" -> {
             val rfq = field("rfqId") ?: return unknown
@@ -102,7 +105,7 @@ internal fun NativeNotificationDto.recordedReference(): List<String>? {
             val reason = field("reason")
             if (!(field("status") == "accepted" && reason == "accepted" ||
                   field("status") == "rejected" && reason in setOf("declined","not_selected"))) return unknown
-            return listOf("RFQ: $rfq", "Quote: $quote", "Recorded revision: $rev", "Decision: ${reason?.replace('_',' ')}")
+            return NoticeReference(listOf("RFQ: $rfq", "Quote: $quote", "Recorded revision: $rev", "Decision: ${reason?.replace('_',' ')}"),rfq,quote,rev)
         }
     }
     if (evidence !in setOf("recorded","legacy_exact_reference")) return unknown
@@ -110,10 +113,10 @@ internal fun NativeNotificationDto.recordedReference(): List<String>? {
     val order = field("orderId")
     val shipment = field("shipmentId")
     return when {
-        type == "service" && field("kind") == "sample" && id != null -> listOf("Sample request: $id")
-        type == "service" && field("kind") == "inspection" && id != null && order != null -> listOf("Inspection: $id", "Order: $order")
-        type == "complaint" && field("kind") == "complaint" && id != null -> listOf("Complaint: $id")
-        type == "complaint" && field("kind") == "shipment" && order != null && shipment != null -> listOf("Shipment: $shipment", "Order: $order")
+        type == "service" && field("kind") == "sample" && id != null -> NoticeReference(listOf("Sample request: $id"))
+        type == "service" && field("kind") == "inspection" && id != null && order != null -> NoticeReference(listOf("Inspection: $id", "Order: $order"))
+        type == "complaint" && field("kind") == "complaint" && id != null -> NoticeReference(listOf("Complaint: $id"))
+        type == "complaint" && field("kind") == "shipment" && order != null && shipment != null -> NoticeReference(listOf("Shipment: $shipment", "Order: $order"))
         else -> unknown
     }
 }

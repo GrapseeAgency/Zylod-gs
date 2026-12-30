@@ -310,7 +310,8 @@ fun ZylodRoot() {
                         val childDetail = route?.startsWith("native/") == true && (
                             (webPageId in setOf("notifications","notifications-page","notification-center") && destination.pageId == "notification-detail") ||
                             (webPageId == "rfq-list" && destination.pageId == "order-detail") ||
-                            (webPageId == "order-detail" && destination.pageId == "reorder")
+                            (webPageId == "order-detail" && destination.pageId == "reorder") ||
+                            (webPageId == "notification-detail" && destination.pageId == "rfq-list")
                         )
                         if (!childDetail && (route?.startsWith("web/") == true || route?.startsWith("native/") == true)) {
                             popUpTo(HOME_ROUTE) { saveState = false }

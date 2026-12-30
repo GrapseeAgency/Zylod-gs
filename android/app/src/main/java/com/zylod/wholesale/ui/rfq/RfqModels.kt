@@ -317,3 +317,17 @@ private fun convertibleOf(status: String?, convertedOrderId: String?, convertedO
     val alreadyConverted = !convertedOrderId.isNullOrBlank() || !convertedOrderNumber.isNullOrBlank()
     return awarded && !alreadyConverted
 }
+
+/** An identified request is read directly, even when beyond archive page one. */
+data class NoticeRfqRequest(val rfqId: String, val quoteId: String?, val recordedRevision: Int?)
+internal fun RfqDetail.forNotice(reference: NoticeRfqRequest): RfqDetail? {
+    if(id!=reference.rfqId || (reference.quoteId!=null && quotes.none {it.id==reference.quoteId})) return null
+    return copy(quotes=quotes.sortedBy { if(it.id==reference.quoteId) 0 else 1 })
+}
+internal fun RfqDetail.noticeRow() = RfqRow(
+    key=key,id=id,title=title,status=status,statusLabel=statusLabel,summaryLabel=summaryLabel,
+    deliveryCity=deliveryCity,deadlineLabel=deadlineLabel,quoteCountLabel=when(quotes.size) {
+        0 -> "No quotes yet";1 -> "1 quote";else -> quotes.size.toString()+" quotes"
+    },quoteCount=quotes.size,description=description,convertedOrderNumber=convertedOrderNumber,
+    convertible=convertible,createdLabel=createdLabel,quotes=quotes,
+)

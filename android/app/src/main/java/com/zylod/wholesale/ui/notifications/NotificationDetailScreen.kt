@@ -70,7 +70,8 @@ import retrofit2.http.Path
  * RouteOwnership (the same targetFor contract the feed's taps use).
  */
 @Serializable
-data class NoticeRelatedRecord(val id: String? = null, val subOrders: List<NoticeRelatedId> = emptyList())
+data class NoticeRelatedRecord(val id: String? = null, val subOrders: List<NoticeRelatedId> = emptyList(),
+    val buyerId: String? = null, val quotes: List<NoticeRelatedId> = emptyList())
 @Serializable
 data class NoticeRelatedId(val id: String? = null)
 @Serializable
@@ -88,6 +89,7 @@ interface NotificationDetailApi {
     @GET("api/notifications/{id}")
     suspend fun detail(@Path("id") id: String): Response<NotificationDetailEnvelope>
 
+    @GET("api/rfq/{id}") suspend fun buyerRfq(@Path("id") id: String): Response<NoticeRelatedEnvelope>
     @GET("api/support/tickets/{id}") suspend fun buyerTicket(@Path("id") id: String): Response<NoticeRelatedEnvelope>
     @GET("api/supplier/support/{id}") suspend fun supplierTicket(@Path("id") id: String): Response<NoticeRelatedEnvelope>
     @GET("api/orders/{id}") suspend fun buyerOrder(@Path("id") id: String): Response<NoticeRelatedEnvelope>
@@ -115,12 +117,21 @@ class NotificationDetailViewModel(private val appContext: Context) : ViewModel()
     private var readJob: Job? = null
 
     private suspend fun verifiedDestination(n: NativeNotificationDto, api: NotificationDetailApi): Pair<String,String>? {
-        if (n.recordedReference() != null) return null // render actual event evidence, not a generic page
-        val id = n.relatedId?.takeIf { it.isNotBlank() } ?: return null
         val role = SessionManager.userJson()?.let { raw ->
             runCatching { ApiClient.json.decodeFromString(UserProfileSeed.serializer(), raw).userType }.getOrNull()
         }
         if (role != "buyer" && role != "supplier") return null
+        val typed=n.recordedNotice()
+        if(typed!=null) {
+            val rfqId=typed.rfqId ?: return null
+            if(role!="buyer") return null
+            val owner=com.zylod.wholesale.ui.orderdetail.parseBuyerId(SessionManager.userJson()) ?: return null
+            val response=try { api.buyerRfq(rfqId) } catch(c: CancellationException){throw c} catch(_: Exception){return null}
+            val current=response.body()?.takeIf {response.isSuccessful && it.success}?.data ?: return null
+            if(current.id!=rfqId || current.buyerId!=owner || (typed.quoteId!=null && current.quotes.none {it.id==typed.quoteId})) return null
+            return "rfq-list" to ("noticeRfqId="+android.net.Uri.encode(rfqId)+(typed.quoteId?.let { "&noticeQuoteId="+android.net.Uri.encode(it) }.orEmpty())+(typed.revision?.let { "&noticeRevision="+it }.orEmpty()))
+        }
+        val id = n.relatedId?.takeIf { it.isNotBlank() } ?: return null
         val system = n.type == "system" || n.type == "ticket"
         val order = n.type in setOf("order","order-update","payment","delivery")
         if (!system && !order) return null
@@ -323,7 +334,7 @@ fun NotificationDetailScreen(
                             onClick = { openPage(targetPage, targetQuery) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(if(targetPage=="rfq-list") "View current request and quotes" else "View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     var confirmRemoval by androidx.compose.runtime.remember(n.id) { androidx.compose.runtime.mutableStateOf(false) }

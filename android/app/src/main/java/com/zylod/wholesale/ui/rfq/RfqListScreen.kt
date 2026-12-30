@@ -108,8 +108,14 @@ fun RfqListScreen(
     query: String,
 ) {
     val context = LocalContext.current
-    val vm: RfqListViewModel = viewModel(key = "native-rfq-list") {
-        RfqListViewModel(context.applicationContext)
+    val notice=remember(query) {
+        val id=com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query,"noticeRfqId")
+        id.takeIf { it.isNotBlank() }?.let { NoticeRfqRequest(it,
+            com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query,"noticeQuoteId").takeIf(String::isNotBlank),
+            com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query,"noticeRevision").toIntOrNull()?.takeIf { n->n>=0 }) }
+    }
+    val vm: RfqListViewModel = viewModel(key = "native-rfq-list:"+notice.toString()) {
+        RfqListViewModel(context.applicationContext,notice)
     }
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -135,7 +141,7 @@ fun RfqListScreen(
             TopAppBar(
                 title = {
                     Text(
-                        "My RFQs",
+                        if(notice!=null) "Request from notification" else "My RFQs",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.primary,
@@ -174,8 +180,11 @@ fun RfqListScreen(
                 )
                 // First launch offline: nothing fetched AND nothing saved —
                 // a themed empty state with Retry, never a white screen.
+                state.error != null && notice!=null -> Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text(state.error.orEmpty());TextButton(onClick=vm::retry) {Text("Retry")}
+                }
                 state.error != null -> RfqListEmpty(onRetry = vm::retry)
-                else -> RfqListContent(state = state, vm = vm, openPage = openPage)
+                else -> RfqListContent(state = state, vm = vm, openPage = openPage, notice=notice)
             }
         }
     }
@@ -195,13 +204,22 @@ private val RFQ_STATUS_FILTERS = listOf(
 )
 
 @Composable
-private fun RfqListContent(state: RfqListUiState, vm: RfqListViewModel, openPage: (String, String) -> Unit) {
+private fun RfqListContent(state: RfqListUiState, vm: RfqListViewModel, openPage: (String, String) -> Unit, notice: NoticeRfqRequest?) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("rfq-list-scroll"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(key = "rfq-filters", contentType = "filter") {
+        if(notice!=null) item(key="notice-context") {
+            Column(Modifier.fillMaxWidth().testTag("rfq-notice-context")) {
+                Text("Current request: "+notice.rfqId,fontWeight=FontWeight.Bold)
+                notice.quoteId?.let { q ->
+                    Text("Referenced quote: "+q)
+                    val live=state.detail?.quotes?.singleOrNull {it.id==q}?.revision
+                    if(notice.recordedRevision!=null) Text("Notice revision: "+notice.recordedRevision+" · Current revision: "+(live?.toString()?:"Not recorded"))
+                }
+            }
+        } else item(key = "rfq-filters", contentType = "filter") {
             FilterChipRow(options = RFQ_STATUS_FILTERS, selected = state.statusFilter, onSelect = vm::setStatusFilter)
         }
         when {
