@@ -2,6 +2,7 @@
 set -euo pipefail
 # The APK built by this job only permits the emulator localhost fixture.
 # Screenshots, reports and files below contain generated synthetic data only.
+bash scripts/qa/native-register-emulator-ready.sh "${QA_STATEMENT_HEIGHT:?Expected physical height}"
 out=android/app/build/outputs
 mkdir -p "$out/statement-device-evidence"
 bun scripts/qa/statement-archive-smoke.ts --emulator > "${RUNNER_TEMP:-/tmp}/statement-loopback.log" 2>&1 &
@@ -26,11 +27,7 @@ labels=(118-archive 118-01-filter 118-02-record 069-receipt 069-01-payment 069-0
         070-download 070-01-preview 070-02-failure 070-saved 118-wholesaler-purchases 118-wholesaler-sale 118-refresh-interrupted 118-detail-retry)
 h=${QA_STATEMENT_HEIGHT:?Expected physical framebuffer height}
 case "$h" in 1920|2400) ;; *) exit 2 ;; esac
-  adb shell wm size reset
   adb shell wm size | tr -d '\r' | grep -F "Physical size: 1080x$h"
-  adb shell wm density 420
-  adb shell input keyevent KEYCODE_WAKEUP
-  adb shell wm dismiss-keyguard
   target="$out/statement-device-evidence/1080x$h"
   mkdir -p "$target"
   adb shell run-as com.zylod.wholesale.debug mkdir -p cache/qa-statement-images

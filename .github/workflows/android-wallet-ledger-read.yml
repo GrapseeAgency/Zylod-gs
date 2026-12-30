@@ -20,6 +20,7 @@ on:
       - 'android/app/src/test/java/com/zylod/wholesale/ui/finance/WalletLedgerReadTest.kt'
       - 'android/app/src/androidTest/java/com/zylod/wholesale/ui/finance/WalletLedgerFlowDeviceTest.kt'
       - 'scripts/qa/wallet-ledger-read-smoke.ts'
+      - 'scripts/qa/native-register-emulator-ready.sh'
       - 'scripts/qa/native-wallet-ledger-device.sh'
       - '.github/workflows/android-wallet-ledger-read.yml'
 # Preserve a real in-flight two-framebuffer proof; coalesce superseded

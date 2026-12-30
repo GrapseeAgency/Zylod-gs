@@ -2,6 +2,7 @@
 set -euo pipefail
 # The APK built by this job only permits the emulator localhost fixture.
 # Screenshots, reports and files below contain generated synthetic data only.
+bash scripts/qa/native-register-emulator-ready.sh "${QA_LEDGER_HEIGHT:?Expected physical height}"
 out=android/app/build/outputs
 mkdir -p "$out/wallet-device-evidence"
 bun scripts/qa/wallet-ledger-read-smoke.ts --emulator > "${RUNNER_TEMP:-/tmp}/wallet-ledger-fixture.log" 2>&1 &
@@ -22,11 +23,7 @@ test -n "$runner"
 labels=(105-home 105-01-filter 105-02-list 105-03-empty 106-debit 106-01-reference 106-02-issue 106-review-unsent 106-linked-payout 112-history 112-01-filter 112-02-payment)
 h=${QA_LEDGER_HEIGHT:?Expected physical framebuffer height}
 case "$h" in 1920|2400) ;; *) exit 2 ;; esac
-  adb shell wm size reset
   adb shell wm size | tr -d '\r' | grep -F "Physical size: 1080x$h"
-  adb shell wm density 420
-  adb shell input keyevent KEYCODE_WAKEUP
-  adb shell wm dismiss-keyguard
   target="$out/wallet-device-evidence/1080x$h"
   mkdir -p "$target"
   adb shell run-as com.zylod.wholesale.debug mkdir -p cache/qa-wallet-images

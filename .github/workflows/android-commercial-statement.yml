@@ -12,6 +12,7 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/orderdetail/OrderReceiptScreen.kt'
       - 'scripts/qa/statement-archive-smoke.ts'
       - 'src/app/api/orders/**/receipt/route.ts'
+      - 'scripts/qa/native-register-emulator-ready.sh'
       - 'scripts/qa/native-commercial-pdf-device.sh'
       - '.github/workflows/android-commercial-statement.yml'
 permissions:
