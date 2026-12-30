@@ -1,3 +1,5 @@
+import {selectedShippingAddress,shippingAddressError} from '@/lib/reviewed-shipping-address'
+import {revisionValid} from '@/lib/address-book-version'
 import { stockChange } from '@/lib/rfq-stock'
 import { isBasketMode, resolveAcceptedBasket } from '@/lib/rfq-basket'
 import { roundQty } from '@/lib/product-contract'
@@ -14,7 +16,7 @@ import { resolveLiveRfqOffer } from '@/lib/rfq-live-offer'
 import { rfqErrorResponse, rfqTransaction, RfqContractError } from '@/lib/rfq-write'
 
 const RATE_LIMIT={limit:20,windowMs:60_000}
-const convertSchema=z.object({shippingAddressId:z.string().min(1,'Choose a delivery address'),shippingAgreedSeparately:z.literal(true,{message:'Confirm delivery costs will be agreed separately'})}).strict()
+const convertSchema=z.object({shippingAddressId:z.string().min(1,'Choose a delivery address'),expectedShippingAddressRevision:z.string().refine(revisionValid,'Invalid reviewed address revision.').optional(),shippingAgreedSeparately:z.literal(true,{message:'Confirm delivery costs will be agreed separately'})}).strict()
 
 /** Convert one accepted negotiated SKU or a complete, single-supplier basket into one unpaid order. Product,
  * variant, quantity, seller and pricing come from agreed server records — not
@@ -40,8 +42,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       if(!rfq)throw new RfqContractError('RFQ request not found',404)
       if(rfq.convertedOrderId)throw new RfqContractError(`This RFQ has already been converted to order ${rfq.convertedOrderNumber??''}`.trim())
       if(claimed.count!==1||rfq.status!=='awarded')throw new RfqContractError(`Cannot convert an RFQ with status "${rfq.status}"`)
-      const address=await tx.addresses.findFirst({where:{id:parsed.data.shippingAddressId,userId:buyerId}})
-      if(!address)throw new RfqContractError('Choose a shipping address that belongs to your account',400)
+      const address=await selectedShippingAddress(tx,buyerId,parsed.data.shippingAddressId,parsed.data.expectedShippingAddressRevision)
       const quotes=await tx.rfqQuotes.findMany({where:{rfqId:id,status:'accepted'},take:2})
       if(quotes.length!==1)throw new RfqContractError('This RFQ must have exactly one accepted quote before conversion.')
       const quote=quotes[0]
@@ -91,5 +92,5 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
     ])
     return NextResponse.json({success:true,data:{orderId:order.id,orderNumber:order.orderNumber,totalAmount:order.totalAmount,
       ...(isBasket?{lines:offers}:{quantity:first.quantity,unitPrice:first.pricePerUnit,productId:first.productId,variantId:first.variantId})}},{status:201})
-  }catch(error){const known=rfqErrorResponse(error);if(known)return known;console.error('RFQ convert-order POST error:',error);return NextResponse.json({error:'Internal server error'},{status:500})}
+  }catch(error){const known=shippingAddressError(error)||rfqErrorResponse(error);if(known)return known;console.error('RFQ convert-order POST error:',error);return NextResponse.json({error:'Internal server error'},{status:500})}
 }

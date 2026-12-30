@@ -1,3 +1,5 @@
+import {selectedShippingAddress,shippingAddressError} from '@/lib/reviewed-shipping-address'
+import {revisionValid} from '@/lib/address-book-version'
 import type { Prisma } from '@prisma/client'
 import { serviceHistoryRequested, serviceRequestHistoryPage, serviceHistoryRows, type ServiceHistoryWindow } from '@/lib/service-request-history'
 import { NextRequest, NextResponse } from 'next/server'
@@ -48,6 +50,7 @@ const SampleCreateSchema = z
     quantity: z.number().min(1).max(100).default(1),
     variantId: z.string().trim().min(1).max(64).nullable().optional(),
     shippingAddressId: z.string().trim().min(1).max(64).optional(),
+    expectedShippingAddressRevision:z.string().refine(revisionValid,'Invalid reviewed address revision.').optional(),
     expectedItem: z.unknown().optional(),
     recoverOnly: z.boolean().optional(),
   })
@@ -71,7 +74,8 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { productId, variantId, shippingAddressId } = parsed.data
+    const { productId, variantId, shippingAddressId,expectedShippingAddressRevision } = parsed.data
+    if(expectedShippingAddressRevision&&!shippingAddressId)throw new SampleRequestError('Select the reviewed address.',400)
     const quantity = exactPurchaseQuantity(submitted?.quantity === undefined ? parsed.data.quantity : submitted.quantity)
     if (quantity === null) return NextResponse.json({ error: purchaseQuantityMessage }, { status: 400 })
     const expectedItem = parsed.data.expectedItem===undefined ? null : parseReviewedSampleItem(parsed.data.expectedItem)
@@ -82,7 +86,7 @@ export async function POST(request: NextRequest) {
     if(key&&!validServiceRequestKey(key)) throw new SampleRequestError('Use a valid sample request retry key.',400)
     if(parsed.data.recoverOnly&&!key)throw new SampleRequestError('Use the original sample request retry key to recover a filing.',400)
     // Preserve legacy fingerprints exactly; recovery is a mode, not new intent.
-    const hash=key ? serviceRequestHash({productId,variantId:variantId??null,quantity,shippingAddressId:shippingAddressId??null,...(expectedItem?{expectedItem}:{})}) : null
+    const hash=key ? serviceRequestHash({productId,variantId:variantId??null,quantity,shippingAddressId:shippingAddressId??null,...(expectedShippingAddressRevision?{expectedShippingAddressRevision}:{}),...(expectedItem?{expectedItem}:{})}) : null
     const result = await checkoutTransaction(true, async tx => {
       if (key&&hash) {
         const receipt=await existingServiceFiling(tx,'sample',buyerId,key,hash)
@@ -112,8 +116,7 @@ export async function POST(request: NextRequest) {
       if(expectedItem&&!sameSampleItem(expectedItem,requestedItem))throw new SampleRequestError('The listing, option or pack changed. Review the current terms before filing.',409,undefined,'sample_item_changed')
       let addressSnapshot: string | null = null
       if (shippingAddressId) {
-        const address = await tx.addresses.findFirst({ where: { id: shippingAddressId, userId: buyerId } })
-        if (!address) throw new SampleRequestError('Invalid shipping address', 400)
+        const address=await selectedShippingAddress(tx,buyerId,shippingAddressId,expectedShippingAddressRevision)
         addressSnapshot = buildAddressSnapshot(address)
       }
       const active = await tx.sampleOrders.findFirst({
@@ -160,6 +163,7 @@ export async function POST(request: NextRequest) {
     )
   } catch (err) {
     if(err instanceof ServiceFilingConflict) return sampleRequestError(new SampleRequestError(err.message,409,err.existingId))!
+    const addressError=shippingAddressError(err);if(addressError)return addressError
     const known = sampleRequestError(err)
     if (known) return known
     console.error('POST /api/samples error:', err)

@@ -1,3 +1,5 @@
+import {selectedShippingAddress,shippingAddressError} from '@/lib/reviewed-shipping-address'
+import {revisionValid} from '@/lib/address-book-version'
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { pendingBuyerHold } from '@/lib/payouts'
@@ -64,6 +66,7 @@ const createDirectSchema = z.object({
   // validated below). The buy-now page always sends it; direct API callers
   // no longer get address-less orders through.
   shippingAddressId: z.string().min(1, 'shippingAddressId is required'),
+  expectedShippingAddressRevision:z.string().refine(revisionValid,'Invalid reviewed delivery address revision.').optional(),
   // t194 ZERO-PAYMENT HARDENING: buy-now can no longer silently default to a
   // zero-money COD order. The buyer must explicitly pick HOW they pay —
   //   wallet         → debited now, order lands 'paid' (402 if balance short)
@@ -191,18 +194,7 @@ export async function POST(request: NextRequest) {
     // (addresses are user-deletable; the FK alone would lose the history).
     // t190: schema now REQUIRES shippingAddressId — the address must exist
     // AND belong to this buyer, or the order is refused outright.
-    const address = await db.addresses.findFirst({
-      where: { id: shippingAddressId, userId: buyerId },
-    })
-    if (!address) {
-      return NextResponse.json(
-        { error: 'A valid shipping address belonging to you is required to place an order' },
-        { status: 400 },
-      )
-    }
-    const shippingAddressSnapshot = buildAddressSnapshot(address)
-    // Task 95: the quote rail's district input — where the shipment goes.
-    const shippingDistrict = address.district
+
 
     const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase()
 
@@ -213,6 +205,8 @@ export async function POST(request: NextRequest) {
       // Atomic creation — order + sub-order + item + tracking + pricing +
       // stock decrement all resolve inside ONE transaction.
       const order = await checkoutTransaction(Boolean(checkoutKey), async (tx) => {
+        const address=await selectedShippingAddress(tx,buyerId,shippingAddressId,parsed.data.expectedShippingAddressRevision)
+        const shippingAddressSnapshot=buildAddressSnapshot(address),shippingDistrict=address.district
         // Load the real product — the only source of truth for price & supplier
         const product = await tx.products.findUnique({ where: { id: productId } })
         if (!product || !product.isActive || !product.isApproved) {
@@ -565,6 +559,7 @@ export async function POST(request: NextRequest) {
     } catch (txError) {
       const committed = await replay()
       if (committed) return committed
+      const addressError=shippingAddressError(txError);if(addressError)return addressError
       if (txError instanceof CheckoutStockError) {
         return NextResponse.json(
           { error: txError.message, available: txError.available },

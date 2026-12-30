@@ -1,3 +1,5 @@
+import {selectedShippingAddress,shippingAddressError} from '@/lib/reviewed-shipping-address'
+import {revisionValid} from '@/lib/address-book-version'
 import {recordedOrderDestination} from '@/lib/order-destination'
 import { ORDINARY_CHECKOUT_METHODS } from '@/lib/ordinary-checkout-methods'
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
@@ -117,6 +119,7 @@ const createOrderSchema = z.object({
   // buyer — validated below). The checkout page always sends it; direct
   // API callers no longer get address-less orders through.
   shippingAddressId: z.string().min(1, 'shippingAddressId is required'),
+  expectedShippingAddressRevision:z.string().refine(revisionValid,'Invalid reviewed delivery address revision.').optional(),
   couponCode: z.string().min(1).optional().nullable(),
   items: z.array(orderItemSchema).min(1, 'At least one item is required').max(50, 'Too many items per order'),
   // Optional for legacy clients. Current web checkout always supplies
@@ -312,15 +315,7 @@ export async function POST(request: NextRequest) {
     // t191: the schema now REQUIRES shippingAddressId — the address must
     // exist AND belong to this buyer, or the order is refused outright
     // (same contract as create-direct).
-    const address = await db.addresses.findFirst({
-      where: { id: shippingAddressId, userId: buyerId },
-    })
-    if (!address) {
-      return NextResponse.json({ error: 'A valid shipping address belonging to you is required to place an order' }, { status: 400 })
-    }
-    const shippingAddressSnapshot = buildAddressSnapshot(address)
-    // Task 95: the quote rail's district input — where the shipments go.
-    const shippingDistrict = address.district
+
 
     // Generate order number
     const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase()
@@ -332,6 +327,8 @@ export async function POST(request: NextRequest) {
       // Atomic creation — pricing, stock and the order itself all resolve
       // inside ONE transaction, so nothing is ever half-written.
       const order = await checkoutTransaction(Boolean(checkoutKey), async (tx) => {
+        const address=await selectedShippingAddress(tx,buyerId,shippingAddressId,parsed.data.expectedShippingAddressRevision)
+        const shippingAddressSnapshot=buildAddressSnapshot(address),shippingDistrict=address.district
         // Verify the exact selection against the authenticated buyer's
         // current cart inside the order transaction; a stale line or change
         // on another device cannot silently substitute another quantity.
@@ -1089,6 +1086,7 @@ export async function POST(request: NextRequest) {
       // failures that happen *after* the transaction.
       const committed = await replay()
       if (committed) return committed
+      const addressError=shippingAddressError(txError);if(addressError)return addressError
       if (txError instanceof CheckoutSelectionError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })
       }
