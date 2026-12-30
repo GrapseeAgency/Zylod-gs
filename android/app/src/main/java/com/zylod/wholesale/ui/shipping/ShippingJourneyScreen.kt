@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,7 +42,11 @@ import com.zylod.wholesale.ui.theme.ZylodLanguage
     }
     val button=Modifier.fillMaxWidth().heightIn(min=48.dp)
     val heading=if(methods)t("ডেলিভারি পদ্ধতি","Delivery methods") else t("ডেলিভারি ঠিকানা","Delivery address")
-    Scaffold(topBar={TopAppBar(title={Text(heading)},navigationIcon={if(onBack!=null)IconButton(onClick=onBack){Icon(Icons.AutoMirrored.Outlined.ArrowBack,t("ফিরে যান","Back"))}})},
+    var menu by remember(vm){mutableStateOf(false)}
+    Scaffold(topBar={TopAppBar(title={Text(heading)},navigationIcon={if(onBack!=null)IconButton(onClick=onBack){Icon(Icons.AutoMirrored.Outlined.ArrowBack,t("ফিরে যান","Back"))}},
+        actions={if(s.read){Box{IconButton(onClick={menu=true}){Icon(Icons.Outlined.MoreHoriz,t("ঠিকানার বিকল্প","Address options"))}
+            DropdownMenu(menu,{menu=false}){s.chosenAddress?.id?.let{id->DropdownMenuItem(text={Text(t("নির্বাচিত ঠিকানা সম্পাদনা","Edit selected address"))},onClick={menu=false;open("edit-address","addressId="+Uri.encode(id))})}
+                DropdownMenuItem(text={Text(t("ঠিকানার তালিকা","Address book"))},onClick={menu=false;open("address-book","")})}}}})},
         bottomBar={
             val available=s.chosenAddress!=null && !s.busy && s.problem==null && (!methods || s.groups.isNotEmpty())
             if(s.read && s.chosenAddress!=null && (!methods||route.ids!=null)){
