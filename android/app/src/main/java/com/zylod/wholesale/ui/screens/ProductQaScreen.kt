@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +34,9 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -48,6 +55,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -76,6 +85,28 @@ import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
 import com.zylod.wholesale.ui.wallet.formatBdt
+import com.zylod.wholesale.data.api.ProductDetailDto
+import com.zylod.wholesale.data.api.ZylodApi
+import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.ui.theme.zText
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
+import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.Retrofit
+import kotlinx.serialization.Serializable
+import retrofit2.Response
+import retrofit2.http.GET
+import retrofit2.http.POST
+import retrofit2.http.Header
+import retrofit2.http.Body
+import java.util.UUID
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import retrofit2.http.Path
+import retrofit2.http.Query
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -127,151 +158,239 @@ data object ProductQaPageMeta : NativePageMeta() {
 
 /* ─── ViewModel ──────────────────────────────────────────────────────────── */
 
-enum class QaFilter(val label: String) {
-    ALL("All"),
-    ANSWERED("Answered"),
-    UNANSWERED("Unanswered"),
+enum class QaFilter { ALL, ANSWERED, UNANSWERED }
+
+@Serializable internal data class QaArchive(
+    val success: Boolean = false, val canAnswer: Boolean = false,
+    val count: Int, val data: List<ProductQaItemDto>, val total: Int,
+    val hasMore: Boolean, val nextCursor: String? = null,
+)
+internal interface QaArchiveApi {
+    @POST("api/products/{id}/qa/filings")
+    suspend fun file(@Path("id") id: String, @Header("Idempotency-Key") key: String, @Body body: QaFilingBody): Response<QaFilingReceipt>
+    @GET("api/products/{id}/qa")
+    suspend fun archive(@Path("id") id: String, @Query("view") view: String = "archive",
+                        @Query("limit") limit: Int = 20, @Query("cursor") cursor: String? = null): Response<QaArchive>
 }
+@Serializable internal data class QaFilingBody(val question: String, val recoverOnly: Boolean = false)
+@Serializable data class QaFilingData(val id: String, val productId: String, val question: String, val askedAt: String)
+@Serializable internal data class QaFilingReceipt(val success: Boolean, val replayed: Boolean, val data: QaFilingData)
+internal fun exactQaReceipt(productId: String, draft: String, code: Int, receipt: QaFilingReceipt?): QaFilingData? =
+    receipt?.takeIf { it.success && ((code == 201 && !it.replayed) || (code == 200 && it.replayed)) }
+        ?.data?.takeIf { it.id.isNotBlank() && it.productId == productId && it.question == draft && it.askedAt.isNotBlank() }
+internal fun validQaDraft(draft: String): Boolean = draft.trim().length in 5..500
+enum class QaWriteState { EDIT, SENDING, UNKNOWN, NOT_FILED, RECORDED, CONFLICT, SIGN_IN, REJECTED }
+private data class PendingQaFiling(val owner: String, val origin: String, val productId: String, val key: String, val question: String)
+
+internal fun validQaArchive(body: QaArchive): Boolean =
+    body.success && body.count == body.data.size && body.total >= body.count &&
+        (!body.hasMore || !body.nextCursor.isNullOrBlank()) &&
+        body.data.all { it.id.isNotBlank() && it.question.isNotBlank() } &&
+        body.data.distinctBy { it.id }.size == body.data.size
 
 data class ProductQaUiState(
-    /** The product whose Q&A is on screen (blank = picker mode). */
     val productId: String = "",
-    val productName: String? = null,
-    val productImage: String? = null,
-    val productPrice: Double = 0.0,
+    val product: ProductDetailDto? = null,
     val loading: Boolean = false,
-    val error: String? = null,
+    val error: Boolean = false,
     val qas: List<ProductQaItemDto> = emptyList(),
     val filter: QaFilter = QaFilter.ALL,
     val searchText: String = "",
-    // Product picker mode (no productId in the query).
     val pickerQuery: String = "",
     val pickerResults: List<ProductDto> = emptyList(),
     val pickerSearching: Boolean = false,
     val pickerTouched: Boolean = false,
+    val pickerError: Boolean = false,
+    val canAnswer: Boolean = false,
+    val signedIn: Boolean = false,
+    val nextCursor: String? = null,
+    val total: Int = 0,
+    val paging: Boolean = false,
+    val pageError: Boolean = false,
+    val questionDraft: String = "",
+    val writeState: QaWriteState = QaWriteState.EDIT,
+    val recorded: QaFilingData? = null,
 )
 
-class ProductQaViewModel(private val appContext: Context) : ViewModel() {
+internal fun qaPublicProduct(product: ProductDetailDto?, id: String): Boolean =
+    product != null && product.id == id && product.isActive && product.isApproved
 
+class ProductQaViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(ProductQaUiState())
     val state: StateFlow<ProductQaUiState> = _state.asStateFlow()
+    private var loadJob: Job? = null
+    private var pickerJob: Job? = null
+    private var generation = 0
+    private var pickerGeneration = 0
+    private var loadedOwner: String? = null
+    private var loadedOrigin: String? = null
+    private var pageJob: Job? = null
+    private var pending: PendingQaFiling? = null
+    private var writeJob: Job? = null
 
-    private var api: ProductDetailApi? = null
-    private var baseUrl: String? = null
-
-    private suspend fun client(): ProductDetailApi {
-        val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-        return api ?: ApiClient.productDetailApi(base).also { api = it }
-    }
-
-    /** Entry resolution — re-runs on every entry (TrackOrderScreen convention). */
-    fun load(query: String) {
-        val productId = RouteQueryHelper.queryParam(query, "productId")
-            .ifBlank { RouteQueryHelper.queryParam(query, "id") }
-        if (productId.isBlank()) {
-            // Picker mode — keep any in-memory product already browsed this
-            // session (Back from the PDP keeps the list on screen), else the
-            // honest gate.
-            val already = _state.value.productId
-            if (already.isBlank()) {
-                _state.update { it.copy(loading = false, error = null, productId = "") }
-            }
-            return
+    private suspend fun client(token: String?, boundBase: String? = null): retrofit2.Retrofit {
+        val base = boundBase ?: ServerConfig.resolve(appContext).trimEnd('/')
+        val builder = OkHttpClient.Builder().retryOnConnectionFailure(false)
+        if (token != null) builder.addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer " + token).build())
         }
-        if (productId == _state.value.productId && _state.value.qas.isNotEmpty()) return
-        _state.update { it.copy(loading = true, error = null, productId = productId, qas = emptyList()) }
-        viewModelScope.launch { fetchProduct(productId) }
+        return Retrofit.Builder().baseUrl(base + "/").client(builder.build()).addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType())).build()
     }
-
-    fun setFilter(filter: QaFilter) {
-        _state.update { it.copy(filter = filter) }
+    fun load(query: String) {
+        val id = RouteQueryHelper.queryParam(query, "productId").ifBlank { RouteQueryHelper.queryParam(query, "id") }
+        if (id.isNotBlank()) pick(id) else if (_state.value.productId.isNotBlank()) pick(_state.value.productId)
     }
-
-    fun setSearchText(text: String) {
-        _state.update { it.copy(searchText = text) }
-    }
-
+    fun setFilter(filter: QaFilter) { _state.update { it.copy(filter = filter) } }
+    fun setSearchText(text: String) { _state.update { it.copy(searchText = text) } }
     fun onPickerQueryChange(value: String) {
-        _state.update { it.copy(pickerQuery = value, pickerTouched = true) }
+        pickerJob?.cancel(); ++pickerGeneration
+        _state.update { it.copy(pickerQuery = value, pickerTouched = false, pickerSearching = false, pickerError = false, pickerResults = emptyList()) }
     }
-
-    /** Picker submit — GET api/products?search=<q> (the real catalog search). */
     fun pickerSearch() {
         val q = _state.value.pickerQuery.trim()
         if (q.isEmpty()) return
-        if (_state.value.pickerSearching) return
-        _state.update { it.copy(pickerSearching = true) }
-        viewModelScope.launch {
+        pickerJob?.cancel(); val request = ++pickerGeneration
+        _state.update { it.copy(pickerSearching = true, pickerTouched = true, pickerError = false) }
+        pickerJob = viewModelScope.launch {
             try {
-                val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-                val response = ApiClient.create(base, appContext).products(search = q, page = 1)
-                val rows = response.data.orEmpty().filter { it.id.isNotBlank() }
-                _state.update { it.copy(pickerSearching = false, pickerResults = rows) }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.w(TAG, "qa picker search failed: ${e.message}")
-                _state.update { it.copy(pickerSearching = false, pickerResults = emptyList()) }
+                val result = client(null).create(ZylodApi::class.java).products(search = q, page = 1)
+                if (request != pickerGeneration) return@launch
+                val data = result.takeIf { it.success }?.data ?: error("catalog response")
+                _state.update { it.copy(pickerSearching = false, pickerResults = data.filter { row -> row.id.isNotBlank() }.distinctBy { row -> row.id }) }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (request == pickerGeneration) _state.update { it.copy(pickerSearching = false, pickerError = true) }
+            }
+        }
+    }
+    fun pick(id: String) {
+        if (id.isBlank()) return
+        if (_state.value.writeState == QaWriteState.SENDING && _state.value.productId == id) return
+        loadJob?.cancel(); pageJob?.cancel(); val request = ++generation
+        val owner = SessionManager.token()
+        val old = _state.value
+        val keep = id == old.productId && loadedOwner == owner
+        if (!keep) {
+            // Do not transfer any draft to another owner/product; an outstanding filing is not automatically retried.
+            pending = null
+            writeJob?.cancel()
+        }
+        loadedOwner = owner
+        _state.update {
+            it.copy(productId = id, product = null, loading = true, error = false,
+                qas = emptyList(), canAnswer = false, signedIn = false, nextCursor = null, total = 0, paging = false, pageError = false,
+                filter = if (it.productId == id) it.filter else QaFilter.ALL,
+                searchText = if (it.productId == id) it.searchText else "",
+                questionDraft = if (keep) it.questionDraft else "",
+                writeState = if (keep) it.writeState else QaWriteState.EDIT,
+                recorded = if (keep) it.recorded else null)
+        }
+        loadJob = viewModelScope.launch {
+            try {
+                val base = ServerConfig.resolve(appContext).trimEnd('/')
+                val guest = client(null,base).create(ProductDetailApi::class.java)
+                val pd = guest.product(id)
+                val product = pd.body()?.takeIf { pd.isSuccessful && it.success }?.data
+                if (!qaPublicProduct(product, id)) error("product unavailable")
+                val api = client(owner,base).create(QaArchiveApi::class.java)
+                val response = api.archive(id)
+                val body = response.body()?.takeIf { response.isSuccessful && validQaArchive(it) }
+                    ?: error("questions unavailable")
+                if (request != generation) return@launch
+                if (ServerConfig.resolve(appContext).trimEnd('/') != base) error("origin changed")
+                loadedOrigin = base
+                val sameOwner = owner != null && owner == SessionManager.token()
+                _state.update { it.copy(product = product, loading = false, qas = body.data
+                    .filter { row -> row.id.isNotBlank() && row.question.isNotBlank() }.distinctBy { row -> row.id },
+                    canAnswer = body.canAnswer && sameOwner, signedIn = sameOwner, total = body.total, nextCursor = body.nextCursor.takeIf { body.hasMore }) }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (request == generation) _state.update { it.copy(loading = false, error = true, product = null, qas = emptyList()) }
+            }
+        }
+    }
+    fun loadNext() {
+        val current = _state.value
+        val cursor = current.nextCursor ?: return
+        if (current.loading || current.paging || current.error) return
+        if (loadedOwner != SessionManager.token()) { pick(current.productId); return }
+        val captured = loadedOwner
+        val request = generation
+        _state.update { it.copy(paging = true, pageError = false) }
+        pageJob = viewModelScope.launch {
+            try {
+                val base = loadedOrigin ?: error("origin unavailable")
+                if (ServerConfig.resolve(appContext).trimEnd('/') != base) { pick(current.productId); return@launch }
+                val response = client(captured,base).create(QaArchiveApi::class.java).archive(current.productId, cursor = cursor)
+                val body = response.body()?.takeIf { response.isSuccessful && validQaArchive(it) && (it.nextCursor != cursor || !it.hasMore) }
+                    ?: error("page unavailable")
+                if (request != generation) return@launch
+                if (captured != SessionManager.token()) { pick(current.productId); return@launch }
+                _state.update { it.copy(qas = (it.qas + body.data).distinctBy { row -> row.id }, paging = false,
+                    total = body.total, nextCursor = body.nextCursor.takeIf { body.hasMore },
+                    canAnswer = body.canAnswer && captured != null) }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (request == generation) _state.update { it.copy(paging = false, pageError = true) }
             }
         }
     }
 
-    /** Picker tap — browse that product's Q&A (picker query state resets). */
-    fun pick(productId: String) {
-        if (productId.isBlank()) return
-        _state.update { it.copy(loading = true, error = null, productId = productId, qas = emptyList(), pickerResults = emptyList(), pickerQuery = "") }
-        viewModelScope.launch { fetchProduct(productId) }
+    fun editQuestion(value: String) {
+        if (pending != null || _state.value.writeState == QaWriteState.SENDING) return
+        _state.update { it.copy(questionDraft = value, writeState = QaWriteState.EDIT, recorded = null) }
     }
-
-    private suspend fun fetchProduct(productId: String) {
-        try {
-            val client = client()
-            // Header card: the web fetches the product row for name/image.
-            val productResponse = client.product(productId)
-            val product = productResponse.body()?.takeIf { it.success }?.data
-            val qaResponse = client.qa(productId)
-            val qas = qaResponse.body()?.takeIf { it.success }?.data.orEmpty()
-            if (!qaResponse.isSuccessful) {
-                _state.update {
-                    it.copy(
-                        loading = false,
-                        error = "Could not load the questions for this product" +
-                            (if (!productResponse.isSuccessful) "" else " (HTTP ${qaResponse.code()})"),
-                    )
+    fun newQuestion() {
+        if (pending != null || _state.value.writeState == QaWriteState.SENDING) return
+        _state.update { it.copy(questionDraft = "", writeState = QaWriteState.EDIT, recorded = null) }
+    }
+    fun fileQuestion(recoverOnly: Boolean = false) {
+        val current = _state.value
+        if (current.writeState == QaWriteState.SENDING || current.product == null || current.loading) return
+        val token = SessionManager.token()
+        if (token == null || token != loadedOwner) {
+            _state.update { it.copy(writeState = QaWriteState.SIGN_IN) }; return
+        }
+        if (recoverOnly && pending == null) return
+        if (!recoverOnly && pending != null && current.writeState != QaWriteState.NOT_FILED) return
+        if (!validQaDraft(current.questionDraft)) return
+        val generationAtWrite = generation
+        _state.update { it.copy(writeState = QaWriteState.SENDING) }
+        writeJob = viewModelScope.launch {
+            try {
+                val base = ServerConfig.resolve(appContext).trimEnd('/')
+                if (token != SessionManager.token() || current.productId != _state.value.productId || loadedOrigin != base) {
+                    _state.update { it.copy(writeState = QaWriteState.SIGN_IN) }; return@launch
                 }
-                return
+                val filing = pending ?: PendingQaFiling(token,base,current.productId,UUID.randomUUID().toString(),current.questionDraft.trim()).also{pending=it}
+                if (filing.owner != token || filing.origin != base || filing.productId != current.productId) {
+                    _state.update { it.copy(writeState = QaWriteState.CONFLICT) }; return@launch
+                }
+                val response = client(token,base).create(QaArchiveApi::class.java).file(filing.productId,filing.key,QaFilingBody(filing.question,recoverOnly))
+                if (generationAtWrite != generation || token != SessionManager.token()) return@launch
+                if (ServerConfig.resolve(appContext).trimEnd('/') != base) { _state.update { it.copy(writeState = QaWriteState.UNKNOWN) }; return@launch }
+                val record = exactQaReceipt(filing.productId,filing.question,response.code(),response.body())
+                if (record != null) {
+                    pending = null
+                    _state.update { it.copy(recorded = record, writeState = QaWriteState.RECORDED) }
+                    return@launch
+                }
+                val code = runCatching {
+                    ApiClient.json.decodeFromString<JsonObject>(response.errorBody()?.string().orEmpty())["code"]?.jsonPrimitive?.contentOrNull
+                }.getOrNull()
+                val result = when {
+                    response.code() == 409 && code == "filing_not_found" && recoverOnly -> QaWriteState.NOT_FILED
+                    response.code() == 409 && code in setOf("filing_changed","filing_unavailable") -> QaWriteState.CONFLICT
+                    response.code() == 401 || response.code() == 403 -> QaWriteState.SIGN_IN
+                    response.code() in setOf(400,404,422,429) && !recoverOnly && current.writeState in setOf(QaWriteState.EDIT,QaWriteState.REJECTED) -> {
+                        pending = null; QaWriteState.REJECTED
+                    }
+                    else -> QaWriteState.UNKNOWN
+                }
+                _state.update { it.copy(writeState = result) }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (generationAtWrite == generation) _state.update { it.copy(writeState = QaWriteState.UNKNOWN) }
             }
-            if (product != null) {
-                _state.update {
-                    it.copy(
-                        loading = false,
-                        error = null,
-                        productName = product.name,
-                        productImage = product.thumbnailUrl,
-                        productPrice = product.basePrice,
-                        qas = qas,
-                    )
-                }
-            } else {
-                _state.update {
-                    it.copy(
-                        loading = false,
-                        error = null,
-                        qas = qas,
-                    )
-                }
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Log.w(TAG, "qa load failed: ${e.message}")
-            _state.update { it.copy(loading = false, error = "Network error — check your connection and retry") }
         }
     }
 
-    private companion object {
-        const val TAG = "ZylodProductQa"
-    }
 }
 
 /* ─── Screen ─────────────────────────────────────────────────────────────── */
@@ -303,7 +422,7 @@ fun ProductQaScreen(
             TopAppBar(
                 title = {
                     Text(
-                        "Product Q&A",
+                        zText("পণ্যের প্রশ্নোত্তর", "Product Q&A"),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.primary,
@@ -312,7 +431,7 @@ fun ProductQaScreen(
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Go back", tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, zText("ফিরে যান", "Go back"), tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 },
@@ -327,9 +446,9 @@ fun ProductQaScreen(
                 }
                 // No product in the query and none browsed yet → the picker.
                 state.productId.isBlank() -> QaPicker(state = state, vm = vm)
-                state.error != null -> QaError(
-                    message = state.error.orEmpty(),
-                    onRetry = { vm.load("productId=${state.productId}") },
+                state.error -> QaError(
+                    message = zText("প্রশ্নোত্তর লোড করা যায়নি। পণ্যটি অনুপলব্ধ হতে পারে।", "Could not load questions. The product may be unavailable."),
+                    onRetry = { vm.pick(state.productId) },
                 )
                 else -> QaContent(state = state, vm = vm, openPage = openPage)
             }
@@ -360,13 +479,13 @@ private fun QaPicker(state: ProductQaUiState, vm: ProductQaViewModel) {
             )
         }
         Text(
-            "Pick a product to browse its Q&A",
+            zText("প্রশ্নোত্তর দেখতে পণ্য বাছুন", "Pick a product to browse its Q&A"),
             fontSize = 16.sp,
             fontWeight = FontWeight.Black,
             modifier = Modifier.padding(top = 14.dp),
         )
         Text(
-            "Search the live catalog, then read the real questions buyers asked about it.",
+            zText("আসল পণ্য খুঁজে ক্রেতাদের প্রকাশিত প্রশ্ন দেখুন।", "Search the catalog and read published questions."),
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
@@ -375,7 +494,7 @@ private fun QaPicker(state: ProductQaUiState, vm: ProductQaViewModel) {
             value = state.pickerQuery,
             onValueChange = vm::onPickerQueryChange,
             singleLine = true,
-            placeholder = { Text("Search products…", fontSize = 13.sp) },
+            placeholder = { Text(zText("পণ্য খুঁজুন…", "Search products…"), fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.primary) },
             trailingIcon = {
                 if (state.pickerSearching) {
@@ -393,18 +512,20 @@ private fun QaPicker(state: ProductQaUiState, vm: ProductQaViewModel) {
                 .fillMaxWidth()
                 .padding(top = 16.dp),
         )
+        TextButton(onClick=vm::pickerSearch,enabled=state.pickerQuery.isNotBlank()&&!state.pickerSearching,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(zText("খুঁজুন","Search"))}
         LazyColumn(
             contentPadding = PaddingValues(vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            if (state.pickerError) item { Text(zText("পণ্য খোঁজা যায়নি। আবার চেষ্টা করুন।", "Search failed. Try again.")); TextButton(onClick = vm::pickerSearch) { Text(zText("আবার চেষ্টা", "Retry")) } }
             items(state.pickerResults, key = { "pick-${it.id}" }, contentType = { "picker-row" }) { product ->
                 PickerRow(product = product, onPick = { vm.pick(product.id) })
             }
-            if (state.pickerTouched && state.pickerQuery.isNotBlank() && !state.pickerSearching && state.pickerResults.isEmpty()) {
+            if (!state.pickerError && state.pickerTouched && state.pickerQuery.isNotBlank() && !state.pickerSearching && state.pickerResults.isEmpty()) {
                 item(key = "picker-empty", contentType = "empty") {
                     Text(
-                        "No products matched \"${state.pickerQuery.trim()}\".",
+                        zText("মিলে যাওয়া পণ্য নেই", "No matching products"),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -463,7 +584,7 @@ private fun PickerRow(product: ProductDto, onPick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    formatBdt(product.basePrice),
+                    zText("প্রশ্নোত্তর দেখুন", "View Q&A"),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.primary,
@@ -485,6 +606,42 @@ private fun QaContent(
     // is not a @Composable context, so remember() there is a hard compile
     // error ("@Composable invocations are only allowed from a @Composable
     // function"). Same computation, now in the composable body.
+    var selectedId by remember(state.productId) { mutableStateOf<String?>(null) }
+    var composing by remember(state.productId) { mutableStateOf(false) }
+    var review by remember(state.productId) { mutableStateOf(false) }
+    if (composing) {
+        AlertDialog(onDismissRequest = { if (state.writeState != QaWriteState.SENDING) { composing = false; review = false } },
+            title = { Text(if(review)zText("প্রশ্ন নিশ্চিত করুন","Review question") else zText("প্রশ্ন লিখুন","Write a question")) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                Text(state.product?.name.orEmpty(),fontWeight=FontWeight.Bold)
+                Text(zText("প্রশ্নটি প্রকাশ্যে দেখা যেতে পারে। ব্যক্তিগত ফোন, ইমেইল বা ঠিকানা লিখবেন না। উত্তরের নিশ্চয়তা নেই।","Your question may be public. Do not include private phone, email or address. An answer is not guaranteed."))
+                if (review || state.writeState !in setOf(QaWriteState.EDIT,QaWriteState.REJECTED)) Text(state.questionDraft)
+                else OutlinedTextField(state.questionDraft,vm::editQuestion, modifier=Modifier.fillMaxWidth(),label={Text(zText("প্রশ্ন","Question"))},minLines=3,maxLines=7,
+                    supportingText={Text(zText("৫–৫০০ অক্ষর","5–500 characters"))},isError=state.questionDraft.isNotEmpty()&&!validQaDraft(state.questionDraft))
+                when(state.writeState) {
+                    QaWriteState.SENDING -> CircularProgressIndicator()
+                    QaWriteState.UNKNOWN -> Text(zText("রেকর্ড নিশ্চিত হয়নি। নতুন প্রশ্ন না পাঠিয়ে আগের অনুরোধটি যাচাই করুন।","Filing is uncertain. Check the earlier request before sending another."))
+                    QaWriteState.NOT_FILED -> Text(zText("এই অনুরোধের রেকর্ড পাওয়া যায়নি। একই অনুরোধ আবার পাঠাতে পারেন।","No filing found for this request. You may send the same request again."))
+                    QaWriteState.RECORDED -> Text(zText("প্রশ্ন নথিভুক্ত হয়েছে। উত্তর বা বর্তমান প্রকাশনার নিশ্চয়তা নয়।","Question recorded. An answer or current visibility is not guaranteed."),fontWeight=FontWeight.Bold)
+                    QaWriteState.CONFLICT -> Text(zText("আগের রেকর্ড যাচাই করা যায়নি। পুনরায় প্রশ্ন পাঠাবেন না।","Previous record could not be verified. Do not automatically resend."))
+                    QaWriteState.SIGN_IN -> Text(zText("সেশন বদলেছে বা শেষ হয়েছে। নতুন প্রশ্ন পাঠানো হয়নি।","Session changed or expired. No new filing was confirmed."))
+                    QaWriteState.REJECTED -> Text(zText("প্রশ্ন গৃহীত হয়নি। লিখিত তথ্য ও সংযোগ পরীক্ষা করুন।","Question was not accepted. Check the draft and connection."))
+                    else -> Unit
+                }
+            } },
+            confirmButton = {
+                when(state.writeState){
+                    QaWriteState.EDIT,QaWriteState.REJECTED -> TextButton(onClick={if(review)vm.fileQuestion() else review=true},enabled=validQaDraft(state.questionDraft)) { Text(if(review)zText("প্রশ্ন পাঠান","Send question") else zText("পরবর্তী ধাপ","Review")) }
+                    QaWriteState.UNKNOWN -> TextButton(onClick={vm.fileQuestion(true)}){Text(zText("রেকর্ড যাচাই","Check receipt"))}
+                    QaWriteState.NOT_FILED -> TextButton(onClick={vm.fileQuestion()}){Text(zText("একই অনুরোধ আবার পাঠান","Retry same request"))}
+                    QaWriteState.RECORDED -> TextButton(onClick={vm.newQuestion();composing=false;review=false;vm.pick(state.productId)}){Text(zText("ফিরে যান","Back"))}
+                    else -> Unit
+                }
+            },
+            dismissButton={TextButton(onClick={composing=false;review=false},enabled=state.writeState!=QaWriteState.SENDING){Text(zText("বন্ধ করুন","Close"))}})
+    }
+    val selected = state.qas.firstOrNull { it.id == selectedId }
+    if (selected != null) AlertDialog(onDismissRequest = { selectedId = null }, title = { Text(zText("প্রশ্নের বিস্তারিত", "Question details")) }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(selected.question); Text(selected.answer?.takeIf { it.isNotBlank() } ?: zText("এখনও উত্তর নেই", "Not answered yet")) } }, confirmButton = { TextButton(onClick = { selectedId = null }) { Text(zText("ফিরে যান", "Back")) } })
     val visible = remember(state.qas, state.filter, state.searchText) {
         val text = state.searchText.trim()
         state.qas.filter { qa ->
@@ -517,7 +674,7 @@ private fun QaContent(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(10.dp)) {
                     val context = LocalContext.current
-                    val url = remember(state.productImage) { resolveUrl(state.productImage) }
+                    val url = remember(state.product?.thumbnailUrl) { resolveUrl(state.product?.thumbnailUrl) }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -529,7 +686,7 @@ private fun QaContent(
                             val placeholder = remember(placeholderColor) { ColorPainter(placeholderColor) }
                             AsyncImage(
                                 model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(200).build() },
-                                contentDescription = state.productName,
+                                contentDescription = state.product?.name,
                                 placeholder = placeholder,
                                 error = placeholder,
                                 contentScale = ContentScale.Fit,
@@ -547,7 +704,7 @@ private fun QaContent(
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            state.productName ?: "Product",
+                            state.product?.name ?: zText("পণ্য", "Product"),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -555,14 +712,14 @@ private fun QaContent(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                             Text(
-                                formatBdt(state.productPrice),
+                                zText("পণ্যের বিস্তারিত", "Product details"),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Spacer(Modifier.weight(1f))
                             Text(
-                                "${state.qas.size} question${if (state.qas.size == 1) "" else "s"}",
+                                zText("${LocalZylodLanguage.current.digits(state.qas.size.toString())}টি প্রশ্ন দেখানো হচ্ছে", "${state.qas.size} questions shown"),
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -574,12 +731,12 @@ private fun QaContent(
 
         // Filter chips — All / Answered / Unanswered (web parity).
         item(key = "qa-filters", contentType = "filters") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QaFilter.entries.forEach { filter ->
                     FilterChip(
                         selected = state.filter == filter,
                         onClick = { vm.setFilter(filter) },
-                        label = { Text(filter.label, fontSize = 12.sp) },
+                        label = { Text(when(filter) { QaFilter.ALL -> zText("সব", "All"); QaFilter.ANSWERED -> zText("উত্তর আছে", "Answered"); QaFilter.UNANSWERED -> zText("অপেক্ষায়", "Unanswered") }, fontSize = 12.sp) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                             selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -595,7 +752,7 @@ private fun QaContent(
                 value = state.searchText,
                 onValueChange = vm::setSearchText,
                 singleLine = true,
-                placeholder = { Text("Filter questions…", fontSize = 13.sp) },
+                placeholder = { Text(zText("প্রশ্ন খুঁজুন…", "Filter questions…"), fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -610,11 +767,11 @@ private fun QaContent(
             item(key = "qa-empty", contentType = "empty") {
                 Text(
                     if (state.qas.isEmpty()) {
-                        "No questions yet — be the first to ask one on the product page."
+                        zText("এখনও প্রকাশিত প্রশ্ন নেই।", "No published questions yet.")
                     } else if (state.searchText.isBlank()) {
-                        "No ${state.filter.label.lowercase()} questions."
+                        zText("এই ফিল্টারে প্রশ্ন নেই।", "No questions in this filter.")
                     } else {
-                        "No questions match \"${state.searchText.trim()}\"."
+                        zText("মিলে যাওয়া প্রশ্ন নেই", "No matching questions")
                     },
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -626,21 +783,28 @@ private fun QaContent(
             }
         } else {
             items(visible, key = { "qa-${it.stableKey}" }, contentType = { "qa-row" }) { qa ->
-                QaRow(qa = qa, openPage = openPage, productId = state.productId)
+                QaRow(qa = qa, openPage = openPage, productId = state.productId, canAnswer = state.canAnswer, onDetails = { selectedId = qa.id })
             }
         }
 
+        if (state.nextCursor != null) item(key = "qa-next") {
+            if (state.pageError) Text(zText("পরের প্রশ্নগুলো লোড হয়নি।","Could not load the next questions."))
+            OutlinedButton(onClick = vm::loadNext, enabled = !state.paging, modifier = Modifier.fillMaxWidth().heightIn(min=48.dp)) {
+                Text(if (state.paging) zText("লোড হচ্ছে…","Loading…") else zText("আরও প্রশ্ন দেখুন","Show more questions"))
+            }
+            Text(zText("ফিল্টার কেবল এখন পর্যন্ত লোড করা প্রশ্নে প্রযোজ্য।","Filters apply to the questions loaded so far."))
+        }
         // The web routes asking to the PDP rail — this button is that hop.
         item(key = "qa-ask", contentType = "footer") {
             Button(
-                onClick = { openPage("product-detail", "productId=${state.productId}") },
+                onClick = { if (state.signedIn && SessionManager.token()!=null) composing = true else openPage("product-detail", "productId=${state.productId}") },
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp)
                     .height(48.dp),
             ) {
-                Text("Ask a question on the product page", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(if(state.signedIn)zText("প্রশ্ন করুন","Ask a question") else zText("প্রশ্ন করতে পণ্যের পৃষ্ঠা থেকে লগইন করুন","Sign in from product page to ask"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
         item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(4.dp)) }
@@ -656,6 +820,8 @@ private fun QaRow(
     qa: ProductQaItemDto,
     openPage: (pageId: String, query: String) -> Unit,
     productId: String,
+    canAnswer: Boolean,
+    onDetails: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -680,11 +846,7 @@ private fun QaRow(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        buildString {
-                            append(qa.askedBy ?: "Buyer")
-                            val askedAt = qa.askedAt
-                            if (!askedAt.isNullOrBlank()) append(" · ${formatQaDate(askedAt)}")
-                        },
+                        zText("প্রশ্নকর্তা", "Question author") + (qa.askedAt?.let { " · " + formatQaDate(it) } ?: ""),
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp),
@@ -695,14 +857,14 @@ private fun QaRow(
             if (answer.isNullOrBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                     Text(
-                        "Not answered yet",
+                        zText("এখনও উত্তর নেই", "Not answered yet"),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.weight(1f))
-                    Text(
-                        "Answer on the product page",
+                    if (canAnswer) Text(
+                        zText("পণ্যের পৃষ্ঠায় উত্তর দিন", "Answer on product page"),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -727,7 +889,7 @@ private fun QaRow(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "Supplier answer",
+                                zText("প্রকাশিত উত্তর", "Published answer"),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -751,9 +913,10 @@ private fun QaRow(
                     }
                 }
             }
+            TextButton(onClick = onDetails, modifier = Modifier.height(48.dp)) { Text(zText("প্রশ্নের বিস্তারিত", "Question details")) }
             if (qa.helpful > 0) {
                 Text(
-                    "${qa.helpful} found this helpful",
+                    zText("${LocalZylodLanguage.current.digits(qa.helpful.toString())} জন সহায়ক বলেছেন", "${qa.helpful} found this helpful"),
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
@@ -792,7 +955,7 @@ private fun QaError(message: String, onRetry: () -> Unit) {
                 .padding(top = 24.dp)
                 .height(48.dp),
         ) {
-            Text("Retry", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(zText("আবার চেষ্টা", "Retry"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
