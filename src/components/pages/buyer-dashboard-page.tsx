@@ -6,7 +6,7 @@ import { useWebLocale } from '@/lib/web-locale'
 import { motion } from 'framer-motion'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
+import { BuyerDashboardOrders,type DashboardOrder } from './buyer-dashboard-orders'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Separator } from '@/components/ui/separator'
@@ -23,7 +23,7 @@ import {
 // ─── Types ────────────────────────────────────────────────────
 interface DashboardData {
   stats: { totalOrders: number; totalSpentBDT: number; activeOrders: number; wishlistCount: number; totalSavingsBDT: number }
-  recentOrders: { id: string; orderNumber: string; date: string; status: string; paymentStatus: string; totalAmount: number; itemCount: number; summary: string; supplier: string; thumbnailUrl: string | null }[]
+  recentOrders: DashboardOrder[]
   money: BuyerMoney
   spendingData: BuyerMonth[]
   favoriteSuppliers: { id: string; name: string; location: string; rating: number; orderCount: number; available?:boolean }[]
@@ -52,16 +52,6 @@ const QUICK_ACTION_CARDS = [
   { title: 'Track Orders', description: 'Monitor active deliveries', icon: Truck, page: 'orders' },
   { title: 'My Questions', description: 'What you asked stores — and their replies', icon: MessageCircleQuestion, page: 'buyer-queries' },
 ]
-
-const getStatusColor = (status: string) => {
-  switch (status) {
-    case 'paid': return 'bg-green-100 text-green-700 border-green-200'
-    case 'partial': return 'bg-amber-100 text-amber-700 border-amber-200'
-    case 'unpaid': return 'bg-red-100 text-red-700 border-red-200'
-    case 'refunded': return 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700'
-    default: return 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700'
-  }
-}
 
 // ─── Component ────────────────────────────────────────────────
 export default function BuyerDashboardPage() {
@@ -206,34 +196,7 @@ export default function BuyerDashboardPage() {
           ) : data?.recentOrders.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-8">{t("No orders yet")}</p>
           ) : (
-            <div className="overflow-x-auto min-w-0 focus-visible:outline-2 focus-visible:outline-primary rounded-lg" tabIndex={0} role="region" aria-label={t("Scrollable recent orders table")}>
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b bg-red-50/50">
-                    <th className="text-left py-3 px-3 text-xs font-semibold text-muted-foreground">{t("Order")}</th>
-                    <th className="text-left py-3 px-3 text-xs font-semibold text-muted-foreground">{t("Supplier")}</th>
-                    <th className="text-left py-3 px-3 text-xs font-semibold text-muted-foreground">Product</th>
-                    <th className="text-left py-3 px-3 text-xs font-semibold text-muted-foreground">{t("Amount")}</th>
-                    <th className="text-left py-3 px-3 text-xs font-semibold text-muted-foreground">{t("Status")}</th>
-                    <th className="text-left py-3 px-3 text-xs font-semibold text-muted-foreground">{t("Date")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data?.recentOrders.map((order) => (
-                    <tr key={order.id} className="border-b hover:bg-red-50/30 transition-colors">
-                      <td className="px-3 text-sm font-medium"><button type="button" onClick={()=>navigate('order-detail',{orderId:order.id})} className="min-h-11 text-primary text-left whitespace-nowrap rounded focus-visible:outline-2 focus-visible:outline-primary" aria-label={`${t("View order")} ${order.orderNumber}`}>{order.orderNumber}</button></td>
-                      <td className="py-3 px-3 text-sm">{order.supplier}</td>
-                      <td className="py-3 px-3 text-sm max-w-[200px] truncate">{order.summary}</td>
-                      <td className="py-3 px-3 text-sm font-medium">{amount(order.totalAmount)}</td>
-                      <td className="py-3 px-3">
-                        <Badge className={`text-xs border ${getStatusColor(order.paymentStatus)}`}>{t(order.paymentStatus)}</Badge>
-                      </td>
-                      <td className="py-3 px-3 text-sm text-muted-foreground">{new Date(order.date).toLocaleDateString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <BuyerDashboardOrders orders={data?.recentOrders??[]} open={orderId=>navigate('order-detail',{orderId})} />
           )}
         </CardContent>
       </Card>

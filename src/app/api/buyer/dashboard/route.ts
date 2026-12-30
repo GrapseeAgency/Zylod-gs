@@ -1,3 +1,4 @@
+import { recentBuyerDashboardOrders } from '@/lib/buyer-dashboard-orders'
 import { buyerDashboardFinances } from '@/lib/buyer-dashboard-finances'
 import { followedSupplierWindow } from '@/lib/followed-supplier-window'
 import { NextRequest, NextResponse } from 'next/server'
@@ -27,31 +28,7 @@ export async function GET(request: NextRequest) {
       recentSearches,
     ] = await Promise.all([
       buyerDashboardFinances(userId),
-      db.orders.findMany({
-        where: { buyerId: userId },
-        orderBy: { placedAt: 'desc' },
-        take: 8,
-        include: {
-          subOrders: {
-            include: {
-              items: {
-                take: 1,
-                include: {
-                  product: {
-                    select: {
-                      id: true,
-                      name: true,
-                      basePrice: true,
-                      supplier: { select: { id: true, companyName: true } },
-                      images: { take: 1, orderBy: { sortOrder: 'asc' }, select: { imageUrl: true } },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      }),
+      recentBuyerDashboardOrders(userId),
       db.wishlists.count({ where: { buyerId: userId } }),
       db.wishlists.findMany({
         where: { buyerId: userId },
@@ -88,7 +65,7 @@ export async function GET(request: NextRequest) {
     // Recent activity
     const recentActivity: { type: string; text: string; time: string }[] = []
     for (const o of recentOrders.slice(0, 5)) {
-      recentActivity.push({ type: 'order', text: `Order ${o.orderNumber} placed`, time: o.placedAt.toISOString() })
+      recentActivity.push({ type: 'order', text: `Order ${o.orderNumber} placed`, time: o.date })
     }
     for (const w of wishlistItems.slice(0, 3)) {
       recentActivity.push({ type: 'wishlist', text: `Added ${w.product?.name || 'item'} to wishlist`, time: w.createdAt.toISOString() })
@@ -100,18 +77,7 @@ export async function GET(request: NextRequest) {
       data: {
         ...finances,
         stats: { ...finances.stats, wishlistCount },
-        recentOrders: recentOrders.map((o) => ({
-          id: o.id,
-          orderNumber: o.orderNumber,
-          date: o.placedAt.toISOString(),
-          status: o.paymentStatus,
-          paymentStatus: o.paymentStatus,
-          totalAmount: o.totalAmount,
-          itemCount: o.subOrders.reduce((sum, so) => sum + so.items.length, 0),
-          summary: o.subOrders[0]?.items[0]?.product.name || 'Order Items',
-          supplier: o.subOrders[0]?.items[0]?.product.supplier?.companyName || 'Supplier',
-          thumbnailUrl: o.subOrders[0]?.items[0]?.product.images[0]?.imageUrl || null,
-        })),
+        recentOrders,
         favoriteSuppliers,
         wishlistItems: wishlistItems.map((w) => ({
           id: w.id,
