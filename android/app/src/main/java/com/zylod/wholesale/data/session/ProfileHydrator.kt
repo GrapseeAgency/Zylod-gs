@@ -35,6 +35,8 @@ object ProfileHydrator {
                 avatarUrl = fresh.avatarUrl ?: current?.avatarUrl,
                 isProfileComplete = me.isProfileComplete,
                 profileCompletionPct = me.profileCompletionPct,
+                isPhoneVerified = me.isPhoneVerified,
+                isEmailVerified = me.isEmailVerified,
                 verificationStatus = fresh.verificationStatus ?: current?.verificationStatus,
                 rejectionReason = fresh.rejectionReason ?: current?.rejectionReason,
                 companyName = fresh.companyName ?: current?.companyName,
