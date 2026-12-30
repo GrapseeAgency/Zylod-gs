@@ -28,7 +28,7 @@ data class RegistrationConsentReceipt(
 @Serializable
 data class RegistrationPolicyDocument(
     val id: String? = null, val docType: String? = null, val version: String? = null,
-    val revisionId: String? = null, val titleBn: String? = null, val contentBn: String? = null,
+    val revisionId: String? = null, val effectiveDate: String? = null, val updatedAt: String? = null, val titleBn: String? = null, val contentBn: String? = null,
     val titleEn: String? = null, val contentEn: String? = null,
 ) {
     fun revision(): RegistrationPolicyRevision? =
