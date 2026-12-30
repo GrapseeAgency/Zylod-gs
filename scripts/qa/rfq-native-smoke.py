@@ -490,7 +490,8 @@ def check_bell_handoffs(buyer,s,address,single,q):
     path="/api/rfq/"+rfq["id"]+"/quotes/"+quote_row["id"]+"/revision-request"
     request=api(path,b,{"expectedRevision":quote_row["revision"],"note":"Review delivery timing for this test quotation."},status=201)["data"]
     api(path,s,{"action":"decline","expectedRevision":quote_row["revision"],"note":"The quoted delivery terms remain unchanged."},"PATCH")
-    sample=api("/api/samples",b,{"productId":pid,"variantId":vid,"quantity":.25,"shippingAddressId":address},status=201)["data"]["sampleId"]
+    # Sample requests are a separate, non-reserving service with a 1..100 quantity contract.
+    sample=api("/api/samples",b,{"productId":pid,"variantId":vid,"quantity":1.25,"shippingAddressId":address},status=201)["data"]["sampleId"]
     api("/api/samples/"+sample,s,{"action":"ship","samplePrice":0},"PATCH")
     ticket=api("/api/support/tickets",b,{"category":"order_issue","subject":"Native receipt clarification","description":"Disposable question about the recorded wholesale receipt.","priority":"medium","relatedOrderId":detail(b,single["id"])["convertedOrderId"]},status=201)["data"]["id"]
     api("/api/support/tickets/"+ticket+"/messages",admin,{"message":"Confirmed the recorded receipt for this disposable test."},status=201)
