@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import {publicCategoryBranch,CategoryFilterMismatch} from '@/lib/public-category-directory'
 import { withApiCache } from '@/lib/api-cache'
 import {normalizeWholesaleNumber} from '@/lib/wholesale-search-query'
 import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
@@ -13,7 +14,9 @@ const ALLOWED_SORT_FIELDS = new Set([
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams
-    const category = searchParams.get('category')
+    const rawCategory=searchParams.get('category')?.trim()
+    const category=rawCategory&&rawCategory!=='all'?rawCategory:null
+    const categoryId=searchParams.get('categoryId')?.trim()??null
     const search = searchParams.get('search')
     const minRaw=searchParams.get('minPrice'),maxRaw=searchParams.get('maxPrice'),moqRaw=searchParams.get('moq')??searchParams.get('maxMoq')
     const minPrice=minRaw?.trim()?normalizeWholesaleNumber(minRaw):undefined
@@ -38,26 +41,14 @@ export async function GET(request: NextRequest) {
 
     // Results are not personalized in this handler, so the cache key is the
     // raw query string — identical listing requests hit memory instead of the DB.
-    const { data: result } = await withApiCache(
-      `products:list:${request.nextUrl.search}`,
-      { ttlMs: 60_000, staleMs: 30 * 60_000 },
-      async () => {
+    const load=async()=>{
         const where: Record<string, unknown> = {
           isActive: true,
           isApproved: true,
         }
 
-        if (category && category !== 'all') {
-          const active = await db.categories.findMany({where:{isActive:true},select:{id:true,slug:true,parentId:true}})
-          const root = active.find(c=>c.slug===category)
-          const ids = new Set(root ? [root.id] : [])
-          // Include real descendants, avoiding cycles in malformed category data.
-          let changed = true
-          while (changed) {
-            changed = false
-            for (const c of active) if(c.parentId && ids.has(c.parentId) && !ids.has(c.id)) { ids.add(c.id); changed=true }
-          }
-          where.categoryId = {in:[...ids]}
+        if(category || categoryId!==null) {
+          where.categoryId={in:await publicCategoryBranch(category,categoryId)}
         }
 
         if (search) {
@@ -131,10 +122,14 @@ export async function GET(request: NextRequest) {
           },
         }
       }
-    )
+    // A selected category is resolved against the current active ancestry, not a stale
+    // directory snapshot or an old slug that has been reassigned to a different ID.
+    const result=category||categoryId!==null ? await load() :
+      (await withApiCache(`products:list:${request.nextUrl.search}`,{ttlMs:60_000,staleMs:30*60_000},load)).data
 
     return NextResponse.json({ success: true, ...result })
   } catch (error) {
+    if(error instanceof CategoryFilterMismatch)return NextResponse.json({error:'Invalid category ID or mismatched category slug and ID.'},{status:400})
     console.error('Products list error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
