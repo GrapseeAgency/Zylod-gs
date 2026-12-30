@@ -92,6 +92,7 @@ interface NotificationDetailApi {
     @GET("api/notifications/{id}")
     suspend fun detail(@Path("id") id: String): Response<NotificationDetailEnvelope>
 
+    @GET("api/inspections") suspend fun buyerInspection(@retrofit2.http.Query("orderId") order:String,@retrofit2.http.Query("inspectionId") id:String,@retrofit2.http.Query("limit") limit:Int=1):Response<com.zylod.wholesale.data.api.BuyerInspectionEnvelope>
     @GET("api/samples") suspend fun buyerSample(@retrofit2.http.Query("sampleId") id:String,@retrofit2.http.Query("limit") limit:Int=1):Response<com.zylod.wholesale.data.api.BuyerSamplesEnvelope>
     @GET("api/rfq/{id}") suspend fun buyerRfq(@Path("id") id: String): Response<NoticeRelatedEnvelope>
     @GET("api/support/tickets/{id}") suspend fun buyerTicket(@Path("id") id: String): Response<NoticeRelatedEnvelope>
@@ -128,6 +129,12 @@ class NotificationDetailViewModel(private val appContext: Context) : ViewModel()
         val typed=n.recordedNotice()
         if(typed!=null) {
             if(role!="buyer") return null
+            typed.inspectionId?.let {id ->
+                val order=typed.inspectionOrderId ?: return null
+                val response=try {api.buyerInspection(order,id)} catch(c:CancellationException){throw c} catch(_:Exception){return null}
+                val row=response.body()?.takeIf {response.isSuccessful && it.success}?.data?.inspections?.singleOrNull()
+                return if(row?.id==id && row.orderId==order) "order-detail" to ("orderId="+android.net.Uri.encode(order)+"&inspectionId="+android.net.Uri.encode(id)) else null
+            }
             typed.sampleId?.let {id ->
                 val response=try {api.buyerSample(id)} catch(c:CancellationException){throw c} catch(_:Exception){return null}
                 val exact=response.body()?.takeIf {response.isSuccessful && it.success}?.data?.samples?.singleOrNull()
@@ -343,7 +350,7 @@ fun NotificationDetailScreen(
                             onClick = { openPage(targetPage, targetQuery) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(if(targetPage=="my-samples") "View sample request" else if(targetPage=="rfq-list") "View current request and quotes" else "View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(if(targetPage=="order-detail" && targetQuery.contains("&inspectionId=")) "View order inspection" else if(targetPage=="my-samples") "View sample request" else if(targetPage=="rfq-list") "View current request and quotes" else "View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     var confirmRemoval by androidx.compose.runtime.remember(n.id) { androidx.compose.runtime.mutableStateOf(false) }

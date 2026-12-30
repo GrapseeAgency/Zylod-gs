@@ -494,6 +494,13 @@ def check_bell_handoffs(buyer,s,address,single,q):
     # Sample requests are a separate, non-reserving service with a 1..100 quantity contract.
     sample=api("/api/samples",b,{"productId":pid,"variantId":vid,"quantity":1.25,"shippingAddressId":address},status=201)["data"]["sampleId"]
     api("/api/samples/"+sample,s,{"action":"ship","samplePrice":0},"PATCH")
+    oid=detail(b,single["id"])["convertedOrderId"]
+    inspection=api("/api/inspections",b,{"orderId":oid,"inspectorType":"self","note":"Record the carton measurements."},status=201)["data"]["inspectionId"]
+    import datetime
+    scheduled=datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00","Z")
+    api("/api/inspections/"+inspection,admin,{"action":"schedule","scheduledAt":scheduled,"note":"Disposable self QC appointment."},"PATCH")
+    report="https://example.invalid/disposable-inspection/"+inspection
+    api("/api/inspections/"+inspection,admin,{"action":"complete","reportUrl":report,"note":"Carton measurements recorded; no pass verdict."},"PATCH")
     ticket=api("/api/support/tickets",b,{"category":"order_issue","subject":"Native receipt clarification","description":"Disposable question about the recorded wholesale receipt.","priority":"medium","relatedOrderId":detail(b,single["id"])["convertedOrderId"]},status=201)["data"]["id"]
     api("/api/support/tickets/"+ticket+"/messages",admin,{"message":"Confirmed the recorded receipt for this disposable test."},status=201)
     def notice(token,predicate):
@@ -539,6 +546,16 @@ def check_bell_handoffs(buyer,s,address,single,q):
     adb("shell","input","keyevent","4");has_text("Sample request: "+sample)
     adb("shell","input","keyevent","4");by_tag("notifications-list")
     record("PASS buyer notice opened exact current sample: original option and 1.25 kg, Keep left shipped, conscious receipt persisted, no bulk order")
+    inspection_notice=notice(b,lambda n:(n.get("serviceTarget") or {}).get("id")==inspection and "inspection completed" in (n.get("title") or "").lower())
+    tap(find_tag("notice-row-"+inspection_notice["id"],"notifications-list"));tap(has_text("View order inspection"))
+    by_tag("inspection-record-"+inspection);has_text("Inspection completed · no pass verdict implied")
+    has_text("Buyer note: Record the carton measurements.");has_text("Completion note: Carton measurements recorded; no pass verdict.")
+    assert label(find_tag("inspection-report-location","order-detail-scroll")).strip()==report
+    # Never fetch the disposable external report or infer a QC outcome.
+    screenshot("12c-actual-inspection-record")
+    adb("shell","input","keyevent","4");has_text("Inspection: "+inspection)
+    adb("shell","input","keyevent","4");by_tag("notifications-list")
+    record("PASS actual buyer inspection notification opened only its order and current recorded report; no inferred pass, external fetch or provider")
     check(notice(b,lambda n:n.get("type")=="system" and n.get("relatedId")==ticket),["Confirmed the recorded receipt","View ticket detail"])
     # A new genuine support reply guarantees an unread row; only this
     # disposable notification is removed. The linked ticket must survive.

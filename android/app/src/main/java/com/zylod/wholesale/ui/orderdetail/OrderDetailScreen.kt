@@ -154,6 +154,7 @@ fun OrderDetailScreen(
                 else -> {
                     val order = state.order ?: return@Box
                     val procurement = remember(order) { order.readProcurement() }
+                    val inspectionId=com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query,"inspectionId").takeIf(String::isNotBlank)
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().testTag("order-detail-scroll"),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -175,6 +176,7 @@ fun OrderDetailScreen(
                                 )
                             }
                         }
+                        if(inspectionId!=null) item(key="exact-inspection") {BuyerInspectionEvidenceCard(order.id,inspectionId)}
                         item(key = "status") {
                             OrderDetailStatusCard(order = order, vm = vm, openPage = openPage)
                         }
@@ -187,6 +189,7 @@ fun OrderDetailScreen(
                         item(key = "payment") {
                             OrderDetailPaymentCard(order = order, vm = vm, state = state, openPage = openPage)
                         }
+                        if(inspectionId==null) item(key="inspection-history"){BuyerInspectionEvidenceCard(order.id,null)}
                         item(key = "shipping") {
                             OrderDetailShippingCard(order = order)
                         }
