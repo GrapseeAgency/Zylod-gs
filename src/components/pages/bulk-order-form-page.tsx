@@ -1,7 +1,7 @@
 'use client'
 
 /** Build a mixed wholesale cart from approved catalog records; a cart action does not place an order. */
-import React, { useState, useMemo, useCallback, useEffect } from 'react'
+import React, { useState, useMemo, useCallback, useEffect,useRef } from 'react'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,8 @@ import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import {catalogCardTerms,type CatalogCardTerms} from '@/lib/search-listing-terms'
 import {rfqSku} from '@/lib/rfq-offer'
 import {sampleItem} from '@/lib/sample-request-terms'
-import {readBulkWishlistReceipt} from '@/lib/bulk-wishlist-receipt'
+import {readBulkWishlistReceipt,type BulkCartResult} from '@/lib/bulk-wishlist-receipt'
+import {storedCatalogFiling,saveCatalogFiling,clearCatalogFiling,type CatalogBulkFiling} from '@/lib/catalog-bulk-filing'
 import { useAuthStore } from '@/store/auth-store'
 import { useCartStore, resolveClientUnitPrice, type ClientPriceTier } from '@/store/cart-store'
 import {
@@ -101,16 +102,8 @@ interface BuildRow {
 /* ─── Real per-item outcome shapes from POST /api/cart/bulk (top-level
  * `results` in the response — see src/app/api/cart/bulk/route.ts) ─── */
 
-interface BulkResultRaw {
-  productId?: string
-  variantId?: string | null
-  status?: 'added' | 'merged' | 'rejected'
-  quantity?: number
-  previousQuantity?: number
-  reason?: string
-}
-
 interface OutcomeView {
+  quoteAtAdd?:BulkCartResult['quoteAtAdd']
   key: string
   productId: string
   name: string
@@ -148,7 +141,12 @@ export function BulkOrderFormPage() {
 
   /* ─── Builder state ─── */
   const [rows, setRows] = useState<BuildRow[]>([])
-  const [submitting, setSubmitting] = useState(false)
+  const [submitting,setSubmitting]=useState(false),working=useRef(false)
+  const [filing,setFiling]=useState<CatalogBulkFiling|null>(null),[missing,setMissing]=useState(false),[locked,setLocked]=useState(false),[replayed,setReplayed]=useState(false)
+  useEffect(()=>{
+    setRows([]);setFiling(null);setMissing(false);setLocked(false);setOutcomes(null);setReplayed(false);setSubmitError(null);setAuthGate(null)
+    if(user?.id){try{setFiling(storedCatalogFiling(user.id))}catch{setLocked(true)}}
+  },[user?.id])
   const [authGate, setAuthGate] = useState<{ message: string } | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [outcomes, setOutcomes] = useState<OutcomeView[] | null>(null)
@@ -323,123 +321,43 @@ export function BulkOrderFormPage() {
     return {grandTotal:grandTotal/100,totalUnits:[...groups].map(([unit,small])=>(small/100).toLocaleString('en-BD',{maximumFractionDigits:2})+' '+unit).join(' + '),allValid}
   },[rows,rowPrice,rowError,rowQuantity])
 
-  /* ─── Submit: ONE real POST /api/cart/bulk ─── */
-
-  const handleSubmit = useCallback(async () => {
-    if (submitting || rows.length === 0) return
-    setSubmitError(null)
-    setOutcomes(null)
-
-    const invalid = rows.filter((r) => rowError(r))
-    if (invalid.length > 0) {
-      toast.error('Fix the highlighted lines first', {
-        description: invalid.map((r) => r.product.name).join(', '),
+  const send=async(f:CatalogBulkFiling,mode:'create'|'lookup'|'retry')=>{
+    if(working.current||useAuthStore.getState().user?.id!==f.buyerId)return
+    working.current=true;setSubmitting(true);setSubmitError(null);setOutcomes(null);setReplayed(false)
+    try{
+      const res=await fetch('/api/cart/bulk',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':f.key},
+        body:JSON.stringify(mode==='lookup'?{items:f.items,recoverOnly:true}:{items:f.items})}),body=await res.json().catch(()=>null)
+      if(useAuthStore.getState().user?.id!==f.buyerId)return
+      if(!res.ok){
+        if(mode==='lookup'&&res.status===409&&body?.code==='bulk_cart_filing_not_found'){setMissing(true);setSubmitError('No receipt is recorded yet. This check did not add anything. You can explicitly retry the original lines with the same key.');return}
+        if(mode==='create'&&res.status===400){clearCatalogFiling(f);setFiling(null);setSubmitError(body?.error||'This cart request was not accepted.');return}
+        if(res.status===401)setAuthGate({message:'Sign in to your original buyer account to recover this receipt.'})
+        throw Error()
+      }
+      const checked=readBulkWishlistReceipt(body,f.items,true);if(!checked)throw Error()
+      const views=checked.results.map((r,i):OutcomeView=>{
+        const l=f.items[i],sku=l.expectedItem
+        return {key:l.productId+'::'+(l.variantId??''),productId:l.productId,name:sku.productName,unit:reviewedPurchaseUnitLabel({unit:sku.baseUnit,bundleSize:sku.bundleSize}),
+        variantLabel:sku.variantId?[sku.variantName,sku.variantValue,sku.variantSku].filter(Boolean).join(' · '):null,status:r.status,quantity:r.quantity,previousQuantity:r.previousQuantity,reason:r.reason,quoteAtAdd:r.quoteAtAdd}
       })
-      return
-    }
-
-    setSubmitting(true)
-    try {
-      // Quantities leave as NUMBERS (kg decimals legal, 2 dp) — the server
-      // re-validates MOQ/max/stock on the MERGED line and re-prices.
-      const payload = {
-        items: rows.map((row) => ({
-          productId: row.product.id,
-          variantId: row.variantId ?? null,
-          quantity:rowQuantity(row),expectedItem:reviewedItem(row),expectedCurrency:'BDT',expectedUnitPrice:rowPrice(row).unitPrice,
-        })),
-      }
-
-      const res = await fetch('/api/cart/bulk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(payload),
-      })
-      const body = await res.json().catch(() => null)
-
-      // Real 401 → sign-in gate (same navigate('login') pattern as other
-      // buyer pages). The verbatim server reason is shown.
-      if (res.status === 401) {
-        setAuthGate({ message: body?.error || 'Authentication required' })
-        return
-      }
-
-      // Verbatim server errors on failure (400 Zod / 429 / 5xx / 409-class).
-      if (!res.ok || !body?.success) {
-        const fieldErrors = body?.fieldErrors as Record<string, string[]> | undefined
-        const flat = fieldErrors
-          ? Object.entries(fieldErrors)
-              .map(([field, msgs]) => `${field}: ${Array.isArray(msgs) ? msgs.join('; ') : String(msgs)}`)
-              .join(' — ')
-          : ''
-        setSubmitError(
-          [body?.error || `Bulk add failed (HTTP ${res.status}).`, flat].filter(Boolean).join(' — ')
-        )
-        return
-      }
-
-      // 2xx — REAL per-item outcomes (top-level results[] of the bulk
-      // contract). Never assume success for any line.
-      const checked=readBulkWishlistReceipt(body,payload.items)
-      if(!checked){setSubmitError('The cart response could not be verified. Check your cart before adding again.');return}
-      const rawResults: (BulkResultRaw&{reviewChanged?:boolean})[] = checked.results
-      const views: OutcomeView[] = rawResults.map((r) => {
-        const row = rows.find(
-          (rr) => rr.product.id === r.productId && (rr.variantId ?? null) === (r.variantId ?? null)
-        )
-        const variant = row?.variantId ? row.product.variants.find((v) => v.id === row.variantId) : null
-        return {
-          key: `${r.productId ?? '?'}::${r.variantId ?? ''}`,
-          productId: r.productId ?? '?',
-          name: row?.product.name || r.productId || 'Unknown product',
-          unit: row?.product.unit || '',
-          variantLabel: variant ? `${variant.variantName}: ${variant.variantValue}` : null,
-          status: r.status === 'added' || r.status === 'merged' || r.status === 'rejected' ? r.status : 'rejected',
-          quantity: typeof r.quantity === 'number' ? r.quantity : 0,
-          previousQuantity: r.previousQuantity,
-          reason: r.reason,
-        }
-      })
-      setOutcomes(views)
-
-      const rejectedViews = views.filter((v) => v.status === 'rejected')
-      const acceptedViews = views.filter((v) => v.status !== 'rejected')
-
-      // Rows the server accepted leave the builder; rejected rows stay so
-      // the buyer can fix exactly what failed.
-      const rejectedRowKeys = new Set(rejectedViews.map((v) => `${v.productId}::base`))
-      setRows(prev=>prev.filter(r=>rejectedRowKeys.has(r.key)).map(r=>({...r,stale:rawResults.some(result=>result.productId===r.product.id&&result.variantId===r.variantId&&result.reviewChanged)})))
-
-      // Refresh the header cart badge/count from server truth — the same
-      // cart-store sync mechanism every other cart-touching page uses.
-      if (acceptedViews.length > 0 && user?.id) {
-        await syncWithApi(user.id)
-      }
-
-      // Toast on real 2xx only. The title is the server's own verbatim
-      // summary ("X added, Y merged, Z rejected").
-      if (rejectedViews.length === 0) {
-        const totalItems = typeof body?.data?.totalItems === 'number' ? body.data.totalItems : undefined
-        const totalAmount = typeof body?.data?.totalAmount === 'number' ? body.data.totalAmount : undefined
-        toast.success(body?.message || 'Bulk order added to cart', {
-          description:
-            totalItems != null && totalAmount != null
-              ? `Cart now: ${totalItems} line${totalItems === 1 ? '' : 's'} · ${formatPrice(totalAmount)}`
-              : undefined,
-        })
-        navigate('cart')
-      } else {
-        toast.warning(`${rejectedViews.length} of ${views.length} line(s) rejected`, {
-          description: rejectedViews[0]?.reason || body?.message,
-        })
-      }
-    } catch {
-      setSubmitError('Could not reach the bulk cart service. Check your connection and try again.')
-    } finally {
-      setSubmitting(false)
-    }
-  }, [submitting, rows, rowError, rowQuantity,rowPrice, user?.id, syncWithApi, navigate])
+      setOutcomes(views);setReplayed(body.replayed===true)
+      const byProduct=new Map(checked.results.map(r=>[r.productId,r]))
+      setRows(prev=>prev.flatMap(r=>{const result=byProduct.get(r.product.id);if(!result||result.variantId!==r.variantId)return [r];return result.status==='rejected'?[{...r,stale:!!result.reviewChanged}]:[]}))
+      clearCatalogFiling(f);setFiling(null);setMissing(false)
+      const accepted=views.filter(v=>v.status!=='rejected');if(accepted.length)await syncWithApi(f.buyerId)
+      if(views.every(v=>v.status!=='rejected')&&mode==='create'&&body.replayed!==true){toast.success('Selected lines added to cart');navigate('cart')}
+    }catch{setSubmitError('The original cart action was not confirmed. Check its receipt before adding more goods.')}
+    finally{working.current=false;setSubmitting(false)}
+  }
+  const handleSubmit=()=>{
+    if(working.current||filing||locked||!allValid||!rows.length)return
+    if(!user?.id||user.userType!=='buyer'){setAuthGate({message:'Sign in as a buyer to add these lines to your cart.'});return}
+    try{
+      const prior=storedCatalogFiling(user.id);if(prior){setFiling(prior);return}
+      const f:CatalogBulkFiling={buyerId:user.id,key:crypto.randomUUID(),items:rows.map(row=>({productId:row.product.id,variantId:row.variantId,quantity:rowQuantity(row),expectedItem:reviewedItem(row)!,expectedCurrency:'BDT',expectedUnitPrice:rowPrice(row).unitPrice}))}
+      saveCatalogFiling(f);setMissing(false);setFiling(f);void send(f,'create')
+    }catch{setLocked(true);setSubmitError('This tab cannot safely retain the original receipt key. No new request was sent.')}
+  }
 
   return (
     <div className="min-h-screen bg-background pb-28 md:pb-10 text-slate-900 dark:text-neutral-100">
@@ -576,7 +494,7 @@ export function BulkOrderFormPage() {
                         <Button
                           size="sm"
                           onClick={() => addRow(p)}
-                          disabled={outOfStock}
+                          disabled={outOfStock||submitting||!!filing||locked}
                           className="min-h-11 px-3 text-xs font-bold rounded-xl shrink-0"
                           title={outOfStock ? 'Minimum unavailable' : `Add ${p.name} to the bulk list`}
                         >
@@ -615,6 +533,13 @@ export function BulkOrderFormPage() {
             </span>
           </div>
 
+          {locked&&<p role="alert">This tab cannot recover its pending catalog request. Check your current cart before making another addition.</p>}
+          {filing&&<div className="space-y-2 rounded-xl border p-3"><h2 className="font-semibold">Original catalog cart request</h2>
+            <p className="text-sm">Checking its receipt does not add merchandise. Your original quantities, options and prices stay together.</p>
+            <ul>{filing.items.map(l=><li className="break-words text-sm" key={l.productId+':'+(l.variantId??'')}>{l.expectedItem.productName} · {[l.expectedItem.variantName,l.expectedItem.variantValue].filter(Boolean).join(': ')} {l.quantity} {reviewedPurchaseUnitLabel({unit:l.expectedItem.baseUnit,bundleSize:l.expectedItem.bundleSize})} at {formatPrice(l.expectedUnitPrice)}</li>)}</ul>
+            <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={submitting} onClick={()=>void send(filing,'lookup')}>Check original catalog receipt</Button>
+            {missing&&<Button disabled={submitting} onClick={()=>void send(filing,'retry')}>Retry original catalog request with same key</Button>}</div></div>}
+          {replayed&&<p role="status">Original catalog receipt recovered. Nothing was added again. Open the cart for its current balance.</p>}
           {/* Auth gate — the REAL 401 from POST /api/cart/bulk */}
           {authGate && (
             <div className="rounded-xl border border-primary/30 bg-red-50 p-4 text-center space-y-2">
@@ -672,6 +597,7 @@ export function BulkOrderFormPage() {
                     )}
                     <div className="min-w-0">
                       <p className="font-bold text-slate-800 dark:text-neutral-200 line-clamp-1">{o.name}</p>
+                      {o.quoteAtAdd&&<p className="text-xs">Recorded at this addition: {formatPrice(o.quoteAtAdd.unitPrice)} / {reviewedPurchaseUnitLabel(o.quoteAtAdd)} · {formatPrice(o.quoteAtAdd.lineTotal)} for the resulting line.</p>}
                       {o.status === 'added' && (
                         <p className="text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
                           Added to cart — {o.quantity.toLocaleString()} {o.unit}
@@ -741,7 +667,7 @@ export function BulkOrderFormPage() {
                         </p>
                       </div>
                       <button
-                        onClick={() => removeRow(row.key)}
+                        disabled={submitting||!!filing||locked} onClick={() => removeRow(row.key)}
                         aria-label={`Remove ${row.product.name} from bulk list`}
                         className="h-11 w-11 flex items-center justify-center text-slate-400 dark:text-neutral-500 dark:text-neutral-400 hover:text-primary shrink-0"
                       >
@@ -752,7 +678,7 @@ export function BulkOrderFormPage() {
                     {/* Variant picker — real stock + real priceOverride */}
                     {row.product.variants.length > 0 && (
                       <select
-                        value={row.variantId ?? ''}
+                        disabled={submitting||!!filing||locked} value={row.variantId ?? ''}
                         onChange={(e) => setRowVariant(row.key, e.target.value || null)}
                         aria-label={`Variant for ${row.product.name}`}
                         className="w-full h-11 rounded-xl border border-slate-200 dark:border-neutral-800 bg-slate-50 dark:bg-background px-3 text-xs font-medium text-slate-700 dark:text-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary"
@@ -782,7 +708,7 @@ export function BulkOrderFormPage() {
                           inputMode="decimal"
                           autoComplete="off"
                           placeholder={String(row.product.moq)}
-                          value={row.qtyText}
+                          disabled={submitting||!!filing||locked} value={row.qtyText}
                           onChange={(e) => setRowQtyText(row.key, e.target.value)}
                           aria-invalid={!!error}
                           aria-label={`Quantity in ${row.product.unit} for ${row.product.name}`}
@@ -855,7 +781,7 @@ export function BulkOrderFormPage() {
 
           <Button
             onClick={handleSubmit}
-            disabled={submitting || rows.length === 0 || !allValid}
+            disabled={!!filing || locked || submitting || rows.length === 0 || !allValid}
             className="w-full min-h-11 font-bold rounded-2xl text-xs flex items-center justify-center gap-2 shadow-md"
           >
             {submitting ? (
@@ -892,7 +818,7 @@ export function BulkOrderFormPage() {
           </div>
           <Button
             onClick={handleSubmit}
-            disabled={submitting || !allValid}
+            disabled={!!filing || locked || submitting || !allValid}
             className="min-h-11 px-5 font-bold rounded-xl text-xs"
           >
             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4 mr-1.5" />}
