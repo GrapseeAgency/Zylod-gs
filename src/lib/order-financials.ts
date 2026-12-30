@@ -92,8 +92,8 @@ export async function snapshotOrderFinancials(tx: Prisma.TransactionClient, orde
 }
 
 /** Scope by the actual suborder seller, not a product’s current owner. */
-export async function documentScope(user: AuthUser, order: FinancialOrder): Promise<string | null | false> {
-  if (user.userType === 'admin' || order.buyerId === user.id) return null
+export async function documentScope(user: AuthUser, order: FinancialOrder, supplierOnly = false): Promise<string | null | false> {
+  if (!supplierOnly && (user.userType === 'admin' || order.buyerId === user.id)) return null
   if (user.userType !== 'supplier') return false
   const seller = await db.supplierProfiles.findUnique({ where: { userId: user.id }, select: { id: true } })
   return seller && order.subOrders.some(so => so.supplierId === seller.id) ? seller.id : false

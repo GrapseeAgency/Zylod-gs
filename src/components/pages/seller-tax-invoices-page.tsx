@@ -1,269 +1,53 @@
-'use client';
+'use client'
 
-import React, { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { useNavigationStore } from '@/store/navigation-store';
-import {
-  ArrowLeft, Loader2, FileText, Lock, Inbox, Calendar,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Badge } from '@/components/ui/badge';
+import {useState} from 'react'
+import {ArrowLeft, FileText} from 'lucide-react'
+import {Button} from '@/components/ui/button'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useStatementArchive} from '@/hooks/use-statement-archive'
+import {useWebLocale} from '@/lib/web-locale'
 
-interface InvoiceRow {
-  id: string;
-  invoiceNumber: string;
-  mushakNumber: string | null;
-  orderNumber: string;
-  date: string;
-  dueDate: string | null;
-  subtotal: number;
-  vatAmount: number;
-  shipping: number;
-  grandTotal: number;
-  paymentStatus: string;
-  buyerName: string;
-  itemsCount: number;
-}
+const filters=[
+  ['all','All orders','সব অর্ডার'], ['awaiting_payment','Unpaid','অপরিশোধিত'],
+  ['partial','Partially paid','আংশিক পরিশোধিত'], ['paid','Paid','পরিশোধিত'], ['refunded','Refunded','ফেরত দেওয়া হয়েছে'],
+] as const
 
-const bdt = (n: number) =>
-  `৳${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-const fmtDate = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Not recorded';
-
-function statusChip(status: string) {
-  switch (status) {
-    case 'paid':
-      return <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">Settled</Badge>;
-    case 'partial':
-      return <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">Partial</Badge>;
-    case 'unpaid':
-    case 'pending':
-      return <Badge className="bg-slate-200 text-slate-700 dark:text-neutral-300 hover:bg-slate-200">Unpaid</Badge>;
-    case 'refunded':
-      return <Badge className="bg-red-100 text-red-800 hover:bg-red-100">Refunded</Badge>;
-    default:
-      return <Badge variant="outline">{status}</Badge>;
-  }
-}
-
-const FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'paid', label: 'Settled' },
-  { id: 'pending', label: 'Unpaid' },
-] as const;
-
-export function SellerTaxInvoicesPagePage() {
-  const navigate = useNavigationStore((state) => state.navigate);
-  const goBack = useNavigationStore((state) => state.goBack);
-  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>('all');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [authRequired, setAuthRequired] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    const run = async () => {
-      try {
-        setLoading(true);
-        const res = await fetch(`/api/invoices?status=${filter}`);
-        const json = await res.json().catch(() => null);
-        if (!alive) return;
-        if (res.status === 401) {
-          setAuthRequired(true);
-          setError('');
-          setInvoices([]);
-        } else if (res.ok && json?.success && Array.isArray(json?.data)) {
-          setInvoices(json.data as InvoiceRow[]);
-          setError('');
-          setAuthRequired(false);
-        } else {
-          setError(json?.error || 'Failed to load tax invoices');
-          setInvoices([]);
-          setAuthRequired(false);
-        }
-      } catch {
-        if (alive) {
-          setError('Could not reach the invoices service');
-          setInvoices([]);
-        }
-      } finally {
-        if (alive) setLoading(false);
-      }
-    };
-    run();
-    return () => { alive = false; };
-  }, [filter]);
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="min-h-screen bg-gray-50 pb-20 md:pb-8 dark:bg-gray-950"
-    >
-      {/* Mobile header */}
-      <header className="md:hidden sticky top-0 z-50 bg-white border-b px-4 py-3 flex items-center gap-3 dark:bg-gray-900 dark:border-gray-800">
-        <button
-          onClick={goBack}
-          className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800"
-          aria-label="Go back"
-        >
-          <ArrowLeft className="h-5 w-5 text-gray-700 dark:text-gray-300 dark:text-gray-200" />
-        </button>
-        <h1 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Tax Invoices</h1>
-      </header>
-
-      <main className="p-4 space-y-4 md:p-6 md:max-w-4xl md:mx-auto md:pt-6">
-        <div className="hidden md:flex items-center justify-between">
-          <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">Tax Invoices</h1>
+export function SellerTaxInvoicesPagePage(){
+  const {navigate,goBack}=useNavigationStore()
+  const {language}=useWebLocale()
+  const bn=language==='bn', label=(en:string,bengali:string)=>bn?bengali:en
+  const [filter,setFilter]=useState<string>('all')
+  const a=useStatementArchive(filter,true)
+  const format=new Intl.NumberFormat(bn?'bn-BD':'en-BD',{minimumFractionDigits:2,maximumFractionDigits:2})
+  const cash=(n:number)=>'৳'+format.format(n)
+  const orderState=(status:string)=>{const f=filters.find(x=>x[0]===(['unpaid','pending'].includes(status)?'awaiting_payment':status));return f?f[bn?2:1]:status}
+  return <main className="mx-auto min-h-screen max-w-3xl px-4 py-5 pb-24 space-y-4" lang={bn?'bn':'en'}>
+    <div className="flex items-center gap-2"><Button variant="ghost" onClick={goBack} aria-label={label('Back','ফিরুন')}><ArrowLeft/></Button>
+      <h1 className="text-xl font-bold">{label('Supplier order statements','সরবরাহকারীর অর্ডার বিবরণী')}</h1></div>
+    <p className="text-sm text-muted-foreground">{label('Charges for your shipments only. The payment status belongs to the whole order, not your payout. These are not VAT invoices or Mushak documents.','এখানে শুধু আপনার চালানের হিসাব রয়েছে। পরিশোধের অবস্থা পুরো অর্ডারের, আপনার পাওনা পরিশোধের নয়। এগুলো ভ্যাট চালান বা মূসক নথি নয়।')}</p>
+    <div className="flex flex-wrap gap-2" role="group" aria-label={label('Order payment status','অর্ডারের পরিশোধের অবস্থা')}>{filters.map(([id,en,bengali])=>
+      <Button key={id} className="min-h-11" variant={filter===id?'default':'outline'} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{label(en,bengali)}</Button>)}</div>
+    {a.status===401 ? <Button onClick={()=>navigate('login')}>{label('Sign in to view statements','বিবরণী দেখতে প্রবেশ করুন')}</Button>
+      : a.status===403 ? <p role="status">{label('A supplier account is required.','সরবরাহকারীর অ্যাকাউন্ট প্রয়োজন।')}</p> : <>
+      {!a.rows.length && !a.loading && !a.failed && <p>{label('No matching statements.','মিল আছে এমন কোনো বিবরণী নেই।')}</p>}
+      <ul className="space-y-3">{a.rows.map(row=><li key={row.id} className="rounded-xl border p-4 space-y-3 bg-card">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h2 className="font-semibold break-all">{row.orderNumber}</h2><span className="text-sm">{label('Order payment: ','অর্ডারের পরিশোধ: ')}{orderState(row.paymentStatus)}</span>
         </div>
-
-        <Card className="shadow-sm dark:bg-gray-900 dark:border-gray-800">
-          <CardContent className="p-4 flex items-start gap-3">
-            <FileText className="w-5 h-5 text-primary mt-0.5 shrink-0" />
-            <div className="space-y-1 min-w-0">
-              <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Supplier order statements</p>
-              <p className="text-xs text-gray-500 leading-relaxed dark:text-gray-400 dark:text-gray-500">
-                Tax invoices issued for every order you receive. Each carries a real MUSHAK-6.3 number,
-                Recorded charges for your own shipments. Not statutory VAT documents.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Filter chips */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-          {FILTERS.map((f) => {
-            const isSelected = filter === f.id;
-            return (
-              <button
-                key={f.id}
-                onClick={() => setFilter(f.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                  isSelected
-                    ? 'bg-primary text-white shadow-xs'
-                    : 'bg-white text-gray-600 dark:text-gray-400 border border-gray-200 hover:bg-gray-50 dark:bg-gray-900 dark:text-gray-300 dark:border-gray-800 dark:hover:bg-gray-800'
-                }`}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {loading ? (
-          <div className="space-y-3">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <Card key={i} className="dark:bg-gray-900 dark:border-gray-800">
-                <CardContent className="p-4 space-y-3">
-                  <Skeleton className="h-4 w-40" />
-                  <Skeleton className="h-3 w-32" />
-                  <Skeleton className="h-16 w-full" />
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        ) : authRequired ? (
-          <Card className="border-none shadow-sm dark:bg-gray-900 dark:border-gray-800">
-            <CardContent className="p-8 text-center space-y-3">
-              <Lock className="w-10 h-10 text-gray-300 mx-auto dark:text-gray-600 dark:text-gray-400 dark:text-gray-500" />
-              <h2 className="text-base font-bold text-gray-900 dark:text-gray-100">Sign-in required</h2>
-              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                Sign in to view the order statements for your orders.
-              </p>
-              <Button onClick={() => navigate('login')} className="h-11">Sign In</Button>
-            </CardContent>
-          </Card>
-        ) : error ? (
-          <Card className="border-none shadow-sm dark:bg-gray-900 dark:border-gray-800">
-            <CardContent className="p-6 text-center text-sm text-gray-600 dark:text-gray-400 dark:text-gray-500 dark:text-gray-300">
-              {error}
-              <div className="mt-3">
-                <Button variant="outline" size="sm" onClick={() => setFilter((f) => f)}>
-                  Retry
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        ) : invoices.length === 0 ? (
-          <Card className="border-dashed dark:bg-gray-900 dark:border-gray-800">
-            <CardContent className="p-8 text-center space-y-3">
-              <Inbox className="h-10 w-10 mx-auto text-gray-300 dark:text-gray-600 dark:text-gray-400 dark:text-gray-500" />
-              <p className="text-sm font-medium text-gray-700 dark:text-gray-300 dark:text-gray-200">
-                {filter === 'all' ? 'No tax invoices yet' : `No ${filter} invoices`}
-              </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 max-w-xs mx-auto">
-                When buyers place orders on your products, the corresponding order statements will appear here.
-              </p>
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="space-y-3">
-            {invoices.map((inv) => (
-              <Card
-                key={inv.id}
-                className="shadow-sm cursor-pointer hover:shadow-md transition-shadow dark:bg-gray-900 dark:border-gray-800"
-                onClick={() => navigate('order-invoice', { orderId: inv.id })}
-              >
-                <CardContent className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">{inv.invoiceNumber}</h3>
-                        {statusChip(inv.paymentStatus)}
-                      </div>
-                      <span className="text-[11px] text-gray-400 font-mono block mt-0.5 dark:text-gray-500 dark:text-gray-400">
-                        PO #{inv.orderNumber}
-                      </span>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="text-sm font-black text-gray-900 font-mono dark:text-gray-100">
-                        {bdt(inv.grandTotal)}
-                      </p>
-                      <p className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400">{inv.itemsCount} item{inv.itemsCount === 1 ? '' : 's'}</p>
-                    </div>
-                  </div>
-
-                  <div className="bg-gray-50 rounded-xl p-3 text-xs space-y-1 dark:bg-gray-950 dark:border dark:border-gray-800">
-                    <div className="flex justify-between gap-2">
-                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">Buyer</span>
-                      <span className="font-bold text-gray-800 text-right truncate dark:text-gray-200">{inv.buyerName}</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">Issued</span>
-                      <span className="font-semibold text-gray-700 dark:text-gray-300">
-                        <Calendar className="inline h-3 w-3 mr-1" />
-                        {fmtDate(inv.date)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">Due</span>
-                      <span className="font-semibold text-gray-700 dark:text-gray-300">{fmtDate(inv.dueDate)}</span>
-                    </div>
-                    <div className="flex justify-between gap-2 pt-1 border-t border-gray-100 dark:border-gray-800">
-                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">Subtotal</span>
-                      <span className="text-gray-700 dark:text-gray-300">{bdt(inv.subtotal)}</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">VAT</span>
-                      <span className="text-gray-700 dark:text-gray-300">Not separately recorded</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">Shipping</span>
-                      <span className="text-gray-700 dark:text-gray-300">{bdt(inv.shipping)}</span>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
-      </main>
-    </motion.div>
-  );
+        <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm [&>dd]:text-right [&>dd]:break-words">
+          <dt>{label('Buyer','ক্রেতা')}</dt><dd>{row.buyerName||label('Not recorded','নথিভুক্ত নেই')}</dd>
+          <dt>{label('Order date','অর্ডারের তারিখ')}</dt><dd>{new Date(row.date).toLocaleDateString(bn?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric'})}</dd>
+          <dt>{label('Shipment charges','চালানের মোট মূল্য')}</dt><dd>{cash(row.grandTotal)}</dd>
+          <dt>{label('Freight included','অন্তর্ভুক্ত পরিবহন খরচ')}</dt><dd>{cash(row.shipping)}</dd>
+          <dt>{label('Held in escrow','এসক্রোতে রাখা')}</dt><dd>{row.heldSupplierProceeds===null?label('Not recorded','নথিভুক্ত নেই'):cash(row.heldSupplierProceeds)}</dd>
+          <dt>{label('Released from escrow','এসক্রো থেকে ছাড়া হয়েছে')}</dt><dd>{row.releasedSupplierProceeds===null?label('Not recorded','নথিভুক্ত নেই'):cash(row.releasedSupplierProceeds)}</dd>
+        </dl>
+        <Button variant="outline" className="min-h-11" onClick={()=>navigate('order-invoice',{orderId:row.id,statementScope:'supplier'})}><FileText/>{label('Open statement','বিবরণী খুলুন')}</Button>
+      </li>)}</ul>
+      {a.loading && <p role="status">{label('Loading statements…','বিবরণী লোড হচ্ছে…')}</p>}
+      {a.failed && <div role="alert"><p>{label('Could not load statements.','বিবরণী লোড করা যায়নি।')}</p><Button onClick={a.retry}>{label('Retry','আবার চেষ্টা করুন')}</Button></div>}
+      {a.next && !a.failed && !a.loading && <Button variant="outline" className="min-h-11" onClick={a.more}>{label('Load older statements','পুরোনো বিবরণী দেখুন')}</Button>}
+    </>}
+  </main>
 }
-
-export default SellerTaxInvoicesPagePage;
+export default SellerTaxInvoicesPagePage

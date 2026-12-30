@@ -1,7 +1,8 @@
 'use client'
+import {useStatementArchive} from '@/hooks/use-statement-archive'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useCallback } from 'react'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -16,22 +17,6 @@ import {
   Building2, Receipt, ShieldCheck, X
 } from 'lucide-react'
 import { PageLoader } from '@/components/ui/page-loader'
-
-interface InvoiceItem {
-  id: string
-  invoiceNumber: string
-  mushakNumber: string | null
-  orderNumber: string
-  date: string
-  dueDate: string
-  subtotal: number
-  vatAmount: number
-  shipping: number
-  grandTotal: number
-  paymentStatus: string
-  buyerName: string
-  itemsCount: number
-}
 
 // Commercial document comes from the same authorized order statement as the printable view.
 interface MushakDoc {
@@ -60,11 +45,12 @@ export function InvoiceManagementPage() {
   const { goBack, navigate } = useNavigationStore()
   const { token, isAuthenticated } = useAuthStore()
 
-  const [invoices, setInvoices] = useState<InvoiceItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [sessionExpired, setSessionExpired] = useState(false)
-  const [loadError, setLoadError] = useState('')
   const [filter, setFilter] = useState('all')
+  const archive=useStatementArchive(filter)
+  const invoices=archive.rows
+  const loading=archive.loading && !invoices.length
+  const sessionExpired=archive.status===401 || archive.status===403
+  const loadError=archive.failed && !sessionExpired?'Could not load statements. Retry to load this page.':''
 
   // Commercial statement dialog.
   const [mushakDoc, setMushakDoc] = useState<MushakDoc | null>(null)
@@ -92,45 +78,6 @@ export function InvoiceManagementPage() {
       setMushakLoading(false)
     }
   }, [token])
-
-  // Deep links can mount before the boot session probe settles — keep loading briefly.
-  useEffect(() => {
-    if (isAuthenticated) return
-    const t = setTimeout(() => setLoading(false), 1500)
-    return () => clearTimeout(t)
-  }, [isAuthenticated])
-
-  useEffect(() => {
-    async function loadInvoices() {
-      if (!isAuthenticated) {
-        setLoading(false)
-        return
-      }
-      setLoading(true)
-      setLoadError('')
-      try {
-        const res = await fetch(`/api/invoices?status=${filter}`, {
-          credentials: "include",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        })
-        const json = await res.json().catch(() => null)
-        if (res.status === 401 || res.status === 403) {
-          setSessionExpired(true)
-          return
-        }
-        if (!res.ok || !json?.success) {
-          setLoadError(json?.error || `Could not load invoices (HTTP ${res.status}).`)
-          return
-        }
-        setInvoices(json.data || [])
-      } catch {
-        setLoadError('Network error while loading invoices. Check your connection and retry.')
-      } finally {
-        setLoading(false)
-      }
-    }
-    loadInvoices()
-  }, [token, isAuthenticated, filter])
 
   if (sessionExpired) {
     return (
@@ -181,7 +128,9 @@ export function InvoiceManagementPage() {
           {[
             { id: 'all', label: 'All Invoices' },
             { id: 'paid', label: 'Payment recorded paid' },
-            { id: 'pending', label: 'Payment pending' },
+            { id: 'awaiting_payment', label: 'Unpaid' },
+            { id: 'partial', label: 'Partially paid' },
+            { id: 'refunded', label: 'Refunded' },
           ].map(({ id, label }) => {
             const isSelected = filter === id
             return (
@@ -205,7 +154,7 @@ export function InvoiceManagementPage() {
         <div>
           {!loading && loadError && (
             <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-2xl p-3 text-xs text-red-700 dark:text-red-300 mb-3" role="alert">
-              {loadError}
+              {loadError} <Button variant="outline" onClick={archive.retry}>Retry</Button>
             </div>
           )}
           {loading ? (
@@ -317,8 +266,9 @@ export function InvoiceManagementPage() {
                   </tbody>
                 </table>
               </div>
+              {archive.next && !archive.failed && <Button className="min-h-11 mt-3" variant="outline" disabled={archive.loading} onClick={archive.more}>{archive.loading?'Loading…':'Load older statements'}</Button>}
             </>
-          ) : (
+          ) : loadError ? null : (
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
               <FileText className="h-10 w-10 mx-auto text-slate-400 dark:text-neutral-300 stroke-[1.5]" />
               <span className="text-xs font-bold text-slate-700 dark:text-neutral-300 block">No commercial invoices found</span>

@@ -67,6 +67,7 @@ interface InvoiceApiData {
 export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const pageParams = _pageParams || storeParams || {}
+  const supplierOnly = pageParams.statementScope === 'supplier'
   const orderId = pageParams.orderId || pageParams.id || ''
 
   const [loading, setLoading] = useState(true)
@@ -84,7 +85,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
     setNotFound(false)
     setForbidden(false)
     try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/invoice`, { credentials: 'include' })
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/invoice${supplierOnly ? '?scope=supplier' : ''}`, { credentials: 'include' })
       if (res.status === 401) { setNeedsAuth(true); setInvoice(null); return }
       if (res.status === 404) { setNotFound(true); setInvoice(null); return }
       if (res.status === 403) { setForbidden(true); setInvoice(null); return }
@@ -101,7 +102,7 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
     } finally {
       setLoading(false)
     }
-  }, [orderId])
+  }, [orderId,supplierOnly])
 
   useEffect(() => { loadInvoice() }, [loadInvoice])
 
