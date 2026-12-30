@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
     const [notifications, total, unreadCount] = await Promise.all([
       db.notifications.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip,
         take: limit,
       }),

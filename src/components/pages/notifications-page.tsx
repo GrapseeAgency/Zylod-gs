@@ -194,8 +194,9 @@ function NotificationInbox(){
           : { page: 'delivery-updates' }
       case 'price_drop':
       case 'back_in_stock':
-      case 'promotion':
         return { page: 'product-detail', params: { productId: notif.relatedId } }
+      // These references may be coupon claims, earned rewards or referrals, not products.
+      case 'promotion': return fallback
       case 'system': return fallback
       default:
         return { page: 'notification-detail', params: { id: notif.id } }
@@ -297,6 +298,7 @@ function NotificationInbox(){
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button type="button" className="flex min-h-11 min-w-11 items-center justify-center rounded-xl" aria-label={t('Filter notifications')} onClick={()=>navigate('notification-filter',{filter:activeFilter.types,unreadOnly:String(activeFilter.unreadOnly),startDate:activeFilter.startDate,endDate:activeFilter.endDate})}><SlidersHorizontal className="h-4 w-4" aria-hidden/></button>
           <button
             onClick={() => navigate('notification-search')}
             className="p-2 rounded-xl text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition"

@@ -42,7 +42,7 @@ function WatchForm({initialProduct}:{initialProduct?:string}){
   const opt=product?.variants?.find(v=>v.id===variantId)
   const numerical=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD',{maximumFractionDigits:2})
   const current=opt?opt.stockQuantity:product?.stockQuantity
-  const unit=product?.bundleSize!=null?t('Bundle')+' ('+numerical(product.bundleSize)+' '+product.unit+')':product?.unit
+  const unit=product?.bundleSize!=null&&product.bundleSize>1?t('Bundle')+' ('+numerical(product.bundleSize)+' '+product.unit+')':product?.unit
   const price=opt?.priceOverride??product?.basePrice
   return <section className="mx-auto max-w-xl space-y-4 p-4 sm:p-6"><header className="flex items-center gap-2"><Button variant="ghost" size="icon" onClick={goBack} aria-label={t('Go back')} className="min-h-11 min-w-11"><ArrowLeft/></Button><h1 className="text-xl font-bold">{t('Watch a product')}</h1></header>
     {!productId?<><form className="space-y-2" onSubmit={e=>{e.preventDefault();if(query.trim()){setSearch(query.trim());setRetry(n=>n+1)}}}><label htmlFor="watch-find" className="font-medium">{t('Find a listing')}</label><div className="flex gap-2"><Input id="watch-find" value={query} onChange={e=>setQuery(e.target.value)} className="min-h-11 min-w-0"/><Button disabled={!query.trim()||busy} className="min-h-11">{t('Search')}</Button></div></form>

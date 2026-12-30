@@ -1,318 +1,92 @@
 'use client'
+import {useEffect,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {Input} from '@/components/ui/input'
+import {AccountGate} from '@/components/shared/account-gate'
+import {useWebLocale} from '@/lib/web-locale'
+import {alertBasisLabel,type AlertBasis} from '@/lib/web-price-watch-basis'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
+import {useAuthStore} from '@/store/auth-store'
+import {useNavigationStore} from '@/store/navigation-store'
 
-import React, { useState, useEffect, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
-import { AccountGate } from '@/components/shared/account-gate'
-import {
-  ArrowLeft, TrendingDown, Plus, Trash2, SlidersHorizontal,
-  Package, CheckCircle2, AlertCircle, ShoppingCart, Tag,
-  ChevronRight
-} from 'lucide-react'
-
-interface PriceAlert {
-  id: string
-  productId: string
-  productName: string
-  productImage: string | null
-  currentPrice: number
-  targetPrice: number
-  status: string
-  inStock: boolean
-  savings: number
-  savingsPercent: number
-  lastNotifiedAt: string | null
-  createdAt: string
+type Status='active'|'triggered'|'expired'|'cancelled'
+type Watch={targetBasis?:AlertBasis|null;currentBasis?:AlertBasis|null;comparisonEvidence?:'same_basis'|'changed_basis'|'unknown';id:string;productId:string;productName:string;status:Status;targetPrice:number;currentPrice:number;currentPriceEvidence?:'listing'|'unknown';triggerEvidence?:'recorded'|'unknown'|'none';triggerPrice:number|null;triggerNotificationId:string|null;lastNotifiedAt:string|null;unit:string|null;baseUnit:string|null;bundleSize:number|null}
+const filters:Record<Status,string>={active:'Watching',triggered:'Trigger history',expired:'Expired',cancelled:'Cancelled'}
+export function PriceDropAlertsPage(){
+  const {isAuthenticated,user,token}=useAuthStore(),{t}=useWebLocale(),{goBack,navigate}=useNavigationStore()
+  const [status,setStatus]=useState<Status>('active')
+  if(!isAuthenticated)return <AccountGate title="Sign in to view price watches" message="Price watches belong to your account."/>
+  return <section className="mx-auto w-full max-w-4xl space-y-4 px-4 py-5 sm:px-6">
+    <header className="flex flex-wrap items-center justify-between gap-2"><h1 className="text-xl font-bold">{t('Listing price watches')}</h1><Button variant="outline" className="min-h-11" onClick={goBack}>{t('Go back')}</Button></header>
+    <p className="text-sm text-muted-foreground">{t('Compare BDT base prices. Variant prices, volume discounts and freight are not included.')}</p>
+    <Button className="min-h-11" onClick={()=>navigate('price-alert-create')}>{t('Watch a listing price')}</Button>
+    <div role="group" aria-label={t('Watch status')} className="flex flex-wrap gap-2">{(Object.keys(filters) as Status[]).map(s=><Button key={s} className="min-h-11" aria-pressed={s===status} variant={s===status?'default':'outline'} onClick={()=>setStatus(s)}>{t(filters[s])}</Button>)}</div>
+    <PriceList key={JSON.stringify([user?.id,status])} status={status} token={token}/>
+  </section>
 }
-
-export function PriceDropAlertsPage() {
-  const { navigate, goBack } = useNavigationStore()
-  const { token, isAuthenticated } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
-
-  const [activeTab, setActiveTab] = useState<'active' | 'triggered' | 'cancelled'>('active')
-  const [alerts, setAlerts] = useState<PriceAlert[]>([])
-  const [loading, setLoading] = useState(true)
-  // Honesty fix: price watches are account data — guests get an account gate
-  // and real API failures surface an error instead of a fake empty list.
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [sessionExpired, setSessionExpired] = useState(false)
-
-  // Deep links can mount before the boot session probe settles.
-  useEffect(() => {
-    if (isAuthenticated) return
-    const t = setTimeout(() => setLoading(false), 1500)
-    return () => clearTimeout(t)
-  }, [isAuthenticated])
-
-  const fetchAlerts = useCallback(async () => {
-    if (!isAuthenticated) return
-    try {
-      setLoading(true)
-      setLoadError(null)
-      const headers: Record<string, string> = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
-
-      const res = await fetch(`/api/price-alerts?status=${activeTab}&limit=50`, { headers })
-      const data = await res.json().catch(() => null)
-      if (res.status === 401 || res.status === 403) { setSessionExpired(true); return }
-      if (!res.ok) throw new Error(data?.error || `Failed to load price alerts (${res.status})`)
-      if (data.success && data.data) {
-        setAlerts(data.data)
-      } else {
-        setAlerts([])
-      }
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to load price alerts')
-    } finally {
-      setLoading(false)
-    }
-  }, [isAuthenticated, token, activeTab])
-
-  useEffect(() => {
-    fetchAlerts()
-  }, [fetchAlerts])
-
-  const handleDelete = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    try {
-      const headers: Record<string, string> = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
-
-      await fetch(`/api/price-alerts/${id}`, { method: 'DELETE', headers })
-      setAlerts(prev => prev.filter(a => a.id !== id))
-    } catch (err) {
-      console.error('Failed to cancel alert:', err)
-    }
+function PriceList({status,token}:{status:Status;token:string|null}){
+  const {t,language}=useWebLocale(),navigate=useNavigationStore(s=>s.navigate)
+  const [page,setPage]=useState(1),[revision,reload]=useState(0),[rows,setRows]=useState<Watch[]|null>(null),[pages,setPages]=useState(0)
+  const [loadError,setLoadError]=useState(false),[expired,setExpired]=useState(false)
+  const [actionError,setActionError]=useState(''),[pending,setPending]=useState(false),[editing,edit]=useState(''),[draft,setDraft]=useState('')
+  const locale=language==='bn'?'bn-BD':'en-BD',n=(v:number)=>v.toLocaleString(locale,{maximumFractionDigits:2}),money=(v:number)=>'৳'+n(v)
+  useEffect(()=>{
+    const ctrl=new AbortController();setRows(null);setLoadError(false)
+    ;(async()=>{try{
+      const r=await fetch('/api/price-alerts?'+new URLSearchParams({status,page:String(page),limit:'20'}),{cache:'no-store',signal:ctrl.signal,headers:token?{Authorization:'Bearer '+token}:{}})
+      if(ctrl.signal.aborted)return
+      if(r.status===401||r.status===403){setExpired(true);return}
+      const j=await r.json()
+      if(!r.ok||!j.success||!Array.isArray(j.data)||!Number.isInteger(j.pagination?.totalPages))throw Error()
+      if(ctrl.signal.aborted)return
+      const totalPages=j.pagination.totalPages
+      if(page>Math.max(1,totalPages)){setPage(Math.max(1,totalPages));return}
+      setPages(totalPages);setRows(j.data)
+    }catch{if(!ctrl.signal.aborted)setLoadError(true)}})()
+    return ()=>ctrl.abort()
+  },[page,status,token,revision])
+  async function submit(id:string,method:'DELETE'|'PATCH',expectedBasis?:AlertBasis|null){
+    if(pending)return
+    setActionError('')
+    if(method==='PATCH'&&exactPurchaseQuantity(draft)===null){setActionError('Enter a positive BDT target with up to two decimal places.');return}
+    setPending(true)
+    try{
+      const r=await fetch('/api/price-alerts/'+encodeURIComponent(id),{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(method==='PATCH'?{'Content-Type':'application/json'}:{})},...(method==='PATCH'?{body:JSON.stringify({targetPrice:draft,expectedBasis})}:{})})
+      if(r.status===401||r.status===403){setExpired(true);return}
+      const j=await r.json()
+      if(!r.ok||!j.success||(method==='PATCH'&&j.data?.id!==id)){setActionError(r.status===409?'This watch changed. Refresh to see its current status.':'Change not confirmed. Refresh before retrying.');return}
+      edit('');setDraft('');reload(v=>v+1)
+    }catch{setActionError('Change not confirmed. Refresh before retrying.')}finally{setPending(false)}
   }
-
-  if (sessionExpired) {
-    return <AccountGate title="Session expired" message="Your session is no longer valid. Sign in again to view your price drop alerts." />
-  }
-  if (!loading && !isAuthenticated) {
-    return (
-      <AccountGate
-        title="Sign in to view price alerts"
-        message="Price drop watches are saved to your account. Sign in to see your real alerts."
-      />
-    )
-  }
-
-  return (
-    <div className="flex flex-col min-h-screen bg-background">
-      {/* Header (mobile only; desktop uses the global Header + desktop title row below) */}
-      <div className="md:hidden sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-3.5 flex items-center justify-between shadow-sm">
-        <div className="flex items-center gap-3">
-          <button onClick={goBack} className="p-1.5 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
-            <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-          </button>
-          <div className="flex items-center gap-2">
-            <TrendingDown className="w-5 h-5 text-red-600" />
-            <h1 className="font-bold text-gray-900 dark:text-gray-100 text-base">Price Drop Alerts</h1>
-          </div>
+  if(expired)return <AccountGate title="Session expired" message="Sign in again to view price watches."/>
+  if(loadError)return <p role="alert">{t('Could not load price watches.')} <Button variant="outline" className="min-h-11" onClick={()=>reload(v=>v+1)}>{t('Retry')}</Button></p>
+  if(!rows)return <p role="status">{t('Loading…')}</p>
+  return <div className="space-y-4">
+    {actionError&&<p role="alert" className="text-sm text-destructive">{t(actionError)} <Button variant="outline" className="min-h-11" onClick={()=>{setActionError('');reload(v=>v+1)}}>{t('Refresh')}</Button></p>}
+    {!rows.length&&<p className="rounded-xl border p-4">{t('No watches in this view.')}</p>}
+    <div className="grid gap-3 md:grid-cols-2">{rows.map(a=>{
+      const live=a.currentPriceEvidence==='listing'&&Number.isFinite(a.currentPrice)
+      const unit=alertBasisLabel(a.currentBasis,t,n),targetUnit=alertBasisLabel(a.targetBasis,t,n)
+      const comparable=live&&a.comparisonEvidence==='same_basis'&&!!targetUnit&&!!unit
+      const recorded=a.triggerEvidence==='recorded'&&!!a.triggerNotificationId
+      const when=a.lastNotifiedAt?new Date(a.lastNotifiedAt):null
+      return <article key={a.id} className="min-w-0 space-y-3 break-words rounded-xl border bg-card p-4"><h2 className="font-semibold">{a.productName}</h2>
+        <dl className="space-y-1 text-sm"><div><dt className="inline font-medium">{t('Your target')}: </dt><dd className="inline">{Number.isFinite(a.targetPrice)?money(a.targetPrice):t('Unknown')}</dd></div>
+          <div><dt className="inline font-medium">{t('Original purchasing unit')}: </dt><dd className="inline">{targetUnit||t('Unknown')}</dd></div>
+          <div><dt className="inline font-medium">{t('Current listing base price')}: </dt><dd className="inline">{live?money(a.currentPrice)+(unit?' / '+unit:''):t('Unknown')}</dd></div>
+          {recorded&&<div><dt className="inline font-medium">{t('In-app notice recorded')}: </dt><dd className="inline">{typeof a.triggerPrice==='number'&&Number.isFinite(a.triggerPrice)?money(a.triggerPrice)+(targetUnit?' / '+targetUnit:''):t('Unknown')}{when&&Number.isFinite(when.getTime())?' · '+when.toLocaleDateString(locale):''}</dd></div>}
+        </dl>
+        {!recorded&&(a.triggerEvidence==='unknown'||a.status==='triggered')&&<p className="text-sm">{t('Historical status; notice unverified')}</p>}
+        {a.status==='active'&&!comparable&&<p className="text-sm">{t(a.comparisonEvidence==='changed_basis'?'The purchasing unit changed. Cancel this watch and review the new unit before creating a new target.':'The purchase basis cannot be verified. No current price comparison is available.')}</p>}
+        {a.status==='active'&&comparable&&a.currentPrice<=a.targetPrice&&<p className="text-sm">{t('Current base price meets your target. This comparison is not a notification receipt.')}</p>}
+        <div className="flex flex-wrap gap-2">{live&&<Button variant="outline" className="min-h-11" onClick={()=>navigate('product-detail',{productId:a.productId})}>{t('View listing')}</Button>}
+          {a.status==='active'&&<>{comparable&&<Button variant="outline" className="min-h-11" disabled={pending} onClick={()=>{edit(a.id);setDraft(String(a.targetPrice));setActionError('')}}>{t('Edit target')}</Button>}<Button variant="ghost" className="min-h-11" disabled={pending} onClick={()=>void submit(a.id,'DELETE')}>{t('Cancel watch')}</Button></>}
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => navigate('push-notification-settings')}
-            className="p-2 text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 rounded-xl transition"
-            title="Alert Settings"
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-          </button>
-          <Button
-            size="sm"
-            onClick={() => navigate('price-alert-create')}
-            className="h-8 px-3 text-xs font-bold bg-red-600 hover:bg-red-700 text-white rounded-xl gap-1"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Set Alert</span>
-          </Button>
-        </div>
-      </div>
-
-      {/* Desktop title row */}
-      <div className="hidden md:flex items-center justify-between max-w-5xl mx-auto w-full px-6 pt-6">
-        <div className="flex items-center gap-2">
-          <TrendingDown className="w-5 h-5 text-red-600" />
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Price Drop Alerts</h1>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => navigate('push-notification-settings')}
-            className="border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 dark:text-gray-500"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            Alert Settings
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => navigate('price-alert-create')}
-            className="h-9 px-4 text-xs font-bold bg-red-600 hover:bg-red-700 text-white rounded-xl gap-1"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Set Alert
-          </Button>
-        </div>
-      </div>
-
-      {/* Filter Tabs */}
-      <div className="bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-2 flex items-center gap-2 md:px-6">
-        {[
-          { key: 'active', label: 'Active Watches' },
-          { key: 'triggered', label: 'Price Dropped' },
-          { key: 'cancelled', label: 'Cancelled' },
-        ].map(tab => (
-          <button
-            key={tab.key}
-            onClick={() => setActiveTab(tab.key as any)}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${
-              activeTab === tab.key
-                ? 'bg-red-600 text-white shadow-sm'
-                : 'bg-gray-100 dark:bg-gray-900 text-gray-600 dark:text-gray-400 hover:bg-gray-200'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* List Content */}
-      <div className="flex-1 px-4 py-4 max-w-3xl mx-auto w-full space-y-3 pb-24 md:px-6 md:py-6 md:pb-8 lg:max-w-5xl md:space-y-4">
-        {loadError ? (
-          <div className="text-center py-16 space-y-3">
-            <div className="w-16 h-16 bg-red-50 text-red-600 rounded-3xl flex items-center justify-center mx-auto shadow-inner">
-              <AlertCircle className="w-8 h-8" />
-            </div>
-            <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">Could not load price alerts</h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400 max-w-xs mx-auto">{loadError}</p>
-            <Button
-              onClick={() => fetchAlerts()}
-              variant="outline"
-              className="text-xs font-bold rounded-xl"
-            >
-              Try again
-            </Button>
-          </div>
-        ) : loading ? (
-          <div className="space-y-3">
-            {[1, 2, 3].map(i => (
-              <div key={i} className="bg-white dark:bg-gray-900 rounded-2xl p-4 border border-gray-100 dark:border-gray-800 flex gap-3 animate-pulse">
-                <Skeleton className="w-16 h-16 rounded-xl flex-shrink-0" />
-                <div className="flex-1 space-y-2">
-                  <Skeleton className="h-4 w-3/4 rounded" />
-                  <Skeleton className="h-3 w-1/2 rounded" />
-                  <Skeleton className="h-3 w-1/4 rounded" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : alerts.length === 0 ? (
-          <div className="text-center py-16 space-y-3">
-            <div className="w-16 h-16 bg-red-50 text-red-600 rounded-3xl flex items-center justify-center mx-auto shadow-inner">
-              <TrendingDown className="w-8 h-8" />
-            </div>
-            <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-              {activeTab === 'active' ? 'No active price watches' : 'No alerts in this tab'}
-            </h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 max-w-xs mx-auto">
-              Set target prices on wholesale goods to get notified instantly when suppliers lower their rates.
-            </p>
-            <div className="pt-2">
-              <Button
-                onClick={() => navigate('price-alert-create')}
-                className="text-xs font-bold bg-red-600 hover:bg-red-700 text-white rounded-xl gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Create New Price Alert
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4 items-start">
-          {alerts.map(alert => {
-            const hasTriggered = alert.currentPrice <= alert.targetPrice
-            return (
-              <motion.div
-                key={alert.id}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                onClick={() => navigate('product-detail', { productId: alert.productId })}
-                className={`bg-white dark:bg-gray-900 rounded-2xl p-4 border transition cursor-pointer shadow-sm hover:shadow hover:border-red-200 ${
-                  hasTriggered ? 'border-green-200 bg-green-50/20' : 'border-gray-100 dark:border-gray-800'
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  {/* Thumbnail */}
-                  <div className="w-16 h-16 rounded-xl bg-gray-100 dark:bg-gray-900 border border-gray-100 dark:border-gray-800 overflow-hidden flex-shrink-0 flex items-center justify-center">
-                    {alert.productImage ? (
-                      <img
-                        src={alert.productImage}
-                        alt={alert.productName}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Package className="w-6 h-6 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0 pr-6">
-                    <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100 truncate">
-                      {alert.productName}
-                    </h3>
-
-                    {/* Price Comparison Row */}
-                    <div className="flex items-center gap-3 mt-1.5 text-xs">
-                      <div>
-                        <span className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400 block">Current Price</span>
-                        <span className="font-bold text-gray-900 dark:text-gray-100">
-                          {formatPrice(alert.currentPrice)}
-                        </span>
-                      </div>
-                      <div className="text-gray-300">→</div>
-                      <div>
-                        <span className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400 block">Target Alert Price</span>
-                        <span className="font-bold text-red-600">
-                          {formatPrice(alert.targetPrice)}
-                        </span>
-                      </div>
-
-                      {hasTriggered && (
-                        <span className="ml-auto px-2 py-0.5 text-[10px] font-bold text-green-700 bg-green-100 rounded-md">
-                          TARGET MET!
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-50 text-[11px]">
-                      <span className="text-gray-400 dark:text-gray-500 dark:text-gray-400">
-                        Created {new Date(alert.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-                      </span>
-
-                      <button
-                        onClick={(e) => handleDelete(alert.id, e)}
-                        className="text-red-500 hover:text-red-700 font-semibold"
-                      >
-                        Remove Watch
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )
-          })}
-          </div>
-        )}
-      </div>
-    </div>
-  )
+        {editing===a.id&&a.status==='active'&&comparable&&<form className="space-y-2 border-t pt-3" onSubmit={e=>{e.preventDefault();void submit(a.id,'PATCH',a.currentBasis)}}><label className="block text-sm font-medium">{t('Target price (BDT)')}<Input required inputMode="decimal" className="mt-1 min-h-11" value={draft} onChange={e=>setDraft(e.target.value)}/></label>
+          <div className="flex flex-wrap gap-2"><Button className="min-h-11" disabled={pending}>{t('Save target')}</Button><Button className="min-h-11" type="button" variant="ghost" disabled={pending} onClick={()=>{edit('');setActionError('')}}>{t('Discard changes')}</Button></div></form>}
+      </article>
+    })}</div>
+    {pages>1&&<nav aria-label={t('Price watch pages')} className="flex flex-wrap items-center justify-center gap-2"><Button variant="outline" className="min-h-11" disabled={page===1||pending} onClick={()=>setPage(v=>v-1)}>{t('Previous')}</Button><span>{n(page)} / {n(pages)}</span><Button variant="outline" className="min-h-11" disabled={page>=pages||pending} onClick={()=>setPage(v=>v+1)}>{t('Next')}</Button></nav>}
+  </div>
 }
-
 export default PriceDropAlertsPage

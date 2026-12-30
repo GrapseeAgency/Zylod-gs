@@ -11,14 +11,14 @@ import { authenticateRequest } from '@/lib/auth'
  * GET /api/notifications — fetch the authenticated user's notification feed.
  * Query params:
  *   page, limit, unreadOnly (boolean)
- *   types        — comma-separated type filter (order|payment|promotion|system|chat|review|delivery);
- *                  unknown tokens are ignored (an all-unknown list means "no filter")
+ *   types        — comma-separated type filter (order|payment|promotion|system|chat|review|delivery|price_drop|back_in_stock);
+ *                  unknown tokens cannot silently broaden a requested filter
  *   startDate    — inclusive ISO date lower bound on createdAt
  *   endDate      — inclusive ISO date upper bound on createdAt
  * (Task 171: the notification-filter page's Apply now filters server-side —
  * the old page navigated with params the rail silently ignored.)
  */
-const NOTIFICATION_TYPES = ['order', 'payment', 'promotion', 'system', 'chat', 'review', 'delivery']
+const NOTIFICATION_TYPES = ['order', 'payment', 'promotion', 'system', 'chat', 'review', 'delivery', 'price_drop', 'back_in_stock']
 
 export async function GET(request: NextRequest) {
   try {
@@ -34,8 +34,10 @@ export async function GET(request: NextRequest) {
 
     const typesParam = (searchParams.get('types') || '').trim()
     const typeList = typesParam
-      ? typesParam.split(',').map(t => t.trim().toLowerCase()).filter(t => NOTIFICATION_TYPES.includes(t))
+      ? typesParam.split(',').map(t => t.trim().toLowerCase()).filter(Boolean)
       : []
+
+    if(typesParam&&(!typeList.length||typeList.some(t=>!NOTIFICATION_TYPES.includes(t))))return NextResponse.json({error:'Unsupported notification type filter.'},{status:400})
 
     let startDate: Date | undefined
     let endDate: Date | undefined
@@ -69,7 +71,7 @@ export async function GET(request: NextRequest) {
     const [notifications, total, unreadCount] = await Promise.all([
       db.notifications.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{createdAt:'desc'},{id:'asc'}],
         skip,
         take: limit,
       }),

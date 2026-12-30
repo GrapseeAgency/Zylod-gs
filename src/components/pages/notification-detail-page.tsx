@@ -145,12 +145,8 @@ function NotificationDetail() {
         }
         break
       case 'promotion':
-        if (notification.relatedId) {
-          navigate('product-detail', { productId: notification.relatedId })
-        } else {
-          navigate('promo-notifications')
-        }
-        break
+        // A generic promotion reference does not identify a product or a currently eligible offer.
+        navigate('promo-notifications');break
       case 'system':
         navigate('notifications');break
       default:
@@ -163,9 +159,9 @@ function NotificationDetail() {
     switch (notification?.type) {
       case 'order': return 'View Order Details →'
       case 'delivery': return 'Track Shipment →'
-      case 'price_drop': return 'View Discounted Product →'
-      case 'back_in_stock': return 'Order Now While in Stock →'
-      case 'promotion': return 'Explore Promotion →'
+      case 'price_drop': return t(notification.relatedId?'View listing':'Listing price watches')
+      case 'back_in_stock': return t(notification.relatedId?'View listing':'Stock watches')
+      case 'promotion': return t('View promotion notices')
       default: return 'Explore Platform →'
     }
   }
