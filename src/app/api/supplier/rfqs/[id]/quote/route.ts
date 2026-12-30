@@ -1,3 +1,5 @@
+import {parseReviewedSampleItem,sameSampleItem,sampleItem} from '@/lib/sample-request-terms'
+import {validReviewedPurchaseBasisDigits} from '@/lib/purchase-basis-precondition'
 import { stockBalance } from '@/lib/rfq-stock'
 import { revisionRequestView } from '@/lib/rfq-revision-request'
 import { isBasketMode, basketPrices, parseBasketOffer, priceBasket } from '@/lib/rfq-basket'
@@ -15,7 +17,7 @@ import { roundQty } from '@/lib/product-contract'
 
 const QUOTE_LIMIT = { limit:20, windowMs:60_000 }
 const quoteBodySchema=z.object({
-  lines:basketPrices.optional(),pricePerUnit:z.number().positive().optional(), deliveryDays:z.number().int().min(0).max(365).optional(), message:z.string().max(2000).optional(),
+  expectedItem:z.unknown().optional(),lines:basketPrices.optional(),pricePerUnit:z.number().positive().optional(), deliveryDays:z.number().int().min(0).max(365).optional(), message:z.string().max(2000).optional(),
   offeredProductId:z.string().min(1).nullable().optional(), offeredVariantId:z.string().min(1).nullable().optional(), expectedRevision:z.number().int().nonnegative().optional(),
 }).strict()
 function quoteView(q:{id:string;rfqId:string;supplierId:string;pricePerUnit:number|null;totalPrice:number;deliveryDays:number|null;message:string|null;status:string;createdAt:Date;revision:number;offerSnapshot:string|null;offerMode:string|null}) {
@@ -36,6 +38,9 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
   const parsed=quoteBodySchema.safeParse(submitted?.body)
   if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid quote'},{status:400})
   const input=parsed.data, actorId=auth.user.id
+  const hasReview=input.expectedItem!==undefined,review=hasReview?parseReviewedSampleItem(input.expectedItem):null
+  if(hasReview&&(!review||!input.offeredProductId||input.lines!==undefined||review.productId!==input.offeredProductId||review.variantId!==(input.offeredVariantId??null)||review.supplierId!==profile.id||!validReviewedPurchaseBasisDigits(submitted?.reviewedItemBundleSize,{unit:review.baseUnit,bundleSize:review.bundleSize})))return NextResponse.json({error:'Review the exact offered item, supplier, option and purchasing unit.'},{status:400})
+  const changed=()=>new RfqContractError('The supplier SKU, option or pack changed. Review the current listing before sending your quote.',409,undefined,'supplier_offer_item_changed')
   if(input.offeredVariantId && !input.offeredProductId)return NextResponse.json({error:'Choose the offered product before its variant'},{status:400})
   try{
     const {id}=await params
@@ -74,10 +79,11 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
           if(quantity===null)throw new RfqContractError('A convertible quote requires one explicit quantity and matching purchase unit. Mixed-item or description-only requests remain inquiry only.')
           if(linkedId && linkedId!==input.offeredProductId)throw new RfqContractError('The offer must use the buyer’s exact linked product.')
           const product=await tx.products.findFirst({where:{id:input.offeredProductId,supplierId:profile.id,isActive:true,isApproved:true},include:{variants:true}})
-          if(!product)throw new RfqContractError('Choose your own live, approved marketplace listing.')
+          if(!product)throw review?changed():new RfqContractError('Choose your own live, approved marketplace listing.')
           const variant=input.offeredVariantId?product.variants.find(v=>v.id===input.offeredVariantId):null
-          if((input.offeredVariantId && !variant)||(!input.offeredVariantId&&product.variants.length))throw new RfqContractError('Choose an exact variant belonging to the offered product.')
+          if((input.offeredVariantId && !variant)||(!input.offeredVariantId&&product.variants.length))throw review?changed():new RfqContractError('Choose an exact variant belonging to the offered product.')
           const sku=rfqSku(product,variant)
+          if(review&&(!sku||!sameSampleItem(review,sampleItem(sku,product.variants.length>0))))throw changed()
           if(!sku || sku.unit!==rfq.unit)throw new RfqContractError('The offered listing’s purchase unit must match the request — individual pieces and bundles are not interchangeable.')
           if(rfq.requestedVariantId && sku.variantId!==rfq.requestedVariantId)throw new RfqContractError('The offer must use the buyer’s exact requested variant.')
           if(requested && !matchesRequestedSku(requested,sku))throw new RfqContractError('The requested product/variant or packaging changed. Ask the buyer to make a new request.')

@@ -53,4 +53,11 @@ export const bnRfqHistoryMessages:Record<string,string>={
  "Your quote was accepted. An award does not itself create a placed or paid order.":"আপনার দরপত্র গৃহীত হয়েছে। দরপত্র গ্রহণ নিজে থেকে অর্ডার বা পেমেন্ট তৈরি করে না।",
  "This quote is no longer selectable. Review the recorded decision in My submitted quotes.":"এই দরপত্র আর বাছাই করা যায় না। আমার জমা দেওয়া দরপত্রে রেকর্ডকৃত সিদ্ধান্ত দেখুন।",
  "Recorded basket offer total (BDT)":"রেকর্ডকৃত ঝুড়ির অফারের মোট (বাংলাদেশি টাকা)",
+  "The selected listing could not be verified. Choose another listing or an inquiry-only quote.":"নির্বাচিত তালিকাটি যাচাই করা যায়নি। অন্য তালিকা বেছে নিন অথবা শুধু অনুসন্ধানের জন্য দর দিন।",
+  "The offered item changed. Review its current SKU, option and pack before sending.":"প্রস্তাবিত পণ্য বদলেছে। দর পাঠানোর আগে বর্তমান SKU, অপশন ও প্যাক আবার দেখুন।",
+  "Enter an exact positive BDT unit price with no more than two meaningful decimal places.":"প্রতি এককের সঠিক ধনাত্মক টাকার দর দিন। পয়সার চেয়ে ছোট অংশ গ্রহণযোগ্য নয়।",
+  "Enter a positive price without changing its digits.":"অঙ্ক অপরিবর্তিত রেখে একটি ধনাত্মক দর লিখুন।",
+  "Review the current offered item":"প্রস্তাবিত পণ্যের বর্তমান তথ্য দেখুন",
+  "New negotiated goods subtotal":"নতুন প্রস্তাবে পণ্যের উপমোট",
+  "Excludes freight; this is not an order.":"পরিবহন খরচ ধরা হয়নি; এটি অর্ডার নয়।",
 }
