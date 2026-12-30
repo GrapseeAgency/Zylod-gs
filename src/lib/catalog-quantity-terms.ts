@@ -1,3 +1,4 @@
+import {exactOrdinaryAmounts} from '@/lib/ordinary-settlement'
 import type { Prisma } from '@prisma/client'
 import { PricingError, resolveUnitPrice, type PricingVariantRef, type ResolvedUnitPrice } from '@/lib/wholesale-pricing'
 
@@ -48,7 +49,7 @@ export async function catalogQuantityTerms(
     const price = await resolveUnitPrice(tx, current.productId, quantity, variant)
     if (!Number.isFinite(price.unitPrice) || price.unitPrice <= 0) return unavailable('pricing_unavailable')
     return { quantity, unitPrice: price.unitPrice, priceSource: price.priceSource, appliedTierId: price.appliedTierId,
-      lineTotal: Math.round(price.unitPrice * quantity * 100) / 100, issue: null }
+      lineTotal: exactOrdinaryAmounts([{unitPrice:price.unitPrice,quantity}])?.payable ?? Math.round(price.unitPrice * quantity * 100) / 100, issue: null }
   } catch (error) {
     if (!(error instanceof PricingError)) throw error
     return unavailable('pricing_unavailable')

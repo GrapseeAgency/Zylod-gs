@@ -5,6 +5,7 @@ import { holdEscrowInTx } from '@/lib/escrow'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactPurchaseQuantity, normalizeExactPurchaseInput, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { CheckoutStockError, checkPurchaseBalance, reserveCheckoutStock } from '@/lib/checkout-stock'
+import {exactOrdinaryAmounts,ordinaryTotalRule} from '@/lib/ordinary-settlement'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -251,8 +252,8 @@ export async function POST(request: NextRequest) {
         }
 
         const pool = await applyHistoricalPoolPrice(tx,{buyerId,productId,variantId,quantity:qty,unitPrice:resolved.unitPrice,currency:resolved.currency,orderNumber})
-        const totalPrice = resolved.unitPrice * qty - pool.savings
-        const lineUnitPrice = totalPrice / qty
+        let totalPrice = resolved.unitPrice * qty - pool.savings
+        let lineUnitPrice = totalPrice / qty
 
         // Task 100: PLATFORM PROMOTION — the same engine the cart path uses,
         // applied BEFORE the order total (goods → promotion → + shipping).
@@ -362,7 +363,14 @@ export async function POST(request: NextRequest) {
           }
         }
         // ORDER total = goods after promotion + quoted shipping — payment math reads this.
-        const orderTotal = Math.round((totalPrice - (appliedPromotion?.discount ?? 0) + shippingFee) * 100) / 100
+        const basis=[{unitPrice:resolved.unitPrice,quantity:qty,recordedSavings:pool.savings}]
+        const exactLine=exactOrdinaryAmounts(basis),exactSupplier=exactOrdinaryAmounts(basis,[],[appliedPromotion?.supplierId?appliedPromotion.discount:0])
+        const exactTotal=exactLine&&exactSupplier?exactOrdinaryAmounts(basis,[shippingFee],[appliedPromotion?.discount??0]):null
+        const orderTotal=exactTotal?.payable ?? Math.round((totalPrice-(appliedPromotion?.discount??0)+shippingFee)*100)/100
+        if(exactTotal&&exactLine){
+          totalPrice=exactLine.raw
+          lineUnitPrice=pool.savings?totalPrice/qty:resolved.unitPrice
+        }
 
         // t194: wallet leg — guarded debit inside the same tx (race-proof
         // conditional updateMany, identical doctrine to the cart checkout).
@@ -460,7 +468,7 @@ export async function POST(request: NextRequest) {
           data: {
             orderId: newOrder.id,
             supplierId,
-            subtotal: totalPrice - sellerFundedDiscount,
+            subtotal: exactTotal&&exactSupplier ? exactSupplier.raw : totalPrice - sellerFundedDiscount,
             campaignDiscount: sellerFundedDiscount,
             shippingCost: shippingLeg ? shippingLeg.price : null,
             shippingMethodId: shippingLeg?.methodId ?? null,
@@ -514,7 +522,7 @@ export async function POST(request: NextRequest) {
         await reserveCheckoutStock(tx, { productId, variantId, quantity: qty })
 
         if (walletPaymentId) await holdEscrowInTx(tx, newOrder.id, buyerId)
-        await snapshotOrderFinancials(tx, newOrder.id)
+        await snapshotOrderFinancials(tx,newOrder.id,exactTotal?ordinaryTotalRule:undefined)
         const receipt = {
         success: true,
         data: {

@@ -6,6 +6,7 @@ import { pendingBuyerHold } from '@/lib/payouts'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactPurchaseQuantity, normalizeExactPurchaseInput, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { CheckoutStockError, checkPurchaseBalance, reserveCheckoutStock } from '@/lib/checkout-stock'
+import {exactOrdinaryAmounts,ordinaryTotalRule} from '@/lib/ordinary-settlement'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { NextRequest, NextResponse } from 'next/server'
@@ -692,7 +693,23 @@ export async function POST(request: NextRequest) {
           }
           shippingDiscount = Math.min(shippingVoucher.savingsBDT, shippingFee)
         }
-        const orderTotal = Math.round((totalAmount + shippingFee - shippingDiscount) * 100) / 100
+        const groups=Object.entries(supplierGroups)
+        const normalized=groups.map(([sid,group])=>({group,
+          subtotal:exactOrdinaryAmounts(group.shippingBasis,[],[appliedPromotion?.supplierId===sid?appliedPromotion.discount:0]),
+          lines:group.shippingBasis.map(basis=>exactOrdinaryAmounts([basis]))}))
+        const representable=normalized.every(g=>g.subtotal!==null&&g.lines.every(l=>l!==null))
+        const exactTotal=representable?exactOrdinaryAmounts(groups.flatMap(([,g])=>g.shippingBasis),shippingLegs.map(l=>l.price),
+          [appliedPromotion?.discount??0,appliedCoupon?.discount??0,shippingDiscount]):null
+        const orderTotal = exactTotal?.payable ?? Math.round((totalAmount + shippingFee - shippingDiscount) * 100) / 100
+        if(exactTotal){
+          // Keep campaign/coupon decisions unchanged; new line snapshots retain their
+          // four-place commercial basis and the actual original unit price.
+          for(const entry of normalized){
+            const {group}=entry;group.subtotal=entry.subtotal!.raw
+            group.items.forEach((line,i)=>{const basis=group.shippingBasis[i];line.totalPrice=entry.lines[i]!.raw
+              line.unitPrice=basis.recordedSavings ? line.totalPrice/line.quantity : basis.unitPrice})
+          }
+        }
 
         // Task 70: WALLET-PAY — debit the buyer's REAL balance inside the SAME
         // transaction that prices the order and decrements stock. A balance
@@ -920,7 +937,7 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        await snapshotOrderFinancials(tx, newOrder.id)
+        await snapshotOrderFinancials(tx,newOrder.id,exactTotal?ordinaryTotalRule:undefined)
 
         const receipt = {
         success: true,

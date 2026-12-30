@@ -1,3 +1,4 @@
+import {exactOrdinaryAmounts} from './ordinary-settlement'
 import { exactPurchaseQuantity } from './purchase-quantity'
 import { isUsableReviewedPurchaseBasis } from './purchase-basis-precondition'
 
@@ -26,7 +27,7 @@ export function searchListingTerms(p:Listing,priceAtMinimum:number) {
     if(!Number.isFinite(from)||!Number.isFinite(through)||from>through||!(t.pricePerUnit>0&&t.pricePerUnit<p.basePrice))return []
     return [{price:t.pricePerUnit,from,through,percent:Math.floor((p.basePrice-t.pricePerUnit)*100/p.basePrice+1e-10)}]
   }).sort((a,b)=>a.price-b.price||a.from-b.from)[0] : undefined
-  return {available,min,max,savings,goods:available&&!p.variants.length?Math.round(priceAtMinimum*p.moq*100)/100:null}
+  return {available,min,max,savings,goods:available&&!p.variants.length?(exactOrdinaryAmounts([{unitPrice:priceAtMinimum,quantity:p.moq}])?.payable??Math.round(priceAtMinimum*p.moq*100)/100):null}
 }
 
 export type CatalogCardTerms = ReturnType<typeof searchListingTerms>

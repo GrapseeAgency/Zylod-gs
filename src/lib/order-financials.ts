@@ -1,3 +1,4 @@
+import {ordinaryTotalRule,recordedOrdinaryMoney} from './ordinary-settlement'
 import { recordedStatementLineRounding } from './statement-line-rounding'
 import { Prisma } from '@prisma/client'
 import type { AuthUser } from '@/lib/auth'
@@ -43,10 +44,12 @@ function identity() {
     taxId: process.env.ZYLOD_BILLING_TIN?.trim() || '',
   }
 }
-function capture(order: FinancialOrder) {
+function capture(order: FinancialOrder,rule?:typeof ordinaryTotalRule) {
+  const project=(n:number)=>recordedOrdinaryMoney(n,rule===ordinaryTotalRule)
   const a = parseAddressSnapshot(order.shippingAddressSnapshot) || order.shippingAddress
   return {
     version: 2 as const,
+    ...(rule?{purchaseTotalRule:rule}:{}),
     originalTotal: money(order.totalAmount),
     company: identity(),
     buyer: {
@@ -68,9 +71,9 @@ function capture(order: FinancialOrder) {
         baseUnit:it.product.unit,bundleSize:it.product.bundleSize&&it.product.bundleSize>1?it.product.bundleSize:null,
         supplier: it.product.supplier.companyName,
         variant: it.variant ? `${it.variant.variantName}: ${it.variant.variantValue}` : null,
-        quantity: it.quantity, unitPrice: it.unitPrice, total: money(it.totalPrice), totalPrice: money(it.totalPrice),
+        quantity: it.quantity, unitPrice: it.unitPrice, total: project(it.totalPrice), totalPrice: project(it.totalPrice),
       })),
-      subtotal: money(so.subtotal), shipping: so.shippingCost === null ? null : money(so.shippingCost),
+      subtotal: project(so.subtotal), shipping: so.shippingCost === null ? null : money(so.shippingCost),
     })),
   }
 }
@@ -84,11 +87,11 @@ function saved(order: FinancialOrder): Snapshot | null {
 }
 
 /** Call once, inside the order creation transaction, after line items exist. */
-export async function snapshotOrderFinancials(tx: Prisma.TransactionClient, orderId: string) {
+export async function snapshotOrderFinancials(tx: Prisma.TransactionClient, orderId: string,rule?:typeof ordinaryTotalRule) {
   const order = await tx.orders.findUnique({ where: { id: orderId }, include: financialInclude })
   if (!order) throw new Error('Missing order for financial snapshot')
   if (order.financialSnapshot) return
-  await tx.orders.update({ where: { id: orderId }, data: { financialSnapshot: JSON.stringify(capture(order)) } })
+  await tx.orders.update({ where: { id: orderId }, data: { financialSnapshot: JSON.stringify(capture(order,rule)) } })
 }
 
 /** Scope by the actual suborder seller, not a product’s current owner. */
@@ -118,9 +121,10 @@ export async function buildFinancialStatement(order: FinancialOrder, supplierId:
   const items = selected.flatMap(s => s.items).map(item=>({...item,baseUnit:item.baseUnit??null,bundleSize:item.bundleSize??null,productSku:item.productSku??null,variantSku:item.variantSku??null}))
   const subtotal = money(items.reduce((acc, x) => acc + x.total, 0))
   const shipping = money(activeRows.reduce((acc, x) => acc + (x.shippingCost ?? 0), 0))
-  const sellerGoods = money(activeRows.reduce((acc, x) => acc + x.subtotal, 0))
+  const exactOrdinary=stored?.purchaseTotalRule===ordinaryTotalRule
+  const sellerGoods = recordedOrdinaryMoney(activeRows.reduce((acc,x)=>acc+x.subtotal,0),exactOrdinary)
   const total = supplierId ? money(sellerGoods + shipping) : money(order.totalAmount)
-  const lineRoundingAdjustment = stored ? recordedStatementLineRounding(selected,activeRows) : null
+  const lineRoundingAdjustment = stored ? recordedStatementLineRounding(selected,activeRows,exactOrdinary) : null
   const adjustedGoodsCents = cent(subtotal) + cent(lineRoundingAdjustment ?? 0)
   const unexplained = cent(total) - adjustedGoodsCents - cent(shipping)
   const discount = Math.max(0,-unexplained) / 100

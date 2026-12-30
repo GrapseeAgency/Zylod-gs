@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice } from '@/lib/settlement-display'
+import {exactOrdinaryAmounts} from '@/lib/ordinary-settlement'
 import { shipmentWeightKg as calculateShipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
 import { isReviewedOrdinaryUnitPrice } from '@/lib/ordinary-price-precondition'
@@ -241,8 +242,8 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   const orderUnit = reviewedPurchaseUnitLabel(reviewedBasis)
   const stock = Math.min(product?.stockQuantity ?? 0, selectedVariant?.stockQuantity ?? product?.stockQuantity ?? 0, product?.maxOrderQty ?? 10000, 10000)
   const unitPrice = resolveClientUnitPrice({basePrice:product?.basePrice,variantPriceOverride:selectedVariant?.priceOverride,priceTiers:product?.priceTiers || [],quantity:quantity || moq})
-  const subtotal = useMemo(() => unitPrice * (quantity || 0), [unitPrice, quantity])
   const exactQuoteGoods = quantity===null ? null : exactShippingGoodsSubtotal([{unitPrice,quantity}])
+  const subtotal = exactQuoteGoods ?? unitPrice*(quantity||0)
   const quoteSubtotal = exactQuoteGoods ?? subtotal
   const validQuantity=quantity!==null&&quantity>=moq&&quantity<=stock
   // Do not mutate requested quantity when a product/variant/address resolves.
@@ -256,7 +257,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     () => quote?.options.find((o) => o.methodId === shippingMethodId) ?? null,
     [quote, shippingMethodId]
   )
-  const orderTotal = subtotal + (quotedOption?.price ?? 0)
+  const orderTotal = (quantity!==null ? exactOrdinaryAmounts([{unitPrice,quantity}],[quotedOption?.price??0])?.payable : null) ?? subtotal+(quotedOption?.price??0)
   const productImage = product
     ? product.images?.[0]?.imageUrl || product.images?.[0]?.url || product.thumbnailUrl || null
     : null

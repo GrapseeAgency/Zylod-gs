@@ -6,6 +6,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice } from '@/lib/settlement-display'
+import {reviewedCartAmounts} from '@/lib/ordinary-settlement'
 import { shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { isExactExpectedShippingPrice, isCurrentShippingQuote } from '@/lib/shipping-quote-precondition'
 import { isReviewedOrdinaryUnitPrice } from '@/lib/ordinary-price-precondition'
@@ -225,7 +226,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     return () => { cancelled = true }
   }, [])
 
-  const subtotal = useMemo(() => items.reduce((sum, i) => sum + (i.totalPrice || i.unitPrice * i.quantity), 0), [items])
+  const subtotal = useMemo(() => reviewedCartAmounts(items)?.raw ?? items.reduce((sum, i) => sum + (i.totalPrice || i.unitPrice * i.quantity), 0), [items])
 
   // Task 95: group the cart into supplier shipments and weigh each one
   // (Σ quantity × weightKg; any unweighed line makes the group honestly
@@ -246,6 +247,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     }
     const groups = Array.from(map.values())
     for (const g of groups) {
+      g.subtotal=reviewedCartAmounts(g.items)?.raw??g.subtotal
       g.weightKg = g.items.every(i=>isUsableReviewedPurchaseBasis({unit:i.unit,bundleSize:i.bundleSize})&&(!i.variantId||isRecordedReviewedVariantIdentity({variantName:i.variantName,variantValue:i.variantValue,sku:i.variantSku}))) ? shipmentWeightKg(g.items) : null
     }
     return groups
@@ -334,7 +336,8 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   // Task 131: the ONE payable number every money label on this page quotes —
   // goods + shipping − the validated coupon discount (server re-confirms at
   // the write; Task 74 remains the source of truth).
-  const payableTotal = Math.max(0, orderTotal - (couponApplied?.discount ?? 0))
+  const chosenFees=supplierGroups.flatMap(g=>{const price=quotes[g.supplierId]?.options.find(o=>o.methodId===shippingChoices[g.supplierId])?.price;return price===undefined?[]:[price]})
+  const payableTotal = reviewedCartAmounts(items,chosenFees,[couponApplied?.discount??0])?.payable ?? Math.max(0,orderTotal-(couponApplied?.discount??0))
 
   const walletCanCover = walletBalance !== null && walletBalance >= payableTotal
 

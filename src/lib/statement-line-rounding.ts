@@ -1,3 +1,4 @@
+import {settleGoodsTicks} from './ordinary-settlement'
 type PrintedLine = {id:string;quantity:number;unitPrice:number;total:number}
 type PrintedGroup = {id:string;items:PrintedLine[]}
 type StoredGroup = {id:string;subtotal:number;campaignDiscount:number;items:{id:string;quantity:number;unitPrice:number;totalPrice:number}[]}
@@ -13,7 +14,7 @@ function ticks(n:number):number|null{
  * (before any recorded shipment campaign). Never re-price from today's listing
  * or introduce a new checkout rounding convention. For data we cannot tie
  * out, no amount is attributed to rounding. */
-export function recordedStatementLineRounding(printed:PrintedGroup[],groups:StoredGroup[]):number|null{
+export function recordedStatementLineRounding(printed:PrintedGroup[],groups:StoredGroup[],exact=false):number|null{
   if(printed.length!==groups.length)return null
   const stored=new Map(groups.map(g=>[g.id,g]))
   if(stored.size!==groups.length || new Set(printed.map(g=>g.id)).size!==printed.length)return null
@@ -28,7 +29,7 @@ export function recordedStatementLineRounding(printed:PrintedGroup[],groups:Stor
       const line=lines.get(item.id)
       if(!line || line.quantity!==item.quantity || line.unitPrice!==item.unitPrice)return null
       const raw=ticks(line.totalPrice),shown=cents(item.total)
-      if(raw===null || !Number.isSafeInteger(shown) || shown/100!==item.total || shown!==cents(line.totalPrice))return null
+      if(raw===null || !Number.isSafeInteger(shown) || shown/100!==item.total || shown!==(exact?cents(settleGoodsTicks(raw)):cents(line.totalPrice)))return null
       groupTicks+=raw;printedCents+=shown
       if(!Number.isSafeInteger(groupTicks)||!Number.isSafeInteger(printedCents))return null
     }
@@ -41,5 +42,5 @@ export function recordedStatementLineRounding(printed:PrintedGroup[],groups:Stor
   if(ticks(gross)!==grossTicks)return null
   // Keep the existing statement's whole-poisha presentation of a recorded
   // aggregate; it is not a new rounding rule for order creation or settlement.
-  return (cents(gross)-printedCents)/100
+  return ((exact?cents(settleGoodsTicks(grossTicks)):cents(gross))-printedCents)/100
 }
