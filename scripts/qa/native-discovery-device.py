@@ -22,6 +22,19 @@ def reveal(pred,label): return h.reveal(pred,label,W,H)
 def revealid(name):return reveal(lambda n:h.rid(n)==name,name)
 def revealtext(name):return reveal(lambda n:name in n.get("text","") or name in n.get("content-desc",""),name)
 def product(name):return revealid("discovery-product-"+name)
+def comparecolumn(id):
+    target="compare-column-"+id
+    for _ in range(7):
+        nodes=h.tree()
+        found=next((n for n in nodes if h.rid(n)==target and h.bounds(n)[2]>h.bounds(n)[0]),None)
+        if found:return found
+        col=next((n for n in nodes if h.rid(n).startswith("compare-column-")),None)
+        if col is None:
+            h.adb("shell","input","swipe",W//2,round(H*.70),W//2,round(H*.39),350)
+        else:
+            l,t,r,b=h.bounds(col); y=(t+b)//2
+            h.adb("shell","input","swipe",round(W*.88),y,round(W*.19),y,350)
+    return h.by_id(target)
 def no_offer_purchase():
     assert not any(h.rid(n) in {"pdp-buy-now","pdp-add-to-cart"} for n in h.tree())
 def assert_visible_current(name):
@@ -113,6 +126,43 @@ def main():
     h.adb("shell","input","keyevent",4);revealtext("QA Discovery Brand")
     screenshot("019-brand-return")
     record("PASS actual native 012–019 entry, exact clicked product and supplier, paused flash/daily, real newest pagination, clearance/seasonal flags, exact bundle price, branded result and Back.")
+    route("search-results?query=QA-NATIVE-EXACT-A")
+    h.by_id("design-024-search")
+    h.by_id("search-product-qa-discovery-sku-options")
+    revealtext("৳৮০")
+    h.tap(revealid("search-product-qa-discovery-sku-options"))
+    revealtext("QA-NATIVE-EXACT-A")
+    revealid("pdp-selected-sku")
+    screenshot("024-01-exact-option")
+    h.adb("shell","input","keyevent",4);h.by_id("design-024-search")
+    h.tap(revealid("search-compare-qa-discovery-sku-options"))
+    h.tap(revealtext("মুছুন"));h.tap(h.by_id("search-results-query"))
+    h.adb("shell","input","text","QA%sDiscovery%sBundle")
+    if b"mInputShown=true" in h.adb("shell","dumpsys","input_method"):h.adb("shell","input","keyevent",4)
+    h.tap(revealid("search-compare-qa-discovery-bundle"))
+    h.tap(h.get(lambda n:h.rid(n)=="search-open-compare" and n.get("enabled")=="true","two-item comparison"));h.by_id("design-026-compare")
+    comparecolumn("qa-discovery-sku-options")
+    comparecolumn("qa-discovery-bundle")
+    revealtext("QA A")
+    screenshot("026-exact-comparison")
+    h.tap(revealid("compare-add-products"));h.by_text("তুলনায় পণ্য যোগ")
+    h.tap(h.by_id("compare-picker-query"));h.adb("shell","input","text","QA%sDiscovery%sSeasonal")
+    if b"mInputShown=true" in h.adb("shell","dumpsys","input_method"):h.adb("shell","input","keyevent",4)
+    h.tap(revealtext("খুঁজুন"));h.tap(revealid("compare-picker-add-qa-discovery-seasonal"))
+    h.tap(revealtext("ঠিক আছে"))
+    comparecolumn("qa-discovery-seasonal")
+    screenshot("026-01-picker")
+    h.tap(revealtext("তুলনার বিস্তারিত"));h.by_id("design-026-compare")
+    screenshot("026-02-details")
+    route("search-results?query=QA-NOT-ACTUAL-CATALOG-RESULT")
+    h.by_id("design-024-search");revealtext("এই অনুসন্ধানে পণ্য পাওয়া যায়নি")
+    screenshot("024-03-no-results")
+    route("search-results-supplier?query=QA%20Discovery%20Supplier")
+    h.by_id("discovery-suppliers");h.tap(revealid("discovery-supplier-qa-discovery-supplier"))
+    h.by_text("Supplier Products");h.by_text("QA Discovery Supplier")
+    screenshot("024-02-supplier")
+    record("PASS real search exact-SKU price and PDP option; product selection across searches, current comparison variant/pack and picker/details, no-result and actual supplier search.")
+
 if __name__=="__main__":
     OUT.mkdir(exist_ok=True)
     try:main()

@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/discovery/**'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/search/**'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/compare/**'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/DiscoveryCatalogApi.kt'
       - 'scripts/qa/native-discovery-*.mjs'
       - 'scripts/qa/native-discovery-*.py'

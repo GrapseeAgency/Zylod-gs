@@ -1103,7 +1103,7 @@ object NativePageRegistry {
         // t277-1c: search-results now forwards the ?query= param into the
         // typed search (saved-search taps + ?page=search-results deep links
         // landed on the bare search tab with the query discarded).
-        "search-results" to entry(SearchPageMeta, tabLike = true) { onBack, openPage, query -> com.zylod.wholesale.ui.search.SearchScreen(onBack = onBack, openPage = openPage, initialQuery = com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query, "query")) },
+        "search-results" to entry(SearchPageMeta, tabLike = true) { onBack, openPage, query -> com.zylod.wholesale.ui.search.SearchScreen(onBack = onBack, openPage = openPage, initialQuery = com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query, "query").ifBlank { com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query, "search") }, initialCategory = com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query, "category").takeIf(String::isNotBlank)) },
         "wishlist" to entry(WishlistPageMeta, tabLike = false) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.WishlistScreen(onBack = onBack, openPage = openPage) },
         "wishlist-page" to entry(WishlistPageMeta, tabLike = false) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.WishlistScreen(onBack = onBack, openPage = openPage) },
     )

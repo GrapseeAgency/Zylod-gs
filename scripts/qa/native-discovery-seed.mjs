@@ -25,6 +25,15 @@ try {
     brand:'QA Discovery Brand',unit:'kg',moq:1.25,basePrice:8.5,soldCount:100,isSeasonal:true,
     createdAt:new Date('2026-02-01T12:00:00Z'),
   }})
+  await db.products.create({data:{
+    ...base,id:'qa-discovery-sku-options',name:'QA Exact Option Listing',slug:'qa-discovery-sku-options',
+    unit:'pcs',bundleSize:6,moq:2,basePrice:100,stockQuantity:9,soldCount:1,
+    createdAt:new Date('2026-01-15T12:00:00Z'),
+    variants:{create:[
+      {id:'qa-discovery-option-a',variantName:'Grade',variantValue:'QA A',sku:'QA-NATIVE-EXACT-A',stockQuantity:4,priceOverride:80},
+      {id:'qa-discovery-option-b',variantName:'Grade',variantValue:'QA B',sku:'QA-NATIVE-EXACT-B',stockQuantity:5,priceOverride:45},
+    ]},
+  }})
   for (let i=0;i<22;i++) {
     await db.products.create({data:{
       ...base,id:'qa-discovery-new-'+i,name:'QA Discovery Item '+i,slug:'qa-discovery-new-'+i,

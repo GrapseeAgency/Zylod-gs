@@ -1,383 +1,312 @@
 package com.zylod.wholesale.ui.search
 
 import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zylod.wholesale.data.api.ApiClient
-import com.zylod.wholesale.data.api.CategoryDto
-import com.zylod.wholesale.data.api.ProductDto
-import com.zylod.wholesale.data.api.ServerConfig
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import com.zylod.wholesale.data.api.*
+import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.ui.discovery.*
+import com.zylod.wholesale.ui.home.normalizeHomeOrigin
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
+import retrofit2.Retrofit
+import retrofit2.Response
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.Body
+import retrofit2.http.POST
+import java.util.concurrent.TimeUnit
 
-/**
- * t233 — native Search VM (SPA pageIds "search" / "search-home" /
- * "search-results" / "global-search" all land here through
- * RouteOwnership's native-first resolution).
- *
- * Live results: GET api/products?search=<q>&page=N (the web endpoint's own
- * contract) with a 300 ms debounce, keyed-dedup append and pagination guards.
- *
- * t282 — the web search surface's discovery rails are here too:
- *  - SORT: the endpoint's own sortBy/sortOrder fields (search-results-page
- *    contract: src/app/api/products/route.ts ALLOWED_SORT_FIELDS). Default
- *    is Newest (createdAt desc) — the web route's own default; Best
- *    selling (soldCount desc) keeps its one-tap slot.
- *  - CATEGORY: real category chips from GET api/categories, passed as the
- *    endpoint's category= filter (GenericCategoryPage parity).
- *  - SERVER HISTORY: GET api/search/history for signed-in buyers
- *    (search-home-page.tsx:62), per-term DELETE ?term= and clear-all —
- *    guests keep the device-local recents only (the history route 401s
- *    guests by design; the local list is the honest device-side stand-in).
- *  - TRENDING: GET api/search/popular?limit=10 (search-home-page.tsx:77) —
- *    public, rendered as tap-to-search chips; every explicit submit also
- *    records through POST api/search/popular (web parity, fire-and-forget).
- *
- * Recent searches persist under prefs "zylod_config"/"native_search_recent"
- * (owned by this VM, capped at 8). Offline: the last successful result page
- * stays mounted and the state flips `offline`; with nothing yet, the honest
- * empty state shows — a search page has nothing to fabricate.
- */
-data class SearchSort(val field: String, val order: String, val label: String) {
-    companion object {
-        /** The five REAL sort fields the endpoint accepts (ALLOWED_SORT_FIELDS). */
-        val OPTIONS = listOf(
-            SearchSort("createdAt", "desc", "Newest"),
-            SearchSort("soldCount", "desc", "Best selling"),
-            SearchSort("basePrice", "asc", "Price ↑"),
-            SearchSort("basePrice", "desc", "Price ↓"),
-            SearchSort("ratingAvg", "desc", "Top rated"),
-        )
-    }
-}
-
-data class SearchUiState(
+internal data class SearchUiState(
     val query: String = "",
     val searching: Boolean = false,
-    val results: List<ProductDto> = emptyList(),
+    val results: List<DiscoveryProduct> = emptyList(),
     val recent: List<String> = emptyList(),
     val page: Int = 0,
-    val totalPages: Int = 1,
+    val totalPages: Int = 0,
+    val total: Int = 0,
     val loadingMore: Boolean = false,
-    val canLoadMore: Boolean = false,
     val offline: Boolean = false,
+    val error: Boolean = false,
+    val appendError: Boolean = false,
     val searchedQuery: String = "",
-    // t282 — discovery rails.
-    val sort: SearchSort = SearchSort.OPTIONS.first(),
+    val origin: String? = null,
+    val sort: SearchSort = SearchSort.MATCHES,
     val category: String? = null,
     val categories: List<CategoryDto> = emptyList(),
-    /** Server history rows (signed-in buyers) — device-local recents stay separate. */
+    val basis: DiscoveryBasis? = null,
     val serverHistory: List<String> = emptyList(),
     val serverHistoryLoading: Boolean = false,
-    /** Popular searches (public) — tap-to-search chips. */
+    val serverHistoryError: Boolean = false,
     val popular: List<String> = emptyList(),
-    /** The term currently being deleted from server history. */
     val deletingTerm: String? = null,
-)
+    val selection: List<String> = emptyList(),
+    val selectedVariants: Map<String,String> = emptyMap(),
+) {
+    val visibleResults get() = rankedSearchRows(results, sort, basis)
+    val bases get() = results.mapNotNull { it.basis() }.distinct()
+    val canLoadMore get() = !searching && !loadingMore && !offline && page > 0 && page < totalPages
+}
 
-@Serializable
-private data class RecentQueries(val items: List<String> = emptyList())
+@Serializable private data class RecentQueries(val items: List<String> = emptyList())
+@Serializable internal data class SearchHistorySubmission(val query: String, val searchType: String, val resultCount: Int)
+internal interface SearchHistoryWriteApi {
+    @POST("api/search/history")
+    suspend fun record(@Body body: SearchHistorySubmission): Response<ApiEnvelope<SearchHistoryRowDto>>
+}
 
-class SearchViewModel(private val appContext: Context) : ViewModel() {
-
+internal class SearchViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(SearchUiState(recent = readRecent()))
-    val state: StateFlow<SearchUiState> = _state.asStateFlow()
-
-    private var api: com.zylod.wholesale.data.api.ZylodApi? = null
-    private var discoveryApi: com.zylod.wholesale.data.api.SearchDiscoveryApi? = null
-    private var debounceJob: Job? = null
-    private var appendJob: Job? = null
-    // t279 — the page-1 fetch job itself: submit/refresh used to relaunch
-    // searchNow UNTRACKED, so two page-1 fetches could race on a slow network
-    // and the OLDER response could land last — shoe-results rendered under
-    // the "shoesh" query, then loadMore appended page 2 of the NEW query onto
-    // the OLD rows (a mixed list). One tracked job; relaunch cancels it.
+    val state: StateFlow<SearchUiState> = _state
+    private var publicJob: Job? = null
     private var searchJob: Job? = null
-    private var discoveryLoaded = false
+    private var appendJob: Job? = null
+    private var generation = 0
+    private var api: DiscoveryCatalogApi? = null
+    private var historyOwner: String? = null
+    private var historyOrigin: String? = null
+    private var historyGeneration = 0
+    private var historyJob: Job? = null
+    private var routeKey: Pair<String,String?>? = null
 
-    init {
-        // Discovery rails load once per VM (public endpoints + optional
-        // history) — never block the first keystroke on them.
-        viewModelScope.launch { loadDiscovery() }
-    }
-
-    private suspend fun loadDiscovery() {
-        if (discoveryLoaded) return
-        discoveryLoaded = true
-        try {
-            val baseUrl = ServerConfig.resolve(appContext)
-            val client = api ?: ApiClient.create(baseUrl, appContext).also { api = it }
-            val categoriesEnvelope = client.categories()
-            val cats = categoriesEnvelope.data.orEmpty()
-            _state.update { it.copy(categories = cats) }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Log.w(TAG, "search categories failed: ${e.message}")
+    fun start(initialQuery: String, initialCategory: String?) {
+        loadDiscovery()
+        val canonical = canonicalSearchQuery(initialQuery)
+        val key = canonical to initialCategory
+        if (routeKey == key) return
+        routeKey = key
+        if (canonical.isNotBlank() && (canonical != _state.value.searchedQuery || initialCategory != _state.value.category)) {
+            _state.update { it.copy(category = initialCategory) }
+            submit(canonical)
         }
-        try {
-            val baseUrl = ServerConfig.resolve(appContext)
-            val discovery = discoveryApi
-                ?: ApiClient.searchDiscoveryApi(baseUrl).also { discoveryApi = it }
-            val popularEnvelope = discovery.popular(limit = 10)
-            // t297-fix: unwrap the retrofit Response FIRST — .takeIf { it.success }
-            // on the raw Response was an unresolved reference (Response has no
-            // 'success' member); the body's envelope owns the flag.
-            val queries = popularEnvelope.body()?.takeIf { it.success }?.data
-                .orEmpty()
-                .mapNotNull { it.effectiveQuery }
-                .distinct()
-            _state.update { it.copy(popular = queries) }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Log.w(TAG, "search popular failed: ${e.message}")
-        }
-        loadServerHistory()
     }
-
-    /** GET api/search/history — signed-in buyers only (guests 401 by design). */
-    private fun loadServerHistory() {
-        if (com.zylod.wholesale.data.session.SessionManager.token() == null) return
-        _state.update { it.copy(serverHistoryLoading = true) }
-        viewModelScope.launch {
+    fun checkHistoryOwner() {
+        val token = SessionManager.token()
+        if (token != historyOwner || (_state.value.origin != null && historyOrigin != null && _state.value.origin != historyOrigin)) {
+            historyOwner = token; historyOrigin = _state.value.origin
+            historyJob?.cancel(); ++historyGeneration
+            _state.update { it.copy(serverHistory = emptyList(), serverHistoryLoading = false, serverHistoryError = false, deletingTerm = null) }
+            if (token != null) loadServerHistory()
+        }
+    }
+    private fun loadDiscovery() {
+        checkHistoryOwner()
+        if (publicJob?.isActive == true) return
+        publicJob = viewModelScope.launch {
             try {
-                val baseUrl = ServerConfig.resolve(appContext)
-                val discovery = discoveryApi
-                    ?: ApiClient.searchDiscoveryApi(baseUrl).also { discoveryApi = it }
-                val response = discovery.history()
-                if (response.isSuccessful) {
-                    val rows = response.body()?.takeIf { it.success }?.data.orEmpty()
-                    val queries = rows.mapNotNull { it.effectiveQuery }.distinct().take(12)
-                    _state.update { it.copy(serverHistory = queries, serverHistoryLoading = false) }
-                } else {
-                    _state.update { it.copy(serverHistoryLoading = false) }
+                val base = normalizeHomeOrigin(ServerConfig.resolve(appContext))
+                if (_state.value.origin == null) _state.update { it.copy(origin=base) }
+                val retrofit = ApiClient.retrofit(base)
+                launch {
+                    try {
+                        val response = retrofit.create(DiscoveryCatalogApi::class.java).categories()
+                        val cats = response.body()?.takeIf { response.isSuccessful && it.success }?.data
+                        if (cats != null && (_state.value.origin == null || _state.value.origin == base))
+                            _state.update { it.copy(categories = cats.filter { c -> !c.slug.isNullOrBlank() && c.name.isNotBlank() }.distinctBy { c -> c.id }) }
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { }
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.w(TAG, "search history failed: ${e.message}")
-                _state.update { it.copy(serverHistoryLoading = false) }
-            }
-        }
-    }
-
-    /** DELETE api/search/history?term= — optimistic per-row removal. */
-    fun removeServerHistory(term: String) {
-        // t280 4-a#5: same-frame double-tap guard.
-        if (_state.value.deletingTerm != null) return
-        _state.update { it.copy(deletingTerm = term) }
-        viewModelScope.launch {
-            try {
-                val baseUrl = ServerConfig.resolve(appContext)
-                val discovery = discoveryApi
-                    ?: ApiClient.searchDiscoveryApi(baseUrl).also { discoveryApi = it }
-                val response = discovery.clearHistory(term = term)
-                if (response.isSuccessful) {
-                    _state.update {
-                        it.copy(
-                            deletingTerm = null,
-                            serverHistory = it.serverHistory.filterNot { q -> q.equals(term, ignoreCase = true) },
-                        )
-                    }
-                } else {
-                    _state.update { it.copy(deletingTerm = null) }
+                launch {
+                    try {
+                        val response = retrofit.create(SearchDiscoveryApi::class.java).popular(10)
+                        val rows = response.body()?.takeIf { response.isSuccessful && it.success }?.data
+                        if (rows != null && (_state.value.origin == null || _state.value.origin == base))
+                            _state.update { it.copy(popular = rows.mapNotNull { r -> r.effectiveQuery }.distinct()) }
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { }
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                _state.update { it.copy(deletingTerm = null) }
-            }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
     }
-
-    /** DELETE api/search/history (no term) — clear the whole server history. */
-    fun clearServerHistory() {
-        if (_state.value.deletingTerm != null) return
-        _state.update { it.copy(deletingTerm = "") }
+    private suspend fun ownerRetrofit(token: String): Retrofit? {
+        val base = _state.value.origin ?: normalizeHomeOrigin(ServerConfig.resolve(appContext))
+        if (token != SessionManager.token()) return null
+        historyOrigin = base
+        val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer " + token).build()) }.build()
+        return Retrofit.Builder().baseUrl(base + "/").client(client)
+            .addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType())).build()
+    }
+    private fun loadServerHistory(force: Boolean = false) {
+        val token = SessionManager.token() ?: return
+        if (historyOwner != token || (_state.value.serverHistoryLoading && !force)) return
+        historyJob?.cancel(); val generation = ++historyGeneration
+        _state.update { it.copy(serverHistoryLoading = true, serverHistoryError = false) }
+        historyJob = viewModelScope.launch {
+            try {
+                val retrofit = ownerRetrofit(token) ?: return@launch
+                val response = retrofit.create(SearchDiscoveryApi::class.java).history()
+                if (historyOwner != token || SessionManager.token() != token || generation != historyGeneration) return@launch
+                val rows = response.body()?.takeIf { response.isSuccessful && it.success }?.data
+                _state.update { it.copy(serverHistory = rows?.mapNotNull { r -> r.effectiveQuery }?.distinct()?.take(12) ?: it.serverHistory,
+                    serverHistoryLoading = false, serverHistoryError = rows == null) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (historyOwner == token && SessionManager.token() == token && generation == historyGeneration) _state.update { it.copy(serverHistoryLoading = false, serverHistoryError = true) } }
+        }
+    }
+    fun removeServerHistory(term: String) = deleteHistory(term)
+    fun clearServerHistory() = deleteHistory(null)
+    private fun deleteHistory(term: String?) {
+        val token = SessionManager.token() ?: return
+        if (historyOwner != token || _state.value.deletingTerm != null) return
+        _state.update { it.copy(deletingTerm = term ?: "", serverHistoryError = false) }
         viewModelScope.launch {
             try {
-                val baseUrl = ServerConfig.resolve(appContext)
-                val discovery = discoveryApi
-                    ?: ApiClient.searchDiscoveryApi(baseUrl).also { discoveryApi = it }
-                val response = discovery.clearHistory(term = null)
-                if (response.isSuccessful) {
-                    _state.update { it.copy(deletingTerm = null, serverHistory = emptyList()) }
-                } else {
-                    _state.update { it.copy(deletingTerm = null) }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                _state.update { it.copy(deletingTerm = null) }
-            }
+                val retrofit = ownerRetrofit(token) ?: return@launch
+                val response = retrofit.create(SearchDiscoveryApi::class.java).clearHistory(term)
+                if (historyOwner != token || SessionManager.token() != token) return@launch
+                if (response.isSuccessful && response.body()?.success == true) {
+                    historyJob?.cancel(); ++historyGeneration
+                    _state.update { it.copy(deletingTerm = null, serverHistoryLoading=false, serverHistory = if (term == null) emptyList() else it.serverHistory.filterNot { r -> r == term }) }
+                } else _state.update { it.copy(deletingTerm = null, serverHistoryError = true) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (historyOwner == token && SessionManager.token() == token) _state.update { it.copy(deletingTerm = null, serverHistoryError = true) } }
         }
     }
-
-    fun onQueryChange(query: String) {
-        _state.update { it.copy(query = query, offline = false) }
-        debounceJob?.cancel()
-        if (query.isBlank()) {
-            _state.update { it.copy(searching = false, results = emptyList(), searchedQuery = "", canLoadMore = false, page = 0) }
-            return
-        }
-        debounceJob = viewModelScope.launch {
-            delay(300)
-            searchNow(query.trim())
-        }
+    fun onQueryChange(raw: String) {
+        val draft = raw.take(200)
+        val term = canonicalSearchQuery(draft)
+        _state.update { it.copy(query = draft) }
+        startQuery(term, explicit = false, debounce = true)
     }
-
-    /** Explicit submit (keyboard action / recent-chip tap). */
-    fun submit(query: String) {
-        _state.update { it.copy(query = query) }
-        debounceJob?.cancel()
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return
-        rememberRecent(trimmed)
-        recordPopular(trimmed)
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch { searchNow(trimmed) }
+    fun submit(raw: String) {
+        val term = canonicalSearchQuery(raw)
+        _state.update { it.copy(query = term) }
+        startQuery(term, explicit = true, debounce = false, preserve = true)
     }
-
-    /**
-     * POST api/search/popular {query} — fire-and-forget trending recording
-     * (the web's public route; failures never disturb the search).
-     */
-    private fun recordPopular(query: String) {
-        viewModelScope.launch {
-            try {
-                val baseUrl = ServerConfig.resolve(appContext)
-                val discovery = discoveryApi
-                    ?: ApiClient.searchDiscoveryApi(baseUrl).also { discoveryApi = it }
-                discovery.recordPopular(
-                    com.zylod.wholesale.data.api.PopularSearchRecordBody(query = query),
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                // fire-and-forget — web parity
-            }
-        }
-    }
-
-    /** Sort chip tap — re-runs the live search under the new sort. */
-    fun setSort(sort: SearchSort) {
-        if (_state.value.sort == sort) return
-        _state.update { it.copy(sort = sort) }
-        val q = _state.value.searchedQuery.ifBlank { _state.value.query }.trim()
-        if (q.isNotEmpty()) {
-            searchJob?.cancel()
-            searchJob = viewModelScope.launch { searchNow(q) }
-        }
-    }
-
-    /** Category chip tap — re-runs the live search under the new filter. */
     fun setCategory(category: String?) {
         if (_state.value.category == category) return
-        _state.update { it.copy(category = category) }
-        val q = _state.value.searchedQuery.ifBlank { _state.value.query }.trim()
-        if (q.isNotEmpty()) {
-            searchJob?.cancel()
-            searchJob = viewModelScope.launch { searchNow(q) }
+        _state.update { it.copy(category = category, basis = null, sort = SearchSort.MATCHES) }
+        startQuery(canonicalSearchQuery(_state.value.query), explicit = false, debounce = false, force = true)
+    }
+    fun setSort(sort: SearchSort, basis: DiscoveryBasis? = null) {
+        if (sort.exactBasisRequired && basis == null) return
+        val before = _state.value
+        if (before.sort == sort && before.basis == basis) return
+        _state.update { it.copy(sort = sort, basis = basis) }
+        // Exact price is ordered within already loaded rows and new pages are
+        // merged and re-sorted. The UI labels that scope explicitly.
+        if (sort.field == before.sort.field && sort.order == before.sort.order && before.page > 0 && !before.searching) return
+        startQuery(canonicalSearchQuery(before.query), explicit = false, debounce = false, force = true)
+    }
+    fun refresh() {
+        val query = canonicalSearchQuery(_state.value.query)
+        if (query.isNotBlank()) startQuery(query, explicit = false, debounce = false, preserve = true)
+        else { loadDiscovery(); loadServerHistory() }
+    }
+    fun toggleComparison(id: String) {
+        val current = _state.value
+        if (current.results.none { it.row.id == id } || current.offline || current.searching) return
+        _state.update {
+            if (id in it.selection) it.copy(selection = it.selection.filterNot { q -> q == id }, selectedVariants = it.selectedVariants - id)
+            else if (it.selection.size < 4) {
+                val option = it.results.firstOrNull { r -> r.row.id == id }?.optionMatch?.variantId
+                it.copy(selection = it.selection + id, selectedVariants = if (option != null) it.selectedVariants + (id to option) else it.selectedVariants)
+            } else it
         }
     }
-
+    fun clearComparison() { _state.update { it.copy(selection = emptyList(), selectedVariants = emptyMap()) } }
+    private fun startQuery(term: String, explicit: Boolean, debounce: Boolean, force: Boolean = false, preserve: Boolean = false) {
+        val before = _state.value
+        if (!force && !explicit && !preserve && term == before.searchedQuery && before.page > 0 && !before.offline && !before.searching) return
+        searchJob?.cancel(); appendJob?.cancel()
+        val attempt = ++generation
+        val same = term == before.searchedQuery && before.page > 0
+        val keep = preserve && same
+        if (term.isBlank()) {
+            _state.update { it.copy(results = emptyList(), page = 0, totalPages = 0, total = 0, searchedQuery = "",
+                searching = false, loadingMore = false, offline = false, error = false, appendError = false, basis = null, sort = SearchSort.MATCHES) }
+            return
+        }
+        _state.update {
+            it.copy(searchedQuery = term, searching = true, loadingMore = false, offline = false, error = false, appendError = false,
+                results = if (keep) it.results else emptyList(), page = if (keep) it.page else 0,
+                totalPages = if (keep) it.totalPages else 0, total = if (keep) it.total else 0,
+                selection = it.selection, selectedVariants = it.selectedVariants,
+                basis = if (same || force) it.basis else null, sort = if (!same && !force && it.sort.exactBasisRequired) SearchSort.MATCHES else it.sort)
+        }
+        val token = SessionManager.token()
+        searchJob = viewModelScope.launch {
+            try {
+                if (debounce) delay(300L)
+                val base = normalizeHomeOrigin(ServerConfig.resolve(appContext))
+                if (attempt != generation) return@launch
+                if (_state.value.origin != null && _state.value.origin != base)
+                    _state.update { it.copy(results = emptyList(), page = 0, totalPages = 0, selection = emptyList(), selectedVariants = emptyMap(), basis = null,
+                        sort = SearchSort.MATCHES, categories = emptyList(), popular = emptyList()) }
+                _state.update { it.copy(origin = base) }
+                checkHistoryOwner()
+                val bound = ApiClient.retrofit(base).create(DiscoveryCatalogApi::class.java)
+                api = bound
+                fetch(bound, term, 1, attempt, explicit, token)
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { fail(attempt, false) }
+        }
+    }
     fun loadMore() {
         val s = _state.value
-        if (s.searching || s.loadingMore || s.page == 0 || s.page >= s.totalPages) return
-        appendJob?.cancel()
-        appendJob = viewModelScope.launch { fetchPage(s.searchedQuery, s.page + 1, replace = false) }
-    }
-
-    fun refresh() {
-        val q = _state.value.searchedQuery.ifBlank { _state.value.query }
-        if (q.isNotBlank()) {
-            searchJob?.cancel()
-            searchJob = viewModelScope.launch { searchNow(q) }
-        } else {
-            discoveryLoaded = false
-            viewModelScope.launch { loadDiscovery() }
+        val bound = api ?: return
+        if (!s.canLoadMore) return
+        val attempt = generation
+        _state.update { it.copy(loadingMore = true, appendError = false) }
+        appendJob = viewModelScope.launch {
+            try { fetch(bound, s.searchedQuery, s.page + 1, attempt, false, null) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { fail(attempt, true) }
         }
     }
-
-    private suspend fun searchNow(query: String) {
-        _state.update { it.copy(searching = true, offline = false, searchedQuery = query) }
-        fetchPage(query, 1, replace = true)
+    private suspend fun fetch(api: DiscoveryCatalogApi, term: String, page: Int, attempt: Int, explicit: Boolean, token: String?) {
+        val s = _state.value
+        val response = api.products(s.sort.field, s.sort.order, page, category = s.category, search = term)
+        val body = response.body()?.takeIf { response.isSuccessful && it.success } ?: return fail(attempt, page != 1)
+        val rows = body.data ?: return fail(attempt, page != 1)
+        val p = body.pagination?.takeIf { validDiscoveryPage(it, page) } ?: return fail(attempt, page != 1)
+        val valid = rows.mapNotNull { discoveryRow(it, DiscoveryMode.TRENDING) }
+        if (rows.isNotEmpty() && valid.isEmpty()) return fail(attempt, page != 1)
+        if (attempt != generation) return
+        _state.update {
+            it.copy(results = appendDistinct(if (page == 1) emptyList() else it.results, valid) { row -> row.row.id },
+                page = p.page, totalPages = p.totalPages, total = p.total, searching = false, loadingMore = false,
+                error = false, offline = false, appendError = false)
+        }
+        if (explicit && page == 1) recordExplicit(term, p.total, token)
     }
-
-    private suspend fun fetchPage(query: String, pageNumber: Int, replace: Boolean) {
-        try {
-            val baseUrl = ServerConfig.resolve(appContext)
-            val client = api ?: ApiClient.create(baseUrl, appContext).also { api = it }
-            val sort = _state.value.sort
-            val category = _state.value.category
-            val envelope = client.products(
-                sortBy = sort.field,
-                sortOrder = sort.order,
-                search = query,
-                page = pageNumber,
-                category = category,
-            )
-            envelope.pagination?.let {
-                _state.update { st -> st.copy(page = it.page, totalPages = it.totalPages) }
+    private fun fail(attempt: Int, append: Boolean) {
+        if (attempt != generation) return
+        _state.update { it.copy(searching = false, loadingMore = false, appendError = append,
+            error = !append && it.page == 0, offline = !append && it.page > 0) }
+    }
+    private fun recordExplicit(query: String, count: Int, token: String?) {
+        if (SessionManager.token() != token) return
+        if (token == null) {
+            rememberRecent(query)
+            val base = _state.value.origin ?: return
+            viewModelScope.launch {
+                try { ApiClient.retrofit(base).create(SearchDiscoveryApi::class.java).recordPopular(PopularSearchRecordBody(query)) }
+                catch (e: CancellationException) { throw e } catch (_: Exception) {}
             }
-            val incoming = envelope.data.orEmpty().filter { it.id.isNotBlank() }
-            val merged = if (replace) incoming else {
-                val seen = _state.value.results.mapTo(HashSet()) { it.id }
-                _state.value.results + incoming.filter { seen.add(it.id) }
-            }
-            _state.update {
-                it.copy(
-                    searching = false,
-                    loadingMore = false,
-                    results = merged,
-                    offline = false,
-                    canLoadMore = _state.value.page < _state.value.totalPages,
-                )
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Log.w(TAG, "search failed: ${e.message}")
-            if (pageNumber == 1) {
-                _state.update { it.copy(searching = false, offline = it.results.isNotEmpty()) }
-            } else {
-                _state.update { it.copy(loadingMore = false, offline = true, canLoadMore = false) }
-            }
+        } else viewModelScope.launch {
+            try {
+                val retrofit = ownerRetrofit(token) ?: return@launch
+                val response = retrofit.create(SearchHistoryWriteApi::class.java).record(SearchHistorySubmission(query, searchType = "text", resultCount = count))
+                // The server history writer also feeds trending; never POST
+                // the public popular counter again for this signed-in submit.
+                if (response.isSuccessful && response.body()?.success == true && SessionManager.token() == token) loadServerHistory(force = true)
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         }
     }
-
     private fun rememberRecent(query: String) {
-        val next = listOf(query) + _state.value.recent.filter { it != query }
-        val capped = next.take(8)
-        _state.update { it.copy(recent = capped) }
+        val next = (listOf(query) + _state.value.recent.filterNot { it == query }).take(8)
+        _state.update { it.copy(recent = next) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                val raw = ApiClient.json.encodeToString(RecentQueries.serializer(), RecentQueries(capped))
-                appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, raw).apply()
+                val raw = ApiClient.json.encodeToString(RecentQueries.serializer(), RecentQueries(next))
+                appContext.getSharedPreferences("zylod_config", Context.MODE_PRIVATE).edit().putString("native_search_recent", raw).apply()
             }
         }
     }
-
     private fun readRecent(): List<String> = runCatching {
-        val raw = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            ?: return emptyList()
+        val raw = appContext.getSharedPreferences("zylod_config", Context.MODE_PRIVATE).getString("native_search_recent", null) ?: return emptyList()
         ApiClient.json.decodeFromString(RecentQueries.serializer(), raw).items
     }.getOrDefault(emptyList())
-
-    private companion object {
-        const val TAG = "ZylodSearch"
-        const val PREFS = "zylod_config"
-        const val KEY = "native_search_recent"
-    }
 }

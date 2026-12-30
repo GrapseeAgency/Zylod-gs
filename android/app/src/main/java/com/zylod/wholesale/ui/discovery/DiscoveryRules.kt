@@ -15,7 +15,12 @@ internal data class DiscoveryProduct(
     val offer: HomeOffer,
     val recordedStock: Double?,
     val brand: String?,
+    val optionMatch: DiscoveryOptionMatch? = null,
 )
+internal data class DiscoveryOptionMatch(
+    val sku: String, val count: Int, val variantId: String?, val variantName: String?, val variantValue: String?,
+)
+private fun asciiSkuFold(value: String): String = value.map { if (it in 'A'..'Z') (it.code + 32).toChar() else it }.joinToString("")
 internal data class DiscoveryBasis(val orderUnit: String, val packQuantity: String?, val baseUnit: String?, val currency: String)
 internal fun DiscoveryProduct.basis(): DiscoveryBasis? {
     val unit = offer.orderUnit?.trim()?.lowercase(Locale.ROOT) ?: return null
@@ -50,10 +55,40 @@ internal fun discoveryRow(raw: JsonObject, mode: DiscoveryMode, expectedBrand: S
     if (expectedBrand != null && brand != expectedBrand) return null
     val stock = (raw["stockQuantity"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 }
     val currency = product.currency?.takeIf(String::isNotBlank)
-    val offer = homeOffer(product).let {
+    var offer = homeOffer(product).let {
         if (stock == null || currency == null) it.copy(price = null, from = false, currency = currency.orEmpty()) else it
     }
-    return DiscoveryProduct(product, offer, stock, brand)
+    val matchWire = raw["optionSkuMatch"] as? JsonObject
+    var match: DiscoveryOptionMatch? = null
+    if (raw.containsKey("optionSkuMatch") && raw["optionSkuMatch"] != JsonNull && matchWire == null) {
+        offer = offer.copy(price=null,from=false)
+    }
+    if (matchWire != null) {
+        fun str(o: JsonObject?, key: String) = (o?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val sku = str(matchWire, "sku")
+        val count = (matchWire["count"] as? JsonPrimitive)?.intOrNull
+        val option = matchWire["option"] as? JsonObject
+        val variantId = str(option, "id")
+        val verified = if (sku != null && count == 1 && variantId != null) product.variants?.singleOrNull {
+            it.id == variantId && it.variantName == str(option,"variantName") && it.variantValue == str(option,"variantValue") &&
+                validRecordedVariantIdentity(it.variantName,it.variantValue,it.skuWire) &&
+                recordedSku(it.skuWire)?.let { recorded -> asciiSkuFold(recorded) == asciiSkuFold(sku) } == true
+        } else null
+        if (sku != null && count != null && count > 0) {
+            match = DiscoveryOptionMatch(sku,count,verified?.id,verified?.variantName,verified?.variantValue)
+        }
+        // Server matched SKU terms, not arbitrary siblings. For an ambiguous,
+        // malformed or unverified projection, do not display a sibling price.
+        val terms = matchWire["purchaseTerms"] as? JsonObject
+        val quoteAvailable = (terms?.get("available") as? JsonPrimitive)?.booleanOrNull == true
+        val low = (terms?.get("min") as? JsonPrimitive)?.doubleOrNull
+        val high = (terms?.get("max") as? JsonPrimitive)?.doubleOrNull
+        val exact = verified?.let { homeOffer(product.copy(variants=listOf(it))) }
+        offer = if (quoteAvailable && low != null && parseWholesaleQuantity(exactQuantityText(low)) == low && low == high && exact?.price == low && stock != null && currency != null)
+            exact.copy(from=false)
+        else offer.copy(price=null,from=false)
+    }
+    return DiscoveryProduct(product, offer, stock, brand, match)
 }
 
 /** A malformed envelope is not an empty result. Keep known server page

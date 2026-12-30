@@ -84,7 +84,7 @@ private class DiscoveryFactory(private val context: Context, private val mode: D
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPage: (String, String) -> Unit, initialQuery: String = "") {
+internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPage: (String, String) -> Unit, initialQuery: String = "", supplierResults: Boolean = false) {
     val context = LocalContext.current
     val vm: DiscoveryViewModel = viewModel(key = "discovery-" + mode.name, factory = DiscoveryFactory(context.applicationContext, mode))
     val s by vm.state.collectAsStateWithLifecycle()
@@ -125,7 +125,7 @@ internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPag
         containerColor = palette.canvas,
         topBar = {
             TopAppBar(
-                title = { Text(s.filter.brand ?: discoveryTitle(mode), fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+                title = { Text(s.filter.brand ?: if (supplierResults) zText("সরবরাহকারীর ফলাফল", "Supplier results") else discoveryTitle(mode), fontWeight = FontWeight.Bold, fontSize = 17.sp) },
                 navigationIcon = {
                     if (onBack != null || s.filter.brand != null) IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, zText("ফিরে যান", "Go back"))
@@ -157,7 +157,7 @@ internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPag
                             singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().testTag("discovery-search"),
                             trailingIcon = {
                                 IconButton(onClick = {
-                                    vm.start(s.filter.copy(search = searchDraft.trim().ifBlank { null }))
+                                    vm.start(s.filter.copy(search = com.zylod.wholesale.ui.search.canonicalSearchQuery(searchDraft).ifBlank { null }))
                                     scope.launch { grid.scrollToItem(0) }
                                 }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Search, zText("খুঁজুন", "Search")) }
                             },
@@ -321,7 +321,7 @@ internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPag
     val display = homeCommercialText(product.offer, language)
     val row = product.row
     val image = resolveHomeImage(row.firstImage, origin)
-    Surface(onClick = { openPage("product-detail", "productId=" + Uri.encode(row.id)) }, enabled = enabled,
+    Surface(onClick = { openPage("product-detail", "productId=" + Uri.encode(row.id) + (product.optionMatch?.variantId?.let { "&variantId=" + Uri.encode(it) } ?: "")) }, enabled = enabled,
         shape = RoundedCornerShape(12.dp), color = p.card, border = BorderStroke(1.dp, p.border),
         modifier = Modifier.fillMaxWidth().testTag("discovery-product-" + row.id)) {
         Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -332,6 +332,10 @@ internal fun DiscoveryScreen(mode: DiscoveryMode, onBack: (() -> Unit)?, openPag
             }
             Text(row.name, fontWeight = FontWeight.Bold, color = p.ink, fontSize = 14.sp)
             row.supplier?.companyName?.takeIf(String::isNotBlank)?.let { Text(it, fontSize = 12.sp, color = p.muted) }
+            product.optionMatch?.let { match ->
+                Text("SKU: " + match.sku + if (match.variantId != null) " · " + match.variantName.orEmpty() + ": " + match.variantValue.orEmpty()
+                    else " · " + zText("বিকল্প বেছে নিন", "Choose matching option"), fontSize = 12.sp)
+            }
             Text(display.price + (display.each?.let { " / " + it } ?: ""), color = p.red, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             display.minimum?.let { Text(it, fontSize = 12.sp, color = p.ink) }
             display.contents?.let { Text(it, fontSize = 12.sp, color = p.muted) }
