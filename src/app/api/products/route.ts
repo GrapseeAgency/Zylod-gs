@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import {publicCategoryBranch,CategoryFilterMismatch} from '@/lib/public-category-directory'
 import { withApiCache } from '@/lib/api-cache'
 import {normalizeWholesaleNumber} from '@/lib/wholesale-search-query'
+import {exactOptionSkuMatch,exactOptionSkuSpellings} from '@/lib/public-option-sku'
 import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
 
 /* ─── Allowed sort fields (must exist in Prisma schema) ─── */
@@ -53,10 +54,11 @@ export async function GET(request: NextRequest) {
 
         if (search) {
           const terms=catalogSearchTerms(search)
-          if(terms.length)where.OR=terms.flatMap(term=>[
+          const spellings=await exactOptionSkuSpellings(search)
+          if(terms.length)where.OR=[...terms.flatMap(term=>[
             {name:{contains:term}},{description:{contains:term}},
             {brand:{contains:term}},{sku:{contains:term}},
-          ])
+          ]),...(spellings.length?[{variants:{some:{sku:{in:spellings}}}}]:[])]
         }
 
         if (minPrice!==undefined || maxPrice!==undefined) {
@@ -113,7 +115,7 @@ export async function GET(request: NextRequest) {
         ])
 
         return {
-          data: products,
+          data: search ? products.map(p=>({...p,optionSkuMatch:exactOptionSkuMatch(search,p)})) : products,
           pagination: {
             page,
             limit,

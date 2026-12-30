@@ -1,5 +1,6 @@
 'use client'
 
+import {optionDetailParams} from '@/lib/catalog-option-match'
 import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
 import { catalogCardTerms } from '@/lib/search-listing-terms'
 import { useWebLocale } from '@/lib/web-locale'
@@ -153,7 +154,7 @@ export function HeroIntelligentSearch() {
         if (!Array.isArray(data?.data)) throw new Error('Invalid catalog response')
         setSuggestions(data.data.filter((p: any) => p.id && p.name && p.unit &&
           Number.isFinite(p.basePrice) && Number.isFinite(p.moq)).map((p: any) => ({
-          id: p.id, name: p.name, moq: p.moq, currency:p.currency, bundleSize:p.bundleSize, purchaseTerms:catalogCardTerms(p),
+          id: p.id, name: p.name, moq: p.moq, currency:p.currency, bundleSize:p.bundleSize, optionSkuMatch:p.optionSkuMatch,purchaseTerms:p.optionSkuMatch?p.optionSkuMatch.purchaseTerms:catalogCardTerms(p),
           unit: p.unit, thumbnailUrl: p.thumbnailUrl ?? p.images?.[0]?.imageUrl ?? null,
           ratingAvg: Number.isFinite(p.ratingAvg) ? p.ratingAvg : 0,
           supplierName: p.supplier?.companyName,
@@ -209,7 +210,7 @@ export function HeroIntelligentSearch() {
       const selected = suggestions[activeIndex]
       saveRecentSearch(selected.name)
       setIsOpen(false)
-      navigate('product-detail', { id: selected.id, productId: selected.id })
+      navigate('product-detail', { id:selected.id,...optionDetailParams(selected.id,selected.optionSkuMatch) })
       return
     }
     executeSearch(query)
@@ -403,7 +404,7 @@ export function HeroIntelligentSearch() {
                         onClick={() => {
                           saveRecentSearch(product.name.replace(/\n/g, ' '))
                           setIsOpen(false)
-                          navigate('product-detail', { id: product.id, productId: product.id })
+                          navigate('product-detail', { id:product.id,...optionDetailParams(product.id,product.optionSkuMatch) })
                         }}
                         className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-all ${
                           isActive

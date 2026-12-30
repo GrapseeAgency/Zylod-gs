@@ -3,6 +3,7 @@
 import { Search, Camera, QrCode, Package, Factory, Wrench, X, Loader2, ChevronRight, Sparkles, ScanLine, FileText, Mic } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
+import {optionDetailParams} from '@/lib/catalog-option-match'
 import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerFooter, DrawerClose } from '@/components/ui/drawer'
 import { Button } from '@/components/ui/button'
@@ -163,7 +164,7 @@ export function MobileSearchBar() {
     setShowSuggestions(false)
     setQuery('')
     if (suggestion.type === 'product') {
-      navigate('product-detail', { productId: suggestion.id })
+      navigate('product-detail', optionDetailParams(suggestion.id,suggestion.quote?.optionSkuMatch))
     } else if (suggestion.type === 'category') {
       navigate('category-products', { categoryId: suggestion.id })
     } else if (suggestion.type === 'supplier') {

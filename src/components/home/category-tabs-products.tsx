@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ProductCardSkeleton } from '@/components/shared/loading-skeletons'
 import { useNavigationStore } from '@/store/navigation-store'
+import {optionDetailParams} from '@/lib/catalog-option-match'
 import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
 import { useCurrencyStore } from '@/store/currency-store'
 import {
@@ -298,7 +299,7 @@ export function CategoryTabsAndProducts() {
 
     if (suggestion.type === 'product' && suggestion.id) {
       // Navigate to product detail
-      setCurrentPage('product-detail', { productId: suggestion.id })
+      setCurrentPage('product-detail', optionDetailParams(suggestion.id,suggestion.quote?.optionSkuMatch))
       return
     }
 

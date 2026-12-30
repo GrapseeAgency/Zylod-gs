@@ -1,5 +1,6 @@
 'use client'
 
+import {optionDetailParams,optionSkuLabel,type OptionSkuMatch} from '@/lib/catalog-option-match'
 import { searchListingTerms } from '@/lib/search-listing-terms'
 import { useWebLocale } from '@/lib/web-locale'
 import {catalogSearchParams,catalogFilterKeys,hasCatalogSearchIntent,parseWholesaleProductQuery,wholesaleNavigationParams} from '@/lib/wholesale-search-query'
@@ -44,6 +45,7 @@ interface Product {
   priceTiers: ClientPriceTier[]
   currency: string
   variants: {stockQuantity:number;priceOverride:number|null}[]
+  optionSkuMatch: OptionSkuMatch | null
   requiresVariant: boolean
 }
 
@@ -65,6 +67,7 @@ function normalizeProduct(raw: Record<string, unknown>): Product {
     weightKg: typeof raw.weightKg === 'number' ? raw.weightKg : null,
     currency: typeof raw.currency==='string'?raw.currency:'',
     variants: Array.isArray(raw.variants)?raw.variants.map(v=>({stockQuantity:v?.stockQuantity,priceOverride:v?.priceOverride})):[],
+    optionSkuMatch: (raw.optionSkuMatch as OptionSkuMatch|undefined) ?? null,
     requiresVariant: Array.isArray(raw.variants) && raw.variants.length > 0,
     soldCount: (raw.soldCount as number) ?? 0,
     thumbnailUrl: (raw.thumbnailUrl as string | null) ?? null,
@@ -90,7 +93,7 @@ interface CategoryChip {
 }
 
 export function SearchResultsPage() {
-  const { t } = useWebLocale()
+  const { t,language } = useWebLocale()
   const { navigate, pageParams: storeParams } = useNavigationStore()
   const { formatPrice } = useCurrencyStore()
   const { addItem, syncWithApi } = useCartStore()
@@ -279,7 +282,7 @@ export function SearchResultsPage() {
 
   const handleAddToCart = useCallback(async (e: React.MouseEvent, product: Product) => {
     e.stopPropagation()
-    if (product.requiresVariant) { navigate('product-detail',{productId:product.id});return }
+    if (product.requiresVariant) { navigate('product-detail',optionDetailParams(product.id,product.optionSkuMatch));return }
     // t197 ACCOUNT WALL — parity with the PDP: a guest never grows a cart.
     if (!useAuthStore.getState().isAuthenticated) {
       toast.error('Sign in to add products to your cart')
@@ -476,7 +479,8 @@ export function SearchResultsPage() {
               const inWish = isInWishlist(product.id)
               const unit = product.bundleSize && product.bundleSize > 1 ? "bundle" : product.unit
               const minimumUnitPrice = resolveClientUnitPrice({basePrice:product.basePrice,priceTiers:product.priceTiers,quantity:product.moq})
-              const terms = searchListingTerms(product,minimumUnitPrice)
+              const terms = product.optionSkuMatch ? product.optionSkuMatch.purchaseTerms ??
+                {available:false,min:null,max:null,savings:undefined,goods:null} : searchListingTerms(product,minimumUnitPrice)
               const outOfStock = !terms.available
 
               return (
@@ -486,7 +490,7 @@ export function SearchResultsPage() {
                   animate={{ y: 0 }}
                   className="relative bg-card rounded-2xl border border-border p-3 shadow-2xs hover:border-primary/25 transition-colors"
                 >
-                  <a href={'/?page=product-detail&productId='+encodeURIComponent(product.id)} onClick={e=>{if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){e.preventDefault();navigate('product-detail',{productId:product.id})}}} className="flex gap-3 items-start rounded-lg focus-visible:outline-2 focus-visible:outline-primary">
+                  <a href={'/?'+new URLSearchParams({page:'product-detail',...optionDetailParams(product.id,product.optionSkuMatch)}).toString()} onClick={e=>{if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){e.preventDefault();navigate('product-detail',optionDetailParams(product.id,product.optionSkuMatch))}}} className="flex gap-3 items-start rounded-lg focus-visible:outline-2 focus-visible:outline-primary">
                   {/* Thumbnail */}
                   <div className="relative w-24 h-24 rounded-xl bg-slate-100 dark:bg-card shrink-0 overflow-hidden">
                     {product.imageUrls[0] || product.thumbnailUrl ? (
@@ -512,7 +516,7 @@ export function SearchResultsPage() {
                     <h3 className="text-sm font-bold text-slate-800 dark:text-neutral-200 line-clamp-2 leading-snug">
                       {product.name}
                     </h3>
-                    {product.sku ? (
+                    {product.optionSkuMatch ? <p className="break-all text-xs text-muted-foreground mt-0.5">{optionSkuLabel(product.optionSkuMatch,language==='bn')}</p> : product.sku ? (
                       <p className="text-xs text-muted-foreground mt-0.5">{t("SKU:")}{" "}{product.sku}</p>
                     ) : null}
                     {product.supplierName ? (

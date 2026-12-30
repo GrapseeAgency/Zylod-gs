@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { catalogCardTerms } from '@/lib/search-listing-terms'
+import {exactOptionSkuMatch,exactOptionSkuSpellings} from '@/lib/public-option-sku'
 import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
 
 /**
@@ -22,19 +23,19 @@ export async function GET(request: NextRequest) {
     }
 
     const contains = { contains: q }
-    const terms=catalogSearchTerms(q)
+    const terms=catalogSearchTerms(q),spellings=await exactOptionSkuSpellings(q)
 
     const [products, categories, suppliers, popular] = await Promise.all([
       db.products.findMany({
         where: {
           isActive: true, isApproved: true,
-          OR: terms.flatMap(term=>[{name:{contains:term}},{brand:{contains:term}},{sku:{contains:term}}]),
+          OR: [...terms.flatMap(term=>[{name:{contains:term}},{brand:{contains:term}},{sku:{contains:term}}]),...(spellings.length?[{variants:{some:{sku:{in:spellings}}}}]:[])],
         },
         select: {
-          id: true, name: true, basePrice: true, thumbnailUrl: true,
+          id: true, name: true, sku:true, basePrice: true, thumbnailUrl: true,
           currency:true,unit:true,bundleSize:true,moq:true,maxOrderQty:true,stockQuantity:true,
           priceTiers:{orderBy:{minQty:'desc'},select:{minQty:true,maxQty:true,pricePerUnit:true}},
-          variants:{select:{stockQuantity:true,priceOverride:true}},
+          variants:{select:{id:true,sku:true,variantName:true,variantValue:true,stockQuantity:true,priceOverride:true}},
           category: { select: { name: true } },
         },
         orderBy: [{soldCount:'desc'},{id:'asc'}],
@@ -73,15 +74,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        products: products.map(p => ({
+        products: products.map(p => {
+          const optionSkuMatch=exactOptionSkuMatch(q,p)
+          return {
           id: p.id,
           name: p.name,
           basePrice: p.basePrice, // existing listing metadata; not an eligible purchase quotation
           currency:p.currency,unit:p.unit,bundleSize:p.bundleSize,moq:p.moq,
-          requiresVariant:p.variants.length>0,purchaseTerms:catalogCardTerms(p),
+          requiresVariant:p.variants.length>0,optionSkuMatch,purchaseTerms:optionSkuMatch ? optionSkuMatch.purchaseTerms : catalogCardTerms(p),
           thumbnailUrl: p.thumbnailUrl,
           category: p.category,
-        })),
+        }}),
         categories,
         suppliers,
         fallbackSuggestions,

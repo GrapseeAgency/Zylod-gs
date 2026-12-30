@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import {normalizeWholesaleNumber} from '@/lib/wholesale-search-query'
+import {exactOptionSkuMatch,exactOptionSkuSpellings} from '@/lib/public-option-sku'
 import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
 
 /**
@@ -28,11 +29,12 @@ export async function GET(request: NextRequest) {
       isApproved: true,
     }
 
+    const spellings=await exactOptionSkuSpellings(q)
     if (q) {
-      where.OR=catalogSearchTerms(q).flatMap(term=>[
+      where.OR=[...catalogSearchTerms(q).flatMap(term=>[
         {name:{contains:term}},{description:{contains:term}},
         {brand:{contains:term}},{sku:{contains:term}},
-      ])
+      ]),...(spellings.length?[{variants:{some:{sku:{in:spellings}}}}]:[])]
     }
 
     if (category) {
@@ -65,7 +67,7 @@ export async function GET(request: NextRequest) {
     const [products, total] = await Promise.all([
       db.products.findMany({
         where,
-        orderBy,
+        orderBy:[orderBy,{id:'asc'}],
         skip,
         take: limit,
         select: {
@@ -76,6 +78,8 @@ export async function GET(request: NextRequest) {
           brand: true,
           basePrice: true,
           currency: true,
+          bundleSize:true,maxOrderQty:true,
+          variants:{where:{sku:{in:spellings}},select:{id:true,sku:true,variantName:true,variantValue:true,stockQuantity:true,priceOverride:true}},
           unit: true,
           moq: true,
           stockQuantity: true,
@@ -109,7 +113,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: products,
+      data: products.map(p=>{const {variants,...product}=p;return {...product,optionSkuMatch:exactOptionSkuMatch(q,{...product,variants})}}),
       pagination: {
         total,
         page,

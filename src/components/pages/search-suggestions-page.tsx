@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
+import {optionDetailParams} from '@/lib/catalog-option-match'
 import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Search, Clock, ArrowLeft, TrendingUp, X, Tag } from 'lucide-react'
@@ -253,7 +254,7 @@ export function SearchSuggestionsPage() {
                     initial={{ opacity: 0, x: -6 }}
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ delay: idx * 0.04 }}
-                    onClick={() => navigate('product-detail', { productId: product.id })}
+                    onClick={() => navigate('product-detail', optionDetailParams(product.id,product.optionSkuMatch))}
                     className="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 dark:bg-gray-950 transition border-b border-gray-50"
                   >
                     {product.thumbnailUrl ? (
