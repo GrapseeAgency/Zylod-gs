@@ -79,6 +79,7 @@ model users {
   // RFQ System
   rfqRequests rfqRequests[]
   rfqFilingReceipts rfqFilingReceipts[]
+  cartBulkAddReceipts cartBulkAddReceipts[]
 
   // Sample Orders
   sampleOrders sampleOrders[]
@@ -1444,6 +1445,19 @@ model rfqRequests {
 
 // Only explicit keyed procurement submissions have a receipt. No old request
 // is content-matched or backfilled; removal of a request cannot reuse its key.
+model cartBulkAddReceipts {
+  id String @id @default(cuid())
+  buyerId String
+  operationKey String
+  fingerprint String
+  cartId String
+  resultsJson String
+  createdAt DateTime @default(now())
+  buyer users @relation(fields:[buyerId],references:[id],onDelete:Cascade)
+  @@unique([buyerId,operationKey])
+  @@index([buyerId,createdAt])
+}
+
 model rfqFilingReceipts {
   id          String @id @default(cuid())
   rfqId       String? @unique

@@ -4,7 +4,10 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
-import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import { parsePurchaseInputJson } from '@/lib/purchase-input-json'
+import {commercialRequestFingerprint} from '@/lib/commercial-request-identity'
+import {checkoutTransaction,isCheckoutBusy} from '@/lib/checkout-write'
+import {type Prisma} from '@prisma/client'
 import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import {parseReviewedSampleItem,sameSampleItem,sampleItem,type SampleItem} from '@/lib/sample-request-terms'
 import {rfqSku} from '@/lib/rfq-offer'
@@ -92,6 +95,21 @@ interface BulkItemResult {
   reason?: string
   /** Real limit values that caused a rejection (moq / maxOrderQty / stock). */
   details?: Record<string, unknown>
+  /** Accepted cart position and quote recorded at this action, not a current
+   * price or stock promise after a later catalog or cart change. */
+  cartQuoteAtAdd?:{currency:string;unitPrice:number;lineTotal:number;item:SampleItem}|null
+}
+
+type ReceiptRow={id:string;buyerId:string;operationKey:string;fingerprint:string;cartId:string;resultsJson:string;createdAt:Date}
+function receiptHeader(row:Pick<ReceiptRow,'id'|'cartId'|'createdAt'>){return {id:row.id,cartId:row.cartId,createdAt:row.createdAt.toISOString()}}
+function recoverReceipt(row:ReceiptRow,fingerprint:string){
+ if(row.fingerprint!==fingerprint)return NextResponse.json({error:'This bulk cart key belongs to different items or quantities.',code:'bulk_cart_filing_changed'},{status:409})
+ let results:BulkItemResult[]
+ try{
+  const saved=JSON.parse(row.resultsJson);if(!Array.isArray(saved)||!saved.length||!saved.every(x=>x&&typeof x.productId==='string'&&(x.variantId===null||typeof x.variantId==='string')&&['added','merged','rejected'].includes(x.status)&&typeof x.quantity==='number'&&Number.isFinite(x.quantity)))throw Error()
+  results=saved
+ }catch{return NextResponse.json({error:'The bulk cart action exists, but its original results could not be verified.',code:'bulk_cart_receipt_unavailable'},{status:503})}
+ return NextResponse.json({success:true,replayed:true,filingReceipt:receiptHeader(row),results,data:null,cartProjection:'not_read_on_replay',message:'Recovered the original cart action. Nothing was added again.'})
 }
 
 export async function POST(request: NextRequest) {
@@ -108,8 +126,21 @@ export async function POST(request: NextRequest) {
   const buyerId = auth.user.id
 
   // Parse + validate the body (Zod — every write validated).
-  const submitted = await readPurchaseInputJson(request).catch(() => null)
-  if (!submitted) return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+  const raw=await request.text().catch(()=>null)
+  let submitted:ReturnType<typeof parsePurchaseInputJson>
+  try{if(raw===null)throw Error();submitted=parsePurchaseInputJson(raw)}catch{return NextResponse.json({error:'Invalid JSON body'},{status:400})}
+  const incoming=submitted.body
+  if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))return NextResponse.json({error:'Invalid bulk cart body'},{status:400})
+  const {recoverOnly,...intent}=incoming
+  const key=request.headers.get('Idempotency-Key')
+  if(key!==null&&!/^[-A-Za-z0-9_]{16,100}$/.test(key)||recoverOnly!==undefined&&typeof recoverOnly!=='boolean'||recoverOnly&&!key)return NextResponse.json({error:'Use a valid original key for this cart action.'},{status:400})
+  const fingerprint=key?commercialRequestFingerprint(raw!,intent):null
+  const previous=(client:Pick<Prisma.TransactionClient,'cartBulkAddReceipts'>)=>key?client.cartBulkAddReceipts.findUnique({where:{buyerId_operationKey:{buyerId,operationKey:key}}}):null
+  if(key&&fingerprint){
+    try{const saved=await previous(db);if(saved)return recoverReceipt(saved,fingerprint)}
+    catch{return NextResponse.json({error:'Could not check the original bulk cart receipt.'},{status:503})}
+    if(recoverOnly)return NextResponse.json({error:'No recorded bulk cart action matches this key. No new cart addition was made.',code:'bulk_cart_filing_not_found'},{status:409})
+  }
   const parsed = bulkBodySchema.safeParse(submitted.body)
   if (!parsed.success) {
     const flat = parsed.error.flatten()
@@ -135,7 +166,9 @@ export async function POST(request: NextRequest) {
 
   try {
     // ─── ONE TRANSACTION: cart resolution + every line check/write ───
-    const { cartId, results } = await db.$transaction(async (tx) => {
+    const operation=await checkoutTransaction(!!key,async(tx)=>{
+      const earlier=await previous(tx)
+      if(earlier)return {kind:'replay' as const,row:earlier}
       // Resolve the caller's REAL cart row the same way /api/cart does.
       let cart = await tx.carts.findFirst({ where: { buyerId } })
       if (!cart) {
@@ -244,6 +277,14 @@ export async function POST(request: NextRequest) {
             reject('The stand-alone catalog price changed. Review this quantity again before adding it.',{code:'cart_review_changed',field:'price'});continue
           }
         }
+        let cartQuoteAtAdd:BulkItemResult['cartQuoteAtAdd']=null
+        if(key&&isUsableReviewedPurchaseBasis({unit:product.unit,bundleSize:product.bundleSize})){
+          const sku=rfqSku(product,variant)
+          if(sku)try{
+            const price=await resolveUnitPrice(tx,product.id,mergedQuantity,variant),amount=price.unitPrice*mergedQuantity
+            if(typeof product.currency==='string'&&product.currency.trim()&&Number.isFinite(price.unitPrice)&&price.unitPrice>=0&&Number.isFinite(amount))cartQuoteAtAdd={currency:product.currency,unitPrice:price.unitPrice,lineTotal:amount,item:sampleItem(sku,!!variant)}
+          }catch(error){if(!(error instanceof PricingError))throw error}
+        }
         if (existing) {
           // MERGE — never replace.
           await tx.cartItems.update({
@@ -256,6 +297,7 @@ export async function POST(request: NextRequest) {
             status: 'merged',
             quantity: mergedQuantity,
             previousQuantity,
+            ...(key?{cartQuoteAtAdd}:{}),
           })
         } else {
           // NEW line — supplierId always comes from the product row (never the client).
@@ -268,12 +310,15 @@ export async function POST(request: NextRequest) {
               supplierId: product.supplierId,
             },
           })
-          results.push({ productId: item.productId, variantId, status: 'added', quantity: item.quantity })
+          results.push({ productId: item.productId, variantId, status: 'added', quantity: item.quantity,...(key?{cartQuoteAtAdd}:{}) })
         }
       }
 
-      return { cartId: cart.id, results }
+      const receipt=key&&fingerprint?await tx.cartBulkAddReceipts.create({data:{buyerId,operationKey:key,fingerprint,cartId:cart.id,resultsJson:JSON.stringify(results)}}):null
+      return {kind:'new' as const,cartId:cart.id,results,receipt}
     })
+    if(operation.kind==='replay')return recoverReceipt(operation.row,fingerprint!)
+    const {cartId,results,receipt}=operation
 
     // ─── SERVER TRUTH RE-PRICING (canonical rule, every line) ───
     // Re-read the cart post-write and price it exactly like GET /api/cart so
@@ -365,6 +410,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      ...(receipt?{replayed:false,filingReceipt:receiptHeader(receipt),cartProjection:'current_at_read'}:{}),
       data: {
         cartId,
         totalItems: pricedItems.length,
@@ -376,6 +422,10 @@ export async function POST(request: NextRequest) {
       message: `${added} added, ${merged} merged, ${rejected} rejected`,
     })
   } catch (error) {
+    if(key&&fingerprint&&(isCheckoutBusy(error)||error&&typeof error==='object'&&'code' in error&&error.code==='P2002')){
+      const saved=await Promise.resolve(previous(db)).catch(()=>null);if(saved)return recoverReceipt(saved,fingerprint)
+      return NextResponse.json({error:'This cart action is still being processed. Recover the original key.',code:'bulk_cart_busy'},{status:409})
+    }
     console.error('CartBulk POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
