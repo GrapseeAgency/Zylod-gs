@@ -1,41 +1,6 @@
 'use client'
 
-/**
- * Bulk Order Form — REAL wholesale bulk builder (id: 'bulk-order-form').
- *
- * Every product, variant, tier, and stock number here comes from the real
- * APIs:
- *   - GET /api/products?search=&category=&page=&limit=  (approved+active only;
- *     NOTE the route's filter param is `category` with a category SLUG — there
- *     is no `categoryId` param on this route)
- *   - GET /api/categories
- *
- * Pricing preview uses the canonical client rule (variant priceOverride →
- * covering tier → basePrice) via resolveClientUnitPrice from the cart store.
- *
- * SUBMIT (Task 55-a migration): ONE POST /api/cart/bulk with
- * credentials:'include' — the repaired transactional bulk endpoint (Task
- * 51-d), not the old optimistic addItem-per-line flow. Quantities leave the
- * client as NUMBERS (kg decimals are legal, normalized to 2 dp — no
- * parseInt/string stripping anywhere in the submit path). The endpoint is
- * buyer-only (401 first), rate-limited, re-checks MOQ / maxOrderQty / stock
- * on the MERGED line server-side, merges duplicate (productId, variantId)
- * lines with +=, and re-prices every cart line with the canonical resolver.
- *
- * The response carries REAL per-item outcomes at the TOP level
- * (`results: [{ productId, variantId, status: 'added' | 'merged' |
- * 'rejected', quantity, previousQuantity?, reason?, details? }]` plus a
- * verbatim `message` like "2 added, 1 merged, 1 rejected"). They are rendered
- * honestly per line: added / merged (previous → new) / rejected with the
- * server's own reason. Rejected rows stay in the builder for fixing; rows the
- * server accepted are removed. Toasts fire on real 2xx only; 400/401/4xx
- * surface the verbatim server error; a real 401 raises the sign-in gate
- * (navigate('login') — the same pattern other buyer pages use). After a
- * 2xx with accepted lines the header cart badge is refreshed via
- * syncWithApi(user.id) — the same cart-store mechanism every other
- * cart-touching page relies on.
- */
-
+/** Build a mixed wholesale cart from approved catalog records; a cart action does not place an order. */
 import React, { useState, useMemo, useCallback, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
@@ -43,7 +8,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt as formatPrice} from '@/lib/settlement-display'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
+import {catalogCardTerms,type CatalogCardTerms} from '@/lib/search-listing-terms'
+import {rfqSku} from '@/lib/rfq-offer'
+import {sampleItem} from '@/lib/sample-request-terms'
+import {readBulkWishlistReceipt} from '@/lib/bulk-wishlist-receipt'
 import { useAuthStore } from '@/store/auth-store'
 import { useCartStore, resolveClientUnitPrice, type ClientPriceTier } from '@/store/cart-store'
 import {
@@ -55,15 +26,10 @@ import {
 /* ─── Server limit mirrored from the bulk contract (Zod .max(50)) ─── */
 const BULK_MAX_ITEMS = 50
 
-/** 2-dp normalizer — mirrors roundQty from the bulk endpoint (float drift
- * from decimal typing must never reach the wire or the DB). */
-function roundQty2(q: number): number {
-  return Math.round(q * 100) / 100
-}
-
 /* ─── Real API shapes ─── */
 
 interface ApiVariant {
+  sku:string|null
   id: string
   variantName: string
   variantValue: string
@@ -72,6 +38,7 @@ interface ApiVariant {
 }
 
 interface CatalogProduct {
+  baseUnit:string;bundleSize:number|null;sku:string|null;currency:string;terms:CatalogCardTerms|null
   id: string
   name: string
   slug: string
@@ -97,7 +64,7 @@ function normalizeProduct(raw: Record<string, unknown>): CatalogProduct {
     id: (raw.id as string) ?? '',
     name: (raw.name as string) ?? '',
     slug: (raw.slug as string) ?? '',
-    unit: (raw.unit as string) ?? 'pcs',
+    unit:reviewedPurchaseUnitLabel(raw),baseUnit:typeof raw.unit==='string'?raw.unit:'',bundleSize:typeof raw.bundleSize==='number'?raw.bundleSize:null,sku:typeof raw.sku==='string'?raw.sku:null,currency:typeof raw.currency==='string'?raw.currency:'',terms:catalogCardTerms(raw),
     moq: (raw.moq as number) ?? 1,
     maxOrderQty: (raw.maxOrderQty as number | null) ?? null,
     basePrice: (raw.basePrice as number) ?? 0,
@@ -127,6 +94,7 @@ interface BuildRow {
   /** Raw decimal-safe text of the quantity input (kg lines accept "2.5").
    * The numeric value is parsed on demand — never parseInt-stripped. */
   qtyText: string
+  stale?:boolean
   variantId: string | null
 }
 
@@ -154,14 +122,14 @@ interface OutcomeView {
   reason?: string
 }
 
-function bestTierOf(tiers: ClientPriceTier[]): ClientPriceTier | null {
-  if (tiers.length === 0) return null
-  return tiers.reduce((best, t) => (t.pricePerUnit < best.pricePerUnit ? t : best))
+function reviewedItem(row:BuildRow){
+  const p=row.product,v=row.variantId?p.variants.find(o=>o.id===row.variantId):null
+  if(!p.terms?.available||p.currency!=='BDT'||(p.variants.length&&!v))return null
+  const sku=rfqSku({...p,unit:p.baseUnit},v);return sku?sampleItem(sku,p.variants.length>0):null
 }
 
 export function BulkOrderFormPage() {
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const { syncWithApi } = useCartStore()
   const { user } = useAuthStore()
 
@@ -273,37 +241,21 @@ export function BulkOrderFormPage() {
     setRows((prev) => prev.filter((r) => r.key !== key))
   }, [])
 
-  /** Decimal-safe quantity typing: keep digits and ONE dot ("2.5" stays
-   * "2.5") — mirrors the cart-page handleQtyInput pattern from the kg round.
-   * No parseInt, no Math.floor. */
-  const setRowQtyText = useCallback((key: string, value: string) => {
-    const cleaned = value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
-    setRows((prev) => prev.map((r) => (r.key === key ? { ...r, qtyText: cleaned } : r)))
-  }, [])
-
-  /** On blur: normalize the text to a real 2-dp quantity (≥ MOQ) or reset to
-   * the product MOQ when nothing usable was typed. */
-  const normalizeRowQty = useCallback((key: string) => {
-    setRows((prev) =>
-      prev.map((r) => {
-        if (r.key !== key) return r
-        const parsed = parseFloat(r.qtyText)
-        if (!Number.isFinite(parsed) || parsed <= 0) {
-          return { ...r, qtyText: String(r.product.moq) }
-        }
-        const clamped = Math.max(roundQty2(parsed), r.product.moq)
-        return { ...r, qtyText: String(clamped) }
-      })
-    )
-  }, [])
-
+  const setRowQtyText=useCallback((key:string,value:string)=>setRows(prev=>prev.map(r=>r.key===key?{...r,qtyText:value}:r)),[])
+  const refreshRow=async(row:BuildRow)=>{
+    try{
+      const res=await fetch('/api/products/'+encodeURIComponent(row.product.id),{credentials:'include',cache:'no-store'}),j=await res.json()
+      if(!res.ok||!j?.data||j.data.id!==row.product.id)throw Error()
+      const product=normalizeProduct(j.data);setRows(prev=>prev.map(r=>r.key===row.key?{...r,product,variantId:product.variants.some(v=>v.id===r.variantId)?r.variantId:null,stale:false}:r))
+    }catch{setSubmitError('Current catalog terms could not be loaded. Do not submit this stale line.')}
+  }
   const setRowVariant = useCallback((key: string, variantId: string | null) => {
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, variantId } : r)))
   }, [])
 
   /** Numeric quantity of a row, parsed from its decimal-safe text. */
   const rowQuantity = useCallback((row: BuildRow): number => {
-    return parseFloat(row.qtyText)
+    return exactPurchaseQuantity(row.qtyText)??NaN
   }, [])
 
   /* ─── Canonical pricing per row ─── */
@@ -318,7 +270,7 @@ export function BulkOrderFormPage() {
         priceTiers: row.product.priceTiers,
         quantity: Number.isFinite(quantity) ? quantity : 0,
       })
-      return { unitPrice, totalPrice: unitPrice * quantity }
+      return { unitPrice, totalPrice: Math.round(unitPrice * quantity * 100)/100 }
     },
     [rowQuantity]
   )
@@ -326,7 +278,7 @@ export function BulkOrderFormPage() {
   const rowLimit = useCallback((row: BuildRow) => {
     if (row.variantId) {
       const variant = row.product.variants.find((v) => v.id === row.variantId)
-      if (variant) return variant.stockQuantity
+      if (variant) return Math.min(variant.stockQuantity,row.product.stockQuantity)
     }
     return row.product.stockQuantity
   }, [])
@@ -335,9 +287,13 @@ export function BulkOrderFormPage() {
     (row: BuildRow): string | null => {
       const { product } = row
       const quantity = rowQuantity(row)
-      if (!Number.isFinite(quantity) || quantity <= 0) {
-        return 'Enter a quantity.'
-      }
+      if(row.stale)return 'The reviewed SKU, pack or price changed. Load current terms before resubmitting.'
+      if(!product.terms?.available)return 'The current minimum is unavailable for this purchasing unit.'
+      if(product.variants.length&&!row.variantId)return 'Choose an exact buying option.'
+      if(!reviewedItem(row))return 'The current purchasing basis is unavailable.'
+      if(!Number.isFinite(quantity))return 'Enter a positive quantity with up to two decimal places. Your input has not been changed.'
+      if(quantity>10000)return 'Maximum 10,000 purchasing units per cart line.'
+      if(exactPurchaseQuantity(rowPrice(row).unitPrice)===null)return 'Current BDT unit price unavailable.'
       if (product.maxOrderQty != null && product.moq > product.maxOrderQty) {
         return `Unorderable: MOQ (${product.moq}) is above the max order quantity (${product.maxOrderQty}).`
       }
@@ -353,23 +309,19 @@ export function BulkOrderFormPage() {
       }
       return null
     },
-    [rowQuantity, rowLimit]
+    [rowQuantity, rowLimit,rowPrice]
   )
 
   const { grandTotal, totalUnits, allValid } = useMemo(() => {
     let grandTotal = 0
-    let totalUnits = 0
-    let allValid = rows.length > 0
-    for (const row of rows) {
-      const quantity = rowQuantity(row)
-      if (Number.isFinite(quantity)) {
-        totalUnits += quantity
-        grandTotal += rowPrice(row).totalPrice
-      }
-      if (rowError(row)) allValid = false
+    const groups=new Map<string,number>();let allValid=rows.length>0
+    for(const row of rows){
+      if(rowError(row)){allValid=false;continue}
+      const q=rowQuantity(row);groups.set(row.product.unit,(groups.get(row.product.unit)??0)+Math.round(q*100))
+      grandTotal+=Math.round(rowPrice(row).totalPrice*100)
     }
-    return { grandTotal, totalUnits, allValid }
-  }, [rows, rowPrice, rowError, rowQuantity])
+    return {grandTotal:grandTotal/100,totalUnits:[...groups].map(([unit,small])=>(small/100).toLocaleString('en-BD',{maximumFractionDigits:2})+' '+unit).join(' + '),allValid}
+  },[rows,rowPrice,rowError,rowQuantity])
 
   /* ─── Submit: ONE real POST /api/cart/bulk ─── */
 
@@ -394,7 +346,7 @@ export function BulkOrderFormPage() {
         items: rows.map((row) => ({
           productId: row.product.id,
           variantId: row.variantId ?? null,
-          quantity: roundQty2(rowQuantity(row)),
+          quantity:rowQuantity(row),expectedItem:reviewedItem(row),expectedCurrency:'BDT',expectedUnitPrice:rowPrice(row).unitPrice,
         })),
       }
 
@@ -429,7 +381,9 @@ export function BulkOrderFormPage() {
 
       // 2xx — REAL per-item outcomes (top-level results[] of the bulk
       // contract). Never assume success for any line.
-      const rawResults: BulkResultRaw[] = Array.isArray(body.results) ? body.results : []
+      const checked=readBulkWishlistReceipt(body,payload.items)
+      if(!checked){setSubmitError('The cart response could not be verified. Check your cart before adding again.');return}
+      const rawResults: (BulkResultRaw&{reviewChanged?:boolean})[] = checked.results
       const views: OutcomeView[] = rawResults.map((r) => {
         const row = rows.find(
           (rr) => rr.product.id === r.productId && (rr.variantId ?? null) === (r.variantId ?? null)
@@ -455,7 +409,7 @@ export function BulkOrderFormPage() {
       // Rows the server accepted leave the builder; rejected rows stay so
       // the buyer can fix exactly what failed.
       const rejectedRowKeys = new Set(rejectedViews.map((v) => `${v.productId}::base`))
-      setRows((prev) => prev.filter((r) => rejectedRowKeys.has(r.key)))
+      setRows(prev=>prev.filter(r=>rejectedRowKeys.has(r.key)).map(r=>({...r,stale:rawResults.some(result=>result.productId===r.product.id&&result.variantId===r.variantId&&result.reviewChanged)})))
 
       // Refresh the header cart badge/count from server truth — the same
       // cart-store sync mechanism every other cart-touching page uses.
@@ -485,18 +439,7 @@ export function BulkOrderFormPage() {
     } finally {
       setSubmitting(false)
     }
-  }, [submitting, rows, rowError, rowQuantity, user?.id, syncWithApi, navigate, formatPrice])
-
-  const bestTier = (p: CatalogProduct) => bestTierOf(p.priceTiers)
-  const tierSavings = (p: CatalogProduct) => {
-    const bt = bestTier(p)
-    if (!bt || p.basePrice <= 0 || bt.pricePerUnit >= p.basePrice) return null
-    return {
-      percent: Math.round(((p.basePrice - bt.pricePerUnit) / p.basePrice) * 100),
-      minQty: bt.minQty,
-      price: bt.pricePerUnit,
-    }
-  }
+  }, [submitting, rows, rowError, rowQuantity,rowPrice, user?.id, syncWithApi, navigate])
 
   return (
     <div className="min-h-screen bg-background pb-28 md:pb-10 text-slate-900 dark:text-neutral-100">
@@ -508,7 +451,7 @@ export function BulkOrderFormPage() {
             Bulk Order Builder
           </h1>
           <p className="text-[11px] md:text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-            Mix products into one wholesale order — every line shows unit, MOQ, and volume-tier savings. Decimals allowed for kg lines.
+            Build a cart using exact quantities, options and prices in BDT. Nothing is ordered, paid or reserved here.
           </p>
         </div>
       </header>
@@ -606,8 +549,8 @@ export function BulkOrderFormPage() {
               <>
                 <ul className="divide-y divide-slate-100 dark:divide-neutral-800 max-h-[420px] overflow-y-auto">
                   {catalog.map((p) => {
-                    const savings = tierSavings(p)
-                    const outOfStock = p.stockQuantity <= 0 && p.variants.every((v) => v.stockQuantity <= 0)
+                    const savings = p.terms?.savings
+                    const outOfStock=!p.terms?.available
                     return (
                       <li key={p.id} className="py-3 flex items-center gap-3">
                         <div className="w-14 h-14 rounded-xl bg-slate-100 dark:bg-card shrink-0 overflow-hidden flex items-center justify-center">
@@ -620,13 +563,13 @@ export function BulkOrderFormPage() {
                         <div className="flex-1 min-w-0">
                           <p className="text-xs font-bold text-slate-800 dark:text-neutral-200 line-clamp-1">{p.name}</p>
                           <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-                            {formatPrice(p.basePrice)}/{p.unit} · MOQ {p.moq.toLocaleString()} {p.unit}
+                            {p.terms?.available&&p.terms.min!==null?formatPrice(p.terms.min)+(p.terms.max!==null&&p.terms.max!==p.terms.min?'–'+formatPrice(p.terms.max):'')+'/'+p.unit:'Minimum unavailable'} · MOQ {p.moq.toLocaleString()} {p.unit}
                             {p.variants.length > 0 ? ` · ${p.variants.length} variant${p.variants.length === 1 ? '' : 's'}` : ''}
                           </p>
                           {savings ? (
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 rounded-md px-1.5 py-0.5 mt-1">
                               <Tag className="h-2.5 w-2.5" />
-                              Save {savings.percent}% at {savings.minQty.toLocaleString()}+ {p.unit}
+                              Save {savings.percent}% at {savings.from.toLocaleString()}–{savings.through.toLocaleString()} {p.unit}
                             </span>
                           ) : null}
                         </div>
@@ -635,7 +578,7 @@ export function BulkOrderFormPage() {
                           onClick={() => addRow(p)}
                           disabled={outOfStock}
                           className="min-h-11 px-3 text-xs font-bold rounded-xl shrink-0"
-                          title={outOfStock ? 'Out of stock' : `Add ${p.name} to the bulk list`}
+                          title={outOfStock ? 'Minimum unavailable' : `Add ${p.name} to the bulk list`}
                         >
                           <Plus className="h-4 w-4 mr-1" /> Add
                         </Button>
@@ -777,7 +720,7 @@ export function BulkOrderFormPage() {
               {rows.map((row) => {
                 const { unitPrice, totalPrice } = rowPrice(row)
                 const error = rowError(row)
-                const savings = tierSavings(row.product)
+                const savings = row.product.terms?.savings
                 const variant = row.variantId ? row.product.variants.find((v) => v.id === row.variantId) : null
                 return (
                   <li key={row.key} className="py-3 space-y-2">
@@ -814,12 +757,12 @@ export function BulkOrderFormPage() {
                         aria-label={`Variant for ${row.product.name}`}
                         className="w-full h-11 rounded-xl border border-slate-200 dark:border-neutral-800 bg-slate-50 dark:bg-background px-3 text-xs font-medium text-slate-700 dark:text-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary"
                       >
-                        <option value="">Base product (no variant)</option>
+                        <option value="">Choose a buying option</option>
                         {row.product.variants.map((v) => (
-                          <option key={v.id} value={v.id} disabled={v.stockQuantity <= 0}>
+                          <option key={v.id} value={v.id} disabled={Math.min(v.stockQuantity,row.product.stockQuantity)<row.product.moq}>
                             {v.variantName}: {v.variantValue} — {v.stockQuantity.toLocaleString()} in stock
                             {v.priceOverride != null ? ` @ ${formatPrice(v.priceOverride)}` : ''}
-                            {v.stockQuantity <= 0 ? ' (out of stock)' : ''}
+                            {Math.min(v.stockQuantity,row.product.stockQuantity)<row.product.moq ? ' (minimum unavailable)' : ''}
                           </option>
                         ))}
                       </select>
@@ -841,23 +784,23 @@ export function BulkOrderFormPage() {
                           placeholder={String(row.product.moq)}
                           value={row.qtyText}
                           onChange={(e) => setRowQtyText(row.key, e.target.value)}
-                          onBlur={() => normalizeRowQty(row.key)}
+                          aria-invalid={!!error}
                           aria-label={`Quantity in ${row.product.unit} for ${row.product.name}`}
                           className="h-11 mt-0.5 text-sm font-bold rounded-xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800"
                         />
                       </div>
                       <div className="text-right pb-0.5">
                         <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium">
-                          {formatPrice(unitPrice)}/{row.product.unit}
+                          {error?'—':formatPrice(unitPrice)}/{row.product.unit}
                         </p>
-                        <p className="text-sm font-black text-slate-900 dark:text-neutral-100">{formatPrice(totalPrice)}</p>
+                        <p className="text-sm font-black text-slate-900 dark:text-neutral-100">{error?'—':formatPrice(totalPrice)}</p>
                       </div>
                     </div>
 
                     {/* Volume tier strip — REAL tiers of THIS product */}
-                    {row.product.priceTiers.length > 0 && (
+                    {variant?.priceOverride==null && row.product.priceTiers.length > 0 && (
                       <div className="flex flex-wrap gap-1">
-                        {row.product.priceTiers.slice(0, 3).map((t, i) => {
+                        {row.product.priceTiers.map((t, i) => {
                           const quantity = rowQuantity(row)
                           const active =
                             Number.isFinite(quantity) &&
@@ -877,18 +820,19 @@ export function BulkOrderFormPage() {
                         })}
                         {savings ? (
                           <span className="text-[9px] font-bold rounded-md px-1.5 py-0.5 bg-emerald-50 text-emerald-700">
-                            Save {savings.percent}% at {savings.minQty.toLocaleString()}+ {row.product.unit}
+                            Save {savings.percent}% at {savings.from.toLocaleString()}–{savings.through.toLocaleString()} {row.product.unit}
                           </span>
                         ) : null}
                       </div>
                     )}
 
+                    {row.stale&&<Button type="button" variant="outline" onClick={()=>void refreshRow(row)}>Load current terms</Button>}
                     {error ? (
                       <p className="text-[10px] font-bold text-primary bg-red-50 rounded-md px-2 py-1">{error}</p>
                     ) : null}
                     {variant && variant.priceOverride != null && !error ? (
                       <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                        Variant price: {formatPrice(variant.priceOverride)}/{row.product.unit} (volume tiers don&apos;t apply to variants).
+                        Variant price: {formatPrice(variant.priceOverride)}/{row.product.unit} (this option has an explicit price override).
                       </p>
                     ) : null}
                   </li>
@@ -901,11 +845,11 @@ export function BulkOrderFormPage() {
           <div className="pt-3 border-t border-slate-100 dark:border-neutral-800 space-y-1.5">
             <div className="flex justify-between text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">
               <span>Total quantity</span>
-              <span className="font-bold text-slate-800 dark:text-neutral-200">{totalUnits.toLocaleString()}</span>
+              <span className="font-bold text-slate-800 dark:text-neutral-200">{allValid?totalUnits:'—'}</span>
             </div>
             <div className="flex justify-between items-baseline">
-              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">Grand total</span>
-              <span className="text-lg font-black text-slate-900 dark:text-neutral-100">{formatPrice(grandTotal)}</span>
+              <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">Goods estimate before delivery</span>
+              <span className="text-lg font-black text-slate-900 dark:text-neutral-100">{allValid?formatPrice(grandTotal):'—'}</span>
             </div>
           </div>
 
@@ -941,9 +885,9 @@ export function BulkOrderFormPage() {
           className="lg:hidden fixed inset-x-0 z-40 bg-white dark:bg-gray-900 border-t border-slate-200 dark:border-neutral-800 px-4 py-3 flex items-center justify-between gap-3 bottom-[calc(64px+env(safe-area-inset-bottom))]"
         >
           <div>
-            <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-bold uppercase">Grand total</p>
+            <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-bold uppercase">Goods estimate before delivery</p>
             <p className="text-base font-black text-slate-900 dark:text-neutral-100">
-              {formatPrice(grandTotal)} <span className="text-[10px] font-medium text-slate-400 dark:text-neutral-500 dark:text-neutral-400">· {totalUnits.toLocaleString()} units</span>
+              {allValid?formatPrice(grandTotal):'—'} <span className="text-[10px] font-medium text-slate-400 dark:text-neutral-500 dark:text-neutral-400">· {allValid?totalUnits:'—'}</span>
             </p>
           </div>
           <Button

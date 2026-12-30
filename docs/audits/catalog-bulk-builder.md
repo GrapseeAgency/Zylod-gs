@@ -1,0 +1,10 @@
+# Catalog bulk order builder: exact wholesale merchandise
+
+The catalog-based Bulk Order Builder is a separate buyer entry from Quick Order and the wishlist worksheet. It uses searchable, paginated approved catalog records and the ordinary bulk cart contract. It does not place an order.
+
+- A row retains the buyer's input. Bengali and Latin quantities with up to two fractional places are supported. A third decimal or below-minimum amount blocks submission; leaving the field does not round it or raise it to MOQ.
+- Each product uses its real purchasable unit or bundle. A listing with options requires one exact option; its available quantity is capped by both the option and the parent listing. Aggregate stock split across unavailable options cannot make the MOQ orderable.
+- BDT estimates use the selected option override or the active finite-volume tier; all recorded tier ranges remain visible when applicable. The estimate is before delivery and existing cart lines can receive a different merged-volume price. Quantities are grouped by explicit unit and pack, not added as if packs and kilograms were interchangeable.
+- The server receives the exact reviewed item and BDT price for each line. An option, price or pack change rejects its affected line, while still-valid siblings can succeed. Refresh and review the stale product before explicitly submitting it again.
+
+At exact original production `23ab3305`, Chromium reproduced a two-bundle product labeled as two individual pieces and a typed 2.251 becoming 2.25 on blur. In the corrected 360/1280-pixel builder, catalog search and continuation reached the real fixtures; a below-MOQ 1.25 and third-decimal Bengali input were preserved and blocked. The selected option at 2.25, fourth tier at 8.25 kg, and two 12-piece packs yielded ৳196.37 for the requested merchandise. A 12→24-pack change rejected just that line. The unchanged option and fractional line were added once, then the buyer explicitly reviewed and added the new pack without repeating its siblings. All checks used isolated local records, not live orders or payments.
