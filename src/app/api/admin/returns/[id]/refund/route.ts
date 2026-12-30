@@ -194,7 +194,7 @@ export async function POST(
         data: { status: cents(amount) === cents(txRemaining) ? 'refunded' : 'approved' },
       })
       await tx.auditLogs.create({ data: { actorId: adminId, action: 'refund_recorded', entityType: 'refunds', entityId: created.id, metadata: JSON.stringify({returnNumber:updatedRow.returnNumber,amount:created.amount,method:created.method,reference:created.reference,buyerId:created.buyerId,transferEvidenceId:evidence.id,allocations}) } })
-      await tx.notifications.create({data:{userId:current.buyerId,type:'payment',title:'External refund recorded',body:`A refund of ৳${amount.toLocaleString()} was recorded for ${current.returnNumber}. Verify receipt against transfer reference ${reference}.`,relatedEntityId:current.id}})
+      await tx.notifications.create({data:{userId:current.buyerId,type:'payment',title:'External refund recorded',body:`A refund of ৳${amount.toLocaleString()} was recorded for ${current.returnNumber}. Verify receipt against transfer reference ${reference}.`,relatedEntityId:current.orderId,relatedReturnId:current.id,relatedRefundId:created.id}})
       return { refund: created, updated: updatedRow, evidence }
     })
 

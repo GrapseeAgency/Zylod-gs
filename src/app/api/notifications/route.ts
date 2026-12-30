@@ -1,3 +1,4 @@
+import { resolveReturnRefundTargets } from '@/lib/return-refund-notice'
 import { outcomeView } from '@/lib/rfq-outcomes'
 import { resolveRfqRevisionNoticeTargets } from '@/lib/rfq-revision-notice'
 import { resolveServiceNoticeTargets } from '@/lib/service-notice-target'
@@ -79,7 +80,7 @@ export async function GET(request: NextRequest) {
       db.notifications.count({ where: { userId: auth.user.id, isRead: false } }),
     ])
 
-    const [serviceTargets,rfqRevisionTargets,complaintTargets]=await Promise.all([resolveServiceNoticeTargets(notifications,auth.user),resolveRfqRevisionNoticeTargets(notifications,auth.user.id),resolveComplaintNoticeTargets(notifications,auth.user)])
+    const [refundTargets,serviceTargets,rfqRevisionTargets,complaintTargets]=await Promise.all([resolveReturnRefundTargets(notifications,auth.user.id),resolveServiceNoticeTargets(notifications,auth.user),resolveRfqRevisionNoticeTargets(notifications,auth.user.id),resolveComplaintNoticeTargets(notifications,auth.user)])
     const data = notifications.map(n => ({
       id: n.id,
       type: n.type,
@@ -94,6 +95,7 @@ export async function GET(request: NextRequest) {
       rfqRevisionTarget: rfqRevisionTargets.get(n.id)??null,
       serviceTarget: serviceTargets.get(n.id)??null,
       complaintTarget: complaintTargets.get(n.id)??null,
+      refundTarget: refundTargets.get(n.id)??null,
       actionUrl: null,
       actionLabel: null,
       priority: 'medium',

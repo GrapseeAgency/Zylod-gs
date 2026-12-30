@@ -155,7 +155,7 @@ export async function PATCH(
         }),
       },
       })
-      await tx.notifications.create({data:{userId:row.buyerId,type:'payment',title:action==='approve'?'Return reviewed and approved':'Return rejected',body:action==='approve'?`Return ${row.returnNumber} approved for ৳${row.estimatedRefund.toLocaleString()}. This is not a completed refund.`:`Return ${row.returnNumber} rejected. Review the decision note.`,relatedEntityId:row.id}})
+      await tx.notifications.create({data:{userId:row.buyerId,type:'payment',title:action==='approve'?'Return reviewed and approved':'Return rejected',body:action==='approve'?`Return ${row.returnNumber} approved for ৳${row.estimatedRefund.toLocaleString()}. This is not a completed refund.`:`Return ${row.returnNumber} rejected. Review the decision note.`,relatedEntityId:row.orderId,relatedReturnId:row.id}})
       return row
     })
     if(!updated) return NextResponse.json({error:'Return was already reviewed; reload the current decision'},{status:409})

@@ -1,3 +1,4 @@
+import { resolveReturnRefundTargets } from '@/lib/return-refund-notice'
 import { outcomeView } from '@/lib/rfq-outcomes'
 import { resolveRfqRevisionNoticeTargets } from '@/lib/rfq-revision-notice'
 import { resolveServiceNoticeTargets } from '@/lib/service-notice-target'
@@ -39,7 +40,7 @@ export async function GET(
       })
     }
 
-    const [serviceTargets,rfqRevisionTargets,complaintTargets]=await Promise.all([resolveServiceNoticeTargets([notification],auth.user),resolveRfqRevisionNoticeTargets([notification],auth.user.id),resolveComplaintNoticeTargets([notification],auth.user)])
+    const [refundTargets,serviceTargets,rfqRevisionTargets,complaintTargets]=await Promise.all([resolveReturnRefundTargets([notification],auth.user.id),resolveServiceNoticeTargets([notification],auth.user),resolveRfqRevisionNoticeTargets([notification],auth.user.id),resolveComplaintNoticeTargets([notification],auth.user)])
     return NextResponse.json({
       success: true,
       data: {
@@ -56,6 +57,7 @@ export async function GET(
         rfqRevisionTarget: rfqRevisionTargets.get(notification.id)??null,
         serviceTarget: serviceTargets.get(notification.id)??null,
         complaintTarget: complaintTargets.get(notification.id)??null,
+        refundTarget: refundTargets.get(notification.id)??null,
       },
     })
   } catch (error) {
