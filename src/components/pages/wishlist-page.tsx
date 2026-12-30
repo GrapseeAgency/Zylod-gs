@@ -117,6 +117,7 @@ export function WishlistPage(){
               <p className="text-xs">{label('Minimum','ন্যূনতম')} {p.moq} {unit}{terms.goods!=null?' · '+formatSettlementBdt(terms.goods)+' '+label('before delivery','ডেলিভারি ছাড়া'):''}</p></>:
               <p className="text-sm">{active?label('Minimum unavailable','ন্যূনতম পরিমাণ পাওয়া যাচ্ছে না'):label('Listing unavailable','পণ্যটি পাওয়া যাচ্ছে না')}</p>}
             <div className="flex flex-wrap gap-2 pt-1"><Button size="sm" className="min-h-11 whitespace-normal" disabled={busy||!terms?.available} onClick={()=>void perform('buy',[row])}>{p.requiresVariant?label('Choose options','বিকল্প বেছে নিন'):label('Add minimum to cart','ন্যূনতম পরিমাণ কার্টে যোগ করুন')}</Button>
+              <Button variant="ghost" size="sm" className="min-h-11" onClick={()=>navigate('wishlist-detail',{itemId:id})}>{label('Personal note','ব্যক্তিগত নোট')}</Button>
               <Button variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={()=>void perform('remove',[row])}>{label('Remove','সরান')}</Button></div>
           </div></article>
       })}</div>

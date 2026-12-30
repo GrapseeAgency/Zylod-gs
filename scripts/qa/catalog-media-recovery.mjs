@@ -51,9 +51,16 @@ export async function prepareCatalogMedia({origin,seller,buyer,admin,categoryId}
   await send('/api/wishlist',buyer,{productId:p.id})
   const wishlist=await fetch(origin+'/api/wishlist?limit=20',{headers:{Authorization:'Bearer '+buyer}})
   assert.equal(wishlist.status,200)
-  const saved=(await wishlist.json()).data.find(row=>row.productId===p.id)?.product
+  const savedRow=(await wishlist.json()).data.find(row=>row.productId===p.id)
+  const saved=savedRow?.product
   assert(saved);assert.equal(saved.bundleSize,12);assert.equal(saved.requiresVariant,false)
   assert.deepEqual([saved.purchaseTerms.available,saved.purchaseTerms.min,saved.purchaseTerms.goods],[true,74.5,149])
+  await send('/api/wishlist/'+savedRow.id,buyer,{note:'Keep original recovery bundle'},'PATCH')
+  const detailResponse=await fetch(origin+'/api/wishlist/'+savedRow.id,{headers:{Authorization:'Bearer '+buyer}})
+  assert.equal(detailResponse.status,200)
+  const savedDetail=(await detailResponse.json()).data
+  assert.equal(savedDetail.note,'Keep original recovery bundle')
+  assert.deepEqual([savedDetail.product.bundleSize,savedDetail.product.purchaseTerms.min,savedDetail.product.purchaseTerms.goods],[12,74.5,149])
   const comparisonItem=await send('/api/supplier/products',seller,{name:'Comparison kg '+randomUUID(),description:'Synthetic commercial comparison',categoryId,unit:'kg',moq:8.25,basePrice:10.5,stockQuantity:20,images:[],variants:[],priceTiers:[{minQty:8,maxQty:9,pricePerUnit:4.5}]})
   await send('/api/admin/products',admin,{productId:comparisonItem.id,action:'approve',reason:'Disposable comparison fixture'},'PATCH')
   await verifyComparisonBuying(origin,p.id,comparisonItem.id)

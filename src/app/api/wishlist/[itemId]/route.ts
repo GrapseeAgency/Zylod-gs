@@ -1,3 +1,4 @@
+import { catalogCardTerms } from '@/lib/search-listing-terms'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -20,13 +21,15 @@ export async function GET(
           include: {
             supplier: { select: { id: true, companyName: true, verificationStatus: true, ratingAvg: true } },
             priceTiers: { orderBy: { minQty: 'asc' } },
-            images: { take: 5 },
+            images: { take: 5, orderBy:{sortOrder:"asc"} },
+            variants:{select:{stockQuantity:true,priceOverride:true}},
           }
         }
       }
     })
     if (!item) return NextResponse.json({ error: 'Wishlist item not found' }, { status: 404 })
-    return NextResponse.json({ success: true, data: item })
+    const {variants,...p}=item.product
+    return NextResponse.json({success:true,data:{...item,product:{...p,requiresVariant:variants.length>0,purchaseTerms:p.isActive&&p.isApproved?catalogCardTerms(item.product):null}}})
   } catch (error) {
     console.error('WishlistItem GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -48,10 +51,12 @@ export async function PATCH(
     const { itemId } = await params
     const body = await request.json()
     const { note } = body
+    if(note!==null && typeof note!=='string')return NextResponse.json({error:'Enter a text note or clear it.'},{status:400})
     const item = await db.wishlists.updateMany({
       where: { id: itemId, buyerId: auth.user.id },
       data: { note }
     })
+    if(!item.count)return NextResponse.json({error:"Wishlist item no longer exists"},{status:404})
     return NextResponse.json({ success: true, data: item })
   } catch (error) {
     console.error('WishlistItem PATCH error:', error)
