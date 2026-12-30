@@ -1,5 +1,6 @@
 'use client'
 
+import { catalogCardTerms, type CatalogCardTerms } from '@/lib/search-listing-terms'
 import { useWebLocale } from '@/lib/web-locale'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -44,6 +45,7 @@ interface CategoryProduct {
   supplier_slug: string
   supplier_verified: boolean
   images: { url: string }[]
+  purchaseTerms: CatalogCardTerms|null
   requiresVariant?: boolean
   bundleSize?: number | null
   maxOrderQty: number | null
@@ -71,6 +73,7 @@ function normalizeApiProduct(raw: Record<string, unknown>): CategoryProduct {
     description: (raw.description as string) ?? '',
     base_price: (raw.base_price as number) ?? (raw.basePrice as number) ?? 0,
     moq: (raw.moq as number) ?? 1,
+    purchaseTerms:catalogCardTerms(raw),
     requiresVariant:Array.isArray(raw.variants) && raw.variants.length>0,
     unit: (raw.unit as string) ?? 'piece',
     rating_avg: (raw.rating_avg as number) ?? (raw.ratingAvg as number) ?? 0,
@@ -602,9 +605,9 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
             {visibleProducts.map(product => <ProductCard key={product.id} product={{
               id:product.id,name:product.name,price:product.base_price,moq:product.moq,unit:product.unit,bundleSize:product.bundleSize,
-              stockQuantity:product.stock,minimumUnitPrice:product.requiresVariant ? null : resolveClientUnitPrice({basePrice:product.base_price,priceTiers:product.priceTiers,quantity:product.moq}),
+              stockQuantity:product.stock,purchaseTerms:product.purchaseTerms,
               ratingAvg:product.rating_avg,reviewCount:product.reviewCount,thumbnailUrl:product.images[0]?.url,supplierName:product.supplier_name,supplierVerified:product.supplier_verified,
-            }} action={!product.requiresVariant && product.stock >= product.moq ? <Button variant="outline" className="w-full min-h-11" disabled={addingId!==null} onClick={()=>handleAddToCart(product)} aria-label={t("Add minimum order to cart")+": "+product.name}>
+            }} action={!product.requiresVariant && product.purchaseTerms?.available ? <Button variant="outline" className="w-full min-h-11" disabled={addingId!==null} onClick={()=>handleAddToCart(product)} aria-label={t("Add minimum order to cart")+": "+product.name}>
               <ShoppingCart className="h-4 w-4 shrink-0" aria-hidden/>{t("Add MOQ")}
             </Button>:undefined}/>)}
           </div>

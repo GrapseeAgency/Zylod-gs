@@ -28,3 +28,20 @@ export function searchListingTerms(p:Listing,priceAtMinimum:number) {
   }).sort((a,b)=>a.price-b.price||a.from-b.from)[0] : undefined
   return {available,min,max,savings,goods:available&&!p.variants.length?Math.round(priceAtMinimum*p.moq*100)/100:null}
 }
+
+export type CatalogCardTerms = ReturnType<typeof searchListingTerms>
+
+/** Treat sparse projections and device-local history as unknown, not a current quote. */
+export function catalogCardTerms(raw: unknown):CatalogCardTerms|null {
+  if (!raw || typeof raw!=='object') return null
+  const p=raw as Listing
+  if(typeof p.currency!=='string'||typeof p.basePrice!=='number'||typeof p.unit!=='string'||
+     typeof p.moq!=='number'||typeof p.stockQuantity!=='number'||
+     !(p.bundleSize===null||typeof p.bundleSize==='number')||
+     !(p.maxOrderQty===null||typeof p.maxOrderQty==='number')||
+     !Array.isArray(p.priceTiers)||!Array.isArray(p.variants)||
+     !p.priceTiers.every(t=>t&&Number.isFinite(t.minQty)&&(t.maxQty===null||Number.isFinite(t.maxQty))&&Number.isFinite(t.pricePerUnit))||
+     !p.variants.every(v=>v&&Number.isFinite(v.stockQuantity)&&(v.priceOverride===null||Number.isFinite(v.priceOverride))))return null
+  const covered=p.priceTiers.find(t=>p.moq>=t.minQty&&(t.maxQty===null||p.moq<=t.maxQty))
+  return searchListingTerms(p,covered?.pricePerUnit??p.basePrice)
+}

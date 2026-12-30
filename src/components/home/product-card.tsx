@@ -1,5 +1,6 @@
 'use client'
 
+import type { CatalogCardTerms } from '@/lib/search-listing-terms'
 import { useWebLocale } from '@/lib/web-locale'
 import React, { useEffect, useState } from 'react'
 import { Star, Heart, BadgeCheck, ArrowUpRight, Package } from 'lucide-react'
@@ -16,8 +17,7 @@ export interface HomeProduct {
   unit?: string | null
   bundleSize?: number | null
   stockQuantity?: number | null
-  // Only offer a minimum estimate when variant choices cannot alter the price.
-  minimumUnitPrice?: number | null
+  purchaseTerms?: CatalogCardTerms | null
   ratingAvg?: number | null
   reviewCount?: number | null
   thumbnailUrl?: string | null
@@ -37,10 +37,8 @@ export function ProductCard({ product, action }: { product: HomeProduct; action?
   useEffect(() => { setWished(Boolean(product.isFavorited)) }, [product.id, product.isFavorited])
   useEffect(() => { setImageFailed(false) }, [product.thumbnailUrl])
   const href = '/?page=product-detail&productId=' + encodeURIComponent(product.id)
-  const price = product.minimumUnitPrice ?? product.price
-  const unit = product.bundleSize && product.bundleSize > 1 ? 'bundle' : product.unit
-  const canCalculate = product.minimumUnitPrice != null && unit && product.moq > 0
-  const cannotBuy = product.stockQuantity != null && product.stockQuantity < product.moq
+  const terms=product.purchaseTerms
+  const unit=product.bundleSize && product.bundleSize>1?'bundle':product.unit
   const hasRating = Number(product.ratingAvg) > 0
 
   const toggle = async () => {
@@ -72,16 +70,16 @@ export function ProductCard({ product, action }: { product: HomeProduct; action?
         <div className="p-3 sm:p-4 space-y-2">
           <h3 className="text-[13px] sm:text-sm font-semibold leading-snug min-h-[2.5em]">{product.name}</h3>
           <div className="flex flex-wrap items-baseline gap-x-1 leading-tight">
-            <span className="text-lg font-bold tracking-tight text-primary tabular-nums">{formatPrice(price)}</span>
-            {unit && <span className="text-xs text-muted-foreground">/ {unit}</span>}
+            {terms?.available && terms.min!==null && terms.max!==null ? <>
+              <span className="text-lg font-bold tracking-tight text-primary tabular-nums">{formatPrice(terms.min)}{terms.min!==terms.max && ('–'+formatPrice(terms.max))}</span>
+              {unit && <span className="text-xs text-muted-foreground">/ {unit}</span>}
+            </> : terms ? <span className="text-sm text-muted-foreground">{t("Minimum unavailable")}</span> : null}
           </div>
-          <div className="rounded-lg bg-muted/50 p-2 leading-snug text-xs">
-            <p className="font-semibold text-foreground">{t("Min.")}{" "}{product.moq.toLocaleString()} {unit || 'units'}</p>
-            {product.bundleSize && product.bundleSize > 1 && <p className="text-muted-foreground">{product.bundleSize} {product.unit || 'units'}{" "}{t("per bundle")}</p>}
-            {cannotBuy ? <p className="font-medium text-destructive">{t("Minimum unavailable")}</p> : canCalculate
-              ? <p className="mt-0.5 text-muted-foreground">{formatPrice(price * product.moq)}{" "}{t("min. before delivery")}</p>
-              : <p className="mt-0.5 text-muted-foreground">{t("View buying options")}</p>}
-          </div>
+          {terms && <div className="rounded-lg bg-muted/50 p-2 leading-snug text-xs">
+            {terms && unit && <p className="font-semibold text-foreground">{t("Min.")}{" "}{product.moq.toLocaleString()} {unit}</p>}
+            {terms && product.bundleSize && product.bundleSize>1 && <p className="text-muted-foreground">{product.bundleSize} {product.unit}{" "}{t("per bundle")}</p>}
+            {terms?.goods!=null && <p className="mt-0.5 text-muted-foreground">{formatPrice(terms.goods)}{" "}{t("min. before delivery")}</p>}
+          </div>}
           <div className="text-xs leading-snug text-muted-foreground space-y-1">
             {product.supplierName && <p className="break-words">{product.supplierName}</p>}
             {product.supplierVerified && <p className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400"><BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />{" "}{t("Verified supplier")}</p>}

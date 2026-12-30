@@ -38,6 +38,7 @@ import {
 } from '@/hooks/use-recently-viewed'
 import { useAuthStore } from '@/store/auth-store'
 import { useNavigationStore } from '@/store/navigation-store'
+import type { CatalogCardTerms } from '@/lib/search-listing-terms'
 import { ProductCard } from '@/components/home/product-card'
 import { cn } from '@/lib/utils'
 
@@ -64,10 +65,12 @@ function mapServerRow(row: {
     basePrice: number
     moq: number
     unit: string
+    bundleSize: number|null
+    purchaseTerms: CatalogCardTerms|null
     ratingAvg: number
     reviewCount: number
     thumbnailUrl: string | null
-    supplier: { companyName: string; verificationStatus: string }
+    supplier: { companyName: string; isVerified: boolean }
   }
 }): RecentlyViewedItem {
   const p = row.product
@@ -77,13 +80,13 @@ function mapServerRow(row: {
     price: p.basePrice,
     moq: p.moq,
     unit: p.unit,
+    bundleSize:p.bundleSize,
+    purchaseTerms:p.purchaseTerms,
     ratingAvg: p.ratingAvg,
     reviewCount: p.reviewCount,
     thumbnailUrl: p.thumbnailUrl,
     supplierName: p.supplier?.companyName ?? null,
-    supplierVerified:
-      p.supplier?.verificationStatus === 'approved' ||
-      p.supplier?.verificationStatus === 'verified',
+    supplierVerified:p.supplier?.isVerified===true,
     viewedAt: Date.parse(row.viewedAt) || Date.now(),
   }
 }
@@ -110,6 +113,7 @@ export function RecentlyViewedRail({
   const { items: localItems, clear: clearLocal, remove: removeLocal } = useRecentlyViewed()
 
   // ── Server history (buyers only; null = not loaded yet) ──
+  const [historyBusy,setHistoryBusy]=useState(false)
   const [serverItems, setServerItems] = useState<RecentlyViewedItem[] | null>(null)
 
   useEffect(() => {
@@ -143,44 +147,36 @@ export function RecentlyViewedRail({
   if (visible.length === 0 && hideIfEmpty) return null
 
   const handleClear = async () => {
-    const n = visible.length
-    clearLocal()
-    if (isAuthenticated) {
-      // No productId param → the API clears ALL of the caller's rows.
-      setServerItems([])
-      try {
-        await fetch('/api/products/recently-viewed', {
-          method: 'DELETE',
-          credentials: 'include',
-        })
-      } catch {
-        toast({
-          title: 'Could not clear server history',
-          description: 'Check your connection and try again.',
-          variant: 'destructive',
-        })
-        return
+    if(historyBusy)return
+    setHistoryBusy(true)
+    try {
+      if (isAuthenticated) {
+        const res=await fetch('/api/products/recently-viewed',{method:'DELETE',credentials:'include'})
+        const outcome=await res.json().catch(()=>null)
+        if(!res.ok||outcome?.success!==true)throw Error('History not cleared')
+        setServerItems([])
       }
-    }
-    toast({
-      title: 'History cleared',
-      description: `${n} item${n === 1 ? '' : 's'} removed from Recently Viewed.`,
-    })
+      clearLocal()
+      toast({title:'History cleared'})
+    } catch {
+      toast({title:'Could not clear history',description:'Check your connection and try again.',variant:'destructive'})
+    } finally {setHistoryBusy(false)}
   }
 
   const handleRemove = async (item: RecentlyViewedItem) => {
-    removeLocal(item.id)
-    if (isAuthenticated) {
-      setServerItems((prev) => (prev ? prev.filter((i) => i.id !== item.id) : prev))
-      try {
-        await fetch(`/api/products/recently-viewed?productId=${encodeURIComponent(item.id)}`, {
-          method: 'DELETE',
-          credentials: 'include',
-        })
-      } catch {
-        // Optimistic removal stays; the full page shows server truth on next load.
+    if(historyBusy)return
+    setHistoryBusy(true)
+    try{
+      if(isAuthenticated){
+        const res=await fetch('/api/products/recently-viewed?productId='+encodeURIComponent(item.id),{method:'DELETE',credentials:'include'})
+        const outcome=await res.json().catch(()=>null)
+        if(!res.ok||outcome?.success!==true)throw Error('History not changed')
+        setServerItems(prev=>prev?.filter(i=>i.id!==item.id)??null)
       }
-    }
+      removeLocal(item.id)
+    } catch {
+      toast({title:'Could not remove this item',description:'Check your connection and try again.',variant:'destructive'})
+    } finally {setHistoryBusy(false)}
   }
 
   return (
@@ -212,7 +208,7 @@ export function RecentlyViewedRail({
         <Button
           variant="ghost"
           size="sm"
-          onClick={handleClear}
+          onClick={handleClear} disabled={historyBusy}
           className={cn(
             'h-8 gap-1.5 px-2 text-[12px] font-medium text-gray-500 hover:text-gray-900 dark:text-muted-foreground dark:hover:text-foreground',
             isAuthenticated ? '' : 'ml-auto'
@@ -240,9 +236,9 @@ export function RecentlyViewedRail({
             {/* per-item remove — desktop hover affordance */}
             <button
               type="button"
-              onClick={() => handleRemove(item)}
+              onClick={() => handleRemove(item)} disabled={historyBusy}
               aria-label={`Remove ${item.name} from recently viewed`}
-              className="absolute right-1.5 top-11 hidden h-6 w-6 items-center justify-center rounded-full bg-white/90 text-gray-500 opacity-0 shadow-sm transition-opacity hover:text-gray-900 focus:opacity-100 group-hover:opacity-100 md:flex dark:bg-background/90"
+              className="absolute right-1.5 top-14 flex h-11 w-11 items-center justify-center rounded-full bg-card text-muted-foreground shadow-sm hover:text-foreground focus-visible:outline-2 disabled:opacity-50"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>

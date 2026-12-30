@@ -18,7 +18,7 @@ function localOrigin(url) {
 // The clip is an original synthesized single solid-color frame in WebM/VP9, not external media.
 const clip = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAGyEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggGc7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiEBEAAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODhAJiWgDgkLCBELqBEJqBAlWwhFW5gQESVMNn1HNz0WPAi2PFiAAAAAAAAAABZ8icRaOHRU5DT0RFUkSHj0xhdmMgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuMDQwMDAwMDAwAB9DtnWr54EAo6aBAACAgkmDQgAA8AD2ADgkHBhKAAAwYAAAE+/5AH////V8//8EABxTu2uRu4+zgQC3iveBAfGCAWzwgQM=','base64')
 
-export async function prepareCatalogMedia({origin,seller,admin,categoryId}) {
+export async function prepareCatalogMedia({origin,seller,buyer,admin,categoryId}) {
   origin=localOrigin(origin)
   const root=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP?await realpath(process.env.RUNNER_TEMP):'/tmp'
   const db=await realpath(process.env.DATABASE_URL.slice(5)), dir=await realpath(process.env.PRODUCT_MEDIA_UPLOAD_DIR)
@@ -41,6 +41,12 @@ export async function prepareCatalogMedia({origin,seller,admin,categoryId}) {
   const p=await send('/api/supplier/products',seller,filter)
   proof.id=p.id
   await send('/api/admin/products',admin,{productId:p.id,action:'approve',reason:'Disposable media recovery fixture'},'PATCH')
+  await send('/api/products/recently-viewed',buyer,{productId:p.id})
+  const history=await fetch(origin+'/api/products/recently-viewed?limit=8',{headers:{Authorization:'Bearer '+buyer}})
+  assert.equal(history.status,200)
+  const previous=(await history.json()).data.find(row=>row.product.id===p.id)?.product
+  assert(previous);assert.equal(previous.bundleSize,12);assert.equal(previous.requiresVariant,false)
+  assert.deepEqual([previous.purchaseTerms.available,previous.purchaseTerms.min,previous.purchaseTerms.goods],[true,74.5,149])
   await verifyListingVideoLimit({origin,seller,categoryId})
   await verifyCatalogMedia(origin,proof)
   await writeFile(db+'.catalog-proof.json',JSON.stringify(proof),{flag:'wx',mode:0o600})

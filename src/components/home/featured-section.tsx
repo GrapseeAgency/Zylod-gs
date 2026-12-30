@@ -6,7 +6,7 @@ import { ArrowRight } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { ProductCard, type HomeProduct } from './product-card'
-import { resolveClientUnitPrice } from '@/store/cart-store'
+import { catalogCardTerms } from '@/lib/search-listing-terms'
 
 /* ════════════════════════════════════════════════════════════════════
    Featured Products — REAL marketplace data only.
@@ -53,7 +53,7 @@ function toHomeProduct(p: ApiProduct): HomeProduct {
     unit: p.unit,
     bundleSize: p.bundleSize,
     stockQuantity: p.stockQuantity,
-    minimumUnitPrice: Array.isArray(p.variants) && p.variants.length === 0 && Array.isArray(p.priceTiers) ? resolveClientUnitPrice({basePrice:p.basePrice, priceTiers:p.priceTiers, quantity:p.moq}) : null,
+    purchaseTerms: catalogCardTerms(p),
     ratingAvg: p.ratingAvg,
     reviewCount: p.reviewCount,
     thumbnailUrl: p.thumbnailUrl,

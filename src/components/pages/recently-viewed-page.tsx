@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import type { CatalogCardTerms } from '@/lib/search-listing-terms'
+import { formatSettlementBdt, purchasableUnitLabel } from '@/lib/settlement-display'
 import { useNavigationStore } from '@/store/navigation-store';
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store';
@@ -46,6 +48,8 @@ interface Product {
   weightKg: number | null;
   supplier: { id: string; companyName: string; isVerified: boolean };
   priceTiers: PriceTier[];
+  purchaseTerms?: CatalogCardTerms|null;
+  requiresVariant?: boolean;
 }
 
 interface RecentlyViewedItem {
@@ -57,15 +61,6 @@ interface RecentlyViewedItem {
 interface WishlistRow {
   id: string;
   product: { id: string };
-}
-
-function resolveUnitPrice(p: Product, qty: number): number {
-  const tiers = [...(p.priceTiers || [])].sort((a, b) => a.minQty - b.minQty);
-  let price = p.basePrice;
-  for (const t of tiers) {
-    if (qty >= t.minQty) price = t.pricePerUnit;
-  }
-  return price;
 }
 
 export function RecentlyViewedPage() {
@@ -229,8 +224,10 @@ export function RecentlyViewedPage() {
     }
     // MOQ quantity, tier-resolved unit price — the same pricing rule the PDP
     // applies, so the cart line here can never disagree with the PDP line.
-    const quantity = p.moq || 1;
-    const unitPrice = resolveUnitPrice(p, quantity);
+    if (!p.purchaseTerms?.available||p.purchaseTerms.min===null) return;
+    if (p.requiresVariant!==false) { navigate('product-detail',{productId:p.id});return; }
+    const quantity = p.moq;
+    const unitPrice = p.purchaseTerms.min;
     const cartItem: CartItemData = {
       id: `cart-${p.id}-default-${Date.now()}`,
       productId: p.id,
@@ -261,7 +258,7 @@ export function RecentlyViewedPage() {
       variantPriceOverride: null,
     };
     if (!(await addItem(cartItem))) return;
-    toast({ title: 'Added to Cart', description: `${quantity} ${p.unit} of ${p.name} added` });
+    toast({ title: 'Added to Cart', description: `${quantity} ${purchasableUnitLabel(p.unit,p.bundleSize)} of ${p.name} added` });
   };
 
   const groupItems = () => {
@@ -285,13 +282,6 @@ export function RecentlyViewedPage() {
     });
 
     return Object.entries(groups).filter(([, group]) => group.length > 0);
-  };
-
-  const displayPrice = (p: Product) => {
-    // Task 55-c parity with the PDP: a bundle price is PER BUNDLE — the card
-    // shows the honest per-unit kom-dam figure the PDP shows.
-    const isBundle = p.bundleSize != null && p.bundleSize > 1;
-    return isBundle && p.bundleSize ? p.basePrice / p.bundleSize : p.basePrice;
   };
 
   if (loading) {
@@ -432,12 +422,11 @@ export function RecentlyViewedPage() {
                           </div>
                           <div className="flex items-center justify-between mt-2">
                             <div>
-                              <span className="text-primary font-bold text-sm">
-                                {item.product.currency} {displayPrice(item.product).toFixed(2)}
-                              </span>
-                              <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 ml-1">
-                                / {item.product.unit}{(item.product.bundleSize != null && item.product.bundleSize > 1) ? ` · per ${item.product.unit === 'bundle' ? 'pc' : 'unit'}` : ''}
-                              </span>
+                              {item.product.purchaseTerms?.available && item.product.purchaseTerms.min!==null && item.product.purchaseTerms.max!==null ? <>
+                                <span className="text-primary font-bold text-sm">{formatSettlementBdt(item.product.purchaseTerms.min)}{item.product.purchaseTerms.min!==item.product.purchaseTerms.max&&('–'+formatSettlementBdt(item.product.purchaseTerms.max))}</span>
+                                <span className="text-xs text-muted-foreground ml-1">/ {purchasableUnitLabel(item.product.unit,item.product.bundleSize)}</span>
+                                <p className="text-xs text-muted-foreground">MOQ {item.product.moq} {purchasableUnitLabel(item.product.unit,item.product.bundleSize)}{item.product.purchaseTerms.goods!==null&&(' · '+formatSettlementBdt(item.product.purchaseTerms.goods)+' before delivery')}</p>
+                              </> : <span className="text-xs text-muted-foreground">Minimum unavailable</span>}
                             </div>
                             <div className="flex items-center gap-2">
                               <button
@@ -450,7 +439,8 @@ export function RecentlyViewedPage() {
                               </button>
                               <button
                                 className="p-1.5 bg-primary text-white rounded-full shadow-sm hover:bg-[#A30D25] transition-colors"
-                                aria-label="Add MOQ to cart"
+                                disabled={!item.product.purchaseTerms?.available}
+                                aria-label={item.product.requiresVariant?'Choose buying options':'Add MOQ to cart'}
                                 onClick={(e) => { e.stopPropagation(); addToCart(item); }}
                               >
                                 <ShoppingCart className="w-4 h-4" />

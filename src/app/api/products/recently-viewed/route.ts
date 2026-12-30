@@ -1,3 +1,4 @@
+import { catalogCardTerms } from '@/lib/search-listing-terms'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -47,6 +48,7 @@ function shapeRow(row: {
     bundleSize: number | null
     weightKg: number | null
     supplier: { id: string; companyName: string; verificationStatus: string }
+    variants: { stockQuantity:number; priceOverride:number|null }[]
     priceTiers: { minQty: number; maxQty: number | null; pricePerUnit: number }[]
   }
 }) {
@@ -75,6 +77,8 @@ function shapeRow(row: {
         // same vocabulary the PDP + storefront render: 'approved' == verified
         isVerified: row.product.supplier?.verificationStatus === 'approved',
       },
+      requiresVariant: row.product.variants.length>0,
+      purchaseTerms: catalogCardTerms(row.product),
       priceTiers: row.product.priceTiers.map((t) => ({
         minQty: t.minQty,
         maxQty: t.maxQty,
@@ -99,7 +103,7 @@ export async function GET(request: NextRequest) {
     const cursor = searchParams.get('cursor')
 
     const rows = await db.browsingHistory.findMany({
-      where: { buyerId: auth.user.id },
+      where: { buyerId: auth.user.id,product:{isActive:true,isApproved:true} },
       include: {
         product: {
           select: {
@@ -119,11 +123,12 @@ export async function GET(request: NextRequest) {
             bundleSize: true,
             weightKg: true,
             supplier: { select: { id: true, companyName: true, verificationStatus: true } },
-            priceTiers: { orderBy: { minQty: 'asc' }, take: 3, select: { minQty: true, maxQty: true, pricePerUnit: true } },
+            variants: {select:{stockQuantity:true,priceOverride:true}},
+            priceTiers: { orderBy: { minQty: 'asc' }, select: { minQty: true, maxQty: true, pricePerUnit: true } },
           },
         },
       },
-      orderBy: { viewedAt: 'desc' },
+      orderBy: [{ viewedAt: 'desc' },{id:'desc'}],
       take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     })

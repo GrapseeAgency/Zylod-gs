@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {searchListingTerms} from '../../src/lib/search-listing-terms'
+import {searchListingTerms,catalogCardTerms} from '../../src/lib/search-listing-terms'
 import {useCurrencyStore} from '../../src/store/currency-store'
 
 const base={currency:'BDT',unit:'pcs',bundleSize:12,moq:2,maxOrderQty:null,basePrice:74.5,stockQuantity:12,variants:[],priceTiers:[]}
@@ -21,3 +21,10 @@ assert.equal(searchListingTerms({...base,currency:'USD'},74.5).available,false)
 assert.equal(searchListingTerms({...base,maxOrderQty:1},74.5).available,false)
 assert.equal(searchListingTerms({...base,moq:10001,stockQuantity:10002},74.5).available,false)
 console.log('PASS search listing fractional BDT, exact MOQ goods, reachable tier intervals, option-specific prices and availability')
+
+assert.equal(catalogCardTerms({...base,variants:undefined}),null)
+assert.equal(catalogCardTerms({...base,priceTiers:[null]}),null)
+assert.equal(catalogCardTerms({...base,variants:[{}]}),null)
+assert.deepEqual(catalogCardTerms(optionList),opts)
+const four={...finite,moq:8.25,maxOrderQty:null,stockQuantity:18.5,priceTiers:[[1,2,9],[3,4,8],[5,6,7],[8,9,4.5]].map(([minQty,maxQty,pricePerUnit])=>({minQty,maxQty,pricePerUnit}))}
+assert.equal(catalogCardTerms(four)?.goods,37.13)
