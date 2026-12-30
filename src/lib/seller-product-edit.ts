@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import type { ProductPayload } from './product-contract'
+import { normalizeReviewedPurchaseBasis } from './purchase-basis-precondition'
 import { inventorySteps } from './inventory-quantity-grid'
 import { parseRequestedSku, parseRfqOffer } from './rfq-offer'
 import { parseBasketOffer } from './rfq-basket'
@@ -63,7 +64,11 @@ export async function planSellerProductEdit(tx:Prisma.TransactionClient,current:
     if((!entry.previous||identity(entry.previous)!==identity(entry.input))&&entries.filter(e=>identity(e.input)===identity(entry.input)).length>1)throw new SellerProductEditError('New or renamed variants must have a distinct option and SKU identity.','PRODUCT_VARIANT_DUPLICATE')
   }
   const removed=current.variants.filter(v=>!chosen.has(v.id))
-  const repacked=current.unit!==payload.unit||(current.bundleSize??null)!==(payload.bundleSize??null)
+  // The warehouse epoch tracks actual purchasing-unit changes. A stored one
+  // and an omitted/null pack both mean one base unit at checkout.
+  const previousBasis=normalizeReviewedPurchaseBasis(current)
+  const nextBasis=normalizeReviewedPurchaseBasis({unit:payload.unit,bundleSize:payload.bundleSize??null})
+  const repacked=previousBasis.unit!==nextBasis.unit||previousBasis.bundleSize!==nextBasis.bundleSize
   const changedIdentity=entries.filter(e=>e.previous&&identity(e.previous)!==identity(e.input))
   const structureChanged=removed.length>0||entries.some(e=>!e.previous)||changedIdentity.length>0
   const steps=entries.length?entries.reduce((n,e)=>n+inventorySteps(e.stockQuantity),0):inventorySteps(payload.stockQuantity)
