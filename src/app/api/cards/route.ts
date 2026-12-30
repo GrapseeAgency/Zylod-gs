@@ -1,8 +1,6 @@
-import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
-import { financialAudit, maskAccount } from '@/lib/financial-audit'
 
 export async function GET(request: NextRequest) {
   const auth = await authenticateRequest(request)
@@ -22,17 +20,19 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      enrollment:{available:false,reason:'approved_tokenized_setup_not_configured'},
       data: cards.map((c) => ({
         id: c.id,
-        cardType: c.type === 'debit' ? 'Debit Card' : 'Credit Card',
-        brand: c.cardNetwork || 'Visa',
-        last4: c.accountNumber.slice(-4),
-        holderName: c.holderName || 'Commercial Cardholder',
-        expiry: c.expiry || '12/28',
+        cardType: c.type === 'debit' ? 'Debit Card' : c.type === 'credit' ? 'Credit Card':'Card',
+        brand: c.cardNetwork?.trim() || null,
+        last4: /^[0-9]{4}$/.test(c.accountNumber?.slice(-4)||'')?c.accountNumber.slice(-4):null,
+        holderName: c.holderName?.trim() || null,
+        expiry: c.expiry && /^(0[1-9]|1[0-2])\/\d{2}$/.test(c.expiry) ? c.expiry : null,
+        verification:'not_recorded',usableForCheckout:false,
         isDefault: c.isDefault,
         createdAt: c.createdAt.toISOString(),
       })),
-    })
+    },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
@@ -44,64 +44,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
   }
 
-  const rl = checkRateLimit(request, 'cards-create', 10, 60000)
-
-  if (!rl.ok) return rateLimitResponse(rl)
-
-
-  try {
-    const userId = auth.user.id
-    const body = await request.json()
-    const { cardNumber, holderName, expiry, cardType, brand, isDefault } = body
-
-    if (!cardNumber || !holderName || !expiry) {
-      return NextResponse.json({ error: 'Card number, holder name, and expiry are required' }, { status: 400 })
-    }
-
-    const cleanNumber = String(cardNumber).replace(/\s+/g, '')
-    const last4 = cleanNumber.slice(-4)
-
-    if (isDefault) {
-      await db.paymentMethods.updateMany({
-        where: { userId, type: { in: ['card', 'debit', 'credit'] } },
-        data: { isDefault: false },
-      })
-    }
-
-    const card = await db.paymentMethods.create({
-      data: {
-        userId,
-        type: cardType || 'credit',
-        label: `${brand || 'Visa'} ending in ${last4}`,
-        accountNumber: last4,
-        holderName,
-        expiry,
-        cardNetwork: brand || 'Visa',
-        isDefault: Boolean(isDefault),
-      },
-    })
-
-    await financialAudit({
-      actorId: userId,
-      action: 'financial_method_added',
-      methodId: card.id,
-      summary: { method: 'card', network: card.cardNetwork, accountMasked: maskAccount(card.accountNumber), holderName: card.holderName, isDefault: card.isDefault },
-    })
-
-    return NextResponse.json({
-      success: true,
-      message: 'Card added securely',
-      data: {
-        id: card.id,
-        cardType: card.type,
-        brand: card.cardNetwork,
-        last4: card.accountNumber,
-        holderName: card.holderName,
-        expiry: card.expiry,
-        isDefault: card.isDefault,
-      },
-    })
-  } catch (error) {
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
+  // No provider token or issuer authorization exists on this route. Do not
+  // even open a request body that might contain financial credentials.
+  return NextResponse.json({error:'Approved tokenized card enrollment is not configured.',code:'card_enrollment_unavailable'},
+    {status:503,headers:{'Cache-Control':'private, no-store'}})
 }

@@ -6,11 +6,9 @@ import { financialAudit, maskAccount } from '@/lib/financial-audit'
 
 /**
  * GET /api/payment-methods — list the user's saved payment methods.
- * POST /api/payment-methods — add a method.
+ * POST /api/payment-methods — add an unverified mobile reference only.
  * Body (mobile wallet): { type: 'bKash'|'Nagad'|'Upay'|'Rocket', label, accountNumber }
- * Body (card): { type: 'debit'|'credit', label, accountNumber: last4, holderName, expiry, cardNetwork }
- * Cards are stored locally in Stripe-style tokenized fashion: only the last 4
- * digits, network, and expiry are saved — the raw PAN is never persisted.
+ * A card suffix is not a token. New card enrollment is unavailable.
  */
 export async function GET(request: NextRequest) {
   const auth = await authenticateRequest(request)
@@ -22,7 +20,15 @@ export async function GET(request: NextRequest) {
       where: { userId: auth.user.id },
       orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
     })
-    return NextResponse.json({ success: true, data: methods })
+    // Legacy card references are user-entered metadata, not a provider token.
+    // Some earlier labels can contain unstructured financial text; reconstruct
+    // the display label from the safe suffix rather than forwarding it.
+    const data=methods.map(m=>{
+      if(!['card','debit','credit'].includes(m.type))return m
+      const last4=/^[0-9]{4}$/.test(m.accountNumber?.slice(-4)||'')?m.accountNumber.slice(-4):null
+      return {...m,accountNumber:last4,label:last4?`Saved card •••• ${last4}`:'Saved card reference',verification:'not_recorded',usableForCheckout:false}
+    })
+    return NextResponse.json({success:true,data},{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Payment methods GET error:', error)
     return NextResponse.json({ error: 'Failed to load payment methods' }, { status: 500 })
@@ -39,7 +45,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json()
-    const { type, label, accountNumber, holderName, expiry, cardNetwork } = body
+    const { type, label, accountNumber } = body
 
     const WALLET_TYPES = ['bKash', 'Nagad', 'Upay', 'Rocket']
     const CARD_TYPES = ['debit', 'credit']
@@ -53,17 +59,8 @@ export async function POST(request: NextRequest) {
       if (!label) {
         return NextResponse.json({ error: 'A label is required (e.g. My bKash)' }, { status: 400 })
       }
-    } else if (CARD_TYPES.includes(type)) {
-      const last4 = String(accountNumber || '')
-      if (!/^\d{4}$/.test(last4)) {
-        return NextResponse.json({ error: 'Card must be tokenized — provide the last 4 digits only' }, { status: 400 })
-      }
-      if (expiry && !/^(0[1-9]|1[0-2])\/\d{2}$/.test(String(expiry))) {
-        return NextResponse.json({ error: 'Expiry must be in MM/YY format' }, { status: 400 })
-      }
-      if (!holderName) {
-        return NextResponse.json({ error: 'Cardholder name is required' }, { status: 400 })
-      }
+    } else if (CARD_TYPES.includes(type) || type==='card') {
+      return NextResponse.json({error:'Approved tokenized card enrollment is not configured.',code:'card_enrollment_unavailable'},{status:503})
     } else {
       return NextResponse.json({ error: 'Unsupported payment method type' }, { status: 400 })
     }
@@ -76,9 +73,9 @@ export async function POST(request: NextRequest) {
         type,
         label: label || type,
         accountNumber: String(accountNumber),
-        holderName: holderName || null,
-        expiry: expiry || null,
-        cardNetwork: cardNetwork || null,
+        holderName: null,
+        expiry: null,
+        cardNetwork: null,
         isDefault: isFirst,
       },
     })
