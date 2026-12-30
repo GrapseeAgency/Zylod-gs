@@ -1,0 +1,12 @@
+# Web sample filing: the item the buyer reviewed
+
+This is a bounded, disposable-data verification of the buyer’s web sample-request path with the guarded sample API from [091f7c7](https://github.com/GrapseeAgency/Zylod-gs/commit/091f7c7d2be263a720da4661936c01f2374951a0). It does not certify all purchasing or shipping workflows.
+
+Opening the actual mobile or desktop product page’s sample form reads the buyer-visible listing again, including the current catalog SKU, seller, exact option or explicit listing-level choice, and purchasing unit/pack. New filings send those exact terms alongside the chosen quantity and optional address ID. A known server refusal never becomes a recorded request. The buyer must reload and review before resubmission; a missing previously selected option is never silently replaced. A previously saved request with unknown outcome reuses its original body and key. Old browser attempts with no reviewed item are receipt-recovery only, not permission to create a sample under new terms.
+
+## Evidence
+
+- Actual product page, form, public catalog read and sample handler with fresh SQLite, synthetic buyers, Chromium 152 and repository CSS. English 320/768 and Bengali 360/1440: keyboard-opened form reviewed the selected option, 12-piece pack and catalog SKU. The buyer entered Bengali `১.২৫`. A 12 → 20 repack before submission returned 409, wrote no sample, and left submission blocked. Explicit reload retained the quantity and choice. Confirmation recorded exactly 1.25 bundles of 20 and the chosen option SKU; stock stayed at 42.
+- At 320, the browser lost the response after the server committed. After another repack to 50, retrying the original key/body recovered the original 20-pack receipt without a second request. At 900, a historical unconfirmed attempt without a matching receipt returned 409 with no new row. At 1024, a selected option removed between opening the product and opening the form disabled submission until the buyer explicitly picked another option, with no filing.
+- The tested dialogs fit the viewport; no browser page errors in these cases. Focused TypeScript, ESLint, and `bun scripts/qa/sample-web-review-smoke.mjs` passed. The pure guard covers unsupported/absent basis, duplicate/missing options, plain units and precise historical pack counts.
+- No real requests, dispatches, payments, provider contact, devices, external services or deployment were tested. A sample is a coordination request, not a funded or guaranteed delivery.

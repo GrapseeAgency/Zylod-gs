@@ -1,10 +1,11 @@
 'use client'
 
 import {useCallback,useLayoutEffect,useRef,useSyncExternalStore} from 'react'
+import {parseSampleItem,type SampleItem} from '@/lib/sample-request-terms'
 import {useWebLocale} from '@/lib/web-locale'
 
 export type ServiceRail='sample'|'inspection'
-type SamplePayload={productId:string;quantity:number;variantId?:string;shippingAddressId?:string}
+type SamplePayload={productId:string;quantity:number;variantId?:string;shippingAddressId?:string;expectedItem?:SampleItem}
 type InspectionPayload={orderId:string;inspectorType:'self'|'third_party';note?:string}
 type Payload=SamplePayload|InspectionPayload
 type ReviewedLine={label:string;value:string}
@@ -21,7 +22,11 @@ const stringOptional=(v:unknown)=>v===undefined||nonempty(v)
 function validPayload(rail:ServiceRail,target:string,v:unknown):v is Payload {
   if(!v||typeof v!=='object')return false
   const p=v as Record<string,unknown>
-  if(rail==='sample')return p.productId===target&&typeof p.quantity==='number'&&Number.isFinite(p.quantity)&&p.quantity>=1&&p.quantity<=100&&stringOptional(p.variantId)&&stringOptional(p.shippingAddressId)&&Object.keys(p).every(k=>['productId','quantity','variantId','shippingAddressId'].includes(k))
+  if(rail==='sample'){
+    const expected=p.expectedItem===undefined?null:parseSampleItem(JSON.stringify(p.expectedItem))
+    if(p.expectedItem!==undefined&&(!expected||expected.productId!==target||expected.variantId!==(p.variantId??null)))return false
+    return p.productId===target&&typeof p.quantity==='number'&&Number.isFinite(p.quantity)&&p.quantity>=1&&p.quantity<=100&&stringOptional(p.variantId)&&stringOptional(p.shippingAddressId)&&Object.keys(p).every(k=>['productId','quantity','variantId','shippingAddressId','expectedItem'].includes(k))
+  }
   return p.orderId===target&&(p.inspectorType==='self'||p.inspectorType==='third_party')&&stringOptional(p.note)&&Object.keys(p).every(k=>['orderId','inspectorType','note'].includes(k))
 }
 function loadAttempt(scope:string,rail:ServiceRail,target:string):Snapshot {

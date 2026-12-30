@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react'
 import {useWebLocale} from '@/lib/web-locale'
 import {exactPurchaseQuantity,purchaseQuantityMessage} from '@/lib/purchase-quantity'
-import {isUsableReviewedPurchaseBasis,reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
+import {useReviewedServiceListing,reviewedServiceItem,serviceUnitText} from '@/components/product/use-reviewed-service-item'
 import {useServiceRequestAttempt,ServiceAttemptReview,ServiceReceiptPanel,serviceReceiptFromResponse,type ServiceAttempt,type RecordedServiceReceipt} from '@/components/shared/service-request-attempt'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -55,23 +55,23 @@ function SampleRequestDialogContent({
   onOpenChange,
   productId,
   productName,
-  unit,
-  moq,
-  bundleSize,
-  variants=[],
   selectedVariantId,
   owner,
 }:SampleRequestDialogProps&{owner:string|null}) {
-  const {t}=useWebLocale()
+  const {t,language}=useWebLocale()
   const navigate = useNavigationStore((s) => s.navigate)
   const [quantityText,setQuantityText]=useState("1")
   const quantity=exactPurchaseQuantity(quantityText)
   const validQuantity=quantity!==null&&quantity>=1&&quantity<=100
   const [variantId,setVariantId]=useState("")
-  const basis={unit,bundleSize}
-  const basisUsable=isUsableReviewedPurchaseBasis(basis)
-  const purchasingUnit=t(reviewedPurchaseUnitLabel(basis))
   const isBuyer=!!owner
+  const current=useReviewedServiceListing(open&&isBuyer,productId)
+  const listing=current.listing,variants=listing?.variants??[]
+  const expectedItem=reviewedServiceItem(listing,variantId)
+  const purchasingUnit=expectedItem?serviceUnitText(expectedItem,language==='bn'):null
+  const [stale,setStale]=useState(false)
+  const missingOption=!!variantId&&!!listing&&!variants.some(v=>v.id===variantId)
+  const refreshListing=()=>{setStale(false);setError('');current.reload()}
   const recovery=useServiceRequestAttempt(owner,'sample',productId)
   const [receipt,setReceipt]=useState<RecordedServiceReceipt|null>(null)
   const [addresses, setAddresses] = useState<AddressRow[]>([])
@@ -85,9 +85,9 @@ function SampleRequestDialogContent({
 
   useEffect(()=>{
     if(!open)return
-    setError('');setAddressError('');setQuantityText('1');setExistingSampleId(null);setReceipt(null)
+    setError('');setAddressError('');setQuantityText('1');setExistingSampleId(null);setReceipt(null);setStale(false)
     // Only the actual PDP option chosen by the buyer can be preselected.
-    setVariantId(selectedVariantId&&variants.some(v=>v.id===selectedVariantId)?selectedVariantId:'')
+    setVariantId(selectedVariantId??'')
     setAddresses([]);setAddressId('')
     if(!isBuyer)return
     const controller=new AbortController();setLoadingAddresses(true)
@@ -109,12 +109,18 @@ function SampleRequestDialogContent({
   const send=async(attempt:ServiceAttempt)=>{
     setError('');setExistingSampleId(null);setSubmitting(true)
     try{
-      const res=await fetch('/api/samples',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':attempt.key},body:JSON.stringify(attempt.payload)})
+      const res=await fetch('/api/samples',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':attempt.key},body:JSON.stringify('productId' in attempt.payload&&!attempt.payload.expectedItem?{...attempt.payload,recoverOnly:true}:attempt.payload)})
       const json=await res.json().catch(()=>null)
       const actual=res.ok?serviceReceiptFromResponse(json,'sample'):null
       if(actual)recovery.clear(attempt.key)
       if(!recovery.isCurrent())return
       if(actual){setReceipt(actual);return}
+      if(res.status===409&&json?.code==='sample_item_changed'){
+        recovery.clear(attempt.key);setStale(true);setError(t('The listing changed. Reload it and review the exact sample item before submitting again.'));return
+      }
+      if(res.status===409&&json?.code==='sample_receipt_not_found'){
+        recovery.clear(attempt.key);setStale(true);setError(t('No earlier sample receipt was found. Nothing new was filed. Reload the listing to start a new request.'));return
+      }
       const details=json?.details?Object.values(json.details).flat().join(' '):''
       setError((json?.error||t('Could not verify the request response. Recover the exact earlier request.'))+(details?' — '+details:''))
       if(res.status===409&&typeof json?.sampleId==='string')setExistingSampleId(json.sampleId)
@@ -123,13 +129,14 @@ function SampleRequestDialogContent({
     }finally{if(recovery.isCurrent())setSubmitting(false)}
   }
   const submit=()=>{
-    if(!validQuantity||quantity===null||!isBuyer||!basisUsable||loadingAddresses||recovery.attempt||recovery.needsReview||!recovery.ready)return
+    if(!validQuantity||quantity===null||!isBuyer||!expectedItem||stale||loadingAddresses||recovery.attempt||recovery.needsReview||!recovery.ready)return
     const variant=variants.find(v=>v.id===variantId)
     const address=addresses.find(a=>a.id===addressId)
     if((variantId&&!variant)||(addressId&&!address)){setError(t('Review the current option and address before requesting.'));return}
-    const body={productId,quantity,...(variantId?{variantId}:{}),...(addressId?{shippingAddressId:addressId}:{})}
+    const body={productId,quantity,expectedItem,...(variantId?{variantId}:{}),...(addressId?{shippingAddressId:addressId}:{})}
     const attempt=recovery.reserve(body,[
-      {label:'Product',value:productName},
+      {label:'Product',value:expectedItem.productName},
+      {label:'Listing SKU',value:expectedItem.productSku??t('Not recorded')},
       {label:'Quantity',value:quantity+' '+purchasingUnit},
       {label:'Requested product option',value:variant?variant.variantName+': '+variant.variantValue+(variant.sku?' · '+variant.sku:''):t('Listing-level request (supplier to confirm option)')},
       {label:'Ship to',value:address?address.label+' — '+address.addressLine1+', '+address.city:t('No address attached — agree delivery separately')},
@@ -139,7 +146,7 @@ function SampleRequestDialogContent({
   const discard=()=>{
     recovery.discard();setError('');setExistingSampleId(null);setReceipt(null)
     setQuantityText('1')
-    setVariantId(selectedVariantId&&variants.some(v=>v.id===selectedVariantId)?selectedVariantId:'')
+    setVariantId(selectedVariantId??'');setStale(false);current.reload()
     setAddressId(addresses.find(a=>a.isDefault)?.id??addresses[0]?.id??'')
   }
 
@@ -151,22 +158,28 @@ function SampleRequestDialogContent({
             <PackageOpen className="h-5 w-5 text-primary" /> {t("Request a sample")}
           </DialogTitle>
           <DialogDescription>
-            <span className="font-medium break-words">{productName}</span> · {purchasingUnit}. {t("A sample request is not an order, payment or confirmed delivery. Agree sample and delivery terms with the supplier.")}
+            {!recovery.attempt&&!receipt&&<span className="font-medium break-words">{listing?.name??productName}{purchasingUnit?' · '+purchasingUnit:''}. </span>} {t("A sample request is not an order, payment or confirmed delivery. Agree sample and delivery terms with the supplier.")}
           </DialogDescription>
         </DialogHeader>
         {isBuyer ? (
           <div className="grid gap-3">
-            {receipt?<ServiceReceiptPanel receipt={receipt}/>:recovery.attempt?<ServiceAttemptReview attempt={recovery.attempt} storageError={recovery.storageError}/>:recovery.needsReview?<p role="alert" className="text-sm text-destructive">{t('Earlier recovery details cannot be read. Check request history before you explicitly start another.')}</p>:!basisUsable?<p role="alert" className="text-sm text-destructive">{t('Recorded purchase basis is unavailable. A new sample request cannot be made.')}</p>:<>
+            {receipt?<ServiceReceiptPanel receipt={receipt}/>:recovery.attempt?<ServiceAttemptReview attempt={recovery.attempt} storageError={recovery.storageError}/>:recovery.needsReview?<p role="alert" className="text-sm text-destructive">{t('Earlier recovery details cannot be read. Check request history before you explicitly start another.')}</p>:current.loading?<p role="status">{t('Loading the current listing…')}</p>:!listing||current.error?<div className="space-y-2"><p role="alert" className="text-sm text-destructive">{t('The current SKU and purchasing unit could not be verified. Nothing has been filed.')}</p><Button type="button" variant="outline" onClick={refreshListing} className="min-h-11">{t('Reload listing')}</Button></div>:<>
+            <div className="rounded-lg border p-3 text-sm min-w-0 break-words">
+              <p className="font-medium">{listing.name}</p>
+              <p>{t('Listing SKU')}: <span className="font-mono break-all">{listing.sku??t('Not recorded')}</span></p>
+              {listing.supplierName&&<p>{t('Seller')}: {listing.supplierName}</p>}
+            </div>
             {recovery.storageError&&<p role="status" className="text-sm text-muted-foreground">{t('Could not save recovery details for a reload. Keep this page open to retry.')}</p>}
             <div className="grid gap-1.5">
-              <Label htmlFor="sample-qty">{t('Quantity')} ({purchasingUnit})</Label>
+              <Label htmlFor="sample-qty">{t('Quantity')} {purchasingUnit?'('+purchasingUnit+')':''}</Label>
               <Input id="sample-qty" inputMode="decimal" value={quantityText} onChange={e=>setQuantityText(e.target.value)} className="min-h-11" aria-invalid={!validQuantity} aria-describedby="sample-qty-hint"/>
-              <p id="sample-qty-hint" className="text-xs text-muted-foreground">{t('Bulk MOQ')}: {moq} {purchasingUnit}. {t('Request 1–100 purchasing units with up to two exact decimal places.')}</p>
+              <p id="sample-qty-hint" className="text-xs text-muted-foreground">{listing.moq!==null&&purchasingUnit&&<>{t('Bulk MOQ')}: {listing.moq.toLocaleString(language==='bn'?'bn-BD':'en-BD',{maximumFractionDigits:20})} {purchasingUnit}. </>}{t('Request 1–100 purchasing units with up to two exact decimal places.')}</p>
               {!validQuantity&&<p role="alert" className="text-xs text-destructive">{t(quantity===null?purchaseQuantityMessage:'Sample quantity must be between 1 and 100.')}</p>}
             </div>
-            {variants.length>0&&<div className="grid gap-1.5">
+            {(variants.length>0||missingOption)&&<div className="grid gap-1.5">
               <Label htmlFor="sample-variant">{t('Requested product option')}</Label>
               <select id="sample-variant" value={variantId} onChange={e=>setVariantId(e.target.value)} className="min-h-11 rounded-md border border-input bg-background px-3 text-sm w-full">
+                {missingOption&&<option value={variantId} disabled>{t('Earlier option no longer available. Choose the exact option or a listing-level request.')}</option>}
                 <option value="">{t('Listing-level request (supplier to confirm option)')}</option>
                 {variants.map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue}{v.sku?' · '+v.sku:''}</option>)}
               </select>
@@ -184,6 +197,7 @@ function SampleRequestDialogContent({
             </div>
             </>}
             {error&&<p className="text-sm text-destructive break-words" role="alert">{error}</p>}
+            {stale&&listing&&<Button type="button" variant="outline" onClick={refreshListing} className="min-h-11">{t('Reload listing')}</Button>}
             {(receipt||recovery.attempt||existingSampleId||recovery.needsReview)&&<Button type="button" variant="outline" className="min-h-11" disabled={submitting} onClick={()=>{onOpenChange(false);const id=receipt?.id??existingSampleId;navigate('my-samples',id?{sampleId:id}:{})}}>{t(receipt?'View recorded sample':existingSampleId?'View existing sample':'Review My Samples')}</Button>}
             {!receipt&&(recovery.attempt||recovery.needsReview)&&<Button type="button" variant="ghost" className="min-h-11 whitespace-normal h-auto" disabled={submitting} onClick={discard}>{t('Start a new request instead')}</Button>}
           </div>
@@ -194,7 +208,7 @@ function SampleRequestDialogContent({
         )}
         <DialogFooter>
           <Button variant="outline" className="min-h-11" disabled={submitting} onClick={()=>onOpenChange(false)}>{t(receipt?'Close':'Cancel')}</Button>
-          {!receipt&&<Button onClick={()=>recovery.attempt?void send(recovery.attempt):submit()} className="min-h-11 whitespace-normal h-auto" disabled={submitting||!isBuyer||!recovery.ready||recovery.needsReview||(!recovery.attempt&&(!basisUsable||!validQuantity||loadingAddresses))}>
+          {!receipt&&<Button onClick={()=>recovery.attempt?void send(recovery.attempt):submit()} className="min-h-11 whitespace-normal h-auto" disabled={submitting||!isBuyer||!recovery.ready||recovery.needsReview||(!recovery.attempt&&(!expectedItem||stale||!validQuantity||loadingAddresses))}>
             {submitting?<><Loader2 className="h-4 w-4 mr-1.5 animate-spin"/>{t("Requesting…")}</>:t(recovery.attempt?'Recover previous request':'Request sample')}
           </Button>}
         </DialogFooter>

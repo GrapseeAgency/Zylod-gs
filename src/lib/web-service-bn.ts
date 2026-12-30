@@ -1,4 +1,10 @@
 export const bnServiceMessages:Record<string,string>={
+ "Listing SKU":"পণ্যের এসকেইউ",
+ "Earlier option no longer available. Choose the exact option or a listing-level request.":"আগের বিকল্পটি আর নেই। সঠিক বিকল্প বাছুন বা শুধু পণ্যটির জন্য অনুরোধ করুন।",
+ "No earlier sample receipt was found. Nothing new was filed. Reload the listing to start a new request.":"আগের নমুনার কোনো রসিদ পাওয়া যায়নি। নতুন কিছু নথিভুক্ত হয়নি। নতুন অনুরোধ করতে পণ্যের তথ্য পুনরায় লোড করুন।",
+ "The listing changed. Reload it and review the exact sample item before submitting again.":"পণ্যের তথ্য বদলেছে। আবার জমা দেওয়ার আগে তথ্য পুনরায় লোড করে নমুনার সঠিক পণ্য ও একক মিলিয়ে নিন।",
+ "The current SKU and purchasing unit could not be verified. Nothing has been filed.":"বর্তমান এসকেইউ ও ক্রয়ের একক যাচাই করা যায়নি। কোনো অনুরোধ নথিভুক্ত হয়নি।",
+ "Loading the current listing…":"বর্তমান পণ্যের তথ্য লোড হচ্ছে…",
  "Request a sample":"নমুনার অনুরোধ করুন",
  "Request a sample first":"আগে নমুনা চান",
  "Sample request recorded":"নমুনার অনুরোধ রেকর্ড হয়েছে",
