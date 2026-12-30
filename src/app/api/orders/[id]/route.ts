@@ -1,3 +1,4 @@
+import { originalPickingIdentity, recordedOrderPickingIndex } from '@/lib/order-picking-identity'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { readNegotiatedOrderSource } from '@/lib/rfq-order-provenance'
 import { readOrderReconciliation } from '@/lib/order-financials'
@@ -103,6 +104,7 @@ export async function GET(
     for(const row of confirmed)if(row.entityId&&!confirmedAt.has(row.entityId))confirmedAt.set(row.entityId,row.createdAt.toISOString())
     const financeReconciliation=await readOrderReconciliation(order.id,sellerScope)
     const holds=await db.escrowAccounts.findMany({where:{orderId:order.id,...(sellerScope?{supplierId:sellerScope}:{})},select:{supplierId:true,status:true}})
+    const picking=recordedOrderPickingIndex(order.financialSnapshot)
     const bases = recordedOrderPurchaseBases(order.financialSnapshot)
     const data = {
       ...financeReconciliation,
@@ -183,6 +185,7 @@ export async function GET(
             productId: item.productId,
             quantity: item.quantity,
             purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
+            pickingIdentity:originalPickingIdentity(picking,so,item),
             unitPrice: item.unitPrice,
             totalPrice: item.totalPrice,
             product: item.product,

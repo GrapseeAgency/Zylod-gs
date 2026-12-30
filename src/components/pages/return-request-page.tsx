@@ -1,4 +1,6 @@
 'use client'
+import type {OrderPickingIdentity} from '@/lib/order-picking-identity'
+import {SellerPickingLabel} from '@/components/shared/seller-picking-label'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 
@@ -20,6 +22,7 @@ interface OrderItem {
   quantity: number
   unitPrice: number
   totalPrice: number
+  pickingIdentity?: OrderPickingIdentity|null
   purchaseBasis?: RecordedPurchaseBasis|null
   product: { id: string; name: string; thumbnailUrl: string | null; unit: string; slug: string } | null
   variant: { id: string; variantName: string; variantValue: string } | null
@@ -348,6 +351,7 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
             const isSelected = !!selectedItems[item.id]
             const qty = quantities[item.id] ?? String(Math.min(1, item.quantity))
             const exact = quantityFor(item.id)
+            const identity=item.pickingIdentity, name=identity?.productName??item.product?.name??item.id
             const basis=item.purchaseBasis
             const unit=recordedPurchaseBasisLabel(basis)??t('Original purchasing unit not recorded')
             const orderedQty = item.quantity
@@ -366,14 +370,14 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
                     type="checkbox"
                     checked={isSelected}
                     onChange={() => toggleItem(item.id)}
-                    aria-label={`${t("Select item")}: ${item.product?.name ?? item.id}`}
+                    aria-label={`${t("Select item")}: ${[name,identity?.variantLabel,identity?.variantSku].filter(Boolean).join(' · ')}`}
                     disabled={!paid || submitting}
                     className="size-6 rounded text-primary accent-primary mt-1 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                   />
 
                   <div className="w-16 h-16 rounded-2xl overflow-hidden shrink-0 border border-slate-200 dark:border-neutral-800">
                     {image ? (
-                      <img src={image} alt={item.product?.name || 'Product'} className="w-full h-full object-cover" />
+                      <img src={image} alt="" className="w-full h-full object-cover" />
                     ) : (
                       <div className="flex items-center justify-center bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 w-full h-full">
                         <Package className="h-5 w-5 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
@@ -383,13 +387,9 @@ export function ReturnRequestPage({ pageParams: _pageParams }: { pageParams?: Re
 
                   <div className="flex-1 min-w-0">
                     <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100 line-clamp-2 leading-snug">
-                      {item.product?.name || 'Product'}
+                      {name}
                     </h3>
-                    {item.variant && (
-                      <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                        {item.variant.variantName}: {item.variant.variantValue}
-                      </p>
-                    )}
+                    <SellerPickingLabel identity={identity}/>
                     <div className="flex justify-between items-baseline mt-2">
                       <span className="text-xs font-black text-primary">
                         {formatSettlementBdt(item.unitPrice)}{' '}

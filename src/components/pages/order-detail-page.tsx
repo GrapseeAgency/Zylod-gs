@@ -1,4 +1,6 @@
 'use client'
+import type {OrderPickingIdentity} from '@/lib/order-picking-identity'
+import {SellerPickingLabel} from '@/components/shared/seller-picking-label'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -50,6 +52,7 @@ interface ApiItem {
   unitPrice: number
   totalPrice: number
   product: ApiProduct
+  pickingIdentity?: OrderPickingIdentity|null
   purchaseBasis?: RecordedPurchaseBasis|null
   variant: ApiVariant | null
 }
@@ -779,12 +782,13 @@ function OrderDetailBody({pageParams}:{pageParams:Record<string,string>}) {
                           </div>
                           <div className="flex-1 min-w-0">
                             <h3 className="text-sm font-semibold break-words leading-snug">
-                              {historical?.productName||item.product?.name||'--'}
+                              {historical?.productName||item.pickingIdentity?.productName||item.product?.name||'--'}
                             </h3>
                             <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                              {historical?.variantId?`${historical.variantName}: ${historical.variantValue} · `:item.variant?`${item.variant.variantName}: ${item.variant.variantValue} · `:''}
+                              {historical?.variantId?`${historical.variantName}: ${historical.variantValue} · `:''}
                               {originalUnit?`Original purchasing unit: ${originalUnit}`:'Original purchasing unit not recorded'}
                             </p>
+                            {!historical&&<SellerPickingLabel identity={item.pickingIdentity}/>}
                             <div className="flex flex-wrap items-baseline justify-between gap-1.5 mt-1.5">
                               <span className="text-xs font-black text-primary">
                                 {formatSettlementBdt(item.totalPrice)}{' '}
