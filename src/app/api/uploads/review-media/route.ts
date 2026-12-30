@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { mkdir, writeFile } from 'fs/promises'
-import { randomUUID } from 'crypto'
+import { link, readFile, unlink, writeFile } from 'fs/promises'
+import { createHash, randomUUID } from 'crypto'
 import path from 'path'
+import { writableReviewMediaDirectory } from '@/lib/product-media-storage'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
@@ -58,6 +59,7 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
+    if (size === 0) return NextResponse.json({ error: 'Empty file' }, { status: 400 })
     const max = VIDEO_TYPES.includes(type) ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES
     if (size > max) {
       return NextResponse.json(
@@ -65,14 +67,6 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-
-    const ext = EXT_BY_TYPE[type]
-    const filename = `${randomUUID()}.${ext}`
-    const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), 'public', 'uploads', 'review-media')
-    await mkdir(uploadDir, { recursive: true })
-    await writeFile(path.join(uploadDir, filename), Buffer.from(await file.arrayBuffer()))
-
-    const url = `/uploads/review-media/${filename}`
 
     // Optional: associate with the product being reviewed (audit trail)
     const productId = typeof form?.get('productId') === 'string' ? String(form.get('productId')) : ''
@@ -83,7 +77,37 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ success: true, data: { url, type, size, uploadedBy: auth.user.id } }, { status: 201 })
+    const key = request.headers.get('Idempotency-Key')
+    if (key !== null && (!productId || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(key) || type !== 'image/jpeg')) {
+      return NextResponse.json({ error: 'A named product, generated key and prepared JPEG are required for recoverable photo uploads' }, { status: 400 })
+    }
+    const ext = EXT_BY_TYPE[type]
+    const filename = key
+      ? 'r-' + createHash('sha256').update(JSON.stringify(['review-photo-v1',auth.user.id,productId,key.toLowerCase()])).digest('hex') + '.jpg'
+      : `${randomUUID()}.${ext}`
+    const uploadDir = await writableReviewMediaDirectory()
+    if (!uploadDir) return NextResponse.json({ error: 'Review media storage is unavailable' }, { status: 503 })
+    const bytes = Buffer.from(await file.arrayBuffer())
+    const target = path.join(uploadDir, filename)
+    let replay = false
+    if (key) {
+      // Publish only whole images; retries with identical scope/key cannot create another attachment.
+      const staged = path.join(uploadDir, '.' + randomUUID() + '.pending')
+      await writeFile(staged, bytes, {flag:'wx',mode:0o600})
+      try {
+        try { await link(staged,target) }
+        catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+          if (!(await readFile(target)).equals(bytes))
+            return NextResponse.json({error:'The selected photo differs from its earlier upload',code:'photo_changed'}, {status:409})
+          replay = true
+        }
+      } finally { await unlink(staged) }
+    } else await writeFile(target, bytes, { flag: 'wx' })
+
+    const url = `/uploads/review-media/${filename}`
+
+    return NextResponse.json({ success: true, data: { url, type, size, uploadedBy: auth.user.id, ...(key ? {productId,uploadKey:key.toLowerCase()} : {}) } }, { status: replay ? 200 : 201 })
   } catch (error) {
     console.error('Review media upload error:', error)
     return NextResponse.json({ error: 'Upload failed — please retry' }, { status: 500 })

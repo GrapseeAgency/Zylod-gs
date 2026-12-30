@@ -8,7 +8,14 @@ export type MediaFamily = 'products' | 'videos'
 // Keep existing upload locations and public URLs unchanged, including the
 // historically flat mounted directory for both photo and clip uploads.
 export function productMediaDirectory(family: MediaFamily) {
-  return path.resolve(process.env.PRODUCT_MEDIA_UPLOAD_DIR || path.join(process.cwd(), 'public', 'uploads', family))
+  return publicDirectory(family)
+}
+
+type PublicFamily = MediaFamily | 'review-media'
+const configuredDirectory = (family: PublicFamily) =>
+  family === 'review-media' ? process.env.UPLOAD_DIR : process.env.PRODUCT_MEDIA_UPLOAD_DIR
+function publicDirectory(family: PublicFamily) {
+  return path.resolve(configuredDirectory(family) || path.join(process.cwd(), 'public', 'uploads', family))
 }
 
 type CatalogStorageStatus = 'configured_access_reported' | 'configured_unavailable' | 'default_paths_unverified'
@@ -21,9 +28,12 @@ async function separateFromPrivateStore(dir:string) {
 
 /** Non-mutating access observation. A directory is not proof of a mounted/durable disk. */
 export async function checkPublicCatalogStorage():Promise<CatalogStorageStatus> {
-  if (!process.env.PRODUCT_MEDIA_UPLOAD_DIR) return 'default_paths_unverified'
+  return checkPublicStorage('products')
+}
+async function checkPublicStorage(family: PublicFamily): Promise<CatalogStorageStatus> {
+  if (!configuredDirectory(family)) return 'default_paths_unverified'
   try {
-    const dir=await realpath(productMediaDirectory('products'))
+    const dir=await realpath(publicDirectory(family))
     if (!(await stat(dir)).isDirectory() || !await separateFromPrivateStore(dir)) return 'configured_unavailable'
     await access(dir,constants.R_OK|constants.W_OK|constants.X_OK)
     return 'configured_access_reported'
@@ -31,27 +41,36 @@ export async function checkPublicCatalogStorage():Promise<CatalogStorageStatus> 
 }
 
 export async function writableProductMediaDirectory(family: MediaFamily) {
-  const dir=productMediaDirectory(family)
-  if (process.env.PRODUCT_MEDIA_UPLOAD_DIR) {
-    // An explicitly configured volume belongs to the operator. Do not create
-    // a replacement container directory when the intended mount point is gone.
-    return await checkPublicCatalogStorage()==='configured_access_reported' ? dir : null
-  }
+  return writableDirectory(family)
+}
+export async function writableReviewMediaDirectory() { return writableDirectory('review-media') }
+async function writableDirectory(family: PublicFamily) {
+  const dir=publicDirectory(family)
+  // A missing configured volume must not silently become a new local folder.
+  if (configuredDirectory(family))
+    return await checkPublicStorage(family)==='configured_access_reported' ? dir : null
   await mkdir(dir,{recursive:true})
-  return dir
+  return await separateFromPrivateStore(await realpath(dir)) ? dir : null
 }
 
-const filenamePattern = /^([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\.(png|jpg|webp|mp4|webm)$/
-const types = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm' }
+const filenamePattern = /^([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\.(png|jpg|gif|webp|mp4|webm|mov)$/
+const types = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' }
 const unavailable = () => new Response(null, { status: 404 })
 
 export async function serveProductMedia(request: Request, family: MediaFamily, filename: string) {
-  const ext = filenamePattern.exec(filename)?.[2] as keyof typeof types | undefined
-  if (!ext || (family === 'videos') !== (ext === 'mp4' || ext === 'webm')) return unavailable()
+  return servePublicMedia(request, family, filename)
+}
+export const serveReviewMedia = (request: Request, filename: string) => servePublicMedia(request, 'review-media', filename)
+async function servePublicMedia(request: Request, family: PublicFamily, filename: string) {
+  const legacy = filenamePattern.exec(filename)?.[2]
+  // A reviewed photo may have a deterministic receipt name; catalog names stay unchanged.
+  const keyed = family === 'review-media' ? /^r-[0-9a-f]{64}\.(jpg|png)$/.exec(filename)?.[1] : undefined
+  const ext = (legacy || keyed) as keyof typeof types | undefined
+  if (!ext || (family !== 'review-media' && (ext === 'gif' || ext === 'mov' || (family === 'videos') !== (ext === 'mp4' || ext === 'webm')))) return unavailable()
   let file
   try {
-    const dir = await realpath(productMediaDirectory(family)).catch(error=>{
-      if(process.env.PRODUCT_MEDIA_UPLOAD_DIR) return null
+    const dir = await realpath(publicDirectory(family)).catch(error=>{
+      if(configuredDirectory(family)) return null
       throw error
     })
     if(!dir) return new Response(null,{status:503})
@@ -80,7 +99,7 @@ export async function serveProductMedia(request: Request, family: MediaFamily, f
     return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status, headers })
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    if (code === 'ENOTDIR' && process.env.PRODUCT_MEDIA_UPLOAD_DIR) return new Response(null,{status:503})
+    if (code === 'ENOTDIR' && configuredDirectory(family)) return new Response(null,{status:503})
     if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return unavailable()
     return new Response(null, { status: 503 })
   } finally {
