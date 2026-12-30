@@ -47,6 +47,7 @@ data class RegisterRequest(
     // Mark the channel just verified (otp-verification-page.tsx:122-123).
     val isPhoneVerified: Boolean? = null,
     val isEmailVerified: Boolean? = null,
+    val registrationProof: String? = null,
 )
 
 @Serializable
@@ -56,7 +57,7 @@ data class OtpSendRequest(val phoneOrEmail: String, val purpose: String)
 data class OtpVerifyRequest(val phoneOrEmail: String, val code: String, val purpose: String? = null)
 
 @Serializable
-data class TwoFactorVerifyRequest(val userId: String, val code: String, val method: String = "authenticator")
+data class TwoFactorVerifyRequest(val userId: String, val code: String, val method: String = "authenticator", val challengeToken:String?=null)
 
 @Serializable
 data class ForgotPasswordRequest(val email: String)
@@ -100,6 +101,7 @@ data class LoginResponse(
     val requires2FA: Boolean = false,
     val userId: String? = null,
     val methods: List<String> = emptyList(),
+    val challengeToken: String? = null,
     val hasPhone: Boolean = false,
     val maskedPhone: String? = null,
     val user: AuthUserDto? = null,
@@ -146,6 +148,7 @@ data class OtpVerifyResponse(
     val verified: Boolean = false,
     val token: String? = null,
     val resetToken: String? = null,
+    val registrationProof: String? = null,
     val message: String? = null,
     val user: OtpUserDto? = null,
 )

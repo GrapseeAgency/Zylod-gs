@@ -68,6 +68,10 @@ import com.zylod.wholesale.data.api.ServerConfig
 import com.zylod.wholesale.data.api.toUserProfileSeed
 import com.zylod.wholesale.data.session.ProfileHydrator
 import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.session.PendingNativeAuth
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.ui.platform.testTag
 import com.zylod.wholesale.ui.components.AuthScaffold
 import com.zylod.wholesale.ui.components.ErrorBanner
 import com.zylod.wholesale.ui.components.ZylodButton
@@ -161,31 +165,32 @@ class LoginViewModel(private val appContext: Context) : ViewModel() {
         // t242: proof-of-life at the submit boundary — if this line is absent
         // from logcat, the tap never reached the ViewModel. Presence + length
         // only; the password is NEVER logged.
-        Log.i("ZylodAuth", "login submit emailPresent=${emailOrPhone.isNotBlank()} emailLen=${emailOrPhone.trim().length}")
-        // t280 4-a#6: entry guard — one login POST in flight at a time.
+        // Only one login POST in flight; do not discard an active challenge on a duplicate tap.
         if (_state.value.loading) return
+        PendingNativeAuth.clearChallenge()
+        PendingNativeAuth.clearSuspension()
         if (emailOrPhone.isBlank() || password.isBlank()) {
-            _state.update { it.copy(error = "Please enter your email/phone and password") }
+            _state.update { it.copy(error = "মোবাইল নম্বর বা ইমেইল এবং পাসওয়ার্ড দিন।") }
             return
         }
         val rl = AuthRateLimit.check(appContext)
         if (rl.limited) {
             _state.update {
-                it.copy(rateLimited = true, lockedRemainingMs = rl.remainingMs, error = "Account temporarily locked due to too many failed attempts")
+                it.copy(rateLimited = true, lockedRemainingMs = rl.remainingMs, error = "অতিরিক্ত ব্যর্থ চেষ্টার কারণে সাময়িকভাবে বন্ধ।")
             }
             return
         }
         val s = _state.value
         if (s.showCaptcha) {
-            val parsed = captchaAnswer.trim().toIntOrNull()
+            val parsed = asciiAuthDigits(captchaAnswer.trim()).toIntOrNull()
             when {
                 parsed == null -> {
-                    _state.update { it.copy(error = "Please solve the math verification") }
+                    _state.update { it.copy(error = "নিরাপত্তা যাচাইয়ের উত্তর দিন।") }
                     return
                 }
                 parsed != s.captcha.answer -> {
                     _state.update {
-                        it.copy(error = "Incorrect answer. Please try the new question.", captcha = generateMathCaptcha())
+                        it.copy(error = "উত্তর মেলেনি। নতুন প্রশ্নটির উত্তর দিন।", captcha = generateMathCaptcha())
                     }
                     return
                 }
@@ -197,92 +202,43 @@ class LoginViewModel(private val appContext: Context) : ViewModel() {
             try {
                 val isEmail = emailOrPhone.contains("@")
                 val request = if (isEmail) LoginRequest(email = emailOrPhone.trim(), password = password)
-                else LoginRequest(phone = emailOrPhone.trim(), password = password)
+                else LoginRequest(phone = asciiAuthDigits(emailOrPhone.trim()), password = password)
                 val response = api().login(request)
                 if (!response.isSuccessful) {
                     // t242: parse ONCE (errorBody is single-read) and log the
                     // server-side message at the network boundary.
                     val err = parseErrorBody(response.errorBody())
-                    Log.w("ZylodAuth", "login failed: ${err.error ?: "HTTP ${response.code()}"}")
+                    Log.w("ZylodAuth", "login HTTP ${response.code()}")
                     handleAuthFailure(response.code(), err)
                     _state.update { it.copy(loading = false) }
                     return@launch
                 }
                 val data = response.body() ?: LoginResponse()
-                AuthRateLimit.reset(appContext)
-                if (data.requires2FA && data.userId != null) {
-                    Log.i("ZylodAuth", "login http=${response.code()} tokenStored=false (2FA required)")
-                    _state.update {
-                        it.copy(loading = false, toast = "Security verification required — enter your two-factor code to continue.", twoFactorUserId = data.userId)
+                if (!data.success) { _state.update { it.copy(loading=false,error="প্রবেশ নিশ্চিত করা যায়নি। আবার চেষ্টা করুন।") };return@launch }
+                if (data.requires2FA) {
+                    val uid=data.userId;val challenge=data.challengeToken;val origin=baseUrl
+                    if(uid.isNullOrBlank()||challenge.isNullOrBlank()||origin==null||"authenticator" !in data.methods||!PendingNativeAuth.begin(uid,challenge,origin)){
+                        _state.update {it.copy(loading=false,error="দ্বিতীয় যাচাইয়ের সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।")};return@launch
                     }
+                    AuthRateLimit.reset(appContext)
+                    _state.update {it.copy(loading=false,twoFactorUserId=uid)}
                     return@launch
                 }
+                AuthRateLimit.reset(appContext)
                 val user = data.user
                 val token = data.token
-                if (user != null && token != null) {
-                    completeLogin(token, user, "Welcome back! You have been logged in successfully.")
+                if (user != null && !token.isNullOrBlank() && user.accountStatus=="active") {
+                    completeLogin(token, user, "সফলভাবে প্রবেশ করেছেন।")
                     Log.i("ZylodAuth", "login http=${response.code()} tokenStored=true")
                 } else {
                     Log.i("ZylodAuth", "login http=${response.code()} tokenStored=false")
-                    _state.update { it.copy(loading = false, error = "Login succeeded but no session was returned") }
+                    _state.update { it.copy(loading = false, error = "নিরাপদ সেশন পাওয়া যায়নি। পুনরায় লগইন করুন।") }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                Log.w("ZylodAuth", "login failed: ${e.message}")
-                _state.update { it.copy(loading = false, error = "Network error. Please check your connection and try again.") }
-            }
-        }
-    }
-
-    /**
-     * Quick email sign-in: creates/links a real account on Zylod's own server.
-     * The email is collected in our own dialog (no provider is contacted);
-     * [deriveProviderId] builds the deterministic account-linking key the
-     * backend expects, then the exchange POSTs /api/auth/google|facebook
-     * (social-auth.ts:86-124, mirrored natively).
-     */
-    fun submitSocial(provider: String, email: String, name: String) {
-        if (!email.contains("@")) {
-            _state.update { it.copy(socialLoading = null, error = "Enter your email address to continue") }
-            return
-        }
-        viewModelScope.launch {
-            _state.update { it.copy(socialLoading = provider, error = null) }
-            try {
-                val providerId = deriveProviderId(provider, email)
-                val response = if (provider == "google") {
-                    api().google(GoogleAuthRequest(googleId = providerId, email = email.trim(), name = name.ifBlank { null }))
-                } else {
-                    // Facebook id drops the "fb-" prefix (social-auth.ts:95).
-                    api().facebook(FacebookAuthRequest(facebookId = providerId.removePrefix("fb-"), email = email.trim(), name = name.ifBlank { null }))
-                }
-                if (!response.isSuccessful) {
-                    val err = parseErrorBody(response.errorBody())
-                    if (err.code == "ACCOUNT_SUSPENDED") {
-                        _state.update { it.copy(socialLoading = null, suspended = err.suspension, suspendedEmail = email.trim()) }
-                        return@launch
-                    }
-                    _state.update { it.copy(socialLoading = null, error = err.error ?: "Sign-in failed. Please try again.") }
-                    return@launch
-                }
-                val data = response.body() ?: LoginResponse()
-                if (data.requires2FA && data.userId != null) {
-                    _state.update { it.copy(socialLoading = null, twoFactorUserId = data.userId) }
-                    return@launch
-                }
-                val user = data.user
-                val token = data.token
-                if (user != null && token != null) {
-                    AuthRateLimit.reset(appContext)
-                    completeLogin(token, user, "Signed in with your email.")
-                } else {
-                    _state.update { it.copy(socialLoading = null, error = "Sign-in failed. Please try again.") }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                _state.update { it.copy(socialLoading = null, error = "Sign-in failed. Please try again.") }
+                Log.w("ZylodAuth", "login request did not complete")
+                _state.update { it.copy(loading = false, error = "সংযোগে সমস্যা হয়েছে। নেটওয়ার্ক দেখে আবার চেষ্টা করুন।") }
             }
         }
     }
@@ -309,17 +265,23 @@ class LoginViewModel(private val appContext: Context) : ViewModel() {
                         rateLimited = rl.limited,
                         lockedRemainingMs = rl.remainingMs,
                         attemptsRemaining = rl.attemptsRemaining,
-                        error = err.error ?: "Invalid email/phone or password",
+                        error = "মোবাইল নম্বর, ইমেইল অথবা পাসওয়ার্ড ঠিক নয়।",
                     )
                 }
                 if (rl.limited) {
-                    _state.update { it.copy(error = "Too many failed attempts. Account temporarily locked.") }
+                    _state.update { it.copy(error = "অতিরিক্ত ব্যর্থ চেষ্টা; অ্যাকাউন্ট সাময়িকভাবে বন্ধ।") }
                 }
             }
-            403 -> _state.update { it.copy(suspended = err.suspension) }
+            403 -> {
+                if(err.code=="ACCOUNT_SUSPENDED"){
+                    val details=err.suspension ?: SuspensionDto()
+                    PendingNativeAuth.recordSuspension(err.accountStatus,details)
+                    _state.update {it.copy(suspended=details)}
+                }else _state.update {it.copy(error="এই অ্যাকাউন্টে প্রবেশের অনুমতি নেই। সহায়তা নিন।")}
+            }
             404 -> {
                 AuthRateLimit.recordFailedAttempt(appContext)
-                _state.update { it.copy(error = "No account found with this email/phone") }
+                _state.update { it.copy(error = "মোবাইল নম্বর, ইমেইল অথবা পাসওয়ার্ড ঠিক নয়।") }
             }
             429 -> {
                 val lockedUntil = err.lockedUntil ?: (System.currentTimeMillis() + 60_000L)
@@ -327,16 +289,9 @@ class LoginViewModel(private val appContext: Context) : ViewModel() {
                     it.copy(rateLimited = true, lockedRemainingMs = (lockedUntil - System.currentTimeMillis()).coerceAtLeast(0))
                 }
             }
-            else -> _state.update { it.copy(error = err.error ?: "Something went wrong. Please try again.") }
+            else -> _state.update { it.copy(error = if(err.code=="SECURITY_RECOVERY_REQUIRED")"নিরাপত্তা পুনরুদ্ধারে সহায়তা নিন।" else "প্রবেশ নিশ্চিত হয়নি। পরে আবার চেষ্টা করুন।") }
         }
     }
-}
-
-/** Deterministic provider account id — social-auth.ts deriveProviderId (SHA-256). */
-private fun deriveProviderId(provider: String, email: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(email.lowercase().toByteArray())
-    val hash = digest.joinToString("") { String.format("%02x", it) }
-    return "${if (provider == "google") "g" else "fb"}-${hash.take(24)}"
 }
 
 private class LoginVmFactory(private val context: Context) : ViewModelProvider.Factory {
@@ -353,366 +308,84 @@ fun LoginScreen(
     onRegisterBuyer: () -> Unit,
     onRegisterSupplier: () -> Unit,
     onHelp: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    onOtpLogin: ((String) -> Unit)? = null,
+    returnDestinationLabel: String? = null,
 ) {
-    val context = LocalContext.current
-    val vm: LoginViewModel = viewModel(factory = LoginVmFactory(context.applicationContext))
+    val context=LocalContext.current
+    val vm:LoginViewModel=viewModel(factory=LoginVmFactory(context.applicationContext))
     val state by vm.state.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
-    var showEmailSignIn by remember { mutableStateOf(false) }
-
-    var emailOrPhone by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var showPassword by rememberSaveable { mutableStateOf(false) }
-    var captchaAnswer by rememberSaveable { mutableStateOf("") }
-
-    // Navigate once on session / 2FA / suspension transitions.
-    LaunchedEffect(state.loggedIn) { if (state.loggedIn) onAuthenticated() }
-    LaunchedEffect(state.twoFactorUserId) {
-        state.twoFactorUserId?.let { vm.consumeTwoFactor(); onTwoFactor(it) }
-    }
-    LaunchedEffect(state.suspended) {
-        state.suspended?.let {
-            val email = state.suspendedEmail
-            vm.consumeSuspended()
-            onSuspended(it.reason.orEmpty(), it.reference.orEmpty(), it.suspendedAt.orEmpty(), email)
+    val snackbar=remember{SnackbarHostState()}
+    var identity by rememberSaveable{mutableStateOf("")}
+    var password by remember{mutableStateOf("")} // never in saved instance state
+    var captcha by remember{mutableStateOf("")}
+    var methods by remember{mutableStateOf(false)}
+    var emailMode by rememberSaveable{mutableStateOf(false)}
+    var failure by remember{mutableStateOf(false)}
+    var restoreReviewed by rememberSaveable{returnDestinationLabel?.let{mutableStateOf(false)}?:mutableStateOf(true)}
+    LaunchedEffect(state.loggedIn){if(state.loggedIn){password="";onAuthenticated()}}
+    LaunchedEffect(state.twoFactorUserId){state.twoFactorUserId?.let{password="";vm.consumeTwoFactor();onTwoFactor(it)}}
+    LaunchedEffect(state.suspended){state.suspended?.let{password="";vm.consumeSuspended();onSuspended("","","","")}}
+    LaunchedEffect(state.toast){state.toast?.let{snackbar.showSnackbar(it);vm.consumeToast()}}
+    LaunchedEffect(state.failedAttempts){if(state.failedAttempts>0)failure=true}
+    AuthReferenceFrame(title="লগইন",onBack=onBack,action=if(state.loading)"প্রবেশ করা হচ্ছে…" else "লগইন করুন",
+        enabled=!state.rateLimited,busy=state.loading,onMore={methods=true},snackbar=snackbar,
+        modifier=Modifier.testTag("design-001-login"),
+        onAction={vm.submit(identity,password,captcha)}){
+        AuthReferenceHead("লগইন","আপনার ব্যবসার অ্যাকাউন্টে প্রবেশ করুন")
+        AuthReferenceField(if(emailMode)"ইমেইল" else "মোবাইল নম্বর",identity,{identity=it},if(emailMode)"name@company.com" else "০১XXXXXXXXX","login-identity",
+            enabled=!state.loading&&!state.rateLimited,keyboard=if(emailMode)KeyboardType.Email else KeyboardType.Phone)
+        AuthReferenceField("পাসওয়ার্ড",password,{password=it},"আপনার পাসওয়ার্ড","login-password",enabled=!state.loading&&!state.rateLimited,password=true)
+        if(state.showCaptcha&&!state.rateLimited){
+            AuthReferenceField("নিরাপত্তা যাচাই: "+state.captcha.question,captcha,{captcha=asciiAuthDigits(it).filter(Char::isDigit)},"উত্তর","login-captcha",keyboard=KeyboardType.Number)
+            AuthReferenceLink("নতুন প্রশ্ন",{vm.refreshCaptcha();captcha=""})
         }
+        if(state.rateLimited)LockoutBanner(state.lockedRemainingMs){vm.refreshLockout(AuthRateLimit.check(context))}
+        state.error?.let{AuthReferenceStatus(it)}
+        if(state.failedAttempts>0&&!state.rateLimited)Text("অবশিষ্ট চেষ্টা: "+bnAuthDigits(state.attemptsRemaining.toString()),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        AuthReferenceLink("পাসওয়ার্ড ভুলে গেছেন?",onForgotPassword)
+        AuthReferenceLink("নতুন অ্যাকাউন্ট খুলুন",onRegisterBuyer)
     }
-    LaunchedEffect(state.toast) {
-        state.toast?.let { snackbar.showSnackbar(it); vm.consumeToast() }
-    }
-    // t242: login failures must never be silent — ZylodButton forces
-    // `enabled && !loading`, so a tap on a stuck/loading button no-ops
-    // without any visual feedback. Every submit() failure path already
-    // sets state.error (inline ErrorBanner); the same message now also
-    // surfaces on the screen's SnackbarHost.
-    LaunchedEffect(state.error) {
-        state.error?.let { snackbar.showSnackbar(it) }
-    }
-    // t229h: the lockout countdown MOVED into [LockoutBanner]. The former
-    // screen-level ticker decremented a local variable nobody rendered —
-    // the banner showed the ViewModel's frozen lockedRemainingMs for the
-    // whole lock duration ("try again in 60 seconds" never counted down).
-    // The banner now owns a tick scoped to itself: 1 Hz recomposition touches
-    // only that Surface, and the expiry re-check contract is preserved.
-
-    ZylodEntrance {
-        AuthScaffold(title = "Zylod", onBack = null, snackbarHostState = snackbar) {
-            Spacer(Modifier.height(24.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Text("Zylod", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                Text(
-                    "Efficient B2B Sourcing Starts Here",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-            Spacer(Modifier.height(28.dp))
-
-            // Buyer / Supplier tabs — t209: the web renders these as REAL
-            // buttons that toggle activeTab (login-page.tsx:388-429 — visual
-            // only, neither tab changes the login endpoint); the native port
-            // shipped them as STATIC labels, so tapping "Supplier" did
-            // nothing. Now the tap toggles the highlight (same visual-only
-            // contract as the web).
-            var activeLoginTab by rememberSaveable { mutableStateOf(0) }
-            Row(
-                Modifier
-                    .fillMaxWidth(0.7f)
-                    .align(Alignment.CenterHorizontally),
-            ) {
-                listOf("Buyer", "Supplier").forEachIndexed { index, label ->
-                    val selected = index == activeLoginTab
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { activeLoginTab = index },
-                    ) {
-                        Text(
-                            label,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
-                        )
+    if(methods){
+        var selected by remember{mutableStateOf(if(emailMode)"email" else "password")}
+        AlertDialog(onDismissRequest={methods=false},title={Text("অন্যভাবে লগইন")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                for((key,title) in listOf("password" to "মোবাইল ও পাসওয়ার্ড","email" to "ইমেইল ও পাসওয়ার্ড","otp" to "ফোন ওটিপি")){
+                    val supported=key!="otp"||onOtpLogin!=null
+                    Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(enabled=supported){selected=key}){
+                        RadioButton(selected=selected==key,onClick={selected=key},enabled=supported)
+                        Column{Text(title);if(!supported)Text("সক্রিয় যাচাই সেবা প্রয়োজন।",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                     }
                 }
+                returnDestinationLabel?.let{Text("সংরক্ষিত গন্তব্য: "+it,style=MaterialTheme.typography.bodySmall)}
+                AuthReferenceLink("বিক্রেতা নিবন্ধন",{methods=false;onRegisterSupplier()})
+                AuthReferenceLink("সহায়তা",{methods=false;onHelp()})
             }
-            Spacer(Modifier.height(24.dp))
-
-            ZylodTextField(
-                value = emailOrPhone,
-                onValueChange = { emailOrPhone = it },
-                label = "Email or Phone Number",
-                placeholder = "name@company.com",
-                leadingIcon = Icons.Outlined.Mail,
-                keyboardType = KeyboardType.Email,
-                enabled = !state.loading && !state.rateLimited,
-            )
-            Spacer(Modifier.height(14.dp))
-            ZylodTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = "Password",
-                placeholder = "Enter your password",
-                leadingIcon = Icons.Outlined.Lock,
-                keyboardType = KeyboardType.Password,
-                enabled = !state.loading && !state.rateLimited,
-                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                trailing = {
-                    IconButton(onClick = { showPassword = !showPassword }) {
-                        Icon(
-                            if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            if (showPassword) "Hide password" else "Show password",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                },
-            )
-
-            if (state.rateLimited) {
-                Spacer(Modifier.height(14.dp))
-                LockoutBanner(
-                    initialRemainingMs = state.lockedRemainingMs,
-                    onExpired = { vm.refreshLockout(AuthRateLimit.check(context)) },
-                )
-            }
-
-            state.error?.let {
-                Spacer(Modifier.height(14.dp))
-                ErrorBanner(it)
-            }
-
-            if (state.failedAttempts > 0 && !state.rateLimited) {
-                Text(
-                    "${state.attemptsRemaining} attempt${if (state.attemptsRemaining != 1) "s" else ""} remaining before lockout",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-
-            // Math CAPTCHA — shown after 2 failed attempts (web parity).
-            if (state.showCaptcha && !state.rateLimited) {
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Icon(Icons.Outlined.Security, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(state.captcha.question, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.width(8.dp))
-                        Text("=", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(8.dp))
-                        // t178-a: weighted width (was 130.dp fixed) — the captcha row
-                        // sums to ~300dp and overflows on 320dp screens (only ~256dp
-                        // available after AuthScaffold + Surface padding). weight(1f)
-                        // lets the answer field shrink on narrow phones while the
-                        // Refresh button stays anchored to the end.
-                        ZylodTextField(
-                            value = captchaAnswer,
-                            onValueChange = { captchaAnswer = it.filter(Char::isDigit) },
-                            label = "Answer",
-                            modifier = Modifier.weight(1f).widthIn(max = 140.dp),
-                            keyboardType = KeyboardType.Number,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        TextButton(onClick = { vm.refreshCaptcha(); captchaAnswer = "" }) {
-                            Text("Refresh", fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
-                Text(
-                    "Forgot Password?",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable(onClick = onForgotPassword),
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            ZylodButton(
-                text = if (state.loading) "Logging in..." else "Login",
-                onClick = { vm.submit(emailOrPhone, password, captchaAnswer) },
-                enabled = !state.rateLimited,
-                loading = state.loading,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(24.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
-                Text(
-                    "OR",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                )
-                HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
-            }
-
-            Spacer(Modifier.height(16.dp))
-            ZylodButton(
-                text = "Continue with Email",
-                onClick = { showEmailSignIn = true },
-                variant = ZylodButtonVariant.OUTLINED,
-                height = 46.dp,
-                loading = state.socialLoading != null,
-                enabled = state.socialLoading == null,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(24.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Row {
-                    Text("New to Zylod? ", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        "Register as Buyer",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable(onClick = onRegisterBuyer),
-                    )
-                }
-                Text(
-                    "Become a Supplier",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .clickable(onClick = onRegisterSupplier),
-                )
-                Text(
-                    "Need help logging in?",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .padding(top = 12.dp)
-                        .clickable { onHelp() },
-                )
-            }
-        }
+        },confirmButton={TextButton(onClick={
+            methods=false
+            if(selected=="otp") {
+                val target=asciiAuthDigits(identity.trim())
+                if(target.isNotBlank())onOtpLogin?.invoke(target)
+            }else{emailMode=selected=="email";identity=""}
+        },enabled=selected!="otp"||onOtpLogin!=null&&identity.isNotBlank()){Text("নির্বাচন করুন")}},dismissButton={TextButton(onClick={methods=false}){Text("ফিরে যান")}})
     }
-
-    if (showEmailSignIn) {
-        SocialConsentDialog(
-            onDismiss = { showEmailSignIn = false },
-            onConfirm = { email, name ->
-                showEmailSignIn = false
-                // "google" selects the /api/auth/google exchange path — the
-                // account create/link endpoint + "g-" linking key the backend
-                // expects. No Google service is involved.
-                vm.submitSocial("google", email, name)
-            },
-        )
+    if(failure&&!state.rateLimited&&state.error!=null){
+        AlertDialog(onDismissRequest={failure=false},title={Text("লগইন ব্যর্থ")},text={Column{Text(state.error.orEmpty());AuthReferenceLink("পাসওয়ার্ড পুনরুদ্ধার",{failure=false;onForgotPassword()})}},
+            confirmButton={TextButton(onClick={failure=false}){Text("ফিরে যান")}})
+    }
+    if(returnDestinationLabel!=null&&!restoreReviewed){
+        AlertDialog(onDismissRequest={restoreReviewed=true},title={Text("সেশন ফিরে পাওয়া")},text={Text("সংরক্ষিত গন্তব্য: "+returnDestinationLabel+"। যাচাই সম্পন্ন হলে আগের অনুরোধে ফিরবেন।")},
+            confirmButton={TextButton(onClick={restoreReviewed=true}){Text("পর্যালোচনা শেষ")}})
     }
 }
 
-private fun formatCountdown(ms: Long): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0)
-    // t277-1b: Locale.US — default-locale %d renders non-Latin digits on bn devices.
-    return String.format(java.util.Locale.US, "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
-}
-
-/**
- * t229h: the lockout banner OWNS its countdown. The screen-level ticker that
- * used to run in [LoginScreen] decremented a local variable no composable
- * read, so the visible "try again in MM:SS" text was frozen at the
- * ViewModel's snapshot for the entire lock. This composable holds a local
- * 1 Hz tick keyed on the initial remaining time - only this Surface
- * recomposes while counting - and fires [onExpired] once when the lock
- * window elapses (same refresh contract as the deleted screen-level ticker).
- */
 @Composable
-private fun LockoutBanner(initialRemainingMs: Long, onExpired: () -> Unit) {
-    var remaining by remember(initialRemainingMs) { mutableStateOf(initialRemainingMs) }
-    LaunchedEffect(initialRemainingMs) {
-        if (initialRemainingMs <= 0L) return@LaunchedEffect
-        var left = initialRemainingMs
-        while (left > 0L) {
-            delay(1000)
-            left = (left - 1000L).coerceAtLeast(0L)
-            remaining = left
-        }
+private fun LockoutBanner(initialRemainingMs:Long,onExpired:()->Unit){
+    var remaining by remember(initialRemainingMs){mutableStateOf(initialRemainingMs)}
+    LaunchedEffect(initialRemainingMs){
+        if(initialRemainingMs<=0)return@LaunchedEffect
+        while(remaining>0){delay(1000);remaining=(remaining-1000).coerceAtLeast(0)}
         onExpired()
     }
-    Surface(
-        color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
-        shape = MaterialTheme.shapes.medium,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Security, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("Account Temporarily Locked", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
-                Text(
-                    "Too many failed login attempts. Please try again in " + formatCountdown(remaining),
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SocialConsentDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (email: String, name: String) -> Unit,
-) {
-    var email by rememberSaveable { mutableStateOf("") }
-    var name by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                "Sign in with your email",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        },
-        text = {
-            Column {
-                Text(
-                    // t284: round-8 VLM audit read the old "signs you in on
-                    // Zylod's own server" phrasing as dev-facing copy.
-                    "Enter your email to create or access your Zylod account. " +
-                        "This uses your Zylod account directly — no Google or Facebook sign-in involved.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                ZylodTextField(value = email, onValueChange = { email = it }, label = "Email address", keyboardType = KeyboardType.Email)
-                Spacer(Modifier.height(10.dp))
-                ZylodTextField(value = name, onValueChange = { name = it }, label = "Display name (optional)")
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(email.trim(), name.trim()) }, enabled = email.contains("@")) {
-                Text("Continue", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        shape = RoundedCornerShape(14.dp),
-    )
+    AuthReferenceStatus("সাময়িকভাবে বন্ধ। "+bnAuthDigits(((remaining+999)/1000).toString())+" সেকেন্ড পরে আবার চেষ্টা করুন।")
 }

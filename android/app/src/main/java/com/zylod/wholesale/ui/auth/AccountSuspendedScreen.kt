@@ -1,116 +1,64 @@
 package com.zylod.wholesale.ui.auth
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Block
-import com.zylod.wholesale.ui.icons.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.outlined.GppBad
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zylod.wholesale.ui.components.AuthScaffold
-import com.zylod.wholesale.ui.components.ZylodButton
-import com.zylod.wholesale.ui.components.ZylodEntrance
 import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.session.PendingNativeAuth
+import com.zylod.wholesale.ui.icons.Icon
 
-/**
- * Compact native account-suspended screen (spec §10 "recommended: native
- * account-suspended (login branch renders it)"). Renders the suspension
- * details from the 403 ACCOUNT_SUSPENDED branch and offers sign-out.
- */
+/** Only the actual login rejection can populate suspension evidence.
+ * Arguments remain for existing route ownership but never assert status. */
 @Composable
-fun AccountSuspendedScreen(
-    email: String,
-    reason: String,
-    reference: String,
-    suspendedAt: String,
-    onSignOut: () -> Unit,
-) {
-    ZylodEntrance {
-        AuthScaffold(title = "Zylod", onBack = null) {
-            Spacer(Modifier.height(32.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Surface(
-                    shape = androidx.compose.foundation.shape.CircleShape,
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
-                ) {
-                    Icon(
-                        Icons.Outlined.Block,
-                        null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .padding(26.dp)
-                            .size(38.dp),
-                    )
-                }
-                Text(
-                    "Account Suspended",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 16.dp),
-                )
-                if (email.isNotBlank()) {
-                    Text(email, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                }
+fun AccountSuspendedScreen(email:String,reason:String,reference:String,suspendedAt:String,onSignOut:()->Unit,onSupport:(()->Unit)?=null) {
+    val proof=remember{PendingNativeAuth.currentSuspension()}
+    var details by remember{mutableStateOf(false)}
+    val close={PendingNativeAuth.clearSuspension();PendingNativeAuth.clearChallenge();if(proof!=null)SessionManager.clear();onSignOut()}
+    AuthReferenceFrame(title="অ্যাকাউন্ট স্থগিত",onBack=close,action=if(onSupport!=null)"সহায়তা নিন" else "লগইনে ফিরুন",onAction=onSupport?:close,
+        modifier=Modifier.testTag("design-009-account-status"),onMore=if(proof!=null){{details=true}}else null){
+        Column(Modifier.fillMaxWidth().padding(top=18.dp,bottom=10.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Surface(shape=RoundedCornerShape(22.dp),color=MaterialTheme.colorScheme.errorContainer){
+                Icon(Icons.Outlined.GppBad,null,Modifier.padding(24.dp).size(32.dp),tint=MaterialTheme.colorScheme.error)
             }
-
-            Spacer(Modifier.height(24.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    SuspendedRow("Reason", reason.ifBlank { "Your account activity requires a manual review by our security compliance team." })
-                    SuspendedRow("Reference", reference.ifBlank { "—" })
-                    if (suspendedAt.isNotBlank()) SuspendedRow("Suspended at", suspendedAt)
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Text(
-                "This account is not currently active. If you believe this is a mistake, contact Zylod support with the reference above.",
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(Modifier.height(28.dp))
-            ZylodButton(
-                text = "Sign out",
-                onClick = {
-                    SessionManager.clear()
-                    onSignOut()
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Text(if(proof!=null)"এই অ্যাকাউন্টে আপাতত প্রবেশ করা যাচ্ছে না" else "অ্যাকাউন্টের বর্তমান অবস্থা যাচাই করা যায়নি",fontSize=20.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)
         }
+        OutlinedCard(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                StatusRow("অ্যাকাউন্টের অবস্থা",when(proof?.status){"suspended"->"স্থগিত";"banned"->"নিষিদ্ধ";else->"নিশ্চিত তথ্য নেই"})
+                HorizontalDivider()
+                StatusRow("পরবর্তী পদক্ষেপ","সহায়তা দলে যোগাযোগ করুন")
+                if(proof!=null){
+                    HorizontalDivider()
+                    StatusRow("সার্ভারের রেফারেন্স",proof.details.reference?.takeIf(String::isNotBlank)?:"তথ্য নেই")
+                }
+            }
+        }
+        if(proof!=null)AuthReferenceLink("স্থগিত হওয়ার তথ্য",{details=true})
+        AuthReferenceLink("লগইনে ফিরে যান",close)
+    }
+    if(details&&proof!=null){
+        AlertDialog(onDismissRequest={details=false},title={Text("স্থগিত হওয়ার তথ্য")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("রেফারেন্স: "+(proof.details.reference?.takeIf(String::isNotBlank)?:"তথ্য নেই"))
+            Text("কারণ: "+(proof.details.reason?.takeIf(String::isNotBlank)?:"প্রকাশযোগ্য তথ্য নেই"))
+            proof.details.suspendedAt?.let{Text("সার্ভারের সময়: "+it)}
+            Text("পুনর্বিবেচনার জন্য সহায়তা দলে আবেদন করুন।")
+        }},confirmButton={TextButton(onClick={details=false;if(onSupport!=null)onSupport()}){Text(if(onSupport!=null)"সহায়তা নিন" else "ফিরে যান")}},dismissButton={TextButton(onClick={details=false}){Text("ফিরে যান")}})
     }
 }
-
-@Composable
-private fun SuspendedRow(label: String, value: String) {
-    Row(Modifier.padding(vertical = 6.dp)) {
-        Text(
-            label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(92.dp),
-        )
-        Text(value, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+@Composable private fun StatusRow(label:String,value:String){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.Top){
+        Text(label,Modifier.weight(1f),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value,Modifier.weight(1f),fontSize=13.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.End)
     }
 }
