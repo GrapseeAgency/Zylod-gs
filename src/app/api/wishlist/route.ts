@@ -1,3 +1,4 @@
+import { catalogCardTerms } from '@/lib/search-listing-terms'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -13,10 +14,16 @@ export async function GET(request: NextRequest) {
     const userId = auth.user.id
     const { searchParams } = new URL(request.url)
     const cursor = searchParams.get('cursor')
-    const limit = Math.min(parseInt(searchParams.get('limit') || '20'), 50)
+    const requested = Number(searchParams.get('limit') || '20')
+    const limit = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested,50) : 20
+    // Keep id-only cursors for previous clients. The timestamp+id form survives
+    // deletion of the anchor while a buyer manages a long shortlist.
+    const rawBefore = searchParams.get('before')
+    const before = rawBefore ? new Date(rawBefore) : null
+    if(before && (!cursor || !Number.isFinite(before.getTime())))return NextResponse.json({error:'Invalid position'},{status:400})
 
     const items = await db.wishlists.findMany({
-      where: { buyerId: userId },
+      where: { buyerId: userId, ...(before && cursor ? {OR:[{createdAt:{lt:before}},{createdAt:before,id:{lt:cursor}}]}:{}) },
       include: {
         product: {
           select: {
@@ -31,24 +38,24 @@ export async function GET(request: NextRequest) {
             ratingAvg: true,
             reviewCount: true,
             thumbnailUrl: true,
-            isActive: true,
+            isActive: true, isApproved: true, bundleSize: true, maxOrderQty: true, weightKg: true,
+            variants: { select: {stockQuantity:true,priceOverride:true} },
             supplier: {
               select: {
-                companyName: true,
+                id:true, companyName: true,
                 
                 verificationStatus: true,
               },
             },
             priceTiers: {
               orderBy: { minQty: 'asc' },
-              take: 3,
             },
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{createdAt:'desc'},{id:'desc'}],
       take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      ...(cursor && !before ? { cursor: { id: cursor }, skip: 1 } : {}),
     })
 
     const hasMore = items.length > limit
@@ -56,11 +63,16 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: items,
+      data: items.map(row=>{
+        const {variants,...p}=row.product
+        return {...row,product:{...p,requiresVariant:variants.length>0,
+          purchaseTerms:p.isActive && p.isApproved ? catalogCardTerms(row.product) : null}}
+      }),
       meta: {
         count: items.length,
         hasMore,
         nextCursor: hasMore ? items[items.length - 1]?.id : null,
+        nextBefore: hasMore ? items[items.length - 1]?.createdAt.toISOString() : null,
       },
     })
   } catch (error) {

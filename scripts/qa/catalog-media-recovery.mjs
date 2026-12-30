@@ -47,6 +47,12 @@ export async function prepareCatalogMedia({origin,seller,buyer,admin,categoryId}
   const previous=(await history.json()).data.find(row=>row.product.id===p.id)?.product
   assert(previous);assert.equal(previous.bundleSize,12);assert.equal(previous.requiresVariant,false)
   assert.deepEqual([previous.purchaseTerms.available,previous.purchaseTerms.min,previous.purchaseTerms.goods],[true,74.5,149])
+  await send('/api/wishlist',buyer,{productId:p.id})
+  const wishlist=await fetch(origin+'/api/wishlist?limit=20',{headers:{Authorization:'Bearer '+buyer}})
+  assert.equal(wishlist.status,200)
+  const saved=(await wishlist.json()).data.find(row=>row.productId===p.id)?.product
+  assert(saved);assert.equal(saved.bundleSize,12);assert.equal(saved.requiresVariant,false)
+  assert.deepEqual([saved.purchaseTerms.available,saved.purchaseTerms.min,saved.purchaseTerms.goods],[true,74.5,149])
   await verifyListingVideoLimit({origin,seller,categoryId})
   await verifyCatalogMedia(origin,proof)
   await writeFile(db+'.catalog-proof.json',JSON.stringify(proof),{flag:'wx',mode:0o600})

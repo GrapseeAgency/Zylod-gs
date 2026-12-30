@@ -1,421 +1,129 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
-import { ArrowLeft, Share2, Heart, Search, MoreVertical, Trash2, ShoppingCart, Info, CheckSquare, Square, LogIn } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Heart, Package, Share2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCartStore } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store'
-import { PageLoader } from '@/components/ui/page-loader'
-import { toast } from 'sonner'
+import { useCartStore } from '@/store/cart-store'
+import { useWebLocale } from '@/lib/web-locale'
+import { formatSettlementBdt, purchasableUnitLabel } from '@/lib/settlement-display'
+import type { CatalogCardTerms } from '@/lib/search-listing-terms'
 
-interface WishlistItem {
-  id: string
-  productId: string
-  productName: string
-  supplierName: string
-  moq: number
-  price: number
-  oldPrice?: number
-  stockStatus: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK'
-  imageUrl: string
-  rating: number
-  dateAdded: string
+type Product = {
+  id:string; name:string; slug:string; thumbnailUrl:string|null; isActive:boolean; isApproved:boolean
+  unit:string; bundleSize:number|null; moq:number; basePrice:number; maxOrderQty:number|null; weightKg:number|null
+  supplier:{id:string;companyName:string}|null; requiresVariant:boolean; purchaseTerms:CatalogCardTerms|null
+  ratingAvg:number; reviewCount:number; priceTiers:{minQty:number;maxQty:number|null;pricePerUnit:number}[]
 }
+type Row = {id:string; product:Product}
+type Position = {cursor:string; before:string}
 
-export function WishlistPage() {
-  const { navigate, goBack } = useNavigationStore()
-  const addItem = useCartStore((s) => s.addItem)
-  const [items, setItems] = useState<WishlistItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [needsAuth, setNeedsAuth] = useState(false)
-  
-  const [activeTab, setActiveTab] = useState<'ALL' | 'IN_STOCK' | 'PRICE_DROP'>('ALL')
-  const [sortOption, setSortOption] = useState<'RECENT' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING'>('RECENT')
-  
-  const [isBatchMode, setIsBatchMode] = useState(false)
-  const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set())
-
-  useEffect(() => {
-    const fetchWishlist = async () => {
-      try {
-        setLoading(true)
-        const response = await fetch('/api/wishlist')
-        if (response.status === 401) {
-          setNeedsAuth(true)
-          setItems([])
-          return
-        }
-        if (!response.ok) throw new Error('Failed to fetch wishlist')
-        const data = await response.json()
-        // API returns { success, data: [...raw Prisma rows with nested product], meta }
-        const raw: any[] = Array.isArray(data?.data) ? data.data : []
-        const mapped: WishlistItem[] = raw.map((r: any) => {
-          const p = r.product || {}
-          const stock: number = p.stockQuantity ?? 0
-          const stockStatus: WishlistItem['stockStatus'] =
-            stock === 0 ? 'OUT_OF_STOCK' : stock <= (p.moq || 10) ? 'LOW_STOCK' : 'IN_STOCK'
-          return {
-            id: r.id,
-            productId: p.id || r.productId,
-            productName: p.name || 'Unnamed product',
-            supplierName: p.supplier?.companyName || 'Unknown supplier',
-            moq: p.moq || 1,
-            price: p.basePrice || 0,
-            oldPrice: undefined,
-            stockStatus,
-            imageUrl: p.thumbnailUrl || '/placeholder-product.svg',
-            rating: p.ratingAvg || 0,
-            dateAdded: r.createdAt || new Date().toISOString(),
+export function WishlistPage(){
+  const {navigate,goBack}=useNavigationStore()
+  const addItem=useCartStore(s=>s.addItem)
+  const {language}=useWebLocale()
+  const label=(en:string,bn:string)=>language==='bn'?bn:en
+  const [rows,setRows]=useState<Row[]>([])
+  const [next,setNext]=useState<Position|null>(null)
+  const [loading,setLoading]=useState(true),[error,setError]=useState(false),[guest,setGuest]=useState(false)
+  const [available,setAvailable]=useState(false),[sort,setSort]=useState('recent')
+  const [batch,setBatch]=useState(false),[selected,setSelected]=useState<string[]>([])
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+  const working=useRef(false)
+  const load=useCallback(async(pos:Position|null,signal?:AbortSignal)=>{
+    setLoading(true);setError(false)
+    try{
+      const q=new URLSearchParams({limit:'20',...(pos??{})})
+      const res=await fetch('/api/wishlist?'+q,{credentials:'include',signal})
+      if(res.status===401){setGuest(true);setRows([]);setNext(null);return}
+      if(!res.ok)throw Error('wishlist')
+      const out=await res.json()
+      if(!out.success||!Array.isArray(out.data))throw Error('wishlist')
+      setGuest(false);const incoming:Row[]=out.data
+      setRows(old=>pos?[...old,...incoming.filter(r=>!old.some(x=>x.id===r.id))]:incoming)
+      setNext(out.meta?.hasMore&&out.meta.nextCursor&&out.meta.nextBefore?{cursor:out.meta.nextCursor,before:out.meta.nextBefore}:null)
+    }catch{if(!signal?.aborted)setError(true)}
+    finally{if(!signal?.aborted)setLoading(false)}
+  },[])
+  useEffect(()=>{const c=new AbortController();void load(null,c.signal);return ()=>c.abort()},[load])
+  const visible=rows.filter(r=>!available||r.product.purchaseTerms?.available).sort((a,b)=>{
+    if(sort==='recent')return 0
+    if(sort==='rating')return (b.product.reviewCount?b.product.ratingAvg:-1)-(a.product.reviewCount?a.product.ratingAvg:-1)
+    const x=a.product.purchaseTerms?.min,y=b.product.purchaseTerms?.min
+    if(x==null||y==null)return x==null?(y==null?0:1):-1
+    return sort==='low'?x-y:y-x
+  })
+  const perform=async(kind:'buy'|'remove',targets:Row[])=>{
+    if(working.current||!targets.length)return
+    if(kind==='buy'&&targets.length===1&&targets[0].product.requiresVariant&&targets[0].product.purchaseTerms?.available){navigate('product-detail',{productId:targets[0].product.id});return}
+    if(kind==='buy'&&!useAuthStore.getState().isAuthenticated){navigate('login');return}
+    working.current=true;setBusy(true);setNotice('')
+    const done=new Set<string>();let options=0,unavailable=0,failed=0
+    try{
+      for(const {id,product:p} of targets){
+        try{
+          if(kind==='remove'){
+            const r=await fetch('/api/wishlist/'+encodeURIComponent(id),{method:'DELETE',credentials:'include'})
+            if(!r.ok)throw Error('remove')
+          }else{
+            const terms=p.purchaseTerms
+            if(!terms?.available||terms.min==null){unavailable++;continue}
+            if(p.requiresVariant){options++;continue}
+            const ok=await addItem({id:'wish-'+id,productId:p.id,productName:p.name,productSlug:p.slug,productImage:p.thumbnailUrl,
+              variantId:null,variantName:null,variantValue:null,quantity:p.moq,unitPrice:terms.min,totalPrice:terms.goods??p.moq*terms.min,
+              moq:p.moq,maxOrderQty:p.maxOrderQty,supplierId:p.supplier?.id??'',supplierName:p.supplier?.companyName??'',supplierSlug:'',
+              unit:p.unit,bundleSize:p.bundleSize,weightKg:p.weightKg,basePrice:p.basePrice,priceTiers:p.priceTiers})
+            if(!ok)throw Error('cart')
           }
-        })
-        setItems(mapped)
-      } catch (err: any) {
-        setError(err.message)
-      } finally {
-        setLoading(false)
+          done.add(id)
+        }catch{failed++}
       }
-    }
-    fetchWishlist()
-  }, [])
-
-  const handleRemove = async (itemId: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    try {
-      await fetch(`/api/wishlist/${itemId}`, { method: 'DELETE' })
-      setItems(items.filter(item => item.id !== itemId))
-    } catch (err) {
-      console.error(err)
-    }
+      if(kind==='remove')setRows(old=>old.filter(r=>!done.has(r.id)))
+      setSelected(old=>old.filter(id=>!done.has(id)))
+      const messages=[(kind==='remove'?label('Removed','সরানো হয়েছে'):label('Added to cart','কার্টে যোগ হয়েছে'))+': '+done.size]
+      if(options)messages.push(label('Choose options on product pages','পণ্যের পাতায় বিকল্প বেছে নিন')+': '+options)
+      if(unavailable)messages.push(label('Minimum unavailable','ন্যূনতম পরিমাণ পাওয়া যাচ্ছে না')+': '+unavailable)
+      if(failed)messages.push(label('Not confirmed; try again','নিশ্চিত হয়নি; আবার চেষ্টা করুন')+': '+failed)
+      setNotice(messages.join(' · '))
+    }finally{working.current=false;setBusy(false)}
   }
-
-  const toggleSelect = (itemId: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    const newSelected = new Set(selectedItems)
-    if (newSelected.has(itemId)) {
-      newSelected.delete(itemId)
-    } else {
-      newSelected.add(itemId)
-    }
-    setSelectedItems(newSelected)
-  }
-
-  const toggleBatchMode = () => {
-    setIsBatchMode(!isBatchMode)
-    setSelectedItems(new Set())
-  }
-
-  const getFilteredAndSortedItems = () => {
-    let result = [...items]
-    if (activeTab === 'IN_STOCK') {
-      result = result.filter(item => item.stockStatus === 'IN_STOCK')
-    } else if (activeTab === 'PRICE_DROP') {
-      result = result.filter(item => item.oldPrice && item.oldPrice > item.price)
-    }
-
-    result.sort((a, b) => {
-      if (sortOption === 'RECENT') return new Date(b.dateAdded).getTime() - new Date(a.dateAdded).getTime()
-      if (sortOption === 'PRICE_ASC') return a.price - b.price
-      if (sortOption === 'PRICE_DESC') return b.price - a.price
-      if (sortOption === 'RATING') return b.rating - a.rating
-      return 0
-    })
-
-    return result
-  }
-
-  const displayedItems = getFilteredAndSortedItems()
-
-  return (
-    <div className="flex flex-col min-h-screen bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
-      {/* Header */}
-      <header className="sticky top-0 z-10 bg-white dark:bg-gray-900 border-b px-4 md:px-6 py-3 flex items-center justify-between">
-        <button onClick={() => goBack()} className="md:hidden p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800">
-          <ArrowLeft size={24} />
-        </button>
-        <div className="text-center">
-          <h1 className="font-semibold text-lg md:text-xl">My Wishlist {!loading && `(${items.length})`}</h1>
-        </div>
-        <div className="flex items-center space-x-2">
-          <button onClick={() => navigate('shared-wishlist')} className="p-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800">
-            <Share2 size={20} />
-          </button>
-        </div>
-      </header>
-
-      {/* Tabs */}
-      <div className="bg-white dark:bg-gray-900 border-b px-4 py-2 flex space-x-4 overflow-x-auto no-scrollbar">
-        {['ALL', 'IN_STOCK', 'PRICE_DROP'].map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab as any)}
-            className={`whitespace-nowrap pb-2 text-sm font-medium border-b-2 transition-colors ${
-              activeTab === tab ? 'border-primary text-primary' : 'border-transparent text-gray-500 dark:text-gray-400'
-            }`}
-          >
-            {tab === 'ALL' ? 'All Items' : tab === 'IN_STOCK' ? 'In Stock' : 'Price Drop'}
-          </button>
-        ))}
-      </div>
-
-      {/* Sort & Actions */}
-      <div className="px-4 py-3 flex items-center justify-between">
-        <select
-          value={sortOption}
-          onChange={(e) => setSortOption(e.target.value as any)}
-          className="bg-transparent text-sm font-medium text-gray-700 dark:text-gray-300 outline-none"
-        >
-          <option value="RECENT">Recently Added</option>
-          <option value="PRICE_ASC">Price Low-High</option>
-          <option value="PRICE_DESC">Price High-Low</option>
-          <option value="RATING">Rating</option>
-        </select>
-
-        <button 
-          onClick={toggleBatchMode}
-          className="text-sm font-medium text-primary"
-        >
-          {isBatchMode ? 'Cancel' : 'Select'}
-        </button>
-      </div>
-
-      {/* Content */}
-      <main className="flex-1 p-4 md:px-6 md:py-6 pb-24 md:pb-10 lg:max-w-6xl lg:mx-auto lg:w-full">
-        {loading ? (
-          <PageLoader className="min-h-0 py-10" />
-        ) : needsAuth ? (
-          <div className="text-center py-20 text-gray-500 dark:text-gray-400 flex flex-col items-center">
-            <LogIn className="w-16 h-16 mb-4 text-gray-300 dark:text-gray-600" />
-            <h2 className="text-lg font-semibold text-gray-700 dark:text-gray-300">Sign in to see your wishlist</h2>
-            <p className="text-sm mt-1">Items you save will show up here once you are signed in.</p>
-            <button onClick={() => navigate('login')} className="mt-4 px-6 py-2 bg-primary text-white rounded-full font-medium">
-              Sign In
-            </button>
-          </div>
-        ) : error ? (
-          <div className="text-center text-red-500 py-10">{error}</div>
-        ) : displayedItems.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <div className="w-16 h-16 bg-red-50 text-primary rounded-full flex items-center justify-center mb-4">
-              <Heart size={32} />
-            </div>
-            <h2 className="text-lg font-semibold mb-2">Your wishlist is empty</h2>
-            <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-6 max-w-[250px]">Save items you like here to review or buy them later.</p>
-            <button
-              onClick={() => navigate('home')}
-              className="bg-primary text-white px-6 py-2.5 rounded-full font-medium"
-            >
-              Explore Products
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-4 md:grid md:grid-cols-2 md:gap-4 md:space-y-0 lg:grid-cols-3">
-            <AnimatePresence>
-              {displayedItems.map((item) => (
-                <motion.div
-                  key={item.id}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="bg-white dark:bg-gray-900 rounded-xl shadow-sm overflow-hidden flex relative"
-                  onClick={() => !isBatchMode && navigate('product-detail', { productId: item.productId })}
-                >
-                  {isBatchMode && (
-                    <div 
-                      className="pl-3 py-4 flex items-center justify-center"
-                      onClick={(e) => toggleSelect(item.id, e)}
-                    >
-                      {selectedItems.has(item.id) ? (
-                        <CheckSquare className="text-primary" size={20} />
-                      ) : (
-                        <Square className="text-gray-300" size={20} />
-                      )}
-                    </div>
-                  )}
-
-                  <div className={`p-3 flex gap-3 flex-1 ${isBatchMode ? 'pl-2' : ''}`}>
-                    <div className="w-20 h-20 bg-gray-100 dark:bg-gray-900 rounded-lg overflow-hidden shrink-0">
-                      <img src={item.imageUrl} alt={item.productName} className="w-full h-full object-cover" />
-                    </div>
-                    
-                    <div className="flex-1 flex flex-col justify-between">
-                      <div className="pr-8">
-                        <h3 className="font-medium text-sm line-clamp-2">{item.productName}</h3>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-0.5">{item.supplierName}</p>
-                        
-                        <div className="flex items-center gap-2 mt-1">
-                          <span className="text-[10px] bg-gray-100 dark:bg-gray-900 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-400 dark:text-gray-500 font-medium">MOQ: {item.moq}</span>
-                          {item.stockStatus === 'IN_STOCK' ? (
-                            <span className="text-[10px] text-green-600 font-medium">In Stock</span>
-                          ) : item.stockStatus === 'LOW_STOCK' ? (
-                            <span className="text-[10px] text-yellow-600 font-medium">Low Stock</span>
-                          ) : (
-                            <span className="text-[10px] text-red-600 font-medium">Out of Stock</span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-end justify-between mt-2">
-                        <div>
-                          <p className="font-bold text-primary text-sm">${item.price.toFixed(2)}</p>
-                          {item.oldPrice && item.oldPrice > item.price && (
-                            <p className="text-[10px] text-gray-400 dark:text-gray-500 dark:text-gray-400 line-through">${item.oldPrice.toFixed(2)}</p>
-                          )}
-                        </div>
-                        
-                        {!isBatchMode && (
-                          <button
-                            onClick={async () => {
-                              try {
-                                // t197 ACCOUNT WALL — a guest never grows a cart.
-                                if (!useAuthStore.getState().isAuthenticated) {
-                                  toast.error('Sign in to add products to your cart')
-                                  navigate('login')
-                                  return
-                                }
-                                const res = await fetch(`/api/products/${item.productId}`)
-                                if (!res.ok) throw new Error('Failed to load product')
-                                const json = await res.json()
-                                const p = json.data || json
-                                if (!(await addItem({
-                                  id: `${p.id}-${Date.now()}`,
-                                  productId: p.id,
-                                  productName: p.name || item.productName,
-                                  productSlug: p.slug || '',
-                                  productImage: p.images?.[0]?.imageUrl || p.thumbnailUrl || item.imageUrl || null,
-                                  variantId: null,
-                                  variantName: null,
-                                  variantValue: null,
-                                  quantity: p.moq || item.moq || 1,
-                                  unitPrice: p.basePrice || item.price,
-                                  totalPrice: (p.basePrice || item.price) * (p.moq || item.moq || 1),
-                                  moq: p.moq || item.moq || 1,
-                                  maxOrderQty: p.maxOrderQty ?? null,
-                                  supplierId: p.supplierId || p.supplier?.id || '',
-                                  supplierName: p.supplier?.companyName || item.supplierName || '',
-                                  supplierSlug: p.supplier?.slug || '',
-                                  unit: p.unit || 'piece',
-                                  priceTiers: (p.priceTiers || []).map((t: any) => ({
-                                    minQty: t.minQty,
-                                    maxQty: t.maxQty,
-                                    pricePerUnit: t.pricePerUnit,
-                                  })),
-                                  basePrice: typeof p.basePrice === 'number' ? p.basePrice : null,
-                                }))) return
-                                toast.success('Added to cart', { description: `${item.productName} × ${p.moq || item.moq || 1}` })
-                              } catch (err) {
-                                console.error(err)
-                                toast.error('Could not add to cart')
-                              }
-                            }}
-                            className="bg-primary/10 text-primary px-3 py-1.5 rounded-full text-xs font-medium"
-                            aria-label={`Add ${item.productName} to cart`}
-                          >
-                            Add to Cart
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {!isBatchMode && (
-                    <button 
-                      onClick={(e) => handleRemove(item.id, e)}
-                      className="absolute top-3 right-3 p-1.5 bg-gray-50 dark:bg-gray-950 rounded-full text-gray-400 dark:text-gray-500 dark:text-gray-400 hover:text-red-500"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </div>
-        )}
-      </main>
-
-      {/* Batch Mode Footer */}
-      {isBatchMode && displayedItems.length > 0 && (
-        <div className="fixed bottom-[var(--bottom-nav-h)] left-0 right-0 bg-white dark:bg-gray-900 border-t p-4 flex gap-3 z-20 md:static md:bottom-auto md:border-0 md:bg-transparent md:p-0 md:shadow-none">
-          <button
-            onClick={async () => {
-              const targets = items.filter((i) => selectedItems.has(i.id))
-              for (const it of targets) {
-                try {
-                  await fetch(`/api/wishlist/${it.id}`, { method: 'DELETE' })
-                } catch (err) { console.error(err) }
-              }
-              setItems(items.filter((i) => !selectedItems.has(i.id)))
-              toast.success(`Removed ${targets.length} item${targets.length !== 1 ? 's' : ''} from wishlist`)
-              setSelectedItems(new Set())
-              setIsBatchMode(false)
-            }}
-            disabled={selectedItems.size === 0}
-            className="flex-1 py-3 border border-red-200 text-red-600 rounded-full font-medium disabled:opacity-50"
-            aria-label={`Remove ${selectedItems.size} selected items`}
-          >
-            Remove ({selectedItems.size})
-          </button>
-          <button
-            onClick={async () => {
-              // t197 ACCOUNT WALL — a guest never grows a cart.
-              if (!useAuthStore.getState().isAuthenticated) {
-                toast.error('Sign in to add products to your cart')
-                navigate('login')
-                return
-              }
-              const targets = items.filter((i) => selectedItems.has(i.id))
-              let added = 0
-              for (const it of targets) {
-                try {
-                  const res = await fetch(`/api/products/${it.productId}`)
-                  if (!res.ok) continue
-                  const json = await res.json()
-                  const p = json.data || json
-                  if (!(await addItem({
-                    id: `${p.id}-${Date.now()}-${added}`,
-                    productId: p.id,
-                    productName: p.name || it.productName,
-                    productSlug: p.slug || '',
-                    productImage: p.images?.[0]?.imageUrl || p.thumbnailUrl || it.imageUrl || null,
-                    variantId: null,
-                    variantName: null,
-                    variantValue: null,
-                    quantity: p.moq || it.moq || 1,
-                    unitPrice: p.basePrice || it.price,
-                    totalPrice: (p.basePrice || it.price) * (p.moq || it.moq || 1),
-                    moq: p.moq || it.moq || 1,
-                    maxOrderQty: p.maxOrderQty ?? null,
-                    supplierId: p.supplierId || p.supplier?.id || '',
-                    supplierName: p.supplier?.companyName || it.supplierName || '',
-                    supplierSlug: p.supplier?.slug || '',
-                    unit: p.unit || 'piece',
-                    priceTiers: (p.priceTiers || []).map((t: any) => ({
-                      minQty: t.minQty,
-                      maxQty: t.maxQty,
-                      pricePerUnit: t.pricePerUnit,
-                    })),
-                    basePrice: typeof p.basePrice === 'number' ? p.basePrice : null,
-                  }))) continue
-                  added++
-                } catch (err) { console.error(err) }
-              }
-              if (!added) {toast.error('No selected items could be added');return}
-              toast.success(`Added ${added} of ${targets.length} items to cart`)
-              setSelectedItems(new Set())
-              setIsBatchMode(false)
-              navigate('cart')
-            }}
-            disabled={selectedItems.size === 0}
-            className="flex-1 py-3 bg-primary text-white rounded-full font-medium disabled:opacity-50"
-            aria-label={`Add ${selectedItems.size} selected items to cart`}
-          >
-            Add to Cart
-          </button>
-        </div>
-      )}
-    </div>
-  )
+  return <section lang={language} className="mx-auto min-h-screen max-w-5xl space-y-5 px-4 py-5 pb-24 md:px-6">
+    <header className="flex items-center gap-3">
+      <Button size="icon" variant="ghost" aria-label={label('Go back','ফিরে যান')} onClick={goBack}><ArrowLeft/></Button>
+      <div className="min-w-0 flex-1"><h1 className="text-xl font-bold">{label('My Wishlist','আমার পছন্দের তালিকা')}</h1><p className="text-sm text-muted-foreground">{label('Review current minimums before buying.','কেনার আগে বর্তমান ন্যূনতম পরিমাণ দেখে নিন।')}</p></div>
+      {!guest&&<Button size="icon" variant="ghost" aria-label={label('Shared wishlists','শেয়ার করা পছন্দের তালিকা')} onClick={()=>navigate('shared-wishlist')}><Share2/></Button>}
+    </header>
+    {guest?<div><p>{label('Sign in to see your saved products.','সংরক্ষিত পণ্য দেখতে সাইন ইন করুন।')}</p><Button onClick={()=>navigate('login')}>{label('Sign in','সাইন ইন')}</Button></div>:<>
+      {!!rows.length&&<div className="flex flex-wrap items-center gap-2">
+        <Button variant={available?'outline':'default'} aria-pressed={!available} onClick={()=>setAvailable(false)}>{label('All loaded','লোড করা সব')}</Button>
+        <Button variant={available?'default':'outline'} aria-pressed={available} onClick={()=>setAvailable(true)}>{label('Available at MOQ','ন্যূনতম পরিমাণে পাওয়া যায়')}</Button>
+        <label className="text-sm">{label('Sort loaded items','লোড করা পণ্য সাজান')} <select className="min-h-11 max-w-full rounded border bg-background p-1" value={sort} onChange={e=>setSort(e.target.value)}>
+          <option value="recent">{label('Recently saved','সম্প্রতি সংরক্ষিত')}</option><option value="low">{label('MOQ unit price: low first','ন্যূনতম পরিমাণে একক দাম: কম আগে')}</option>
+          <option value="high">{label('MOQ unit price: high first','ন্যূনতম পরিমাণে একক দাম: বেশি আগে')}</option><option value="rating">{label('Rating','রেটিং')}</option></select></label>
+        <Button variant="outline" disabled={busy} onClick={()=>{setBatch(!batch);setSelected([])}}>{batch?label('Cancel selection','নির্বাচন বাতিল'):label('Select items','পণ্য নির্বাচন')}</Button>
+      </div>}
+      <p role="status" aria-live="polite" className="text-sm">{notice}</p>
+      {batch&&<div className="flex flex-wrap gap-2"><Button disabled={busy||!selected.length} onClick={()=>void perform('buy',rows.filter(r=>selected.includes(r.id)))}>{label('Add selected to cart','নির্বাচিত পণ্য কার্টে যোগ করুন')} ({selected.length})</Button>
+        <Button variant="outline" disabled={busy||!selected.length} onClick={()=>void perform('remove',rows.filter(r=>selected.includes(r.id)))}>{label('Remove selected','নির্বাচিত পণ্য সরান')} ({selected.length})</Button></div>}
+      <div className="grid gap-3 md:grid-cols-2">{visible.map(row=>{
+        const {id,product:p}=row,terms=p.purchaseTerms,active=p.isActive&&p.isApproved,unit=purchasableUnitLabel(p.unit,p.bundleSize)
+        return <article key={id} className="flex min-w-0 gap-3 rounded-xl border bg-card p-3">
+          {batch&&<input type="checkbox" className="size-5 shrink-0 self-center" aria-label={p.name} disabled={busy} checked={selected.includes(id)} onChange={()=>setSelected(old=>old.includes(id)?old.filter(i=>i!==id):[...old,id])}/>}
+          {p.thumbnailUrl?<img src={p.thumbnailUrl} alt="" className="size-14 shrink-0 rounded object-cover sm:size-20"/>:<Package className="size-12 shrink-0 text-muted-foreground"/>}
+          <div className="min-w-0 flex-1 space-y-1"><h2 className="break-words font-semibold">{active?<button className="text-start hover:underline" onClick={()=>navigate('product-detail',{productId:p.id})}>{p.name}</button>:p.name}</h2>
+            {p.supplier?.companyName&&<p className="break-words text-sm text-muted-foreground">{p.supplier.companyName}</p>}
+            {terms?.available&&terms.min!=null&&terms.max!=null?<><p className="font-semibold text-primary">{formatSettlementBdt(terms.min)}{terms.min!==terms.max?'–'+formatSettlementBdt(terms.max):''} / {unit}</p>
+              <p className="text-xs">{label('Minimum','ন্যূনতম')} {p.moq} {unit}{terms.goods!=null?' · '+formatSettlementBdt(terms.goods)+' '+label('before delivery','ডেলিভারি ছাড়া'):''}</p></>:
+              <p className="text-sm">{active?label('Minimum unavailable','ন্যূনতম পরিমাণ পাওয়া যাচ্ছে না'):label('Listing unavailable','পণ্যটি পাওয়া যাচ্ছে না')}</p>}
+            <div className="flex flex-wrap gap-2 pt-1"><Button size="sm" className="min-h-11 whitespace-normal" disabled={busy||!terms?.available} onClick={()=>void perform('buy',[row])}>{p.requiresVariant?label('Choose options','বিকল্প বেছে নিন'):label('Add minimum to cart','ন্যূনতম পরিমাণ কার্টে যোগ করুন')}</Button>
+              <Button variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={()=>void perform('remove',[row])}>{label('Remove','সরান')}</Button></div>
+          </div></article>
+      })}</div>
+      {!loading&&!error&&!visible.length&&<div className="space-y-2 py-5"><Heart/><p>{rows.length?label('No loaded items meet this filter.','লোড করা পণ্যগুলোর মধ্যে কোনোটি এই শর্ত পূরণ করে না।'):label('Your wishlist is empty.','আপনার পছন্দের তালিকা খালি।')}</p>{!rows.length&&<Button onClick={()=>navigate('home')}>{label('Explore products','পণ্য দেখুন')}</Button>}</div>}
+      {error&&<p role="alert">{label('Could not load your saved products.','সংরক্ষিত পণ্য লোড করা যায়নি।')}</p>}
+      {loading?<p>{label('Loading saved products…','সংরক্ষিত পণ্য লোড হচ্ছে…')}</p>:(next||error)&&<Button variant="outline" onClick={()=>void load(next)}>{error?label('Retry','আবার চেষ্টা করুন'):label('Load more saved items','আরও সংরক্ষিত পণ্য দেখুন')}</Button>}
+    </>}
+  </section>
 }
-
 export default WishlistPage
