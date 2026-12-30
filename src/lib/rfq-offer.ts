@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { roundQty } from '@/lib/product-contract'
+import { isUsableReviewedPurchaseBasis, normalizeReviewedPurchaseBasis } from './purchase-basis-precondition'
 
 const skuSchema = z.object({
   productId: z.string().min(1), productName: z.string(), productSku: z.string().nullable(), supplierId: z.string().min(1),
@@ -18,7 +19,10 @@ type RequestQuantity = { quantity:number|null; unit:string; items:{quantity:numb
 /** The stock/price quantity is a purchasable bundle when bundleSize > 1,
  * never silently a count of individual pieces in that bundle. */
 export function rfqSku(product: ProductRow, variant?: VariantRow|null): RfqSku | null {
-  const bundleSize=product.bundleSize != null && product.bundleSize>1 ? product.bundleSize : null
+  // A recorded sub-unit or invalid pack is unresolved, not a plain unit. Only
+  // new live SKU captures are gated; never reinterpret historical snapshots.
+  if(!isUsableReviewedPurchaseBasis(product))return null
+  const {bundleSize}=normalizeReviewedPurchaseBasis(product)
   const result=skuSchema.safeParse({productId:product.id,productName:product.name,productSku:product.sku ?? null,supplierId:product.supplierId,
     variantId:variant?.id ?? null,variantName:variant?.variantName ?? null,variantValue:variant?.variantValue ?? null,variantSku:variant?.sku ?? null,
     baseUnit:product.unit,unit:bundleSize ? 'bundle' : product.unit,bundleSize})
