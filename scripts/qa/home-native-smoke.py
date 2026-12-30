@@ -731,9 +731,9 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
         selection=scroll_to_tag("repeat-select-"+line["orderItemId"],attempts=18)
         want=line["orderItemId"]==repeat_id
         if checked_state(selection)!=want:tap(selection)
-    # Input is explicit. Select one recorded bundle, not the historical two.
-    enter_exact(scroll_to_tag("repeat-qty-"+repeat_id,attempts=14),"1")
-    selected=[{"orderItemId":repeat_id,"quantity":1}]
+    # Input is explicit. Select three recorded bundles, not the historical two; the original minimum is two.
+    enter_exact(scroll_to_tag("repeat-qty-"+repeat_id,attempts=14),"3")
+    selected=[{"orderItemId":repeat_id,"quantity":3}]
     reviewed=api(endpoint,token,{"action":"preview","items":selected})["data"]
     assert reviewed["ready"] and len(reviewed["lines"])==1
     line=reviewed["lines"][0];assert line["historical"]["bundleSize"]==25 and line["current"]["bundleSize"]==25
@@ -751,7 +751,7 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     assert {x["id"] for x in api("/api/orders?limit=50",token)["data"]}==earlier|{order["id"]}
     screenshot("28-reviewed-repeat-cart-receipt")
     adb("shell","input","keyevent","4");has_text(order["orderNumber"])
-    record("PASS native repeat selected one exact recorded pack at today's reviewed merged cart price; preview didn't mutate, original order and unrelated cart rows preserved")
+    record("PASS native repeat selected three exact recorded packs at today's reviewed merged cart price; preview didn't mutate, original order and unrelated cart rows preserved")
 
 
 def verify_withdrawn_listing_refresh(token, product, variant):

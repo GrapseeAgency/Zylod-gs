@@ -476,7 +476,14 @@ def check_partial_statement(b,single):
     record("PASS actual separate-freight native statement shows server-recorded charge, synthetic partial receipt and remaining balance")
 
 def check_bell_handoffs(buyer,s,address,single,q):
-    b=buyer["token"]; pid=q["offer"]["productId"]; vid=q["offer"]["variantId"]
+    b=buyer["token"]
+    # The Standard option was correctly decremented from 0.30 to 0.05 by the
+    # already-verified RFQ conversion. Use the distinct, untouched native SKU.
+    product=find_product("Native QA Fractional Rice")
+    option=next(v for v in product["variants"] if v["sku"]=="NATIVE-QA-NATURAL")
+    pid,vid=product["id"],option["id"]
+    assert pid==q["offer"]["productId"] and vid!=q["offer"]["variantId"]
+    assert d(option["stockQuantity"])>=Decimal(".25") and d(product["stockQuantity"])>=Decimal(".25")
     admin=login("market@zylod.bd")["token"]
     rfq=api("/api/rfq",b,{"title":"Native notification exact variant","description":"Disposable notice review only; no order.","productId":pid,"variantId":vid,"quantity":.25,"unit":"kg"},status=201)["data"]
     quote_row=api(qpath(rfq),s,{"offeredProductId":pid,"offeredVariantId":vid,"pricePerUnit":112.20,"deliveryDays":4,"message":"Exact quote for notice QA."},status=201)["data"]
