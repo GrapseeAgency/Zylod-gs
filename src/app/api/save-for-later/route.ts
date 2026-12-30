@@ -1,3 +1,8 @@
+import {savedProduct,projectSaved} from '@/lib/saved-product-projection'
+import {checkoutTransaction} from '@/lib/checkout-write'
+import {readPurchaseInputJson} from '@/lib/purchase-input-json'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
+import {SavedCartError} from '@/lib/saved-cart-transfer'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -14,41 +19,13 @@ export async function GET(request: NextRequest) {
 
     const items = await db.savedForLater.findMany({
       where: { userId },
-      include: {
-        product: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            basePrice: true,
-            currency: true,
-            unit: true,
-            moq: true,
-            stockQuantity: true,
-            ratingAvg: true,
-            reviewCount: true,
-            thumbnailUrl: true,
-            isActive: true,
-            supplier: {
-              select: {
-                companyName: true,
-                
-                verificationStatus: true,
-              },
-            },
-            priceTiers: {
-              orderBy: { minQty: 'asc' },
-              take: 3,
-            },
-          },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
+      include:{product:savedProduct},
+      orderBy: [{createdAt:'desc'},{id:'desc'}],
     })
 
     return NextResponse.json({
       success: true,
-      data: items,
+      data: items.map(projectSaved),
       meta: { count: items.length },
     })
   } catch (error) {
@@ -70,17 +47,28 @@ export async function POST(request: NextRequest) {
 
   try {
     const userId = auth.user.id
-    const body = await request.json()
-    const { productId, variantId, quantity = 1, movedFrom = 'cart' } = body
-
-    if (!productId) {
-      return NextResponse.json({ error: 'productId is required' }, { status: 400 })
+    const input=await readPurchaseInputJson(request).catch(()=>null),body=input?.body
+    if(!body||typeof body.productId!=='string'||!body.productId.trim()||
+      (body.variantId!=null&&(typeof body.variantId!=='string'||!body.variantId.trim()))||
+      (body.movedFrom!==undefined&&typeof body.movedFrom!=='string')) {
+      return NextResponse.json({error:'Enter a valid product and optional exact option.'},{status:400})
     }
-
-    const item = await db.savedForLater.upsert({
-      where: { userId_productId: { userId, productId } },
-      create: { userId, productId, variantId, quantity, movedFrom },
-      update: { quantity, movedFrom },
+    const productId=body.productId.trim(),hasVariant=Object.prototype.hasOwnProperty.call(body,'variantId'),hasQuantity=Object.prototype.hasOwnProperty.call(body,'quantity')
+    const requested=hasQuantity?exactPurchaseQuantity(input?.quantity):undefined
+    if(hasQuantity&&requested==null)return NextResponse.json({error:'Enter a positive saved quantity with up to two decimal places.'},{status:400})
+    const item=await checkoutTransaction(true,async tx=>{
+      await tx.$executeRaw`UPDATE savedForLater SET quantity=quantity WHERE userId=${userId} AND productId=${productId}`
+      const p=await tx.products.findFirst({where:{id:productId,isActive:true,isApproved:true},select:{moq:true}})
+      if(!p)throw new SavedCartError(404,'SAVED_PRODUCT_UNAVAILABLE','This listing is unavailable.')
+      const old=await tx.savedForLater.findUnique({where:{userId_productId:{userId,productId}}})
+      const option=hasVariant?(body.variantId??null):(old?.variantId??null)
+      if(option && !await tx.productVariants.findFirst({where:{id:option,productId},select:{id:true}}))throw new SavedCartError(400,'SAVED_OPTION_UNAVAILABLE','The selected option is not available for this listing.')
+      if(old?.variantId&&old.variantId!==option)throw new SavedCartError(409,'SAVED_OTHER_OPTION','This listing already has a different saved option. Review that saved item before replacing it.')
+      const qty=requested??old?.quantity??exactPurchaseQuantity(p.moq)
+      if(qty==null)throw new SavedCartError(400,'SAVED_QUANTITY_REQUIRED','Enter the quantity you want to save.')
+      const movedFrom=body.movedFrom??old?.movedFrom??'cart'
+      return old?tx.savedForLater.update({where:{id:old.id},data:{quantity:qty,variantId:option,movedFrom}}):
+        tx.savedForLater.create({data:{userId,productId,variantId:option,quantity:qty,movedFrom}})
     })
 
     return NextResponse.json({
@@ -89,6 +77,7 @@ export async function POST(request: NextRequest) {
       message: 'Item saved for later',
     })
   } catch (error) {
+    if(error instanceof SavedCartError)return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     console.error('SaveForLater POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

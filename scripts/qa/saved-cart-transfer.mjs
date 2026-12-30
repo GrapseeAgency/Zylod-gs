@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict'
+// Existing isolated catalog recovery fixture supplies an approved 12-piece pack at BDT 74.50.
+export async function verifySavedCartTransfer(origin,buyer,productId){
+  const b=new URL(origin);assert(process.env.ZYLOD_QA_DISPOSABLE_DB==='1'&&b.protocol==='http:'&&['127.0.0.1','localhost'].includes(b.hostname))
+  const call=async(path,method='GET',body,status=200)=>{
+    const r=await fetch(b.origin+path,{method,headers:{Authorization:'Bearer '+buyer,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)})
+    assert.equal(r.status,status,path);return r.json()
+  }
+  const s=(await call('/api/save-for-later','POST',{productId,quantity:1.25})).data,base='/api/save-for-later/'+s.id
+  const original=(await call(base)).data
+  assert.equal(original.quantity,1.25);assert.equal(original.savedTerms.reason,'Saved quantity is below the current minimum')
+  const move=base+'/move-to-cart'
+  const incomplete=(await call(move,'POST',{action:'preview'})).data
+  assert.equal(incomplete.ready,false);assert.equal(incomplete.reviewKey,null);assert.equal(incomplete.requestedQuantity,1.25)
+  const view=(await call(move,'POST',{action:'preview',quantity:'২.০০'})).data
+  assert(view.ready&&view.reviewKey);assert.equal(view.purchasingUnit,'bundle (12 pcs)');assert.equal(view.currentUnitPrice,74.5)
+  const request={action:'confirm',quantity:2,reviewKey:view.reviewKey}
+  const twins=await Promise.all([call(move,'POST',request),call(move,'POST',request)])
+  assert.deepEqual(twins.map(x=>x.replayed).sort(),[false,true]);assert.deepEqual(twins[0].data,twins[1].data)
+  assert.equal(twins[0].data.addedQuantity,2);assert.equal(twins[0].data.cartQuantity,view.previousCartQuantity+2)
+  const again=await call(move,'POST',request);assert(again.replayed);assert.deepEqual(again.data,twins[0].data)
+  await call(base,'GET',undefined,404)
+  console.log('PASS saved exact pack/quantity, explicit revised quantity, concurrent move and durable identical receipt without double addition')
+}
