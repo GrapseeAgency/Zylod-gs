@@ -1027,6 +1027,13 @@ private fun OrderDetailPaymentCard(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
         Spacer(Modifier.height(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!buyerId.isNullOrBlank() && buyerId == order.buyerId) {
+                OutlinedButton(
+                    onClick = { openPage("reorder", "orderId=" + android.net.Uri.encode(order.id)) },
+                    modifier = Modifier.fillMaxWidth().height(44.dp).testTag("review-repeat-order"),
+                    shape = RoundedCornerShape(14.dp),
+                ) { Text("Review items to buy again", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+            }
             OutlinedButton(
                 onClick = { openPage("order-invoice", "orderId=${order.id}") },
                 shape = RoundedCornerShape(14.dp),

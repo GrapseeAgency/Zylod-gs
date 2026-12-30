@@ -66,6 +66,15 @@ interface OrderDetailApi {
         @Body payload: OrderDetailInitiatePayload,
     ): Response<OrderDetailInitiateEnvelope>
 
+    @GET("api/orders/{orderId}/reorder")
+    suspend fun repeatBasis(@Path("orderId") orderId: String): Response<RepeatPreviewEnvelope>
+
+    @POST("api/orders/{orderId}/reorder")
+    suspend fun reviewRepeat(@Path("orderId") orderId: String, @Body body: RepeatRequest): Response<RepeatPreviewEnvelope>
+
+    @POST("api/orders/{orderId}/reorder")
+    suspend fun confirmRepeat(@Path("orderId") orderId: String, @Body body: RepeatRequest): Response<RepeatReceiptEnvelope>
+
     @GET("api/orders/{orderId}/receipt")
     suspend fun receipt(@Path("orderId") orderId: String): Response<OrderDetailReceiptEnvelope>
 }

@@ -719,6 +719,40 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     record("PASS exact same stored order link drains from Cart and Home; Back restores the originating surface")
     record("PASS actual native order detail preserves recorded 25-piece pack, measured kg line and mixed quoted/separate delivery obligation")
     record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, actual controlled legacy pack change 50→25 and selected option rename require explicit basis/option and renewed shipping without quantity conversion, one disposable unpaid keyed order, same-key exact basis receipt replay and unselected cart preserved")
+    # Reorder is a cart-only operation. Keep the real, original order and
+    # unselected lines intact while comparing historical and current terms.
+    open_recorded_order("home")
+    tap(scroll_to_tag("review-repeat-order",attempts=20));by_tag("repeat-order-scroll")
+    endpoint="/api/orders/"+order["id"]+"/reorder"
+    basis=api(endpoint,token)["data"]
+    assert basis["orderId"]==order["id"] and len(basis["lines"])==2
+    repeat_id=packed_order_line["id"]
+    for line in basis["lines"]:
+        selection=scroll_to_tag("repeat-select-"+line["orderItemId"],attempts=18)
+        want=line["orderItemId"]==repeat_id
+        if checked_state(selection)!=want:tap(selection)
+    # Input is explicit. Select one recorded bundle, not the historical two.
+    enter_exact(scroll_to_tag("repeat-qty-"+repeat_id,attempts=14),"1")
+    selected=[{"orderItemId":repeat_id,"quantity":1}]
+    reviewed=api(endpoint,token,{"action":"preview","items":selected})["data"]
+    assert reviewed["ready"] and len(reviewed["lines"])==1
+    line=reviewed["lines"][0];assert line["historical"]["bundleSize"]==25 and line["current"]["bundleSize"]==25
+    before_repeat=cart_lines(token)
+    tap(scroll_to_tag("repeat-review",attempts=16))
+    price_text=label(scroll_to_tag("repeat-price-"+repeat_id,attempts=16))
+    assert price_text.strip()=="Reviewed unit price: ৳"+format(Decimal(str(line["unitPrice"])).normalize(),"f")
+    def cart_facts(rows):return sorted((x["id"],x["productId"],x.get("variantId") or "",x["quantity"],x["unitPrice"]) for x in rows)
+    assert cart_facts(cart_lines(token))==cart_facts(before_repeat),"Preview mutated the actual buyer cart"
+    tap(scroll_to_tag("repeat-confirm",attempts=16));by_tag("repeat-receipt")
+    after_repeat=cart_lines(token)
+    current=next(x for x in after_repeat if x["productId"]==bundle["id"])
+    assert current["quantity"]==line["mergedQuantity"] and current["unitPrice"]==line["unitPrice"]
+    assert {x["id"]:x["quantity"] for x in before_repeat}=={x["id"]:x["quantity"] for x in after_repeat if x["id"]!=current["id"]}
+    assert {x["id"] for x in api("/api/orders?limit=50",token)["data"]}==earlier|{order["id"]}
+    screenshot("28-reviewed-repeat-cart-receipt")
+    adb("shell","input","keyevent","4");has_text(order["orderNumber"])
+    record("PASS native repeat selected one exact recorded pack at today's reviewed merged cart price; preview didn't mutate, original order and unrelated cart rows preserved")
+
 
 def verify_withdrawn_listing_refresh(token, product, variant):
     # Entire moderation/recovery rehearsal belongs to the disposable runner.

@@ -309,7 +309,8 @@ fun ZylodRoot() {
                         // parent on the stack so system Back returns to the actual review.
                         val childDetail = route?.startsWith("native/") == true && (
                             (webPageId in setOf("notifications","notifications-page","notification-center") && destination.pageId == "notification-detail") ||
-                            (webPageId == "rfq-list" && destination.pageId == "order-detail")
+                            (webPageId == "rfq-list" && destination.pageId == "order-detail") ||
+                            (webPageId == "order-detail" && destination.pageId == "reorder")
                         )
                         if (!childDetail && (route?.startsWith("web/") == true || route?.startsWith("native/") == true)) {
                             popUpTo(HOME_ROUTE) { saveState = false }
