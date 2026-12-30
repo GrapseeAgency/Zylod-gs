@@ -2,12 +2,14 @@
 
 import React,{useEffect,useRef,useState} from 'react'
 import type {RfqSku} from '@/lib/rfq-offer'
-import {purchasableUnitLabel} from '@/lib/settlement-display'
+import {serviceUnitText} from '@/components/product/use-reviewed-service-item'
+import type {SampleSelection} from '@/lib/sample-request-terms'
 import {useWebLocale} from '@/lib/web-locale'
 import {Button} from '@/components/ui/button'
 
 export interface InquiryProductEvidence{
  filedProduct?:RfqSku|null
+ filedSelection?:SampleSelection|null
  productEvidence?:'filing_snapshot'|'store_only'|'legacy_live_unverified'|'legacy_unknown'
 }
 interface Reply{sequence:number|null;replyMessage:string;sentAt:string|null;source:string}
@@ -19,12 +21,13 @@ export interface InquiryHistory{
  replyHistoryCoverage?:'recorded_since_filing'|'legacy_prior_history_unknown'
 }
 export function InquiryProductContext({data,liveName}:{data:InquiryProductEvidence;liveName?:string|null}){
- const {t}=useWebLocale(),p=data.filedProduct
+ const {t,language}=useWebLocale(),p=data.filedProduct
  return <div data-testid="inquiry-product-evidence" className="rounded-lg border border-border bg-muted/30 p-3 text-xs space-y-1 break-words">
    {data.productEvidence==='filing_snapshot'&&p?<>
     <p className="font-semibold">{t('Product recorded when filed')}: {p.productName}</p>
     {p.productSku&&<p className="font-mono break-all">SKU: {p.productSku}</p>}
-    <p>{t('Recorded purchasing unit')}: {purchasableUnitLabel(p.baseUnit??p.unit,p.bundleSize)}</p>
+    <p>{t('Recorded purchasing unit')}: {serviceUnitText(p,language==='bn')}</p>
+    {p.variantId?<p>{t('Requested product option')}: {[p.variantName,p.variantValue,p.variantSku].filter(Boolean).join(' · ')||t('Not recorded')}</p>:data.filedSelection==='listing_with_options'?<p>{t('Listing inquiry; no option was chosen.')}</p>:data.filedSelection!=='listing'?<p>{t('Original option selection was not recorded.')}</p>:null}
    </>:data.productEvidence==='store_only'?<p>{t('Store inquiry; no product was linked.')}</p>:data.productEvidence==='legacy_live_unverified'?<p>{t('Current linked listing (original terms not recorded)')}{liveName?': '+liveName:''}</p>:<p>{t('Original product context is not recorded.')}</p>}
  </div>
 }

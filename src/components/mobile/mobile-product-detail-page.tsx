@@ -1099,7 +1099,7 @@ export function MobileProductDetailPage() {
 
       {/* Task 90: sample rail dialog (mounted at page tail like the
           desktop PDP; the CTA button above toggles it) */}
-      <InquiryRequestDialog open={inquiryOpen} onOpenChange={setInquiryOpen} supplierName={product.supplier?.companyName} product={{id:product.id,name:product.name,unit:product.unit,bundleSize:product.bundleSize}}/>
+      <InquiryRequestDialog open={inquiryOpen} onOpenChange={setInquiryOpen} supplierName={product.supplier?.companyName} product={{id:product.id,name:product.name,unit:product.unit,bundleSize:product.bundleSize,selectedVariantId}}/>
       <SampleRequestDialog
         open={sampleOpen}
         onOpenChange={setSampleOpen}

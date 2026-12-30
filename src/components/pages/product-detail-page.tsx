@@ -1100,7 +1100,7 @@ function DesktopProductDetailPage() {
           </div>
 
           <Button variant="outline" className="w-full min-h-11" onClick={()=>setInquiryOpen(true)}>{t('Ask privately about this product')}</Button>
-          <InquiryRequestDialog open={inquiryOpen} onOpenChange={setInquiryOpen} supplierName={product.supplier?.companyName} product={{id:product.id,name:product.name,unit:product.unit,bundleSize:product.bundleSize}}/>
+          <InquiryRequestDialog open={inquiryOpen} onOpenChange={setInquiryOpen} supplierName={product.supplier?.companyName} product={{id:product.id,name:product.name,unit:product.unit,bundleSize:product.bundleSize,selectedVariantId}}/>
 
           {/* ─── Supplier Info Card ─── */}
           <Card className="border-0 shadow-sm">

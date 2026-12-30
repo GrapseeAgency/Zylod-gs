@@ -1,4 +1,10 @@
 export const bnInquiryMessages:Record<string,string>={
+ "This private question is not public product Q&A, an order, payment or accepted quote.":"এটি বিক্রেতাকে করা ব্যক্তিগত প্রশ্ন; প্রকাশ্য প্রশ্নোত্তর, অর্ডার, পেমেন্ট বা গৃহীত দরপ্রস্তাব নয়।",
+ "The product changed before this question was filed. Reload and review the current item.":"প্রশ্নটি নথিভুক্ত হওয়ার আগে পণ্যের তথ্য বদলেছে। আবার লোড করে বর্তমান পণ্য ও একক যাচাই করুন।",
+ "No earlier inquiry receipt was found. No new question was sent. Review before filing again.":"আগের প্রশ্নের রসিদ পাওয়া যায়নি। নতুন কোনো প্রশ্ন পাঠানো হয়নি। আবার জমা দেওয়ার আগে তথ্য মিলিয়ে নিন।",
+ "Ask about the listing without selecting an option":"বিকল্প না বেছে পণ্যটি সম্পর্কে জিজ্ঞাসা করুন",
+ "Listing inquiry; no option was chosen.":"পণ্যটি সম্পর্কে প্রশ্ন; কোনো নির্দিষ্ট বিকল্প বাছা হয়নি।",
+ "Original option selection was not recorded.":"প্রশ্ন করার সময় কোন বিকল্প বাছা হয়েছিল তা নথিভুক্ত নেই।",
  "Product recorded when filed":"অনুরোধ জমার সময় রেকর্ডকৃত পণ্য",
  "Recorded purchasing unit":"রেকর্ডকৃত ক্রয় একক",
  "Store inquiry; no product was linked.":"দোকানের অনুরোধ; কোনো পণ্য সংযুক্ত ছিল না।",
