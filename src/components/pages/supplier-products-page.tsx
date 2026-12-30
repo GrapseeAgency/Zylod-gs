@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PageLoader } from '@/components/ui/page-loader'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {PublicListingCard,supplierCardData,type SupplierCardData} from '@/components/supplier/public-listing-card'
 import { useInfiniteScrollSentinel } from '@/hooks/use-infinite-products'
 import {
   QrCode, Bell, Mail, Star, Store,
@@ -23,23 +24,15 @@ interface SupplierProfile {
   warehouseDistrict: string
 }
 
-interface SupplierProduct {
-  id: string
-  name: string
-  basePrice: number
-  moq: number
-  unit: string
-  soldCount: number
-  image: string | null
-  categoryName: string
+type SupplierProduct=SupplierCardData & {categoryName:string}
+export function SupplierProductsPage({pageParams:_pageParams}:{pageParams?:Record<string,string>}){
+  const storeParams=useNavigationStore(s=>s.pageParams),params=_pageParams||storeParams||{}
+  const supplierId=params.supplierId||params.id||''
+  return <SupplierCatalogBody key={supplierId} supplierId={supplierId}/>
 }
-
-export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
-  const pageParams = _pageParams || storeParams || {}
-  const supplierId = pageParams.supplierId || pageParams.id || ''
-
+function SupplierCatalogBody({supplierId}:{supplierId:string}){
+  const navigate=useNavigationStore(s=>s.navigate)
+  const {t,language}=useWebLocale(),count=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD')
   const [profile, setProfile] = useState<SupplierProfile | null>(null)
   const [profileError, setProfileError] = useState<string | null>(null)
   const [products, setProducts] = useState<SupplierProduct[]>([])
@@ -57,19 +50,9 @@ export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?:
 
   const PAGE_SIZE = 12
 
-  const mapProduct = (p: Record<string, unknown>): SupplierProduct => {
-    const images = p.images as Array<{ imageUrl?: string }> | undefined
-    const category = p.category as { name?: string } | undefined
-    return {
-      id: String(p.id ?? ''),
-      name: String(p.name ?? ''),
-      basePrice: typeof p.basePrice === 'number' ? p.basePrice : 0,
-      moq: typeof p.moq === 'number' ? p.moq : 1,
-      unit: String(p.unit ?? 'pcs'),
-      soldCount: typeof p.soldCount === 'number' ? p.soldCount : 0,
-      image: images?.[0]?.imageUrl || (p.thumbnailUrl as string | null) || null,
-      categoryName: category?.name || '',
-    }
+  const mapProduct=(raw:Record<string,unknown>):SupplierProduct|null=>{
+    const item=supplierCardData(raw),category=raw.category as {name?:string}|null
+    return item?{...item,categoryName:category?.name||''}:null
   }
 
   const fetchProfile = useCallback(async () => {
@@ -108,7 +91,7 @@ export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?:
         return
       }
       const items = Array.isArray(data?.data) ? data.data : []
-      const mapped = items.map(mapProduct)
+      const mapped:SupplierProduct[]=items.map(mapProduct).filter((p:SupplierProduct|null):p is SupplierProduct=>p!==null)
       // t230: append is id-dedupe safe (same pattern as the shared infinite-
       // scroll hook) — a retry after a partial failure can't double rows.
       setProducts((prev) => {
@@ -209,7 +192,7 @@ export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?:
           </button>
         </div>
       </header>
-      <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100 px-6 pt-6">Supplier Products</h1>
+      <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100 px-6 pt-6">{t('Supplier products')}</h1>
 
       <main className="px-4 py-4 space-y-4 max-w-lg mx-auto md:max-w-4xl md:px-6">
         {/* Supplier Profile Card — real data or real error */}
@@ -299,10 +282,10 @@ export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?:
               <div className="flex flex-col items-center">
                 <div className="flex items-center gap-1 text-xs font-black text-slate-900 dark:text-neutral-100">
                   <Package className="h-3.5 w-3.5 text-primary/80" />
-                  {profile.productCount.toLocaleString()}
+                  {count(profile.productCount)}
                 </div>
                 <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                  Active Listings
+                  {t('Published listings')}
                 </span>
               </div>
             </div>
@@ -329,7 +312,7 @@ export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?:
                   : 'bg-white dark:bg-gray-900 text-slate-600 dark:text-neutral-400 border border-slate-200 dark:border-neutral-800 hover:bg-slate-50 dark:hover:bg-card'
               }`}
             >
-              All Products
+              {t('All Products')}
             </button>
             {availableCategories.map((name) => (
               <button
@@ -350,10 +333,10 @@ export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?:
         {/* Products Header */}
         <div className="flex items-center justify-between pt-1">
           <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">
-            All Products ({total.toLocaleString()})
+            {activeCategory==='all'?t('Published listings')+': '+count(total):t('Loaded listings in this category')+': '+count(filteredProducts.length)}
           </h2>
           <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-semibold">
-            <span>Sorted by <strong className="text-slate-800 dark:text-neutral-200">Newest</strong></span>
+            <span>{t('Newest first')}</span>
             <ChevronDown className="h-3.5 w-3.5" />
           </div>
         </div>
@@ -404,36 +387,7 @@ export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?:
         {/* Product Grid */}
         {!loading && !error && filteredProducts.length > 0 && (
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            {filteredProducts.map((p) => (
-              <div
-                key={p.id}
-                onClick={() => navigate('product-detail', { productId: p.id })}
-                className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-100 dark:border-neutral-800 p-3 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between cursor-pointer"
-              >
-                <div className="aspect-square rounded-xl bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 overflow-hidden mb-2">
-                  {p.image ? (
-                    <img src={p.image} alt={p.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="flex items-center justify-center bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 w-full h-full">
-                      <Package className="h-5 w-5 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <h3 className="text-xs font-bold text-slate-800 dark:text-neutral-200 line-clamp-2 leading-snug">
-                    {p.name}
-                  </h3>
-                  <div className="mt-1 text-sm font-black text-primary">
-                    {formatPrice(p.basePrice)}
-                  </div>
-                  <div className="flex justify-between items-center text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-1 pt-1 border-t border-slate-50 gap-2">
-                    <span className="truncate">MOQ: {p.moq.toLocaleString()} {p.unit}</span>
-                    {p.soldCount > 0 && <span className="shrink-0">{p.soldCount.toLocaleString()} sold</span>}
-                  </div>
-                </div>
-              </div>
-            ))}
+            {filteredProducts.map(p=><PublicListingCard key={p.id} item={p}/>)}
           </div>
         )}
 
@@ -450,7 +404,7 @@ export function SupplierProductsPage({ pageParams: _pageParams }: { pageParams?:
               disabled={loadingMore}
               className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-800 dark:text-neutral-200 border-slate-200 dark:border-neutral-800 font-bold text-xs h-11 rounded-2xl shadow-xs disabled:opacity-60"
             >
-              {loadingMore ? 'Loading…' : `Load More (${total - products.length} remaining)`}
+              {loadingMore?t('Loading…'):t('Load more listings')+' ('+count(Math.max(0,total-products.length))+')'}
             </Button>
           </div>
         )}

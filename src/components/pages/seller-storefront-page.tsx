@@ -1,4 +1,6 @@
 'use client';
+import {PublicListingCard,supplierCardData} from '@/components/supplier/public-listing-card'
+import {useWebLocale} from '@/lib/web-locale'
 import {InquiryRequestDialog} from '@/components/inquiry/inquiry-request-dialog';
 
 import React, { useEffect, useState } from 'react';
@@ -20,14 +22,7 @@ interface StorefrontData {
   ratingAvg?: number;
   ratingCount?: number;
   storeCustomization?: { bannerUrl?: string | null; logoUrl?: string | null; theme?: string; layout?: string } | null;
-  products?: Array<{
-    id: string;
-    name: string;
-    basePrice: number;
-    unit: string;
-    moq: number;
-    thumbnailUrl?: string | null;
-  }>;
+  products?: Record<string,unknown>[];
   _count?: { products?: number; supplierReviews?: number };
   // Task 96: the server-computed rollup of the Task-92 certification rail
   // across this store's PUBLIC products. Null/absent = honest empty state.
@@ -100,7 +95,10 @@ export const SellerStorefrontPage = () => {
   }, [fetchStore]);
 
   const companyName = data?.companyName ?? '';
-  const productCount = data?.products?.length ?? 0;
+  const {t,language}=useWebLocale()
+  const listings=(data?.products??[]).map(supplierCardData).filter(p=>p!==null)
+  const productCount=listings.length
+  const count=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD')
   // Task 115: the campaign rail needs the supplier's profile id — present
   // on both the own view (data.id) and the visitor view (param).
   const campaignSupplierId = data?.id || viewedSupplierId;
@@ -191,7 +189,7 @@ export const SellerStorefrontPage = () => {
                     <span className="flex items-center gap-1 text-green-600">Verified</span>
                   )}
                   {typeof data?._count?.products === 'number' && (
-                    <span>{data._count.products} product{data._count.products !== 1 ? 's' : ''}</span>
+                    <span>{t('Published listings')}: {count(data._count.products)}</span>
                   )}
                 </div>
               </div>
@@ -238,7 +236,7 @@ export const SellerStorefrontPage = () => {
           <Tabs defaultValue="products" className="w-full">
             <div className="bg-white dark:bg-gray-900 dark:bg-gray-800 px-4 pt-2 sticky top-0 z-10 shadow-sm">
               <TabsList className="w-full h-auto p-0 bg-transparent gap-6 flex justify-start overflow-x-auto scrollbar-hide border-b border-gray-200 dark:border-gray-800 dark:border-gray-700 rounded-none">
-                <TabsTrigger value="products" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">All Products</TabsTrigger>
+                <TabsTrigger value="products" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">{t('Products')}</TabsTrigger>
                 <TabsTrigger value="featured" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">Featured</TabsTrigger>
                 <TabsTrigger value="certifications" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
                   Certifications{!loading && data?.certificationRollup && data.certificationRollup.total > 0 ? ` (${data.certificationRollup.total})` : ''}
@@ -268,30 +266,13 @@ export const SellerStorefrontPage = () => {
                       <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">This store has not published any approved products.</p>
                     </div>
                   ) : (
-                    data?.products?.map((prod) => (
-                      <div
-                        key={prod.id}
-                        onClick={() => navigate('product-detail', { productId: prod.id })}
-                        className="bg-white dark:bg-gray-900 dark:bg-gray-800 rounded-xl overflow-hidden shadow-sm border border-gray-100 dark:border-gray-800 dark:border-gray-700 cursor-pointer"
-                      >
-                        <div className="w-full aspect-square bg-gray-100 dark:bg-gray-900 dark:bg-gray-700">
-                          {prod.thumbnailUrl ? (
-                            <img src={prod.thumbnailUrl} alt={prod.name} className="w-full aspect-square object-cover" />
-                          ) : (
-                            <div className="w-full aspect-square flex items-center justify-center text-gray-300 dark:text-gray-500 dark:text-gray-400">
-                              <Package className="w-8 h-8" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="p-3">
-                          <h3 className="font-medium text-sm line-clamp-2 dark:text-white mb-1">{prod.name}</h3>
-                          <div className="font-bold text-primary">৳{prod.basePrice} <span className="text-xs font-normal text-gray-500 dark:text-gray-400 dark:text-gray-500">/ {prod.unit}</span></div>
-                          <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">Min. {prod.moq} {prod.unit}</div>
-                        </div>
-                      </div>
-                    ))
+                    listings.map(item=><PublicListingCard key={item.id} item={item}/>)
                   )}
                 </div>
+                {data?.id&&typeof data._count?.products==='number'&&data._count.products>productCount&&<div className="mt-4 space-y-2">
+                  <p className="text-xs text-muted-foreground">{t('Visible in this preview')}: {count(productCount)} / {count(data._count.products)}</p>
+                  <Button type="button" variant="outline" className="min-h-11" onClick={()=>navigate('supplier-products',{supplierId:data.id!})}>{t('Browse the full supplier catalog')}</Button>
+                </div>}
               </TabsContent>
               <TabsContent value="featured" className="mt-0 outline-none">
                 {viewedSupplierId ? (

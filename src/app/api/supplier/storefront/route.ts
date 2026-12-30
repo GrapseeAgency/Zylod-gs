@@ -65,7 +65,8 @@ export async function GET(request: NextRequest) {
           // storefront — pending/rejected moderation items stay private.
           where: { isActive: true, isApproved: true },
           take: 24,
-          include: { priceTiers: true }
+          orderBy:[{createdAt:'desc'},{id:'asc'}],
+          include: {priceTiers:{orderBy:{minQty:'asc'}},variants:{select:{stockQuantity:true,priceOverride:true}}}
         },
         supplierReviews: {
           // Task 105: newest-first and a fuller page — the Reviews tab
@@ -75,7 +76,7 @@ export async function GET(request: NextRequest) {
           orderBy: { createdAt: 'desc' as const },
           include: { buyer: { select: { buyerProfile: { select: { fullName: true, businessName: true } } } } }
         },
-        _count: { select: { products: true, supplierReviews: true } }
+        _count: { select: { products: {where:{isActive:true,isApproved:true}}, supplierReviews: true } }
       }
     })
 
