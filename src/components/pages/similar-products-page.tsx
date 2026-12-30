@@ -1,267 +1,71 @@
 'use client'
+import {useEffect,useRef,useState} from 'react'
+import {ArrowLeft,ArrowUpRight,Boxes,Columns2} from 'lucide-react'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {SuggestionPurchaseTerms,type SuggestionPurchaseQuote} from '@/components/shared/suggestion-purchase-terms'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 
-import React, { useState, useEffect, useCallback } from 'react'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { PageLoader } from '@/components/ui/page-loader'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
-import {
-  Bell, Sparkles, Package, ArrowRight,
-  AlertCircle, RefreshCw, SearchX, Boxes
-} from 'lucide-react'
-
-interface SimilarProduct {
-  id: string
-  name: string
-  slug: string
-  basePrice: number
-  unit: string
-  moq: number
-  stock: number
-  image: string | null
-  category: { id: string; name: string; slug: string } | null
-  matchPercentage: number
-  bulkPrice: number
-  avgRating: number
-  totalReviews: number
+type Mode='all'|'same'
+type Source={id:string;name:string;category:{name:string};unit:string;bundleSize:number|null;currency:string;basisKnown:boolean}
+type Row=SuggestionPurchaseQuote&{id:string;name:string;image:string|null;supplier:{id:string;companyName:string};basisMatch:'unknown'|'same_unit_pack_currency'|'different_unit_pack_currency'}
+type Result={currentProduct:Source;similarProducts:Row[];categoryTotal:number;sameBasisTotal:number|null;nextCursor:string|null;total:number}
+async function load(id:string,basis:Mode,cursor:string|null,signal:AbortSignal):Promise<Result>{
+  const q=new URLSearchParams({basis,limit:'8'});if(cursor)q.set('cursor',cursor)
+  const r=await fetch('/api/products/'+encodeURIComponent(id)+'/similar?'+q,{signal,cache:'no-store'}),j=await r.json()
+  if(!r.ok||!j?.success||!Array.isArray(j.data?.similarProducts)){const e=new Error('Alternatives unavailable');Object.assign(e,{status:r.status});throw e}
+  return j.data
 }
 
-export function SimilarProductsPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
-  const pageParams = _pageParams || storeParams || {}
-  const productId = pageParams.productId || pageParams.id || ''
-
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [currentProductName, setCurrentProductName] = useState<string | null>(null)
-  const [products, setProducts] = useState<SimilarProduct[]>([])
-
-  const fetchSimilar = useCallback(async () => {
-    if (!productId) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await fetch(`/api/products/${productId}/similar?limit=8`)
-      const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        setError(data?.error || `Failed to load similar products (${res.status})`)
-        setProducts([])
-        return
-      }
-      setCurrentProductName(data?.data?.currentProduct?.name || null)
-      setProducts(Array.isArray(data?.data?.similarProducts) ? data.data.similarProducts : [])
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Network error while loading similar products')
-      setProducts([])
-    } finally {
-      setLoading(false)
-    }
-  }, [productId])
-
-  useEffect(() => {
-    fetchSimilar()
-  }, [fetchSimilar])
-
-  /* ─── No product selected — honest state ─── */
-  if (!productId) {
-    return (
-      <div className="min-h-screen bg-background pb-24 md:pb-10 text-slate-900 dark:text-neutral-100">
-        <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
-          <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
-        </header>
-        <main className="px-4 py-16 max-w-lg mx-auto text-center">
-          <div className="w-20 h-20 mx-auto rounded-full bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 flex items-center justify-center mb-4">
-            <SearchX className="h-9 w-9 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-          </div>
-          <h1 className="text-base font-black text-slate-900 dark:text-neutral-100">No product selected</h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-xs mx-auto leading-relaxed">
-            Similar products are shown for a specific product. Open a product first and we&apos;ll
-            list alternatives from the same category.
-          </p>
-          <div className="mt-6 flex flex-col gap-2 max-w-xs mx-auto">
-            <Button
-              onClick={() => navigate('explore')}
-              className="w-full bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 rounded-2xl shadow-md"
-            >
-              Explore Products
-            </Button>
-            <Button
-              variant="outline"
-              onClick={goBack}
-              className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold text-xs h-10 rounded-2xl"
-            >
-              Go Back
-            </Button>
-          </div>
-        </main>
-      </div>
-    )
-  }
-
-  return (
-    <div className="min-h-screen bg-background pb-24 md:pb-10 text-slate-900 dark:text-neutral-100">
-      {/* Top Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-xl font-black tracking-tight text-primary">Zylod</span>
-          <button onClick={() => navigate("notifications")} className="p-1 text-slate-700 dark:text-neutral-300" title="Notifications" aria-label="Notifications">
-            <Bell className="h-6 w-6" />
-          </button>
-        </div>
-      </header>
-
-      <main className="px-4 py-4 space-y-4 max-w-xl mx-auto md:max-w-3xl md:px-6 md:py-8">
-        {/* Header */}
-        <div>
-          <div className="flex items-center gap-1.5 text-primary text-[10px] font-black uppercase tracking-wider mb-1">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Similar Products</span>
-          </div>
-          <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100 tracking-tight leading-tight">
-            {loading ? 'Loading…' : products.length > 0 ? `Alternatives to “${currentProductName}”` : 'Similar Products'}
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 leading-relaxed">
-            Live listings from the same category as this product. Match percentages are computed from
-            real price data — nothing here is pre-generated.
-          </p>
-        </div>
-
-        {/* Error */}
-        {error && (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-rose-200 shadow-2xs flex flex-col items-start gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-                <AlertCircle className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-xs font-black text-slate-900 dark:text-neutral-100">Couldn&apos;t load similar products</h3>
-                <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1 leading-relaxed">{error}</p>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              onClick={fetchSimilar}
-              className="h-9 px-4 rounded-xl text-xs font-bold bg-white dark:bg-gray-900 text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 flex items-center gap-1.5"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Try Again
-            </Button>
-          </div>
-        )}
-
-        {/* Loading */}
-        {loading && <PageLoader />}
-
-        {/* Empty — marketplace has no similar products yet */}
-        {!loading && !error && products.length === 0 && (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center">
-            <div className="w-20 h-20 mx-auto rounded-full bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 flex items-center justify-center mb-4">
-              <Package className="h-9 w-9 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-            </div>
-            <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100">No similar products found yet</h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-2 max-w-sm mx-auto leading-relaxed">
-              There are no other products in this category right now. New supplier listings appear
-              here in real time as soon as they are approved.
-            </p>
-            <Button
-              onClick={() => navigate('explore')}
-              className="mt-5 bg-primary hover:bg-primary/90 text-white font-bold text-xs h-11 px-6 rounded-2xl shadow-md inline-flex items-center gap-1.5"
-            >
-              Browse All Products
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        )}
-
-        {/* Product cards */}
-        {!loading && !error && products.length > 0 && (
-          <div className="space-y-4">
-            {products.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => navigate('product-detail', { productId: p.id })}
-                className="w-full text-left bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 overflow-hidden shadow-2xs hover:shadow-md transition-all"
-              >
-                <div className="flex flex-col md:flex-row">
-                  {/* Image */}
-                  <div className="relative h-40 w-full md:h-44 md:w-52 shrink-0 bg-slate-100 dark:bg-card overflow-hidden">
-                    {p.image ? (
-                      <img src={p.image} alt={p.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="flex items-center justify-center bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 w-full h-full">
-                        <Package className="h-5 w-5 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-                      </div>
-                    )}
-                    {typeof p.matchPercentage === 'number' && (
-                      <Badge className="absolute top-3 right-3 bg-white dark:bg-gray-900/90 text-slate-800 dark:text-neutral-200 border-none text-[10px] font-bold px-2 py-0.5 rounded-md shadow-xs backdrop-blur-xs">
-                        {p.matchPercentage}% price match
-                      </Badge>
-                    )}
-                  </div>
-
-                  {/* Body */}
-                  <div className="p-4 space-y-2.5 flex-1 min-w-0">
-                    {p.category?.name && (
-                      <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400 uppercase tracking-wider block">
-                        {p.category.name}
-                      </span>
-                    )}
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-neutral-100 leading-snug">{p.name}</h3>
-
-                    <div className="flex items-baseline gap-2 flex-wrap">
-                      <span className="text-base font-black text-primary">
-                        {formatPrice(p.basePrice)}
-                        <span className="text-xs font-normal text-slate-400 dark:text-neutral-500 dark:text-neutral-400"> / {p.unit}</span>
-                      </span>
-                      {typeof p.bulkPrice === 'number' && p.bulkPrice > 0 && p.bulkPrice !== p.basePrice && (
-                        <span className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">
-                          Bulk: {formatPrice(p.bulkPrice)} / {p.unit}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-3 text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium flex-wrap">
-                      <span>MOQ: {p.moq.toLocaleString()} {p.unit}</span>
-                      {p.totalReviews > 0 && (
-                        <span>
-                          ★ {p.avgRating.toFixed(1)} ({p.totalReviews} review{p.totalReviews === 1 ? '' : 's'})
-                        </span>
-                      )}
-                    </div>
-
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-primary pt-1">
-                      View Product <ArrowRight className="h-3 w-3" />
-                    </span>
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Honest note */}
-        {!loading && !error && products.length > 0 && (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-4 border border-slate-200 dark:border-neutral-800 shadow-2xs flex items-start gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-card text-slate-600 dark:text-neutral-400 dark:text-neutral-500 flex items-center justify-center shrink-0 mt-0.5">
-              <Boxes className="h-5 w-5" />
-            </div>
-            <div>
-              <h4 className="text-xs font-black text-slate-900 dark:text-neutral-100">Live catalog data</h4>
-              <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 leading-relaxed">
-                This list updates automatically as suppliers add or remove products. Prices and stock
-                are fetched from the marketplace in real time.
-              </p>
-            </div>
-          </div>
-        )}
-      </main>
-    </div>
-  )
+export function SimilarProductsPage({pageParams}:{pageParams?:Record<string,string>}){
+ const nav=useNavigationStore(),{language}=useWebLocale(),bn=language==='bn',params=pageParams??nav.pageParams
+ const id=params.productId||params.id||''
+ const [basis,setBasis]=useState<Mode>('all'),[retry,setRetry]=useState(0),[rows,setRows]=useState<Row[]>([]),[result,setResult]=useState<Result|null>(null)
+ const [busy,setBusy]=useState(true),[more,setMore]=useState(false),[err,setErr]=useState(0),ctrl=useRef<AbortController|null>(null),pending=useRef(false)
+ useEffect(()=>{
+  const c=new AbortController();ctrl.current=c;pending.current=false;setBusy(true);setRows([]);setResult(null);setErr(0);setMore(false)
+  if(!id){setBusy(false);return()=>c.abort()}
+  load(id,basis,null,c.signal).then(j=>{if(!c.signal.aborted){setResult(j);setRows(j.similarProducts)}}).catch(e=>{if(!c.signal.aborted)setErr(e?.status||503)}).finally(()=>{if(!c.signal.aborted)setBusy(false)})
+  return()=>c.abort()
+ },[id,basis,retry])
+ async function next(){
+  const c=ctrl.current,token=result?.nextCursor;if(!c||c.signal.aborted||pending.current||!token)return
+  pending.current=true;setMore(true);setErr(0)
+  try{const chunk=await load(id,basis,token,c.signal);if(c.signal.aborted)return
+   setRows(prev=>{const shown=new Set(prev.map(i=>i.id));return [...prev,...chunk.similarProducts.filter(i=>!shown.has(i.id))]});setResult(chunk)
+  }catch(e){if(!c.signal.aborted){const status=(e as {status?:number})?.status??503;setErr(status);if(status===409||status===404){setRows([]);setResult(null)}}}
+  finally{if(!c.signal.aborted){pending.current=false;setMore(false)}}
+ }
+ const n=(x:number)=>x.toLocaleString(bn?'bn-BD':'en-BD')
+ const reason=(v:Row['basisMatch'])=>v==='same_unit_pack_currency'?bn?'একই একক, প্যাক ও মুদ্রা':'Same unit, pack and currency':v==='unknown'?bn?'প্যাকের তথ্য অসম্পূর্ণ':'Pack basis not confirmed':bn?'ভিন্ন একক, প্যাক বা মুদ্রা':'Different unit, pack or currency'
+ return <main className="mx-auto min-h-screen max-w-5xl space-y-4 px-4 py-5 pb-20 md:px-7">
+  <button className="inline-flex min-h-11 items-center gap-2 px-1 text-sm" onClick={nav.goBack}><ArrowLeft size={17}/>{bn?'ফিরে যান':'Back'}</button>
+  <header className="rounded-2xl border border-border bg-card p-5 md:p-7">
+   <h1 className="text-2xl font-bold">{bn?'ক্যাটালগের বিকল্প পণ্য':'Catalog alternatives'}</h1>
+   {result&&<p className="mt-2 break-words text-sm">{result.currentProduct.name} · {result.currentProduct.category.name}{result.currentProduct.basisKnown?' · '+reviewedPurchaseUnitLabel(result.currentProduct):''}</p>}
+   <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{bn?'একই বিভাগের পণ্য দেখানো হচ্ছে। প্যাক মিললেও গুণমান, ন্যূনতম অর্ডার বা নির্দিষ্ট বিকল্প এক হবে এমন নয়।':'These listings share a category. Matching packs do not imply matching quality, minimum quantities or specifications.'}</p>
+  </header>
+  {!id&&<p>{bn?'তুলনা করতে আগে একটি পণ্য খুলুন।':'Open a product first to find its alternatives.'}</p>}
+  {busy&&id&&<p role="status">{bn?'লোড হচ্ছে…':'Loading alternatives…'}</p>}
+  {err>0&&<div role="alert" className="rounded-xl border p-3 text-sm">{err===404?(bn?'পণ্যটি আর প্রকাশিত নেই।':'The source listing is no longer available.'):err===409?(bn?'মূল পণ্যের শর্ত বদলেছে। তালিকা আবার খুলুন।':'The source comparison changed. Reload the list.'):err===422?(bn?'মূল পণ্যের প্যাক নিশ্চিত নয়।':'Source pack basis is not confirmed.'):(bn?'বিকল্প পণ্য এখন লোড করা যায়নি।':'Could not load alternatives.')}
+   {!rows.length&&err!==404&&<button className="ml-2 min-h-11 px-2 font-semibold text-primary" onClick={()=>{if(err===422)setBasis('all');setRetry(v=>v+1)}}>{bn?'আবার চেষ্টা করুন':'Try again'}</button>}</div>}
+  {result&&<>
+   <div className="flex flex-wrap gap-2" aria-label={bn?'তুলনার ধরন':'Comparison filters'}>
+    {(['all','same'] as const).map(v=><button key={v} className={'min-h-11 rounded-full border px-4 text-sm '+(basis===v?'border-primary text-primary':'border-border')} aria-pressed={basis===v} disabled={v==='same'&&!result.currentProduct.basisKnown} onClick={()=>setBasis(v)}>{v==='all'?(bn?'একই বিভাগের সব':'All in category'):(bn?'একই প্যাক ও মুদ্রা':'Same pack and currency')} ({n((v==='all'?result.categoryTotal:result.sameBasisTotal)??0)})</button>)}
+   </div>
+   <p role="status" className="text-sm text-muted-foreground">{bn?`${n(result.total)}টির মধ্যে ${n(rows.length)}টি বিকল্প`:`Showing ${n(rows.length)} of ${n(result.total)} alternatives`}</p>
+   <div className="grid gap-3 sm:grid-cols-2">
+    {rows.map(p=><article key={p.id} data-testid="alternative-row" className="min-w-0 rounded-2xl border border-border p-4">
+      <div className="flex items-start gap-3">{p.image?<img alt="" src={p.image} loading="lazy" className="size-12 shrink-0 rounded-md object-contain"/>:<Boxes className="size-7 shrink-0 text-muted-foreground" aria-hidden/>}
+       <div className="min-w-0 flex-1"><h2 className="break-words font-bold">{p.name}</h2><p className="break-words text-xs text-muted-foreground">{p.supplier.companyName}</p></div><SuggestionPurchaseTerms quote={p}/></div>
+      <p className="my-2 border-t border-border pt-2 text-xs text-muted-foreground">{reason(p.basisMatch)}</p>
+      <div className="flex flex-wrap gap-2"><button className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-sm font-semibold text-primary" onClick={()=>nav.navigate('product-detail',{productId:p.id})}>{bn?'পণ্য দেখুন':'View listing'}<ArrowUpRight size={15}/></button>
+        <button className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-sm" onClick={()=>nav.navigate('product-comparison',{productIds:[id,p.id].join(',')})}><Columns2 size={15}/>{bn?'পাশাপাশি তুলনা':'Compare side by side'}</button></div>
+    </article>)}
+   </div>
+   {!rows.length&&<p>{bn?'এই শর্তে অন্য প্রকাশিত পণ্য নেই।':'No other published listing matches this filter.'}</p>}
+   {result.nextCursor&&<button disabled={more} className="mx-auto block min-h-11 rounded-xl border px-5 text-sm font-semibold" onClick={next}>{bn?'আরও বিকল্প দেখুন':'Show more alternatives'}</button>}
+  </>}
+ </main>
 }
-
 export default SimilarProductsPage

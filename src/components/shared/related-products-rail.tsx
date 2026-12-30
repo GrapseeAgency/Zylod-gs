@@ -16,6 +16,7 @@ import { useCurrencyStore } from '@/store/currency-store'
 import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
 import type {CatalogCardTerms} from '@/lib/search-listing-terms'
 import {formatPurchaseDisplay} from '@/lib/purchase-display'
+import {useWebLocale} from '@/lib/web-locale'
 import { Loader2, Store } from 'lucide-react'
 
 interface RelatedProduct {
@@ -36,6 +37,7 @@ interface RelatedProduct {
 
 export function RelatedProductsRail({ productId }: { productId: string }) {
   const navigate = useNavigationStore((s) => s.navigate)
+  const {language}=useWebLocale()
   const {getCurrencyInfo}=useCurrencyStore()
   const currency=getCurrencyInfo()
   const formatPrice=(amount:number)=>formatPurchaseDisplay(amount,currency)
@@ -82,6 +84,7 @@ export function RelatedProductsRail({ productId }: { productId: string }) {
         <h2 className="text-sm font-black tracking-tight">Related products</h2>
         <span className="text-[10px] font-bold text-slate-700 dark:text-neutral-300 uppercase tracking-wider">live wholesale listings</span>
       </div>
+      <button type="button" className="min-h-11 rounded-md px-1 text-xs font-semibold text-primary hover:underline" onClick={()=>navigate('similar-products',{productId})}>{language==='bn'?'এই বিভাগের বিকল্প তুলনা করুন':'Compare category alternatives'}</button>
       {note && <p className="text-[11px] text-slate-700 dark:text-neutral-300 font-bold">{note}</p>}
       <div className="flex gap-3 min-w-0 max-w-full overflow-x-auto pb-2 px-1 [scrollbar-width:thin]">
         {related.map((p) => (
