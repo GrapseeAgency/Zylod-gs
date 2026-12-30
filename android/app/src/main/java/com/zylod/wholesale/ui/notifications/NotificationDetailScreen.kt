@@ -128,6 +128,16 @@ class NotificationDetailViewModel(private val appContext: Context) : ViewModel()
         if (role != "buyer" && role != "supplier") return null
         val typed=n.recordedNotice()
         if(typed!=null) {
+            // The buyer's authenticated recorded target is already exact. Don't prefetch
+            // private filings/evidence just to paint a bell: read and match on explicit Open.
+            typed.complaintId?.let {return buyerComplaintLink(role,it)}
+            typed.complaintShipment?.let {shipment ->
+                val order=typed.complaintOrder ?: return null
+                if(role!="supplier") return null
+                val response=try {api.supplierOrder(order)} catch(c:CancellationException){throw c} catch(_:Exception){return null}
+                val actual=response.body()?.takeIf {response.isSuccessful && it.success}?.data ?: return null
+                return supplierComplaintLink(role,order,shipment,actual.id,actual.subOrders.mapNotNull {it.id})
+            }
             if(role!="buyer") return null
             typed.inspectionId?.let {id ->
                 val order=typed.inspectionOrderId ?: return null
@@ -350,7 +360,7 @@ fun NotificationDetailScreen(
                             onClick = { openPage(targetPage, targetQuery) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(if(targetPage=="order-detail" && targetQuery.contains("&inspectionId=")) "View order inspection" else if(targetPage=="my-samples") "View sample request" else if(targetPage=="rfq-list") "View current request and quotes" else "View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(if(targetPage=="dispute-detail") "View my complaint" else if(targetPage=="seller-order-detail" && targetQuery.contains("subOrderId=")) "View this shipment" else if(targetPage=="order-detail" && targetQuery.contains("&inspectionId=")) "View order inspection" else if(targetPage=="my-samples") "View sample request" else if(targetPage=="rfq-list") "View current request and quotes" else "View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     var confirmRemoval by androidx.compose.runtime.remember(n.id) { androidx.compose.runtime.mutableStateOf(false) }

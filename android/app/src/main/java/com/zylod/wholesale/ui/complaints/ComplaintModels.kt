@@ -333,15 +333,16 @@ data class ComplaintDetailUiState(
     val error: String? = null,
     /** The visible detail came from the saved disk cache (loaded offline). */
     val offlineFromCache: Boolean = false,
+    val ownerMayAct: Boolean = false,
     val withdrawing: Boolean = false,
     /** Verbatim 200 withdraw message, rendered inline after the dialog. */
     val withdrawMessage: String? = null,
     /** Verbatim 409/403/404 text inside the confirm dialog. */
     val withdrawError: String? = null,
 ) {
-    /** Withdraw shows only while the complaint is genuinely open (web parity). */
+    /** The server's original filer, and only for a still-open complaint. */
     val canWithdraw: Boolean
-        get() = detail?.status == "open"
+        get() = ownerMayAct && detail?.status == "open"
 }
 
 /** State of the customer-query-detail thread surface (supplier-scoped). */

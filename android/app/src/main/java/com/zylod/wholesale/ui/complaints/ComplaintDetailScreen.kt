@@ -99,17 +99,18 @@ fun ComplaintDetailScreen(
     query: String,
 ) {
     val context = LocalContext.current
-    val vm: ComplaintDetailViewModel = viewModel(key = "native-complaint-detail-$pageId") {
+    val owner = com.zylod.wholesale.ui.orderdetail.parseBuyerId(com.zylod.wholesale.data.session.SessionManager.userJson())
+    val vm: ComplaintDetailViewModel = viewModel(key = "native-complaint-detail-$pageId-$owner-$query") {
         ComplaintDetailViewModel(context.applicationContext, pageId)
     }
     val state by vm.state.collectAsStateWithLifecycle()
 
     // Entry resolve on EVERY entry (ReturnRequestViewModel.load convention).
-    LaunchedEffect(Unit) { vm.load(query) }
+    LaunchedEffect(vm, query) { vm.load(query) }
 
     // The withdraw confirm (BankAccountsScreen pendingDelete pattern) —
     // screen-local; the VM stays dialog-free.
-    var withdrawAsked by remember { mutableStateOf(false) }
+    var withdrawAsked by remember(vm, query) { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -135,7 +136,7 @@ fun ComplaintDetailScreen(
                 state.notFound -> RewardsEmptyCard(
                     icon = Icons.Outlined.Inventory2,
                     title = "Complaint not found",
-                    body = "It may have been withdrawn, or the reference does not belong to your account — the route answers 404 for unknown ids.",
+                    body = "No complaint was returned for this reference.",
                 )
                 state.forbiddenMessage != null -> {
                     val forbidden = state.forbiddenMessage
@@ -155,7 +156,7 @@ fun ComplaintDetailScreen(
         }
     }
 
-    if (withdrawAsked && state.hasId) {
+    if (withdrawAsked && state.canWithdraw) {
         AlertDialog(
             onDismissRequest = { withdrawAsked = false; vm.closeWithdraw() },
             title = {

@@ -535,6 +535,11 @@ def check_bell_handoffs(buyer,s,address,single,q):
     sample=api("/api/samples",b,{"productId":pid,"variantId":vid,"quantity":1.25,"shippingAddressId":address},status=201)["data"]["sampleId"]
     api("/api/samples/"+sample,s,{"action":"ship","samplePrice":0},"PATCH")
     oid=detail(b,single["id"])["convertedOrderId"]
+    complaint_shipment=api("/api/supplier/orders/"+oid,s)["data"]["subOrders"][0]["id"]
+    filed=api("/api/complaints",b,{"category":"order_issue","title":"Native recorded shipment concern","description":"Disposable buyer record for the selected wholesale shipment.","orderId":oid,"subOrderId":complaint_shipment},status=201)["data"]
+    cid=filed["id"]
+    api("/api/admin/complaints/"+cid,admin,{"action":"start_review"},"PATCH")
+    api("/api/admin/complaints/"+cid,admin,{"action":"resolve","resolutionNote":"Measurements reviewed; no change to the order or payment."},"PATCH")
     inspection=api("/api/inspections",b,{"orderId":oid,"inspectorType":"self","note":"Record the carton measurements."},status=201)["data"]["inspectionId"]
     import datetime
     scheduled=datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00","Z")
@@ -568,6 +573,12 @@ def check_bell_handoffs(buyer,s,address,single,q):
     adb("shell","input","keyevent","4");has_text("Recorded event: declined")
     adb("shell","input","keyevent","4");by_tag("notifications-list")
     record("PASS actual owned RFQ notice opens its current exact quote without deciding it, Back restores event then feed")
+    filed_notice=notice(b,lambda n:(n.get("complaintTarget") or {}).get("id")==cid and n.get("title")=="Complaint resolved")
+    tap(find_tag("notice-row-"+filed_notice["id"],"notifications-list"));has_text("Complaint: "+cid)
+    tap(has_text("View my complaint"));has_text("Native recorded shipment concern");has_text(cid)
+    assert api("/api/complaints/"+cid,b)["data"]["status"]=="resolved"
+    adb("shell","input","keyevent","4");has_text("Complaint: "+cid);adb("shell","input","keyevent","4");by_tag("notifications-list")
+    record("PASS buyer complaint notice opens only the exact recorded case and Back restores the event")
     sample_notice=notice(b,lambda n:(n.get("serviceTarget") or {}).get("id")==sample)
     tap(find_tag("notice-row-"+sample_notice["id"],"notifications-list"));has_text("Sample request: "+sample)
     tap(has_text("View sample request"));by_tag("buyer-samples-scroll")
@@ -656,6 +667,12 @@ def check_bell_handoffs(buyer,s,address,single,q):
     adb("shell",cmd);adb("shell","am","force-stop",PKG);open_app();open_bell()
     check(notice(seller["token"],lambda n:rev(n,"requested")),["RFQ: "+rfq["id"],"Quote: "+quote_row["id"],"Recorded event: requested"])
     record("PASS actual native bell: exact buyer/supplier RFQ revision evidence, exact sample notice, verified buyer support destination and Back to feed")
+    ss=notice(seller["token"],lambda n:(n.get("complaintTarget") or {}).get("shipmentId")==complaint_shipment and n.get("title")=="Complaint decision recorded")
+    tap(find_tag("notice-row-"+ss["id"],"notifications-list"));has_text("Shipment: "+complaint_shipment)
+    tap(has_text("View this shipment"));by_tag("seller-picking-shipment-"+complaint_shipment)
+    assert all("Disposable buyer record" not in label(n) for n in ui())
+    adb("shell","input","keyevent","4");has_text("Shipment: "+complaint_shipment);adb("shell","input","keyevent","4");by_tag("notifications-list")
+    record("PASS seller complaint notice opened the actual selected shipment's picking detail, not buyer evidence or an unrelated ticket")
     # Same signed-in disposable seller, regular native pages, never a payout.
     tok=seller["token"]
     rev=api("/api/supplier/revenue?page=1&limit=50",tok)["data"]
