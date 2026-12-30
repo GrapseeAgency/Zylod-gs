@@ -132,9 +132,9 @@ object NativeNavBus {
  * activity is the native shell — intents land here and are consumed by
  * [ZylodRoot] through the SAME [RouteOwnership] resolver as every other
  * entry point. Links that arrive while the welcome gate is up (first run)
- * are HELD until home is on top — nothing may navigate into a gated shell.
+ * are held through startup and auth; the ready Home or Cart surface can consume them.
  * [tick] is observable so composition re-runs the drain when a link arrives
- * while home is already the active surface.
+ * while either ready surface is active.
  */
 object DeepLinkBus {
     private val pending = java.util.concurrent.ConcurrentLinkedQueue<ParsedDeepLink>()
@@ -373,7 +373,8 @@ fun ZylodRoot() {
     // Deep links are consumed only when the app surface exists: the welcome
     // gate (first run) must not be skipped by a cold-start link, and nothing
     // may navigate behind it. The tick re-runs this when a link arrives
-    // while home is already the top surface.
+    // while a ready surface is on top. Cart is already past the startup gate;
+    // an order link must open there immediately, with Back returning to Cart.
     // t274c DIAGNOSTIC: the capture script's product deeplinks correlate
     // 5ms with a WebView construction on every young process while the same
     // link lands the native PDP on mature ones (runs 41698812091 /
@@ -382,7 +383,7 @@ fun ZylodRoot() {
     // route, and what the resolver returned. Never fatal, debug-only value.
     val deepLinkTick = DeepLinkBus.tick
     LaunchedEffect(route, deepLinkTick) {
-        if (route == HOME_ROUTE) {
+        if (route == HOME_ROUTE || route == "cart") {
             DeepLinkBus.drain().forEach { link ->
                 // t277-1c: RAW values — the openPage contract is "producers
                 // pass raw, the edge encodes once" (WebScreen's

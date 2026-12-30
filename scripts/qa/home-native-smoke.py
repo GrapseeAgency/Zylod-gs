@@ -693,8 +693,13 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     # Actual stored order detail, not a mock receipt: make the documented
     # native order link display the original reviewed pack and both distinct
     # freight obligations. No payment or new order is initiated here.
-    adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://orders/"+order["id"],"-n",ACTIVITY,timeout=90)
-    has_text(order["orderNumber"]);local_endpoint()
+    def open_recorded_order(from_route):
+        adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://orders/"+order["id"],"-n",ACTIVITY,timeout=90)
+        has_text(order["orderNumber"]);local_endpoint()
+        trace=adb("logcat","-d","-s","ZylodDeepLink:I","*:S").decode(errors="replace")
+        expected="drained pageId=order-detail query=orderId="+order["id"]+" route="+from_route
+        assert expected in trace,"Order link wasn't consumed from "+from_route
+    open_recorded_order("cart")
     assert "Pack of 25 pcs per bundle" in label(scroll_to_tag("order-basis-"+packed_order_line["id"],attempts=12))
     assert "2 bundles" in label(scroll_to_tag("order-quantity-"+packed_order_line["id"],attempts=12))
     assert "Purchase unit: kg" in label(scroll_to_tag("order-basis-"+measured_order_line["id"],attempts=12))
@@ -706,6 +711,12 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     assert "৳22.25" in label(scroll_to_tag("order-freight-summary",attempts=12))
     assert "arranged separately" in label(scroll_to_tag("order-freight-note-0",attempts=12))
     screenshot("26-real-order-mixed-freight")
+    adb("shell","input","keyevent","4"); has_text("Your Cart")
+    for id in remaining: scroll_to_tag("cart-select-"+id,attempts=12)
+    tap(by_tag("tab-home")); wait(home_marker,"Home before control order link")
+    open_recorded_order("home")
+    adb("shell","input","keyevent","4"); wait(home_marker,"Back after Home order link")
+    record("PASS exact same stored order link drains from Cart and Home; Back restores the originating surface")
     record("PASS actual native order detail preserves recorded 25-piece pack, measured kg line and mixed quoted/separate delivery obligation")
     record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, actual controlled legacy pack change 50→25 and selected option rename require explicit basis/option and renewed shipping without quantity conversion, one disposable unpaid keyed order, same-key exact basis receipt replay and unselected cart preserved")
 
