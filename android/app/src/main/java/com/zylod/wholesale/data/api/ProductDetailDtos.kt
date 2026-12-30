@@ -20,6 +20,8 @@ data class PdpSupplierDto(
     val ratingAvg: Double = 0.0,
     val ratingCount: Int = 0,
     val verificationStatus: String? = null,
+    // Actual products/{id} public supplier user identity for exact buyer↔supplier chat.
+    val userId: String? = null,
 )
 
 @Serializable
@@ -46,6 +48,15 @@ data class ProductVariantDto(
     val stockQuantity: Double = 0.0,
     val priceOverride: Double? = null,
     @SerialName("sku") val skuWire: JsonElement? = JsonObject(emptyMap()),
+)
+
+@Serializable
+data class PdpVideoDto(
+    val id: String,
+    val videoUrl: String,
+    val thumbnailUrl: String? = null,
+    val title: String? = null,
+    val sortOrder: Int = 0,
 )
 
 @Serializable
@@ -99,6 +110,7 @@ data class ProductDetailDto(
     val priceTiers: List<PriceTierDto> = emptyList(),
     val variants: List<ProductVariantDto> = emptyList(),
     val reviews: List<ReviewDto> = emptyList(),
+    val videos: List<PdpVideoDto> = emptyList(),
 ) {
     val galleryImages: List<String>
         get() = images.mapNotNull { it.imageUrl?.takeIf(String::isNotBlank) }

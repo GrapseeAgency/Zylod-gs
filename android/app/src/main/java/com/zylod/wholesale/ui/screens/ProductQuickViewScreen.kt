@@ -90,6 +90,10 @@ fun ProductQuickViewScreen(onBack:(()->Unit)?, openPage:(String,String)->Unit, q
                             ready.supplier?.let{PreviewTerm(t("সরবরাহকারী","Supplier"),it)}
                         }
                     }
+                    OutlinedButton(onClick={openPage("quick-view","productId="+Uri.encode(ready.id))},
+                        modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("preview-open-media")){
+                        Text(t("ভিডিও ও মিডিয়া","Video and media"))
+                    }
                     if(ready.offer.price==null) Text(t("এই প্রিভিউ থেকে ক্রয়যোগ্য দাম নিশ্চিত করা যায়নি। পণ্যের বিস্তারিত দেখুন।","This preview cannot confirm a purchasable price. Open the listing for details."))
                 } else when(state){
                     QuickPreview.Loading->Box(Modifier.fillMaxWidth().heightIn(min=120.dp),contentAlignment=Alignment.Center){CircularProgressIndicator()}

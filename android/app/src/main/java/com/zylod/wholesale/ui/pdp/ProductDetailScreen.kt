@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,9 +58,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import com.zylod.wholesale.ui.icons.Icon
+import com.zylod.wholesale.ui.icons.ZylodIcons
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +86,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -122,6 +127,8 @@ import com.zylod.wholesale.data.api.wholesaleQuantityCap
 import com.zylod.wholesale.ui.components.InfoTile
 import com.zylod.wholesale.ui.components.StarRow
 import com.zylod.wholesale.ui.theme.LocalZylodExtra
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
+import com.zylod.wholesale.ui.theme.zText
 import com.zylod.wholesale.ui.wallet.formatBdt
 import java.text.NumberFormat
 import java.util.Locale
@@ -158,6 +165,8 @@ fun ProductDetailScreen(
     val snackbar = remember { SnackbarHostState() }
     var showQr by remember { mutableStateOf(false) }
     var shareRequested by remember { mutableStateOf(false) }
+    var panel by rememberSaveable(productId) { mutableStateOf<PdpReferencePanel?>(null) }
+    var imageIndex by rememberSaveable(productId) { mutableIntStateOf(0) }
 
     LaunchedEffect(productId, initialVariantId) { vm.load(productId, initialVariantId) }
 
@@ -246,6 +255,22 @@ fun ProductDetailScreen(
         derivedStateOf { listState.firstVisibleItemIndex > ACTION_ITEM_INDEX }
     }
     val product = state.product
+    val currentPanel = panel
+    if (product != null && currentPanel != null) {
+        when (currentPanel) {
+            PdpReferencePanel.Images -> PdpImagePanel(product,state.serverUrl,imageIndex,onBack={panel=null})
+            PdpReferencePanel.Variants -> PdpVariantPanel(product,state.selectedVariantId,state.quantity,state.purchaseReady,
+                onConfirm={vm.selectVariant(it);panel=null},onBack={panel=null})
+            PdpReferencePanel.Supplier -> PdpSupplierPanel(product,state.purchaseReady,onBack={panel=null},
+                onStore={ product.supplier?.id?.takeIf(String::isNotBlank)?.let { id -> openPage("supplier-profile","supplierId="+android.net.Uri.encode(id)) } },
+                onChat={
+                    if(!state.authed) openPage("login","") else product.supplier?.userId?.takeIf(String::isNotBlank)?.let { id ->
+                        openPage("chat-detail","supplierUserId="+android.net.Uri.encode(id))
+                    }
+                })
+        }
+        return
+    }
 
     Box(
         Modifier
@@ -257,6 +282,7 @@ fun ProductDetailScreen(
                 onBack = onBack,
                 onShare = { shareRequested = true },
                 onQr = { showQr = true },
+                onMedia = product?.let { p -> { openPage("quick-view","productId="+android.net.Uri.encode(p.id)) } },
             )
 
             if (state.staleListing && product != null) {
@@ -272,7 +298,11 @@ fun ProductDetailScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize().testTag("native-pdp-scroll"),
                 ) {
-                    item(key = "gallery") { Gallery(product) }
+                    item(key = "gallery") {
+                        Gallery(product,state.serverUrl,state.wishlisted,vm::toggleWishlist) { index ->
+                            imageIndex=index; panel=PdpReferencePanel.Images
+                        }
+                    }
                     item(key = "info") {
                         // t229e: recomposition confinement — pass the exact
                         // fields this section reads, NOT the whole PdpUiState.
@@ -283,12 +313,12 @@ fun ProductDetailScreen(
                         // tier table/variant chips/stepper) on the PDP.
                         ProductInfo(
                             product = product,
-                            wishlisted = state.wishlisted,
                             quantityInput = state.quantityInput,
                             quantity = state.quantity,
                             selectedVariantId = state.selectedVariantId,
                             applicablePrice = vm.applicablePrice(),
                             vm = vm,
+                            openVariantReview={panel=PdpReferencePanel.Variants},
                         )
                     }
                     item(key = "actions") {
@@ -318,7 +348,7 @@ fun ProductDetailScreen(
                             vm = vm,
                         )
                     }
-                    item(key = "supplier") { SupplierCard(product, openPage) }
+                    item(key = "supplier") { SupplierCard(product, openPage, onIdentity={panel=PdpReferencePanel.Supplier}) }
                     item { Spacer(Modifier.height(20.dp)) }
                 }
             }
@@ -368,103 +398,66 @@ private fun productUrl(productId: String, serverUrl: String, context: android.co
 }
 
 @Composable
-private fun PdpTopBar(onBack: () -> Unit, onShare: () -> Unit, onQr: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            // No statusBarsPadding — the root scaffold already insets content.
-            modifier = Modifier
-                .height(48.dp)
-                .padding(horizontal = 4.dp),
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Go back", tint = MaterialTheme.colorScheme.onSurface)
+private fun PdpTopBar(onBack: () -> Unit, onShare: () -> Unit, onQr: () -> Unit, onMedia: (() -> Unit)?) {
+    var expanded by remember { mutableStateOf(false) }
+    Surface(color=MaterialTheme.colorScheme.background,modifier=Modifier.fillMaxWidth()) {
+        Column {
+            Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                IconButton(onClick=onBack,modifier=Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack,zText("ফিরে যান","Go back"))
+                }
+                Text(zText("পণ্যের বিস্তারিত","Product details"),fontSize=18.sp,fontWeight=FontWeight.Bold,
+                    modifier=Modifier.weight(1f).padding(vertical=8.dp))
+                Box {
+                    IconButton(onClick={expanded=true},modifier=Modifier.size(48.dp).testTag("pdp-more")){
+                        Icon(ZylodIcons.glyph("MoreHorizontal"),zText("অন্য বিকল্প","More options"))
+                    }
+                    DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
+                        DropdownMenuItem(text={Text(zText("শেয়ার করুন","Share"))},onClick={expanded=false;onShare()})
+                        DropdownMenuItem(text={Text(zText("কিউআর কোড","QR code"))},onClick={expanded=false;onQr()})
+                        if(onMedia!=null)DropdownMenuItem(text={Text(zText("ভিডিও ও মিডিয়া","Video and media"))},
+                            modifier=Modifier.testTag("pdp-open-media"),onClick={expanded=false;onMedia()})
+                    }
+                }
             }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                "Product Details",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onShare) {
-                Icon(Icons.Outlined.Share, "Share", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = onQr) {
-                Icon(Icons.Outlined.QrCode2, "QR code", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-            }
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }
 
 @Composable
-private fun Gallery(product: ProductDetailDto) {
-    val images = product.galleryImages
-    val pagerState = rememberPagerState(pageCount = { images.size })
-    Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
-        if (images.isEmpty()) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f),
-            ) {
-                Icon(
-                    Icons.Outlined.Inventory2,
-                    null,
-                    tint = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(56.dp),
-                )
+private fun Gallery(product: ProductDetailDto, server: String, wishlisted:Boolean, onWishlist:()->Unit,onOpen:(Int)->Unit) {
+    val images=product.galleryImages
+    val lang=LocalZylodLanguage.current
+    val pagerState=rememberPagerState(pageCount={images.size})
+    Box(Modifier.padding(horizontal=14.dp,vertical=12.dp).fillMaxWidth().aspectRatio(2.05f)
+        .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
+        if(images.isEmpty()) {
+            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+                Text(zText("এই পণ্যের ছবি দেওয়া হয়নি","No product image supplied"),
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)
             }
-        } else {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f),
-            ) { page ->
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(resolveImageUrl(images[page]))
-                        .crossfade(200)
-                        .build(),
-                    contentDescription = "${product.name} image ${page + 1}",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp),
-                )
-            }
-            if (images.size > 1) {
-                // t229h: the pagerState.currentPage read lives in GalleryDots'
-                // OWN scope — when it sat directly in Gallery's body, every
-                // page settle recomposed the whole gallery (HorizontalPager
-                // call + badge chips) instead of just the dot row.
-                GalleryDots(
-                    pagerState = pagerState,
-                    count = images.size,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
-                )
+        } else HorizontalPager(state=pagerState,modifier=Modifier.fillMaxSize()){page->
+            val url=productMediaUrl(images[page],server)
+            var failed by remember(url){mutableStateOf(url==null)}
+            var loaded by remember(url){mutableStateOf(false)}
+            Box(Modifier.fillMaxSize().testTag("pdp-gallery-image-$page").clickable(role=Role.Button,onClick={onOpen(page)}),
+                contentAlignment=Alignment.Center){
+                if(!failed)AsyncImage(model=ImageRequest.Builder(LocalContext.current).data(url).crossfade(200).build(),
+                    contentDescription=zText("পণ্যের ছবি বড় করে দেখুন ","Enlarge product image ")+lang.digits((page+1).toString()),
+                    contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize().padding(6.dp)
+                        .then(if(loaded)Modifier.testTag("pdp-gallery-loaded-$page") else Modifier),
+                    onSuccess={loaded=true},onError={failed=true;loaded=false})
+                else Text(zText("ছবি লোড করা যায়নি · আবার চেষ্টা করুন","Image unavailable · Retry"),fontSize=13.sp)
             }
         }
-        if (product.isCustomizable) {
-            BadgeChip("Customizable", Modifier.align(Alignment.TopStart).padding(12.dp))
+        if(images.size>1)GalleryDots(pagerState,images.size,Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp))
+        Surface(color=MaterialTheme.colorScheme.background.copy(alpha=.9f),shape=CircleShape,
+            modifier=Modifier.align(Alignment.TopEnd).padding(5.dp)){
+            WishlistHeart(wishlisted,onWishlist)
         }
-        if (product.stockQuantity <= 0.0) {
-            BadgeChip(
-                "Out of Stock",
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp),
-                destructive = true,
-            )
-        }
+        if(product.stockQuantity<=0.0)BadgeChip(zText("স্টক নেই","Out of stock"),Modifier.align(Alignment.TopStart).padding(8.dp),destructive=true)
+        else if(product.isCustomizable)BadgeChip(zText("কাস্টমাইজ করা যায়","Customizable"),Modifier.align(Alignment.TopStart).padding(8.dp))
     }
 }
 
@@ -528,13 +521,14 @@ private fun BadgeChip(text: String, modifier: Modifier = Modifier, destructive: 
 @Composable
 private fun ProductInfo(
     product: ProductDetailDto,
-    wishlisted: Boolean,
     quantityInput: String,
     quantity: Double?,
     selectedVariantId: String?,
     applicablePrice: Double?,
     vm: ProductDetailViewModel,
+    openVariantReview: () -> Unit,
 ) {
+    val lang=LocalZylodLanguage.current
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
@@ -542,18 +536,8 @@ private fun ProductInfo(
             .padding(top = 8.dp),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Text(
-                    product.name,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 24.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                WishlistHeart(wishlisted = wishlisted, onToggle = vm::toggleWishlist)
-            }
+            Text(product.name,fontSize=18.sp,fontWeight=FontWeight.Bold,lineHeight=24.sp,
+                modifier=Modifier.fillMaxWidth().testTag("pdp-product-name"))
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                 StarRow(rating = product.ratingAvg.toInt().coerceIn(0, 5), starSize = 14)
@@ -575,22 +559,30 @@ private fun ProductInfo(
 
             // Price belongs to the exact valid selected SKU and quantity.
             val orderUnit = wholesaleOrderUnit(product.unit, product.bundleSize)
+            val displayUnit = pdpUnit(orderUnit)
             val selected = product.selectedVariant(selectedVariantId)
             val selectedIdentityKnown = selected?.let { validRecordedVariantIdentity(it.variantName, it.variantValue, it.skuWire) } == true
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 10.dp)) {
                 Text(
-                    applicablePrice?.let(::formatBdt) ?: if (product.variants.isNotEmpty() && selected == null) "Choose a variant" else if (selected != null && !selectedIdentityKnown) "Option unavailable" else "Check quantity",
+                    applicablePrice?.let{lang.digits(formatBdt(it))} ?: if (product.variants.isNotEmpty() && selected == null) zText("ভ্যারিয়েন্ট বাছুন","Choose a variant") else if (selected != null && !selectedIdentityKnown) zText("ভ্যারিয়েন্ট পাওয়া যাচ্ছে না","Option unavailable") else zText("পরিমাণ যাচাই করুন","Check quantity"),
                     fontSize = if (applicablePrice != null) 22.sp else 16.sp,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.primary,
                 )
                 if (applicablePrice != null) {
                     Spacer(Modifier.width(6.dp))
-                    Text("/ " + orderUnit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("/ " + displayUnit, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             wholesaleBundleLabel(product.unit, product.bundleSize)?.let {
                 Text(it, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+            OutlinedButton(onClick=openVariantReview,modifier=Modifier.fillMaxWidth().padding(top=10.dp).heightIn(min=56.dp).testTag("pdp-open-variant-review")){
+                Column(Modifier.fillMaxWidth()){
+                    Text(zText("ন্যূনতম "+lang.digits(exactQuantityText(product.moq))+" "+displayUnit,
+                        "Minimum "+exactQuantityText(product.moq)+" "+orderUnit),fontSize=15.sp,fontWeight=FontWeight.Bold)
+                    Text(zText("ভ্যারিয়েন্ট ও পরিমাণ যাচাই করুন","Review options and quantity"),fontSize=12.sp)
+                }
             }
             if (selected?.priceOverride != null) {
                 Text("Selected variant has its own unit price.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
@@ -631,8 +623,8 @@ private fun ProductInfo(
                                     MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                 },
                             ),
-                            modifier = Modifier.testTag("pdp-variant-" + variant.id)
-                                .selectable(selected = selected, enabled = !outOfStock, role = Role.RadioButton) {
+                            modifier = Modifier.heightIn(min=48.dp).widthIn(min=48.dp).testTag("pdp-variant-" + variant.id)
+                                .selectable(selected = selected, enabled = !outOfStock && actualIdentity, role = Role.RadioButton) {
                                     vm.selectVariant(variant.id)
                                 },
                         ) {
@@ -692,7 +684,8 @@ private fun WishlistHeart(wishlisted: Boolean, onToggle: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(36.dp)
+            .size(48.dp)
+            .testTag("pdp-wishlist")
             .clickable(onClick = onToggle),
     ) {
         Icon(
@@ -1306,7 +1299,7 @@ private fun EmptyTabText(text: String) {
 }
 
 @Composable
-private fun SupplierCard(product: ProductDetailDto, openPage: (String, String) -> Unit) {
+private fun SupplierCard(product: ProductDetailDto, openPage: (String, String) -> Unit, onIdentity:()->Unit) {
     val supplier = product.supplier ?: return
     val extra = LocalZylodExtra.current
     val verified = supplier.verificationStatus == "approved"
@@ -1373,6 +1366,9 @@ private fun SupplierCard(product: ProductDetailDto, openPage: (String, String) -
                 ) {
                     Text("Visit Store", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+            OutlinedButton(onClick=onIdentity,modifier=Modifier.fillMaxWidth().padding(top=8.dp).heightIn(min=48.dp).testTag("pdp-open-supplier-identity")) {
+                Text(zText("সরবরাহকারীর পরিচয়","Supplier identity"))
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

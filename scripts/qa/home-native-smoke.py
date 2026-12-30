@@ -896,6 +896,64 @@ def search_product(product, term):
     tap(by_tag("home-suggestion-product-"+product["id"]))
     scroll_to_tag("pdp-quantity-input")
 
+def verify_pdp_media_surface(product):
+    # Called from the real quick-preview -> exact listing route, before
+    # scrolling away from the initial hero. Actual seed product has media.
+    assert product.get("images") or product.get("thumbnailUrl"),"Fixture must supply a real image"
+    tap(by_tag("pdp-gallery-image-0"))
+    by_tag("design-021-01-image-preview")
+    has_text(product["name"])
+    by_tag("pdp-zoom-loaded")
+    tap(by_tag("pdp-zoom-in"))
+    screenshot("021-01-native-zoom-"+VIEWPORT)
+    tap(by_tag("pdp-panel-confirm"))
+    by_tag("native-pdp-scroll")
+    tap(by_tag("pdp-more"));tap(by_tag("pdp-open-media"))
+    by_tag("design-021-05-media");has_text(product["name"])
+    by_tag("pdp-videos-product")
+    if not product.get("videos"):has_text("ভিডিও নেই")
+    screenshot("021-05-exact-product-media-"+VIEWPORT)
+    adb("shell","input","keyevent","4")
+    by_tag("native-pdp-scroll")
+    record("PASS real exact product gallery decoded, explicit zoom, exact quick-view media, no-video state and Back on "+VIEWPORT)
+
+def verify_pdp_video_fixture(product):
+    # This fixture uses the ordinary seller upload/attach API on the exact
+    # isolated loopback runner; it is not a provider stream or production asset.
+    import tempfile,uuid
+    assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1" and BASE=="http://127.0.0.1:3000"
+    assert product["name"]=="Native QA Fractional Rice"
+    supplier=api("/api/auth/login",body={"email":"bengal.agro@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})
+    tok=supplier["token"]
+    if os.environ.get("GITHUB_ACTIONS")=="true":print("::add-mask::"+tok,flush=True)
+    with tempfile.TemporaryDirectory() as work:
+        clip=pathlib.Path(work)/"native-synthetic.mp4"
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=blue:s=160x90:r=12",
+                        "-t","4","-an","-pix_fmt","yuv420p","-c:v","libx264","-movflags","+faststart",str(clip)],
+                       check=True,timeout=45,stdout=subprocess.DEVNULL)
+        boundary="zylod-native-"+uuid.uuid4().hex
+        body=(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"native-synthetic.mp4\"\r\n"
+               +"Content-Type: video/mp4\r\n\r\n").encode()+clip.read_bytes()+("\r\n--"+boundary+"--\r\n").encode())
+        req=Request(BASE+"/api/uploads/product-media",data=body,headers={"Authorization":"Bearer "+tok,
+                    "Content-Type":"multipart/form-data; boundary="+boundary},method="POST")
+        with urlopen(req,timeout=30) as r:uploaded=json.load(r)
+    url=uploaded["url"];assert url.startswith("/uploads/videos/") and url.endswith(".mp4")
+    api("/api/supplier/products/"+product["id"]+"/videos",tok,{"videoUrl":url,"title":"Disposable native playback clip"})
+    actual=api("/api/products/"+product["id"])["data"]
+    clip=next(v for v in actual["videos"] if v["videoUrl"]==url)
+    # Product is already opened through actual native search by the caller.
+    tap(by_tag("pdp-more"));tap(by_tag("pdp-open-media"))
+    by_tag("design-021-05-media");has_text(product["name"])
+    button=scroll_to_tag("pdp-video-play-"+clip["id"])
+    assert not any(tag(n)=="pdp-video-playback-evidence" for n in ui()),"Media played without user action"
+    tap(button)
+    by_tag("pdp-video-playback-evidence",60)
+    screenshot("021-05-real-native-video")
+    tap(scroll_to_tag("pdp-video-close"))
+    assert not any(tag(n)=="pdp-native-video-player" for n in ui()),"Closed media player remained visible"
+    adb("shell","input","keyevent","4");by_tag("native-pdp-scroll")
+    record("PASS actual seller-uploaded silent disposable video played in the exact native product media route only after tap and closed on return")
+
 try:
     assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1"
     products=api("/api/products?sortBy=soldCount&sortOrder=desc&limit=20")["data"]
@@ -927,7 +985,10 @@ try:
     has_text(selection["name"])
     assert before_min in label(by_tag("preview-minimum")), "Preview did not retain real pack MOQ"
     screenshot("011-03-native-preview-"+VIEWPORT)
-    tap(by_tag("preview-action"));scroll_to_tag("pdp-quantity-input")
+    tap(by_tag("preview-action"))
+    by_tag("native-pdp-scroll")
+    verify_pdp_media_surface(selection)
+    scroll_to_tag("pdp-quantity-input")
     adb("shell","input","keyevent",4);by_tag("preview-record-"+pid_in_fold)
     adb("shell","input","keyevent",4);home()
     record("PASS exact Home image -> selected item preview -> live PDP -> preview -> Home")
@@ -1065,9 +1126,29 @@ try:
     assert fractional["moq"]==0.25 and variant["priceOverride"]==120
     search_product(fractional,"Native QA Fractional")
     assert scroll_to_tag("pdp-add-to-cart").get("enabled")=="false","Configurable listing allowed missing variant"
-    tap(scroll_to_tag("pdp-variant-"+variant["id"]))
+    # 021-02 drafts and cancellation keep the actual selection unset.
+    tap(scroll_to_tag("pdp-open-variant-review"))
+    by_tag("design-021-02-variant-review")
+    tap(scroll_to_tag("pdp-review-option-"+variant["id"]))
+    tap(by_tag("pdp-panel-back"))
+    assert scroll_to_tag("pdp-add-to-cart").get("enabled")=="false","Cancelled variant review selected a product"
+    tap(scroll_to_tag("pdp-open-variant-review"))
+    tap(scroll_to_tag("pdp-review-option-"+variant["id"]))
+    screenshot("021-02-exact-variant-review")
+    tap(by_tag("pdp-panel-confirm"))
     actual_sku=scroll_to_tag("pdp-selected-sku")
     assert variant["sku"]=="NATIVE-QA-NATURAL" and variant["sku"] in label(actual_sku),"Native PDP did not show actual selected SKU before buying"
+    verify_pdp_video_fixture(fractional)
+    tap(scroll_to_tag("pdp-open-supplier-identity"))
+    by_tag("design-021-03-supplier")
+    actual_supplier=fractional["supplier"]
+    has_text(actual_supplier["companyName"])
+    by_tag("pdp-supplier-verification")
+    wait(lambda n:tag(n)=="pdp-supplier-chat" and n.get("clickable")=="true",
+         "Exact supplier user identity linked to chat",30)
+    screenshot("021-03-real-supplier-identity")
+    tap(by_tag("pdp-panel-confirm"))
+    assert variant["sku"] in label(scroll_to_tag("pdp-selected-sku"))
     quantity_node=scroll_to_tag("pdp-quantity-input")
     assert "0.25" in label(quantity_node),"PDP rounded fractional MOQ"
     screenshot("10-fractional-minimum-and-variant")
