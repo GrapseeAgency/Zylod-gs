@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -94,6 +95,7 @@ import com.zylod.wholesale.data.api.OrderDetailTracking
 import com.zylod.wholesale.data.api.RfqOfferDto
 import com.zylod.wholesale.data.api.apiQty
 import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.ui.theme.zText
 import com.zylod.wholesale.ui.logistics.formatTaka
 import com.zylod.wholesale.ui.wallet.formatBdt
 import kotlinx.serialization.json.Json
@@ -960,7 +962,7 @@ private fun OrderDetailPaymentCard(
                 onClick = { vm.openPayDialog() },
                 enabled = !state.paySubmitting,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("proof-open"),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("proof-open"),
             ) {
                 Icon(Icons.Outlined.Wallet, null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
@@ -1018,7 +1020,13 @@ private fun OrderDetailPaymentCard(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 order.payments.forEach { p ->
-                    OrderDetailPaymentRow(payment = p)
+                    // The buyer must be able to reconcile the actual receipt
+                    // reference, not just the amount and method. Never show it
+                    // outside the current session's own order.
+                    val currentBuyer = parseBuyerId(SessionManager.userJson())
+                    val showReference = !SessionManager.token().isNullOrBlank() &&
+                        !currentBuyer.isNullOrBlank() && currentBuyer == order.buyerId
+                    OrderDetailPaymentRow(payment = p, showReference = showReference)
                 }
             }
         }
@@ -1119,32 +1127,44 @@ private fun OrderDetailPaymentCard(
 }
 
 @Composable
-private fun OrderDetailPaymentRow(payment: OrderDetailPayment) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.CreditCard, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(
-            (payment.method ?: "--").replace('_', ' '),
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Column(horizontalAlignment = Alignment.End) {
+private fun OrderDetailPaymentRow(payment: OrderDetailPayment, showReference: Boolean) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.CreditCard, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
-                formatTaka(payment.amount),
+                (payment.method ?: "--").replace('_', ' '),
                 fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    formatTaka(payment.amount),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    when { payment.isSubmittedProof() -> "proof submitted · not verified"; payment.status == "pending" -> "intent only · no payment proof"; else -> payment.status ?: "--" },
+                    fontSize = 9.sp,
+                    color = if (payment.status == "pending") {
+                        androidx.compose.ui.graphics.Color(0xFF0284C7)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (payment.status == "pending") FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+        // Actual server value, breaks onto additional lines at large font
+        // scales; no reconstructed/masked value that could mislead the buyer.
+        if (showReference) payment.transactionId?.takeIf { it.isNotBlank() }?.let { reference ->
             Text(
-                when { payment.isSubmittedProof() -> "proof submitted · not verified"; payment.status == "pending" -> "intent only · no payment proof"; else -> payment.status ?: "--" },
-                fontSize = 9.sp,
-                color = if (payment.status == "pending") {
-                    androidx.compose.ui.graphics.Color(0xFF0284C7)
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                fontWeight = if (payment.status == "pending") FontWeight.Bold else FontWeight.Normal,
+                zText("রসিদ রেফারেন্স: ", "Receipt reference: ") + reference,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth().testTag("order-payment-reference-" + payment.id),
             )
         }
     }
@@ -1316,6 +1336,13 @@ private fun OrderDetailPayDialog(state: OrderDetailUiState, vm: OrderDetailViewM
                 OutlinedTextField(
                     value = state.payTrxId, onValueChange = vm::updatePayTrxId,
                     label = { Text("Transaction reference *") }, singleLine = true,
+                    // References have an exact, mixed-case ASCII contract.
+                    // Disable IME correction/capitalization, not validation.
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
+                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                    ),
                     modifier = Modifier.fillMaxWidth().testTag("proof-reference"),
                 )
                 OutlinedTextField(value = state.paySender, onValueChange = vm::updatePaySender,

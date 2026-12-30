@@ -502,16 +502,32 @@ def check_partial_statement(b,single):
     by_tag("proof-dialog-scroll")
     def form(name):return find_tag(name,"proof-dialog-scroll")
     def put(name,value):
-        tap(form(name));adb("shell","input","keyevent","123");adb("shell","input","keyevent",*["67"]*12)
+        # The previous actual device reconciled a ৳10 proof but the test
+        # could not locate its expected reference. Read back the exact
+        # rendered input before any submission; never retry a write.
+        target=await_enabled_tag(name,"proof-dialog-scroll")
+        tap(target);adb("shell","input","keyevent","123")
+        adb("shell","input","keyevent",*["67"]*(max(12,len(target.get("text",""))+2)))
         adb("shell","input","text",value)
         ime=adb("shell","dumpsys","input_method").decode(errors="replace")
         if "mInputShown=true" in ime or "mIsInputViewShown=true" in ime:adb("shell","input","keyevent","4")
+        def exact():
+            node=form(name)
+            return node.get("text")==value
+        for _ in range(3):
+            if exact():return
+            time.sleep(.5)
+        raise AssertionError("Actual proof input did not retain exact typed fixture value: "+name)
     assert not enabled(by_tag("proof-confirm"))
     tap(form("proof-method-bank_transfer"));assert not enabled(form("proof-method-cod"))
     put("proof-reference",ref);put("proof-amount","10.001")
     assert not enabled(by_tag("proof-confirm")),"Meaningful third decimal incorrectly accepted"
     assert {p["id"]:(p.get("transactionId"),p["method"],p["amount"],p["status"]) for p in payments()}==old,"Inspecting or editing proof created a payment intent"
-    put("proof-amount","10.00");button=by_tag("proof-confirm");assert enabled(button);tap(button)
+    put("proof-amount","10.00")
+    assert form("proof-reference").get("text")==ref,"Exact entered reference changed before submission"
+    assert form("proof-amount").get("text")=="10.00","Exact entered payment amount changed before submission"
+    screenshot("12c-exact-proof-before-submit")
+    button=by_tag("proof-confirm");assert enabled(button);tap(button)
     by_tag("order-detail-scroll")
     def confirmed_row():
         for _ in range(30):
@@ -521,9 +537,19 @@ def check_partial_statement(b,single):
                 assert len(match)==1 and len(now)==len(old)+1 and match[0]["status"]=="pending" and match[0]["method"]=="bank_transfer" and d(match[0]["amount"])==10
                 return match[0]
             time.sleep(1)
-        raise AssertionError("No submitted receipt was recorded")
+        # Actual isolated fixture only; distinguish no new record from a
+        # wrong receipt identity without printing secret/session data.
+        added=[{"method":p["method"],"amount":p["amount"],"status":p["status"],
+                "referenceMatches":p.get("transactionId")==ref,
+                "referenceLength":len(p.get("transactionId") or "")}
+               for p in payments() if p["id"] not in old]
+        record("DIAGNOSTIC disposable proof rows after one submission: "+json.dumps(added,separators=(",",":")))
+        raise AssertionError("No exact submitted receipt was recorded")
     pending=confirmed_row()
     assert not any(tag(n)=="proof-dialog-scroll" for n in ui()),"Native proof form did not confirm stored receipt"
+    find_tag("order-payment-reference-"+pending["id"],"order-detail-scroll")
+    visible_exact_texts(("রসিদ রেফারেন্স: "+ref,),"order-detail-scroll")
+    screenshot("12d-actual-recorded-proof-reference")
     awaiting=api("/api/orders/"+oid+"/receipt",b)["data"]
     assert awaiting["paymentStatus"]=="unpaid" and d(awaiting["verifiedReceived"])==0 and d(awaiting["balanceDue"])==d(unpaid["total"])
     record("PASS native exact BDT 10 pending proof (not full 29.05); form browsing made no intent and unverified amount did not reduce balance")
@@ -621,7 +647,7 @@ def check_bell_handoffs(buyer,s,address,single,q):
         return t.get("rfqId")==rfq["id"] and t.get("quoteId")==quote_row["id"] and t.get("revisionRequestId")==request["id"] and t.get("event")==event
     def open_bell():
         home();local_endpoint()
-        tap(wait(lambda x:"Notifications" in (x.get("content-desc") or ""),"native Home bell"))
+        tap(wait(lambda x:any(word in (x.get("content-desc") or "") for word in ("বিজ্ঞপ্তি","Notifications")),"native Home bell"))
         by_tag("notifications-list")
     def check(n,terms):
         tap(find_tag("notice-row-"+n["id"],"notifications-list"))
