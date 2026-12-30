@@ -1,6 +1,7 @@
 package com.zylod.wholesale.ui.checkout
 
 import com.zylod.wholesale.ui.shipping.*
+import com.zylod.wholesale.ui.paychoice.*
 import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.Immutable
@@ -427,30 +428,35 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         }
     }
 
-    /** Courtesy wallet probe — ANY failure leaves null and never blocks checkout. */
+    /** Read eligibility without creating a wallet or exposing its account details. */
     private fun loadWallet() {
-        val scope = activeScope ?: return
-        if (!scopeExists(scope)) return
+        val scope=activeScope?:return
         viewModelScope.launch {
-            try {
-                if (!currentScope(scope)) return@launch
-                val base = resolveBase()
-                val response = ApiClient.walletApi(base).balance()
-                if (!currentScope(scope)) return@launch
-                val available = response.body()
-                    ?.takeIf { response.isSuccessful && it.success }
-                    ?.data
-                    ?.availableBalance
-                if (available != null) {
-                    Log.i(TAG, "wallet balance available=$available")
-                    _state.update { it.copy(walletBalance = available) }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.i(TAG, "wallet balance unavailable — wallet option hidden (${e.message})")
-            }
+            try{
+                if(!currentScope(scope))return@launch
+                val base=resolveBase();val t=SessionManager.token()?:return@launch
+                val r=pinnedCheckoutRetrofit(base,t).create(OrdinaryChoicesApi::class.java).methods()
+                if(!currentScope(scope)||SessionManager.token()!=t)return@launch
+                val data=r.body()?.takeIf{r.isSuccessful&&it.success}?.data
+                val verified=data?.takeIf{checkoutAttemptScope(base,it.ownerId)==scope}?.let{checkedOptions(it.ownerId,it)}
+                val balance=verified?.wallet?.takeIf{it.state=="recorded"&&it.currency=="BDT"}?.available
+                _state.update{it.copy(walletBalance=balance)}
+            }catch(e:CancellationException){throw e}catch(_:Exception){if(scopeExists(scope))_state.update{it.copy(walletBalance=null)}}
         }
+    }
+    internal fun reviewedPaymentBasis():PaymentBasis?{
+        val s=_state.value
+        if(s.intentLoading||s.cartLoading||s.needsAuth||s.pendingRecovery||s.recoveryBlocked||s.submitting||s.cartError.isNotBlank()||
+            s.items.isEmpty()||s.waitingForQuotes||s.selectedAddress==null||!amountOk(s.payableTotal)||s.payableTotal<=0)return null
+        val fp=listOf(checkoutCartFingerprint(s.items),s.selectedAddressId,s.selectedAddress?.revision.orEmpty(),s.quoteTick.toString(),
+            s.shippingChoices.toSortedMap().toString(),s.separateShippingAccepted.toString(),s.couponApplied?.code.orEmpty()).joinToString(""){it.length.toString()+":"+it}
+        return PaymentBasis(fp,s.payableTotal,s.hasOpenShipping,activeScope?:return null)
+    }
+    internal fun applyReviewedPayment(c:Choice,b:PaymentBasis,balance:Double?):Boolean{
+        if(!scopeExists(activeScope)||SessionManager.token()!=verifiedToken||reviewedPaymentBasis()!=b||c==Choice.Cod&&_state.value.codLocked||
+           c==Choice.Wallet&&(balance==null||balance<b.payable))return false
+        _state.update{it.copy(walletBalance=balance,paymentMethod=c.wire)}
+        return true
     }
 
     fun selectAddress(id: String) {
@@ -563,7 +569,7 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
     /** Only sets "wallet" when the balance actually covers the order. */
     fun selectPaymentMethod(method: String) {
         if (_state.value.submitting || _state.value.pendingRecovery || method !in setOf("wallet", "bank_transfer", "mobile_banking", "cod")) return
-        if (method == "wallet" && !_state.value.walletCanCover) return
+        if (method == "wallet" && !_state.value.walletCanCover || method=="cod" && _state.value.codLocked) return
         _state.update { it.copy(paymentMethod = method) }
     }
 
@@ -862,13 +868,14 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
             checkoutVariantReviewMessage(rejection.expectedVariantIdentity, rejection.currentVariantIdentity) else null
         _state.update { st -> st.copy(pendingRecovery = false, pendingItemCount = 0, pendingPaymentMethod = "",
             selectedAddressId = if(rejection?.code=="shipping_address_changed")"" else rejectedPayload?.shippingAddressId ?: st.selectedAddressId,
-            paymentMethod = if (status == 402) "" else (rejectedPayload?.paymentMethod ?: st.paymentMethod),
+            paymentMethod = if (status == 402 || rejection?.code=="wallet_currency_unsupported") "" else (rejectedPayload?.paymentMethod ?: st.paymentMethod),
             shippingChoices = emptyMap(), separateShippingAccepted = false,
             purchaseBasisReview = basisChange ?: st.purchaseBasisReview,
             purchaseBasisAccepted = if (basisChange != null) false else st.purchaseBasisAccepted,
             variantIdentityReview = optionChange ?: st.variantIdentityReview,
             variantIdentityAccepted = if (optionChange != null) false else st.variantIdentityAccepted,
             error = when (rejection?.code) {
+                "wallet_currency_unsupported" -> "এই ওয়ালেট থেকে টাকায় মূল্য পরিশোধ করা যায় না। অন্য পদ্ধতি বেছে নিন।"
                 "SHIPPING_QUOTE_CHANGED" -> "The courier fee changed. Review the new quote and explicitly confirm again."
                 "PURCHASE_BASIS_CHANGED" -> basisChange ?: "The purchase unit changed. Review the actual current goods."
                 "VARIANT_IDENTITY_CHANGED" -> optionChange ?: "The selected option changed. Review the actual current option."

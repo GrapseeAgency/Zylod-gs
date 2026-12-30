@@ -1,6 +1,9 @@
 package com.zylod.wholesale.ui.checkout
 
 import com.zylod.wholesale.ui.shipping.ShippingRoute
+import com.zylod.wholesale.ui.paychoice.OrdinaryPaymentScreen
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.zylod.wholesale.ui.theme.zText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -117,6 +120,12 @@ fun CheckoutScreen(
     // Re-entry (e.g. back from the login page pushed over the wall): the
     // session gate re-runs so signing in lands the buyer inside checkout.
     LaunchedEffect(Unit) { vm.recheckGate() }
+    var paymentReview by remember(vm){mutableStateOf(false)}
+    if(paymentReview && !state.needsAuth && !state.pendingRecovery && state.authState==CheckoutAuthState.Allowed){
+        OrdinaryPaymentScreen(refs=false,onBack={paymentReview=false},open=openPage,basis=vm.reviewedPaymentBasis(),
+            accept={c,b,money->if(vm.applyReviewedPayment(c,b,money))paymentReview=false},inner=true)
+        return
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -146,7 +155,7 @@ fun CheckoutScreen(
                             state.recoveryBlocked || (state.items.isEmpty() && state.cartError.isNotBlank()) ->
                                 CheckoutUnavailablePanel(state.error.ifBlank { state.cartError }, vm, openPage)
                             state.items.isEmpty() -> CheckoutEmptyCartWall(openPage = openPage)
-                            else -> CheckoutFormBody(state = state, vm = vm, openPage = openPage)
+                            else -> CheckoutFormBody(state = state, vm = vm, openPage = openPage,onReviewPayment={paymentReview=true})
                         }
                     }
                 }
@@ -463,6 +472,7 @@ private fun CheckoutPlacedPanel(
 
 @Composable
 private fun CheckoutFormBody(
+    onReviewPayment:()->Unit,
     state: CheckoutUiState,
     vm: CheckoutViewModel,
     openPage: (pageId: String, query: String) -> Unit,
@@ -533,7 +543,12 @@ private fun CheckoutFormBody(
             CheckoutShippingCard(state = state, vm = vm, emerald = emerald, red700 = red700)
         }
         item(key = "payment") {
-            CheckoutPaymentCard(state = state, vm = vm, amber = amber)
+            Column{
+                OutlinedButton(onClick=onReviewPayment,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("checkout-review-methods")){
+                    Text(zText("পেমেন্ট পদ্ধতি পর্যালোচনা","Review payment options"))
+                }
+                CheckoutPaymentCard(state=state,vm=vm,amber=amber)
+            }
         }
         item(key = "summary") {
             CheckoutSummaryCard(state = state, vm = vm, emerald = emerald, red700 = red700)

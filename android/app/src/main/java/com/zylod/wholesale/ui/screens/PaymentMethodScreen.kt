@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
-import com.zylod.wholesale.ui.finance.PaymentMethodsScreen as SharedPaymentMethodsScreen
 
 /**
  * t233 — NATIVE Kotlin screen for the SPA pageId "payment-method"
@@ -38,17 +37,12 @@ data object PaymentMethodPageMeta : NativePageMeta() {
     )
 }
 
-/**
- * Delegation only — the shared [SharedPaymentMethodsScreen] owns the
- * rendering and the wire calls; this file keeps the registry-facing
- * signature (the aliased import is what makes the delegation land on
- * ui/finance, not on this file's own same-named composable).
- */
+/** Account-verified checkout choices and distinct masked saved references. */
 @Composable
 fun PaymentMethodScreen(
     onBack: (() -> Unit)?,
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
-    SharedPaymentMethodsScreen(pageId = "payment-method", onBack = onBack, openPage = openPage, query = query)
+    com.zylod.wholesale.ui.paychoice.OrdinaryPaymentScreen(refs=false,onBack=onBack,open=openPage)
 }

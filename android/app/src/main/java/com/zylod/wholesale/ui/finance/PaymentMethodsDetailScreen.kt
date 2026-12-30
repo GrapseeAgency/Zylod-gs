@@ -38,6 +38,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.zylod.wholesale.ui.theme.zText
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -82,7 +88,18 @@ fun PaymentMethodsDetailScreen(
 
     // Re-resolve on EVERY entry (TrackOrderScreen parity) — a fresh query
     // re-pins the new row.
-    LaunchedEffect(Unit) { vm.load(query) }
+    var removeReview by remember(vm,query){mutableStateOf(false)}
+    DisposableEffect(vm,query){
+        val prefs=com.zylod.wholesale.ZylodApp.instance.securePrefs
+        val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,k->if(k=="auth_token"){removeReview=false;vm.load(query)}}
+        prefs.registerOnSharedPreferenceChangeListener(listener);vm.load(query);onDispose{prefs.unregisterOnSharedPreferenceChangeListener(listener)}
+    }
+    if(removeReview && state.row!=null){
+        AlertDialog(onDismissRequest={removeReview=false},title={Text(zText("সংরক্ষিত রেকর্ড সরাবেন?","Remove the saved reference?"))},
+            text={Text(zText("শুধু নির্বাচিত স্থানীয় রেকর্ড সরানো হবে। প্রদানকারীর অ্যাকাউন্ট বা আগের লেনদেন বদলাবে না।","Only this saved reference will be removed. The provider account and historical transactions will not change."))},
+            confirmButton={TextButton(onClick={removeReview=false;vm.delete()}){Text(zText("রেকর্ড সরান","Remove reference"))}},
+            dismissButton={TextButton(onClick={removeReview=false}){Text(zText("ফিরে যান","Go back"))}})
+    }
 
     // One snackbar line for the honest action failures (delete/network).
     LaunchedEffect(state.actionError) {
@@ -122,14 +139,14 @@ fun PaymentMethodsDetailScreen(
                 state.row == null -> FinanceEmptyCard(
                     icon = Icons.Outlined.AccountBalanceWallet,
                     title = "No payment methods saved yet.",
-                    body = "Add a mobile wallet or card and its details show up here.",
+                    body = zText("এই অ্যাকাউন্টে কোনো সংরক্ষিত রেকর্ড নেই।","No saved reference is recorded for this account."),
                 )
                 else -> state.row?.let { row ->
                     DetailContent(
                         row = row,
                         offlineFromCache = state.offlineFromCache,
                         deleting = state.deleting,
-                        onDelete = vm::delete,
+                        onDelete = {removeReview=true},
                     )
                 } ?: Unit
             }

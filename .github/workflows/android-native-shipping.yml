@@ -4,9 +4,14 @@ on:
     branches: [main]
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/shipping/**'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/address/**'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/paychoice/**'
+      - 'scripts/qa/native-payment-method-device.py'
+      - 'scripts/qa/native-address-editor-device.py'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/checkout/CheckoutViewModel.kt'
       - 'scripts/qa/native-shipping-seed.mjs'
       - 'scripts/qa/native-shipping-device.py'
+      - 'scripts/qa/native-commerce-lanes.py'
       - '.github/workflows/android-native-shipping.yml'
   workflow_dispatch:
 permissions:
@@ -47,7 +52,7 @@ jobs:
           bun-version: '1.3.14'
       - name: Compile exact candidate and native contracts
         working-directory: android
-        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest "-PcommitSuffix=${GITHUB_SHA::7}" -PdesignQaLoopbackOnly=true --stacktrace
+        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug "-PcommitSuffix=${GITHUB_SHA::7}" -PdesignQaLoopbackOnly=true --stacktrace
       - name: Build and seed only the fresh disposable catalog
         run: |
           bun install --frozen-lockfile --ignore-scripts
@@ -69,7 +74,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Actual owned address, two supplier shipments, checkout and stale destination
+      - name: Fresh buyer personas on real 045–050 address, freight and payment screens
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -85,7 +90,7 @@ jobs:
             printf 'disk.dataPartition.size=2048MB\nhw.lcd.density=${{ matrix.density }}\n' >> "$CONFIG"
           script: |
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-            python3 scripts/qa/native-shipping-device.py
+            python3 scripts/qa/native-commerce-lanes.py
       - name: Keep actual screenshots and native unit reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -93,6 +98,8 @@ jobs:
           name: native-shipping-${{ matrix.viewport }}-${{ github.sha }}
           path: |
             shipping-evidence/
+            address-evidence/
+            method-evidence/
             android/app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 21

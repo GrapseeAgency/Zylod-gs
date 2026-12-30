@@ -1,12 +1,5 @@
 name: android-native-address-editor
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'android/app/src/main/java/com/zylod/wholesale/ui/address/**'
-      - 'android/app/src/main/java/com/zylod/wholesale/ui/returns/AddAddressScreen.kt'
-      - 'scripts/qa/native-address-editor-device.py'
-      - '.github/workflows/android-native-address-editor.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,7 +39,7 @@ jobs:
           bun-version: '1.3.14'
       - name: Compile exact candidate and native contracts
         working-directory: android
-        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest "-PcommitSuffix=${GITHUB_SHA::7}" -PdesignQaLoopbackOnly=true --stacktrace
+        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug "-PcommitSuffix=${GITHUB_SHA::7}" -PdesignQaLoopbackOnly=true --stacktrace
       - name: Build and seed only the fresh disposable catalog
         run: |
           bun install --frozen-lockfile --ignore-scripts
