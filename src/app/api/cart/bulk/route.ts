@@ -12,7 +12,7 @@ import {type Prisma} from '@prisma/client'
 import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import {parseReviewedSampleItem,sameSampleItem,sampleItem,type SampleItem} from '@/lib/sample-request-terms'
 import {rfqSku} from '@/lib/rfq-offer'
-import {isUsableReviewedPurchaseBasis,validReviewedPurchaseBasisDigits} from '@/lib/purchase-basis-precondition'
+import {isUsableReviewedPurchaseBasis,unsupportedPurchaseBasisMessage,validReviewedPurchaseBasisDigits} from '@/lib/purchase-basis-precondition'
 import {matchesRecordedDecimalDigits} from '@/lib/ordinary-price-precondition'
 import { roundQty } from '@/lib/product-contract'
 
@@ -214,6 +214,11 @@ export async function POST(request: NextRequest) {
         const currencyIssue=unsupportedPurchaseCurrency(product.currency)
         if(currencyIssue){
           reject(currencyIssue,{code:review?'cart_review_changed':'unsupported_currency',field:'currency',currency:product.currency})
+          continue
+        }
+
+        if (!isUsableReviewedPurchaseBasis({unit: product.unit, bundleSize: product.bundleSize})) {
+          reject(unsupportedPurchaseBasisMessage, { code: review ? 'cart_review_changed' : 'unsupported_purchase_basis', field: 'purchaseBasis', unit: product.unit, bundleSize: product.bundleSize })
           continue
         }
 

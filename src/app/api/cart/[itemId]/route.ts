@@ -1,3 +1,4 @@
+import { isUsableReviewedPurchaseBasis, unsupportedPurchaseBasisMessage } from '@/lib/purchase-basis-precondition'
 import { unsupportedPurchaseCurrency } from '@/lib/purchase-currency'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
@@ -53,6 +54,9 @@ export async function PUT(
     }
     const currencyIssue=unsupportedPurchaseCurrency(product.currency)
     if(currencyIssue)return NextResponse.json({error:currencyIssue,code:'UNSUPPORTED_CURRENCY',currency:product.currency},{status:422})
+    if (!isUsableReviewedPurchaseBasis({unit: product.unit, bundleSize: product.bundleSize})) {
+      return NextResponse.json({ error: unsupportedPurchaseBasisMessage, code: 'UNSUPPORTED_PURCHASE_BASIS', unit: product.unit, bundleSize: product.bundleSize }, { status: 422 })
+    }
     if (quantity < product.moq || (product.maxOrderQty != null && quantity > product.maxOrderQty)) {
       return NextResponse.json({ error: 'Quantity is outside the wholesale order limits', moq: product.moq, maxOrderQty: product.maxOrderQty }, { status: 422 })
     }

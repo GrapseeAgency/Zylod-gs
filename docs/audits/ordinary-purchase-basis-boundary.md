@@ -1,0 +1,7 @@
+# An unsupported stored pack is not a plain unit
+
+A restored 0.5 kg **pack size** previously received the plain-unit price in an ordinary cart and produced synthetic unpaid orders in both selected checkout and Buy Now. This is different from ordering 0.5 kg of a listing actually sold per kg. No authorized conversion rule exists for a recorded pack below one in these paths.
+
+New cart add/update, bulk add and the shared purchase resolver now reject an unsupported basis. The cart returns the recorded pack and unit alongside null prices and `pricingIssueCode: UNSUPPORTED_PURCHASE_BASIS`; checkout returns 422 rather than placing a misdescribed order. Mixed bulk addition still accepts valid siblings and preserves each reviewed outcome. The existing cart row remains removable and the supplier's recorded facts are unchanged. This does not change authoring policy, convert inventory, alter old receipts, or prohibit ordinary fractional weight orders.
+
+On isolated data, set `QA_ORDINARY_BOUNDARY=pack` for `scripts/qa/ordinary-currency-boundary-smoke.mjs`. Two baseline checks reproduced the issue on the previous handlers. Eight corrected checks covered the visible line/partial subtotal, add/edit, selected and direct checkout, original order and bulk receipt replay, mixed lines and their retry, removal, and an unrelated 1.25 kg purchase at ৳7/kg for ৳8.75. The separate original non-BDT regression remains available without that environment variable.

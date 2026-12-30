@@ -22,6 +22,8 @@ export function isRecordedPurchaseBasis(value:unknown):value is ReviewedPurchase
 export function isUsableReviewedPurchaseBasis(value:unknown):value is ReviewedPurchaseBasis{
   return isRecordedPurchaseBasis(value)&&value.unit.trim().length>0&&(value.bundleSize===null||value.bundleSize>=1)
 }
+export const unsupportedPurchaseBasisMessage = 'Recorded purchase basis is unavailable. Ask the supplier to clarify the unit or pack before purchasing.'
+
 export function reviewedPurchaseUnitLabel(value:unknown):string {
   if(!isUsableReviewedPurchaseBasis(value))return 'Unavailable purchase basis'
   if(value.bundleSize!==null&&value.bundleSize>1&&Number(value.bundleSize.toFixed(2))!==value.bundleSize)

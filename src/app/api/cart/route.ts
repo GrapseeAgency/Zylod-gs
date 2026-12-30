@@ -1,3 +1,4 @@
+import { isUsableReviewedPurchaseBasis, unsupportedPurchaseBasisMessage } from '@/lib/purchase-basis-precondition'
 import { unsupportedPurchaseCurrency } from '@/lib/purchase-currency'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
@@ -188,7 +189,7 @@ export async function POST(request: NextRequest) {
     // Verify product exists and is active
     const product = await db.products.findUnique({
       where: { id: productId },
-      select: { id: true, isActive: true, isApproved: true, stockQuantity: true, moq: true, maxOrderQty: true, supplierId: true, currency:true },
+      select: { id: true, isActive: true, isApproved: true, stockQuantity: true, moq: true, maxOrderQty: true, supplierId: true, currency:true, unit: true, bundleSize: true },
     })
 
     if (!product || !product.isActive || !product.isApproved) {
@@ -197,6 +198,9 @@ export async function POST(request: NextRequest) {
 
     const currencyIssue=unsupportedPurchaseCurrency(product.currency)
     if(currencyIssue)return NextResponse.json({error:currencyIssue,code:'UNSUPPORTED_CURRENCY',currency:product.currency},{status:422})
+    if (!isUsableReviewedPurchaseBasis({unit: product.unit, bundleSize: product.bundleSize})) {
+      return NextResponse.json({ error: unsupportedPurchaseBasisMessage, code: 'UNSUPPORTED_PURCHASE_BASIS', unit: product.unit, bundleSize: product.bundleSize }, { status: 422 })
+    }
 
     // SECURITY: the cart line's supplier always comes from the product row —
     // a client-sent supplierId is never trusted.

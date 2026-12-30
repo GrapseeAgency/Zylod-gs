@@ -1,3 +1,4 @@
+import { isUsableReviewedPurchaseBasis, unsupportedPurchaseBasisMessage } from './purchase-basis-precondition'
 import { unsupportedPurchaseCurrency } from './purchase-currency'
 import type { Prisma } from '@prisma/client'
 
@@ -24,6 +25,7 @@ export type PricingErrorCode =
   | 'PRODUCT_NOT_FOUND'
   | 'INVALID_QUANTITY'
   | 'UNSUPPORTED_CURRENCY'
+  | 'UNSUPPORTED_PURCHASE_BASIS'
   | 'BELOW_MOQ'
   | 'ABOVE_MAX_ORDER'
   | 'VARIANT_MISMATCH'
@@ -33,6 +35,7 @@ const PRICING_ERROR_STATUS: Record<PricingErrorCode, number> = {
   PRODUCT_NOT_FOUND: 404,
   INVALID_QUANTITY: 400,
   UNSUPPORTED_CURRENCY: 422,
+  UNSUPPORTED_PURCHASE_BASIS: 422,
   BELOW_MOQ: 422,
   ABOVE_MAX_ORDER: 422,
   VARIANT_MISMATCH: 400,
@@ -99,6 +102,10 @@ export async function resolveUnitPrice(
 
   const currencyIssue=unsupportedPurchaseCurrency(product.currency)
   if(currencyIssue)throw new PricingError('UNSUPPORTED_CURRENCY',currencyIssue,{currency:product.currency})
+
+  if (!isUsableReviewedPurchaseBasis({unit: product.unit, bundleSize: product.bundleSize})) {
+    throw new PricingError('UNSUPPORTED_PURCHASE_BASIS', unsupportedPurchaseBasisMessage, { unit: product.unit, bundleSize: product.bundleSize })
+  }
 
   if (!Number.isFinite(quantity) || quantity <= 0) {
     throw new PricingError('INVALID_QUANTITY', 'Quantity must be a positive number', {
