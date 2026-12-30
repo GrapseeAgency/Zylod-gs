@@ -1,4 +1,4 @@
-export type BulkCartResult = {productId:string;variantId:string|null;status:'added'|'merged'|'rejected';quantity:number;reason?:string}
+export type BulkCartResult = {productId:string;variantId:string|null;status:'added'|'merged'|'rejected';quantity:number;reason?:string;reviewChanged?:boolean}
 type Requested = {productId:string;variantId:string|null}
 const record=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'?x as Record<string,unknown>:null
 
@@ -12,7 +12,7 @@ export function readBulkWishlistReceipt(payload:unknown,request:Requested[]) {
     const x=record(o.results[i])
     if(!x||x.productId!==request[i].productId||x.variantId!==request[i].variantId||
       (x.status!=='added'&&x.status!=='merged'&&x.status!=='rejected')||typeof x.quantity!=='number'||!Number.isFinite(x.quantity))return null
-    results.push({productId:request[i].productId,variantId:request[i].variantId,status:x.status,quantity:x.quantity,...(typeof x.reason==='string'?{reason:x.reason}:{})})
+    results.push({productId:request[i].productId,variantId:request[i].variantId,status:x.status,quantity:x.quantity,...(x.status==='rejected'&&record(x.details)?.code==='cart_review_changed'?{reviewChanged:true}:{}),...(typeof x.reason==='string'?{reason:x.reason}:{})})
   }
   const priced=Array.isArray(cart.suppliers)&&cart.suppliers.every(group=>{
     const g=record(group)

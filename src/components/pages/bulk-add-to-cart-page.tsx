@@ -8,11 +8,12 @@ import { Button } from '@/components/ui/button'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 import { reviewedPurchaseUnitLabel } from '@/lib/purchase-basis-precondition'
+import type {SampleItem} from '@/lib/sample-request-terms'
 import type { CatalogCardTerms } from '@/lib/search-listing-terms'
 import { readBulkWishlistReceipt, type BulkCartResult } from '@/lib/bulk-wishlist-receipt'
 
-type Option={id:string;variantName:string;variantValue:string;sku:string|null;stockQuantity:number;priceOverride:number|null}
-type Product={id:string;name:string;unit:string;bundleSize:number|null;moq:number;maxOrderQty:number|null;stockQuantity:number;basePrice:number;
+type Option={reviewedItem:SampleItem|null;id:string;variantName:string;variantValue:string;sku:string|null;stockQuantity:number;priceOverride:number|null}
+type Product={reviewedItem:SampleItem|null;currency:string;id:string;name:string;unit:string;bundleSize:number|null;moq:number;maxOrderQty:number|null;stockQuantity:number;basePrice:number;
   priceTiers:{minQty:number;maxQty:number|null;pricePerUnit:number}[];purchaseTerms:CatalogCardTerms|null;requiresVariant:boolean;buyingOptions:Option[]}
 type Entry={id:string;product:Product}
 type Draft={quantity:string;optionId:string}
@@ -23,6 +24,7 @@ function review(p:Product,d:Draft){
   const fail=(message:string)=>({qty,unit,option,price:null,goods:null,message})
   if(!p.purchaseTerms?.available)return fail('Minimum unavailable')
   if(p.requiresVariant&&!option)return fail('Choose a specific option')
+  if(p.currency!=='BDT'||!(option?.reviewedItem??p.reviewedItem))return fail('Current SKU, pack or BDT price basis is unavailable')
   if(qty===null)return fail('Enter a positive quantity with up to two decimal places')
   if(qty<p.moq)return fail('Minimum: '+p.moq+' '+unit)
   const ceiling=Math.min(10000,p.maxOrderQty??10000,p.stockQuantity,option?.stockQuantity??p.stockQuantity)
@@ -39,6 +41,7 @@ export function BulkAddToCartPage(){
   const [chosen,setChosen]=useState<string[]>([]),[next,setNext]=useState<Position|null>(null)
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[sending,setSending]=useState(false)
   const [report,setReport]=useState<BulkCartResult[]>([]),[cartTotal,setCartTotal]=useState<number|null>(null)
+  const [stale,setStale]=useState<string[]>([])
   const [ambiguous,setAmbiguous]=useState(false)
   const busy=useRef(false)
   const load=useCallback(async(pos:Position|null,signal?:AbortSignal)=>{
@@ -56,20 +59,34 @@ export function BulkAddToCartPage(){
     }catch{if(!signal?.aborted)setError('Could not load your wishlist. Try again.')}
     finally{if(!signal?.aborted)setLoading(false)}
   },[])
-  useEffect(()=>{const co=new AbortController();setRows([]);setDrafts({});setChosen([]);setNext(null);setReport([]);setCartTotal(null);setAmbiguous(false)
+  useEffect(()=>{const co=new AbortController();setRows([]);setDrafts({});setChosen([]);setNext(null);setReport([]);setCartTotal(null);setAmbiguous(false);setStale([])
     if(signed&&buyer?.id&&buyer.userType==='buyer')void load(null,co.signal);else setLoading(false)
     return ()=>co.abort()
   },[buyer?.id,buyer?.userType,signed,load])
   const selected=rows.filter(r=>chosen.includes(r.id)),input=(r:Entry)=>drafts[r.id]??{quantity:String(r.product.moq),optionId:''}
   const reviewed=selected.map(r=>review(r.product,input(r)))
-  const valid=reviewed.every(x=>x.goods!==null),sum=reviewed.reduce((minor,v)=>minor+Math.round((v.goods??0)*100),0)/100
+  const valid=selected.every(r=>!stale.includes(r.id))&&reviewed.every(x=>x.goods!==null),sum=reviewed.reduce((minor,v)=>minor+Math.round((v.goods??0)*100),0)/100
   const change=(id:string,field:keyof Draft,value:string)=>setDrafts(old=>({...old,[id]:{...old[id],[field]:value}}))
   const toggle=(id:string)=>setChosen(old=>old.includes(id)?old.filter(v=>v!==id):old.length<50?[...old,id]:old)
+  const refresh=async(r:Entry)=>{
+    if(busy.current)return
+    busy.current=true;setSending(true);setError('')
+    try{
+      const res=await fetch('/api/wishlist?'+new URLSearchParams({buyingOptions:'1',itemId:r.id}),{credentials:'include',cache:'no-store'}),o=await res.json()
+      if(!res.ok||!o?.success||!Array.isArray(o.data))throw Error()
+      const next=o.data.find((v:Entry)=>v.id===r.id) as Entry|undefined
+      if(next){setRows(old=>old.map(v=>v.id===r.id?next:v))
+        if(drafts[r.id]?.optionId&&!next.product.buyingOptions.some(v=>v.id===drafts[r.id].optionId))change(r.id,'optionId','')
+      }else{setRows(old=>old.filter(v=>v.id!==r.id));setChosen(old=>old.filter(v=>v!==r.id))}
+      setStale(old=>old.filter(v=>v!==r.id))
+    }catch{setError('Could not refresh this saved product. Its previous terms cannot be submitted.')}
+    finally{busy.current=false;setSending(false)}
+  }
   const submit=async()=>{
     if(busy.current||ambiguous||!valid||!selected.length||selected.length>50)return
     busy.current=true;setSending(true);setError('');setReport([]);setCartTotal(null)
     try{
-      const entries=selected.map((r,i)=>({wishlistItemId:r.id,productId:r.product.id,variantId:reviewed[i].option?.id??null,quantity:reviewed[i].qty}))
+      const entries=selected.map((r,i)=>({wishlistItemId:r.id,productId:r.product.id,variantId:reviewed[i].option?.id??null,quantity:reviewed[i].qty,expectedItem:reviewed[i].option?.reviewedItem??r.product.reviewedItem,expectedUnitPrice:reviewed[i].price,expectedCurrency:'BDT'}))
       const res=await fetch('/api/cart/bulk',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:entries})})
       const out=await res.json().catch(()=>null)
       if(!res.ok){
@@ -80,6 +97,7 @@ export function BulkAddToCartPage(){
       if(!receipt)throw Error('ambiguous')
       const {results}=receipt
       setReport(results);setCartTotal(receipt.total)
+      setStale(old=>[...new Set([...old,...selected.filter((_,i)=>results[i].reviewChanged).map(v=>v.id)])])
       setChosen(selected.filter((_,i)=>results[i].status==='rejected').map(r=>r.id))
       if(buyer?.id)void useCartStore.getState().syncWithApi(buyer.id)
     }catch{setAmbiguous(true);setError('The cart response was not confirmed. Open your cart before submitting again to avoid adding the same goods twice.')}
@@ -101,6 +119,7 @@ export function BulkAddToCartPage(){
           <p className="text-sm">Minimum {p.moq} {v.unit}</p>
           {p.requiresVariant&&!unavailable&&<label className="block text-sm">Buying option<select className="block min-h-11 w-full rounded border bg-background p-2" disabled={sending||ambiguous} value={d.optionId} onChange={e=>change(r.id,'optionId',e.target.value)}><option value="">Choose an option</option>{p.buyingOptions.map(o=><option key={o.id} value={o.id} disabled={Math.min(p.stockQuantity,o.stockQuantity)<p.moq}>{o.variantName}: {o.variantValue}{o.sku?' · '+o.sku:''}{Math.min(p.stockQuantity,o.stockQuantity)<p.moq?' · minimum unavailable':''}</option>)}</select></label>}
           {!unavailable&&<label className="block text-sm">Requested quantity<input className="block min-h-11 w-full rounded border bg-background px-3" type="text" inputMode="decimal" value={d.quantity} disabled={sending||ambiguous} onChange={e=>change(r.id,'quantity',e.target.value)}/></label>}
+          {stale.includes(r.id)&&<div className="space-y-1"><p role="alert">The reviewed SKU, pack or price changed. This line was not added.</p><Button variant="outline" disabled={sending||ambiguous} onClick={()=>void refresh(r)}>Load current terms</Button></div>}
           {v.message?<p className="text-sm text-muted-foreground">{v.message}</p>:<p className="text-sm"><strong>{formatSettlementBdt(v.price!)}</strong> / {v.unit} · {formatSettlementBdt(v.goods!)} goods</p>}
         </article>
       })}</div>

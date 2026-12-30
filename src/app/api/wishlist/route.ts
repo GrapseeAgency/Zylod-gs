@@ -1,3 +1,5 @@
+import {rfqSku} from '@/lib/rfq-offer'
+import {sampleItem} from '@/lib/sample-request-terms'
 import { catalogCardTerms } from '@/lib/search-listing-terms'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
@@ -14,6 +16,7 @@ export async function GET(request: NextRequest) {
     const userId = auth.user.id
     const { searchParams } = new URL(request.url)
     const cursor = searchParams.get('cursor')
+    const itemId=searchParams.get('itemId')
     const includeOptions = searchParams.get('buyingOptions') === '1'
     const requested = Number(searchParams.get('limit') || '20')
     const limit = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested,50) : 20
@@ -24,7 +27,7 @@ export async function GET(request: NextRequest) {
     if(before && (!cursor || !Number.isFinite(before.getTime())))return NextResponse.json({error:'Invalid position'},{status:400})
 
     const items = await db.wishlists.findMany({
-      where: { buyerId: userId, ...(before && cursor ? {OR:[{createdAt:{lt:before}},{createdAt:before,id:{lt:cursor}}]}:{}) },
+      where: { buyerId: userId, ...(itemId?{id:itemId}:{}), ...(before && cursor ? {OR:[{createdAt:{lt:before}},{createdAt:before,id:{lt:cursor}}]}:{}) },
       include: {
         product: {
           select: {
@@ -32,7 +35,7 @@ export async function GET(request: NextRequest) {
             name: true,
             slug: true,
             basePrice: true,
-            currency: true,
+            currency: true, sku:true, supplierId:true,
             unit: true,
             moq: true,
             stockQuantity: true,
@@ -66,8 +69,11 @@ export async function GET(request: NextRequest) {
       success: true,
       data: items.map(row=>{
         const {variants,...p}=row.product
+        const reviewed=(option?:typeof variants[number])=>{
+          const sku=rfqSku(p,option);return sku?sampleItem(sku,variants.length>0):null
+        }
         return {...row,product:{...p,requiresVariant:variants.length>0,
-          ...(includeOptions ? {buyingOptions:p.isActive && p.isApproved ? variants : []} : {}),
+          ...(includeOptions ? {reviewedItem:p.isActive&&p.isApproved&&!variants.length?reviewed():null,buyingOptions:p.isActive && p.isApproved ? variants.map(v=>({...v,reviewedItem:reviewed(v)})) : []} : {}),
           purchaseTerms:p.isActive && p.isApproved ? catalogCardTerms(row.product) : null}}
       }),
       meta: {
