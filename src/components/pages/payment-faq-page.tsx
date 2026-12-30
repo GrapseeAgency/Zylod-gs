@@ -34,7 +34,7 @@ export function PaymentFaqPage() {
         </button>
         <div>
           <h1 className="font-bold text-gray-900 dark:text-gray-100 text-base">Payment FAQ</h1>
-          <p className="text-xs text-gray-400 dark:text-gray-500">Bank transfers & mobile banking (bKash / Nagad)</p>
+          <p className="text-xs text-gray-400 dark:text-gray-500">Published answers about payments</p>
         </div>
       </div>
 

@@ -1,19 +1,21 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { useWebLocale } from '@/lib/web-locale'
+import { CheckoutPaymentMethods } from '@/components/payments/checkout-guidance'
 import { useNavigationStore } from '@/store/navigation-store'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import {
-  ArrowLeft, CreditCard, Building2, Wallet, ChevronDown,
-  ChevronRight, Shield, Clock, AlertCircle, CheckCircle2
+  ArrowLeft, CreditCard, ChevronDown, ChevronRight, AlertCircle
 } from 'lucide-react'
 
-interface LegalDoc { id: string; titleEn: string; contentEn: string; version: string; updatedAt: string }
-interface LegalFaq { id: string; questionEn: string; answerEn: string }
+interface LegalDoc { id: string; titleEn: string; contentEn: string; contentBn?: string|null; version: string; updatedAt: string }
+interface LegalFaq { id: string; questionEn: string; answerEn: string; questionBn?:string|null;answerBn?:string|null }
 
 export function PaymentTermsPage() {
   const { navigate, goBack } = useNavigationStore()
+  const {language}=useWebLocale(),bn=language==='bn'
+  const [unpublished,setUnpublished]=useState(false)
   const [doc, setDoc] = useState<LegalDoc | null>(null)
   const [faqs, setFaqs] = useState<LegalFaq[]>([])
   const [loading, setLoading] = useState(true)
@@ -22,24 +24,18 @@ export function PaymentTermsPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/legal/payment_terms').then(r => r.json()),
-      fetch('/api/legal/faq?docType=payment_terms').then(r => r.json()),
+      fetch('/api/legal/payment_terms').then(async r=>({status:r.status,body:await r.json()})),
+      fetch('/api/legal/faq?docType=payment_terms').then(r => r.json()).catch(()=>null),
     ]).then(([docData, faqData]) => {
-      if (docData.success) setDoc(docData.data.document)
-      if (faqData.success) setFaqs(faqData.data)
-      if (!docData.success) setLoadError('The payment terms document could not be loaded.')
+      if (docData.body.success) setDoc(docData.body.data.document)
+      if (faqData?.success) setFaqs(faqData.data)
+      else if (Array.isArray(docData.body?.data?.faqs)) setFaqs(docData.body.data.faqs)
+      if (docData.status===404) setUnpublished(true)
+      else if (!docData.body.success) setLoadError('The payment terms document could not be loaded.')
     }).catch(() => {
       setLoadError('Could not reach the server to load the payment terms. Check your connection and refresh.')
     }).finally(() => setLoading(false))
   }, [])
-
-  // HONESTY NOTE: only the two real payment routes are listed — no invented
-  // platform fees, daily limits, card rails, or SafePay escrow rows.
-  const paymentMethods = [
-    { name: 'bKash', type: 'Mobile Banking', limit: 'Send to the merchant number shown on your order', fee: 'Sender-side charges may apply' },
-    { name: 'Nagad', type: 'Mobile Banking', limit: 'Send to the merchant number shown on your order', fee: 'Sender-side charges may apply' },
-    { name: 'Bank Transfer', type: 'Bank', limit: 'Account details shown on your order', fee: 'Sender-side charges may apply' },
-  ]
 
   return (
     <div className="flex flex-col min-h-screen bg-background">
@@ -61,13 +57,8 @@ export function PaymentTermsPage() {
             <span className="font-bold text-sm">Flexible Wholesale Payment Options</span>
           </div>
           <p className="text-xs text-violet-100 leading-relaxed">
-            Pay via bank transfer or mobile banking (bKash/Nagad) using the details shown on your order. Orders stay UNPAID until Zylod verifies the payment.
+            Checkout availability depends on the order, account and available wallet balance. The published payment terms appear separately below.
           </p>
-          <div className="flex gap-4 pt-1">
-            <div><p className="text-xs font-black">2</p><p className="text-xs text-violet-200">Payment Routes</p></div>
-            <div><p className="text-xs font-black">100%</p><p className="text-xs text-violet-200">Verified</p></div>
-            <div><p className="text-xs font-black">0</p><p className="text-xs text-violet-200">Escrow Products</p></div>
-          </div>
         </div>
 
         {/* Sub-page links */}
@@ -90,43 +81,11 @@ export function PaymentTermsPage() {
           </div>
         </div>
 
-        {/* Payment methods table */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl border border-gray-100 dark:border-gray-800 shadow-sm overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-800">
-            <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">Accepted Payment Methods</h3>
-          </div>
-          <div className="divide-y divide-gray-50">
-            {paymentMethods.map(pm => (
-              <div key={pm.name} className="flex items-center justify-between px-4 py-3">
-                <div>
-                  <p className="text-xs font-bold text-gray-800 dark:text-gray-200">{pm.name}</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">{pm.type} · {pm.limit}</p>
-                </div>
-                <Badge className="text-xs font-bold bg-emerald-50 text-emerald-700 border-emerald-200">
-                  {pm.fee}
-                </Badge>
-              </div>
-            ))}
-          </div>
-        </div>
+        <CheckoutPaymentMethods/>
 
-        {/* Key payment terms */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-4 border border-gray-100 dark:border-gray-800 shadow-sm space-y-3 md:grid md:grid-cols-2 md:gap-x-6 md:gap-y-3 md:space-y-0">
-          <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 md:col-span-2">Key Payment Rules</h3>
-          {[
-            { icon: Shield, text: 'Orders stay UNPAID until your payment is verified by Zylod' },
-            { icon: Clock, text: 'Suppliers fulfil verified orders — payment verification comes first' },
-            { icon: AlertCircle, text: 'Reported problems are reviewed by the Zylod team and documented' },
-            { icon: CheckCircle2, text: 'Approved refunds are returned to your original payment method' },
-          ].map(rule => (
-            <div key={rule.text} className="flex items-start gap-3">
-              <rule.icon className="w-4 h-4 text-violet-600 flex-shrink-0 mt-0.5" />
-              <p className="text-xs text-gray-700 dark:text-gray-300">{rule.text}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Full policy */}
+        {/* Preserve the actual operator-published text; guidance above is not a substitute. */}
+        {loading && <p role="status" className="text-sm text-muted-foreground">Loading published payment terms…</p>}
+        {!loading && unpublished && <p role="status" className="rounded-xl border p-3 text-sm">No payment terms document has been published.</p>}
         {loadError && (
           <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-2xl p-4 text-xs text-red-800 dark:text-red-300 flex items-center gap-3">
             <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
@@ -136,7 +95,7 @@ export function PaymentTermsPage() {
         {doc && (
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm">
             <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 mb-3">Full Payment Terms</h3>
-            <div className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed whitespace-pre-wrap">{doc.contentEn}</div>
+            <div className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed whitespace-pre-wrap" lang={bn&&doc.contentBn?.trim()?'bn':'en'}>{bn&&doc.contentBn?.trim()?doc.contentBn:doc.contentEn}</div>
           </div>
         )}
 
@@ -147,10 +106,10 @@ export function PaymentTermsPage() {
             {faqs.map(faq => (
               <div key={faq.id} className="border-b border-gray-50 last:border-b-0">
                 <button onClick={() => setOpenFaq(openFaq === faq.id ? null : faq.id)} className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-slate-50 dark:bg-background dark:hover:bg-card transition">
-                  <span className="text-sm font-semibold text-gray-800 dark:text-gray-200 pr-3">{faq.questionEn}</span>
+                  <span className="text-sm font-semibold text-gray-800 dark:text-gray-200 pr-3">{bn&&faq.questionBn?.trim()&&faq.answerBn?.trim()?faq.questionBn:faq.questionEn}</span>
                   <ChevronDown className={`w-4 h-4 text-gray-400 dark:text-gray-500 flex-shrink-0 transition-transform ${openFaq === faq.id ? 'rotate-180' : ''}`} />
                 </button>
-                {openFaq === faq.id && <div className="px-4 pb-4 text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed">{faq.answerEn}</div>}
+                {openFaq === faq.id && <div className="px-4 pb-4 text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed">{bn&&faq.questionBn?.trim()&&faq.answerBn?.trim()?faq.answerBn:faq.answerEn}</div>}
               </div>
             ))}
           </div>

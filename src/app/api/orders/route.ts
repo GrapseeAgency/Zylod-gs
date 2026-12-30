@@ -1,3 +1,4 @@
+import { ORDINARY_CHECKOUT_METHODS } from '@/lib/ordinary-checkout-methods'
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
@@ -135,7 +136,7 @@ const createOrderSchema = z.object({
   // A request with NEITHER payWithWallet=true NOR paymentMethod is rejected
   // with 400 — the silent zero-payment order path is closed.
   paymentMethod: z
-    .enum(['wallet', 'bank_transfer', 'mobile_banking', 'cod'])
+    .enum(ORDINARY_CHECKOUT_METHODS)
     .optional(),
   // Task 95: the shipping method the buyer picked PER SUPPLIER SHIPMENT.
   // The optional reviewed price is only a precondition. The server still
