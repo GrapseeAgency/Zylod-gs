@@ -18,7 +18,10 @@ on:
 
 concurrency:
   group: android-screenshots-${{ github.ref }}
-  cancel-in-progress: true
+  # Let the active real-device capture finish. Later pushes coalesce into a
+  # single newest pending candidate, instead of repeatedly killing the only
+  # run capable of preserving the binding-read diagnostics and guest evidence.
+  cancel-in-progress: false
 
 jobs:
   screenshots:
