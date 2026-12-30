@@ -509,7 +509,7 @@ login_verify_ok () {
   if ui_has_text "Sign out"; then
     return 0
   fi
-  if ui_has_text "Deliver to" && ! ui_has_text "New to Zylod" && ! ui_has_text "Login"; then
+  if { ui_has_text "Deliver to" || ui_has_text "পাইকারি বাজার"; } && ! ui_has_text "New to Zylod" && ! ui_has_text "Login"; then
     return 0
   fi
   return 1
@@ -1350,34 +1350,28 @@ deeplink () { # name sleep_seconds uri
 ensure_home () {
   if budget_stop; then return 1; fi
   local i
-  if any_text_on_screen "Deliver to" "Wholesale Marketplace"; then
+  if any_text_on_screen "পাইকারি বাজার" "Deliver to" "Wholesale Marketplace"; then
     return 0
   fi
-  # t265: if the onboarding gate is up (fresh install; the launch monkey
-  # may have raced the welcome flow), advance it here — ensure_home can
-  # NEVER succeed while slides cover the screen (no bottom bar exists) and
-  # every downstream guard decays from that. Advance with verification,
-  # max 8 rounds, then fall through to the normal home recovery.
-  local oh_i=0
-  while [ $oh_i -lt 8 ]; do
-    oh_i=$((oh_i + 1))
-    if any_text_on_screen "Source Global" "Access millions"; then
-      if any_text_on_screen "Get Started"; then
-        tap_text "Get Started" || true
-        sleep 3
-        break
-      else
-        tap_text "Next" || true
-        sleep 3
-      fi
-    else
-      break
+  # Reference 008 replaced the unrelated promotional carousel. Complete the
+  # real guest review; never use the registration CTA to bypass it.
+  if any_text_on_screen "পর্যালোচনা শেষ" "Finish review"; then
+    tap_clickable_text "পর্যালোচনা শেষ" || true
+    sleep 2
+  elif any_text_on_screen "আপনার দোকানের জন্য পাইকারি কেনাকাটা" "Wholesale shopping for your store"; then
+    tap_clickable_text "অন্য বিকল্প" || true
+    sleep 1
+    tap_clickable_text "অতিথি হিসেবে কেনাকাটা" || true
+    sleep 1
+    if any_text_on_screen "পর্যালোচনা শেষ"; then
+      tap_clickable_text "পর্যালোচনা শেষ" || true
     fi
-  done
+    sleep 2
+  fi
   tap_tab "Home" || true
   for i in 1 2 3 4; do
     sleep 2
-    any_text_on_screen "Deliver to" "Wholesale Marketplace" && return 0
+    any_text_on_screen "পাইকারি বাজার" "Deliver to" "Wholesale Marketplace" && return 0
   done
   # Fullscreen native routes (login, register-buyer, otp...) hide the bottom
   # bar entirely — BACK pops one route and the bar comes back.
@@ -1386,14 +1380,14 @@ ensure_home () {
   tap_tab "Home" || true
   for i in 1 2 3 4; do
     sleep 2
-    any_text_on_screen "Deliver to" "Wholesale Marketplace" && return 0
+    any_text_on_screen "পাইকারি বাজার" "Deliver to" "Wholesale Marketplace" && return 0
   done
   adbt 20 input keyevent 4
   sleep 2
   tap_tab "Home" || true
   for i in 1 2 3 4; do
     sleep 2
-    any_text_on_screen "Deliver to" "Wholesale Marketplace" && return 0
+    any_text_on_screen "পাইকারি বাজার" "Deliver to" "Wholesale Marketplace" && return 0
   done
   # Last resort: BACK may have exited the task to the launcher — re-launch.
   log "ensure_home: relaunching the app to recover HOME_ROUTE"
@@ -1401,7 +1395,7 @@ ensure_home () {
   sleep 8
   for i in 1 2 3 4; do
     sleep 2
-    any_text_on_screen "Deliver to" "Wholesale Marketplace" && return 0
+    any_text_on_screen "পাইকারি বাজার" "Deliver to" "Wholesale Marketplace" && return 0
   done
   echo "::warning::ensure_home: HOME not detected — deep link would queue (desync risk)"
   return 1
@@ -1805,7 +1799,7 @@ WELCOME_MOUNTED=0
 i=0
 while [ $i -lt 48 ]; do
   i=$((i + 1))
-  if any_text_on_screen "Source Global" "Access millions" "Deliver to" "Wholesale Marketplace"; then WELCOME_MOUNTED=1; break; fi
+  if any_text_on_screen "আপনার দোকানের জন্য পাইকারি কেনাকাটা" "Wholesale shopping for your store" "পাইকারি বাজার" "Deliver to" "Wholesale Marketplace"; then WELCOME_MOUNTED=1; break; fi
   sleep 5
 done
 if [ "$WELCOME_MOUNTED" -eq 1 ]; then
@@ -1815,32 +1809,26 @@ else
 fi
 sleep 2
 cap screenshots/01-welcome.png
-# t265: advance onboarding with VERIFICATION — loop tap Next until it is
-# gone, then Get Started; at most 8 rounds, each round re-dumps the UI.
-# t284 fix: the loop used to tap "Get Started" itself and break — 01b then
-# captured the POST-onboarding transition (a near-blank home mid-boot under
-# the bottom nav), never the last slide it is named for. Break BEFORE the
-# tap; the explicit tap below advances the flow.
-ADV_ROUNDS=0
-while [ $ADV_ROUNDS -lt 8 ]; do
-  ADV_ROUNDS=$((ADV_ROUNDS + 1))
-  if any_text_on_screen "Get Started"; then
-    break
-  elif any_text_on_screen "Next" "Skip"; then
-    tap_text "Next" || true
-    sleep 3
+# Capture the real review state before its explicit guest continuation.
+# This is not the registration CTA, nor the retired carousel.
+if any_text_on_screen "আপনার দোকানের জন্য পাইকারি কেনাকাটা"; then
+  tap_clickable_text "অন্য বিকল্প" || true
+  sleep 1
+  tap_clickable_text "অতিথি হিসেবে কেনাকাটা" || true
+  sleep 2
+  if any_text_on_screen "পর্যালোচনা শেষ"; then
+    cap screenshots/01b-welcome-guest-review.png
+    tap_clickable_text "পর্যালোচনা শেষ" || true
   else
-    break
+    echo "::warning::native guest review did not mount; no guest-review capture claimed"
   fi
-done
-cap screenshots/01b-welcome-last-slide.png
-tap_text "Get Started" || true
+fi
 # t265: home wait replaces the fixed sleep 18 — poll for real home markers
 # up to 120s (WebView SPA first load from the runner can be slow cold).
 i=0
 while [ $i -lt 24 ]; do
   i=$((i + 1))
-  if any_text_on_screen "Deliver to" "Wholesale Marketplace"; then
+  if any_text_on_screen "পাইকারি বাজার" "Deliver to" "Wholesale Marketplace"; then
     echo "home detected after ~$((i * 5))s"
     break
   fi

@@ -8,6 +8,7 @@ on:
       - 'scripts/qa/home-native-smoke.py'
       - 'scripts/qa/home_anr_evidence.py'
       - 'scripts/qa/test_home_anr_evidence.py'
+      - 'scripts/qa/welcome_native_flow.py'
       - 'scripts/qa/seed-marketplace.mjs'
       - '.github/workflows/android-home-visual.yml'
   workflow_dispatch:

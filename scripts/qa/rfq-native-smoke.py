@@ -238,7 +238,7 @@ def open_app():
         adb("shell","am","force-stop",PIXEL_LAUNCHER)
 def home():
     wait(home_marker,"native Home search or delivery header",240)
-    has_text("Trending Products")
+    has_text("জনপ্রিয় পণ্য")
 def swipe(direction, area=None):
     # Real physical region. Cart has a fixed checkout summary below its
     # scrollable list; swiping from 76% of the entire tall phone landed in
@@ -249,37 +249,10 @@ def swipe(direction, area=None):
     high,low=str(top+int(height*.76)),str(top+int(height*.31))
     start,end=(high,low) if direction=="down" else (low,high)
     adb("shell","input","swipe",x,start,x,end,"420"); time.sleep(1.2)
-def onboarding_button(text):
-    for _ in range(3):
-        nodes=ui()
-        exact=next((n for n in nodes if n.get("clickable")=="true" and
-                    (n.get("text")==text or n.get("content-desc")==text)),None)
-        if exact is not None: return exact
-        # The child text can be unmerged on older Compose/accessibility builds.
-        exact=next((n for n in nodes if n.get("text")==text),None)
-        if exact is not None: return exact
-        swipe("down")
-    return has_text(text,30)
 def first_run_home():
-    initial=wait(lambda n:home_marker(n) or "Source Global" in label(n) or
-                 n.get("text") in ("Next","Skip","Continue as guest"),"native Home or actual onboarding",240)
-    if home_marker(initial): return
-    has_text("Source Global")
-    screenshot("00a-onboarding-"+VIEWPORT+"-source")
-    tap(onboarding_button("Next"))
-    has_text("Trade Securely")
-    tap(onboarding_button("Next"))
-    has_text("Scale Faster")
-    for action in ("Get Started","Create buyer account","Sign in"):
-        onboarding_button(action)
-    # Both final actions use the real guest callback; the primary final CTA
-    # is present in the actual device hierarchy on both physical sizes.
-    # Do not depend on a localized/stale secondary label to enter Home.
-    wait(lambda n:tag(n)=="welcome-guest" or n.get("text") in
-         ("Continue as guest","Skip"),"real guest onboarding action",30)
-    screenshot("00b-onboarding-"+VIEWPORT+"-account-actions")
-    tap(onboarding_button("Get Started"))
-    record("PASS three actual onboarding stages and account/guest actions reachable on "+VIEWPORT+" viewport")
+    from welcome_native_flow import first_run_welcome
+    first_run_welcome(ui=ui, tag=tag, wait=wait, tap=tap, swipe=swipe, screenshot=screenshot,
+                      record=record, adb=adb, home_marker=home_marker, viewport=VIEWPORT, pkg=PKG)
 def local_endpoint():
     raw=adb("shell","run-as",PKG,"cat","shared_prefs/zylod_config.xml")
     value=ET.fromstring(raw).find("./string[@name='native_base_url']")

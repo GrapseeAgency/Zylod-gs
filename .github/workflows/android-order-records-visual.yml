@@ -27,6 +27,7 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/OrderDetailApi.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/BuyerSamplesApi.kt'
       - 'scripts/qa/rfq-native-smoke.py'
+      - 'scripts/qa/welcome_native_flow.py'
       - 'scripts/qa/seed-marketplace.mjs'
       - '.github/workflows/android-order-records-visual.yml'
   workflow_dispatch:

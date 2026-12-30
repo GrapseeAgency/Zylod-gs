@@ -14,6 +14,7 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/RfqApi.kt'
       - 'android/app/src/test/java/com/zylod/wholesale/ui/rfq/**'
       - 'scripts/qa/rfq-native-smoke.py'
+      - 'scripts/qa/welcome_native_flow.py'
       - 'scripts/qa/seed-marketplace.mjs'
       - '.github/workflows/android-rfq-visual.yml'
   workflow_dispatch:

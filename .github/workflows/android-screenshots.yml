@@ -213,7 +213,7 @@ jobs:
           # Never publish raw preferences, logs, or authenticated forms here.
           path: |
             screenshots/01-welcome.png
-            screenshots/01b-welcome-last-slide.png
+            screenshots/01b-welcome-guest-review.png
             screenshots/02-home.png
             screenshots/local-binding-check.txt
           if-no-files-found: ignore
