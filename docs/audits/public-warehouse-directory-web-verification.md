@@ -1,0 +1,7 @@
+# Public warehouse directory: signed-out continuation
+
+The website now reads the server's public warehouse directory in pages of 25. Search and district changes restart the cursor. The All districts count applies to the current search, not the selected district. Removed or unpublished anchors offer an explicit restart instead of replaying page one. Published ship-from addresses do not represent location inventory, a pickup reservation, courier acceptance or a freight rate.
+
+Scoped verification: Chromium rendered the repository's actual directory component, styles, locale provider and navigation store, backed by the real public GET handler and disposable SQLite. The synthetic catalogue contained 103 published and one unpublished address across two districts. In English at 320/768 px and Bengali at 360/1440 px, a signed-out visitor could keyboard-page from the first entry to the 101st and back. The check verified all three terminal rows, excluded the unpublished row, distinguished 52 district rows from 103 across districts, preserved keyboard focus on filter change, searched a single address and an unmatched term, and opened the correct supplier ID. No document overflow or browser exceptions were observed. Unpublishing the continuation anchor between requests produced a real HTTP 400; keyboard restart recovered the updated 102-location directory.
+
+This is local browser and API evidence. It does not certify a production deployment, confirm a supplier's physical address or inventory, or test the separate supplier storefront itself.
