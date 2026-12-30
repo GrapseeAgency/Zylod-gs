@@ -53,13 +53,16 @@ class CatalogBrowseModelsTest {
         val item = ProductDto("lot", "Grade lot", basePrice = 105.0, unit = "kg", moq = 0.25,
             stockQuantity = 0.6, currency = "BDT", priceTiers = emptyList(),
             variants = listOf(
-                ProductVariantDto("unavailable", stockQuantity = 0.1, priceOverride = 1.0),
-                ProductVariantDto("natural", stockQuantity = 0.3, priceOverride = 120.0),
-                ProductVariantDto("standard", stockQuantity = 0.3, priceOverride = 110.0),
+                ProductVariantDto("unavailable", variantName="Grade",variantValue="Unavailable",skuWire=kotlinx.serialization.json.JsonPrimitive("A"),stockQuantity = 0.1, priceOverride = 1.0),
+                ProductVariantDto("natural", variantName="Grade",variantValue="Natural",skuWire=kotlinx.serialization.json.JsonPrimitive("N"),stockQuantity = 0.3, priceOverride = 120.0),
+                ProductVariantDto("standard", variantName="Grade",variantValue="Standard",skuWire=kotlinx.serialization.json.JsonPrimitive("S"),stockQuantity = 0.3, priceOverride = 110.0),
             ))
         val terms = browseCardTerms(item)
         assertEquals("From ৳110 / kg", terms.priceLabel)
         assertEquals("Choose buying variant", terms.note)
+        // Actual purchasable variants require their recorded identity. An omitted
+        // name/value/SKU cannot become an unqualified cheap alternative.
+        assertNull(browseCardTerms(item.copy(variants=listOf(ProductVariantDto("not-recorded",stockQuantity=2.0,priceOverride=.01)))).priceLabel)
     }
 
     @Test fun briefOrUnavailableProductDoesNotInventPriceOrAvailability() {

@@ -61,7 +61,7 @@ import com.zylod.wholesale.ui.theme.zText
                 Text(zText("সব বিভাগ","All departments"))
             }
             rows.distinctBy{it.id}.filter{it.id.isNotBlank() && it.name.isNotBlank()}.forEach{row->
-                OutlinedButton(onClick={onDismiss();open("category-products","category="+Uri.encode(row.slug?.takeIf(String::isNotBlank)?:row.id))},
+                OutlinedButton(onClick={onDismiss();open("category-products",row.slug?.takeIf(String::isNotBlank)?.let{"category="+Uri.encode(it)}?:"categoryId="+Uri.encode(row.id))},
                     modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("home-sheet-category-"+row.id)){Text(row.name)}
             }
         }

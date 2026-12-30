@@ -1010,8 +1010,8 @@ try:
     fractional_catalog=fixture_product("Native QA Fractional Rice")
     bundle_catalog=fixture_product("Native QA Bundle Lot")
     assert fractional_catalog["category"]["id"]!=bundle_catalog["category"]["id"]
-    category_catalog_for(fractional_catalog,"MOQ: 0.25 kg")
-    category_catalog_for(bundle_catalog,"MOQ: 2 bundles","৳100 / bundle")
+    category_catalog_for(fractional_catalog,"ন্যূনতম ০.২৫ কেজি")
+    category_catalog_for(bundle_catalog,"ন্যূনতম ২ বান্ডিল","৳১০০ / বান্ডিল")
     record("PASS real distinct Home categories, exact fractional/bundle terms and return to Home")
 
     tap(by_tag("home-see-all"))

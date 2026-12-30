@@ -295,7 +295,7 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
                         when (tile.kind) {
                             CategoryArtKind.All -> openPage("category-browser", "")
                             CategoryArtKind.More -> sheet = true
-                            else -> tile.category?.let { openPage("category-products", "category=" + Uri.encode(it.slug ?: it.id)) }
+                            else -> tile.category?.let { openPage("category-products", it.slug?.takeIf(String::isNotBlank)?.let{v->"category="+Uri.encode(v)}?:"categoryId="+Uri.encode(it.id)) }
                         }
                     }) {
                     Column(Modifier.padding(horizontal = 2.dp, vertical = if (narrow) 4.dp else 5.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

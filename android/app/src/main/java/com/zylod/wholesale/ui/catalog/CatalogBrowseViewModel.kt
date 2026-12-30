@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.zylod.wholesale.data.api.ApiClient
 import com.zylod.wholesale.data.api.ProductDto
 import com.zylod.wholesale.data.api.ServerConfig
-import com.zylod.wholesale.data.api.ZylodApi
+import com.zylod.wholesale.data.api.CatalogWindowApi
 import com.zylod.wholesale.util.CacheTrim
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +48,9 @@ internal class CatalogBrowseViewModel(private val context: Context) : ViewModel(
     private var refreshJob: Job? = null
     private var moreJob: Job? = null
 
+    fun enter(next: BrowseCatalogQuery){
+        if(query!=next || activeBase!=ServerConfig.cached(context))refresh(next)
+    }
     fun refresh(next: BrowseCatalogQuery) {
         val same = next == query
         query = next
@@ -96,15 +99,17 @@ internal class CatalogBrowseViewModel(private val context: Context) : ViewModel(
                         BrowseCatalogState(loading = false, products = it.products, total = it.total, offline = true)
                     } ?: BrowseCatalogState()
                 }
-                val envelope = client(base).products(page = 1, search = next.search, category = next.category, brand = next.brand)
+                val envelope = client(base).products(next.wire(next.startPage))
                 val rows = envelope.data?.takeIf { envelope.success } ?: error("Catalog unavailable")
                 if (attempt != generation) return@launch
                 val products = rows.filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
                 if (rows.isNotEmpty() && products.isEmpty()) error("Catalog rows unavailable")
                 activeBase = base
                 hasCurrentSnapshot = true
-                page = 1
-                totalPages = envelope.pagination?.totalPages?.coerceAtLeast(1) ?: 1
+                val window=requireNotNull(envelope.pagination)
+                check(window.page==next.startPage && window.limit==next.limit && window.total>=0 && window.totalPages>=0)
+                page=window.page
+                totalPages=window.totalPages
                 val total = envelope.pagination?.total
                 _state.value = BrowseCatalogState(loading = false, products = products, total = total,
                     canLoadMore = products.isNotEmpty() && page < totalPages)
@@ -138,15 +143,16 @@ internal class CatalogBrowseViewModel(private val context: Context) : ViewModel(
         _state.update { it.copy(loadingMore = true, appendFailed = false) }
         moreJob = viewModelScope.launch {
             try {
-                val envelope = client(base).products(page = nextPage, search = currentQuery.search,
-                    category = currentQuery.category, brand = currentQuery.brand)
+                val envelope = client(base).products(currentQuery.wire(nextPage))
                 val rows = envelope.data?.takeIf { envelope.success } ?: error("Catalog unavailable")
                 if (attempt != generation || base != activeBase) return@launch
                 val incoming = rows.filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
                 if (rows.isNotEmpty() && incoming.isEmpty()) error("Catalog rows unavailable")
                 val merged = (_state.value.products + incoming).distinctBy { it.id }
-                page = nextPage
-                totalPages = envelope.pagination?.totalPages?.coerceAtLeast(page) ?: page
+                val window=requireNotNull(envelope.pagination)
+                check(window.page==nextPage && window.limit==currentQuery.limit && window.total>=0 && window.totalPages>=0)
+                page=window.page
+                totalPages=window.totalPages
                 val total = envelope.pagination?.total ?: _state.value.total
                 _state.value = BrowseCatalogState(loading = false, products = merged, total = total,
                     canLoadMore = incoming.isNotEmpty() && page < totalPages)
@@ -161,7 +167,7 @@ internal class CatalogBrowseViewModel(private val context: Context) : ViewModel(
         }
     }
 
-    private fun client(base: String): ZylodApi = ApiClient.create(base, context)
+    private fun client(base:String):CatalogWindowApi=ApiClient.retrofit(base).create(CatalogWindowApi::class.java)
 
     private suspend fun readCache(query: BrowseCatalogQuery, base: String): BrowseSnapshot? = withContext(Dispatchers.IO) {
         runCatching {
