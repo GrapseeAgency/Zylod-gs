@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client'
-import { pendingBuyerHold } from '@/lib/payouts'
+import { accountWithdrawalHolds } from '@/lib/account-wallet-holds'
 
 export class WalletInsufficientError extends Error {
   constructor(readonly balance:number){super('Insufficient wallet balance for this order')}
@@ -22,7 +22,9 @@ export async function debitOrderWallet(tx:Prisma.TransactionClient,userId:string
   const wallet=await tx.wallets.findUnique({where:{userId},select:{id:true,balance:true,currency:true}})
   if(!wallet)throw new WalletInsufficientError(0)
   requireBdtWallet(wallet.currency)
-  const balance=minor(wallet.balance),held=minor(await pendingBuyerHold(tx,userId)),due=minor(orderTotal)
+  const {totalHeld}=await accountWithdrawalHolds(tx,userId)
+  if(totalHeld===null)throw new WalletReviewError('wallet_balance_requires_review','The recorded withdrawal holds need review before wallet payment.')
+  const balance=minor(wallet.balance),held=minor(totalHeld),due=minor(orderTotal)
   if(held<0||due<=0)throw new WalletReviewError('wallet_balance_requires_review','The recorded BDT hold or order amount needs review before wallet payment.')
   const available=Math.max(0,balance-held)
   if(available<due)throw new WalletInsufficientError(available/100)

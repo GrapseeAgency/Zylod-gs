@@ -2,7 +2,7 @@ import {NextRequest,NextResponse} from 'next/server'
 import {authenticateRequest} from '@/lib/auth'
 import {db} from '@/lib/db'
 import {ORDINARY_CHECKOUT_METHODS} from '@/lib/ordinary-checkout-methods'
-import {pendingBuyerHold} from '@/lib/payouts'
+import {accountWithdrawalHolds} from '@/lib/account-wallet-holds'
 import {checkRateLimit,rateLimitResponse} from '@/lib/rate-limit'
 
 export const dynamic='force-dynamic'
@@ -47,8 +47,8 @@ export async function GET(request:NextRequest){
    const row=await tx.wallets.findUnique({where:{userId:user.id},select:{balance:true,currency:true}})
    if(!row)return {state:'not_opened',currency:null,available:null}
    if(row.currency!=='BDT'||!poisha(row.balance))return {state:'incompatible',currency:row.currency,available:null}
-   const held=await pendingBuyerHold(tx,user.id)
-   if(!poisha(held))return {state:'unavailable',currency:row.currency,available:null}
+   const {totalHeld:held}=await accountWithdrawalHolds(tx,user.id)
+   if(held===null||!poisha(held))return {state:'unavailable',currency:row.currency,available:null}
    return {state:'recorded',currency:row.currency,available:Math.max(0,Math.round(row.balance*100)-Math.round(held*100))/100}
   })
   return reply({success:true,data:{ownerId:user.id,methods:ORDINARY_CHECKOUT_METHODS,wallet,
