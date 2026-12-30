@@ -18,7 +18,9 @@
  *     a reload.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
+import {useWebLocale} from '@/lib/web-locale'
+import {useNavigationStore} from '@/store/navigation-store'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -36,6 +38,7 @@ interface QaRow {
   askedAt: string
   answer: string | null
   answeredAt: string | null
+  answeredByRole?: 'supplier'|'admin'|null
   helpful: number
 }
 
@@ -44,7 +47,14 @@ function fmt(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-export function ProductQas({ productId }: { productId: string }) {
+export function ProductQas({productId}:{productId:string}){
+  const actor=useAuthStore(s=>s.user?.id)
+  return <ScopedProductQas key={(actor??'guest')+':'+productId} productId={productId}/>
+}
+function ScopedProductQas({ productId }: { productId: string }) {
+  const nav=useNavigationStore(),{language}=useWebLocale(),bn=language==='bn'
+  const [whole,setWhole]=useState<{total:number;answered:number}|null>(null),generation=useRef(0)
+  const t=(en:string,bengali:string)=>bn?bengali:en
   const user = useAuthStore((s) => s.user)
   const [qas, setQas] = useState<QaRow[] | null>(null)
   const [canAnswer, setCanAnswer] = useState(false)
@@ -57,10 +67,13 @@ export function ProductQas({ productId }: { productId: string }) {
 
   const load = useCallback(async () => {
     if (!productId) return
+    const generationId=++generation.current
     try {
-      const res = await fetch(`/api/products/${productId}/qa`, { credentials: 'include' })
+      const res = await fetch(`/api/products/${encodeURIComponent(productId)}/qa?view=archive&limit=6`, { credentials: 'include' })
       const json = await res.json().catch(() => null)
-      if (res.ok && json) {
+      if(generationId!==generation.current)return
+      if (res.ok && json?.product?.id===productId && Number.isInteger(json.total) && Number.isInteger(json.counts?.answered)) {
+        setWhole({total:json.total,answered:json.counts.answered})
         setQas(Array.isArray(json.data) ? json.data : [])
         setCanAnswer(Boolean(json.canAnswer))
         setLoadError('')
@@ -68,11 +81,12 @@ export function ProductQas({ productId }: { productId: string }) {
         setLoadError(json?.error || 'Failed to load Q&A')
       }
     } catch {
+      if(generationId!==generation.current)return
       setLoadError('Failed to load Q&A')
     }
   }, [productId])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { load();return()=>{generation.current++} }, [load])
 
   // PUBLIC product room — asks/answers refresh the open PDP live.
   useRealtimeRoom(productId ? [`product:${productId}`] : [], {
@@ -146,20 +160,21 @@ export function ProductQas({ productId }: { productId: string }) {
   }
 
   const list = qas ?? []
-  const answeredCount = list.filter((q) => q.answer).length
+  const amount=(n:number)=>n.toLocaleString(bn?'bn-BD':'en-BD')
 
   return (
     <div className="p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         <MessageSquareText className="h-4 w-4 text-primary" />
-        <h3 className="text-sm font-black text-slate-900 dark:text-neutral-100">Questions &amp; answers</h3>
-        {list.length > 0 && (
+        <h3 className="text-sm font-black text-slate-900 dark:text-neutral-100">{t('Questions and answers','প্রশ্ন ও উত্তর')}</h3>
+        {whole && (
           <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 uppercase tracking-wider">
-            {list.length} question{list.length === 1 ? '' : 's'} · {answeredCount} answered
+            {bn?`${amount(whole.total)}টি প্রশ্ন · ${amount(whole.answered)}টির উত্তর আছে`:`${amount(whole.total)} questions · ${amount(whole.answered)} answered`}
           </span>
         )}
       </div>
 
+      <button type="button" className="min-h-11 text-sm font-semibold text-primary hover:underline" onClick={()=>nav.navigate('product-qa',{productId})}>{t('Read all product questions','পণ্যের সব প্রশ্ন দেখুন')}</button>
       {/* Ask form — honest sign-in gate for anonymous visitors */}
       {user ? (
         <form onSubmit={submitQuestion} className="space-y-2">
@@ -221,7 +236,7 @@ export function ProductQas({ productId }: { productId: string }) {
                 <div className="mx-3.5 mb-3.5 rounded-xl bg-emerald-50/60 border border-emerald-100 p-3">
                   <p className="text-xs text-slate-800 dark:text-neutral-200 leading-relaxed">{qa.answer}</p>
                   <p className="text-[10px] text-emerald-700 font-bold mt-1.5 uppercase tracking-wide">
-                    Supplier&apos;s answer · {qa.answeredAt ? fmt(qa.answeredAt) : ''}
+                    {qa.answeredByRole==='admin'?t('Platform administrator answer','প্ল্যাটফর্ম প্রশাসকের উত্তর'):qa.answeredByRole==='supplier'?t('Supplier answer','সরবরাহকারীর উত্তর'):t('Recorded answer','নথিভুক্ত উত্তর')}{qa.answeredAt ? ' · '+fmt(qa.answeredAt) : ''}
                   </p>
                 </div>
               ) : canAnswer ? (

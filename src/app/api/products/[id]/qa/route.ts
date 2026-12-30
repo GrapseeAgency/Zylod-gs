@@ -8,6 +8,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { persistNotification, broadcastPersistedNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { questionMatches, recordedAnswerRoles } from '@/lib/product-question-filter'
 import { questionWindow, nextQuestionCursor } from '@/lib/product-question-window'
 
 const askSchema = z.object({ question: z.string().trim().min(5).max(500), recoverOnly:z.boolean().optional() }).strict()
@@ -37,18 +38,20 @@ export async function GET(request:NextRequest,{params}:{params:Promise<{id:strin
       if(!product || ((!product.isActive || !product.isApproved) && !canAnswer))throw missing()
       const window=questionWindow(request.nextUrl.searchParams,id)
       if(!window)throw new QuestionError(400,'Invalid product question page. Reload the archive.')
-      const {archive,limit,after}=window
+      const {archive,limit,after,filter}=window
+      const matches=archive?await questionMatches(tx,id,filter,limit,after):null
       const rows=await tx.productQas.findMany({
-        where:{productId:id,...(after?{OR:[{createdAt:{lt:after.createdAt}},{createdAt:after.createdAt,id:{lt:after.id}}]}:{})},
-        orderBy:[{createdAt:'desc'},{id:'desc'}],take:archive?limit+1:limit,
-        select:{id:true,question:true,answer:true,answeredAt:true,createdAt:true,helpful:true,
+        where:{productId:id,...(matches?{id:{in:matches.ids.slice(0,limit)}}:{})},
+        orderBy:[{createdAt:'desc'},{id:'desc'}],take:limit,
+        select:{id:true,question:true,answer:true,answeredBy:true,answeredAt:true,createdAt:true,helpful:true,
           user:{select:{buyerProfile:{select:{fullName:true,businessName:true}},supplierProfile:{select:{companyName:true}}}}},
       })
-      const page=rows.slice(0,limit), hasMore=rows.length>limit
+      const page=rows, hasMore=Boolean(matches && matches.ids.length>limit)
+      const roles=await recordedAnswerRoles(tx,id,page)
       const data=page.map(qa=>({id:qa.id,question:qa.question,askedBy:qa.user.buyerProfile?.fullName || qa.user.buyerProfile?.businessName || qa.user.supplierProfile?.companyName || 'Anonymous',
-        askedAt:qa.createdAt.toISOString(),answer:qa.answer,answeredAt:qa.answeredAt?.toISOString()??null,helpful:qa.helpful}))
-      return {success:true,canAnswer,count:data.length,data,...(archive ? {
-        total:await tx.productQas.count({where:{productId:id}}),hasMore,nextCursor:hasMore?nextQuestionCursor(id,page[page.length-1]):null,
+        askedAt:qa.createdAt.toISOString(),answer:qa.answer,answeredAt:qa.answeredAt?.toISOString()??null,answeredByRole:roles.get(qa.id)??null,helpful:qa.helpful}))
+      return {success:true,canAnswer,count:data.length,data,...(matches ? {
+        product:{id:product.id,name:product.name},total:await tx.productQas.count({where:{productId:id}}),matching:matches.matching,counts:matches.counts,hasMore,nextCursor:hasMore?nextQuestionCursor(id,page[page.length-1],filter):null,
       } : {})}
     })
     return NextResponse.json(result,{headers:privateHeaders})

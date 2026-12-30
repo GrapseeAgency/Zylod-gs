@@ -130,6 +130,8 @@ export function MobileProductDetailPage() {
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null)
 
   const productId = pageParams?.productId || pageParams?.id || pageParams?.slug || ''
+  const requestedQuestionTab=pageParams?.tab==='qa'
+  useEffect(()=>{setActiveTab(requestedQuestionTab?'qa':'details')},[productId,requestedQuestionTab])
 
   // ─── Recently Viewed (t291): record the product into the visitor's
   // device-local browsing history once the real product row resolves
@@ -205,10 +207,10 @@ export function MobileProductDetailPage() {
           } catch { setCertCount(0) }
           // Task 93: real Q&A count for the tab label
           try {
-            const qaRes = await fetch(`/api/products/${productId}/qa`, { credentials: 'include' })
+            const qaRes = await fetch(`/api/products/${encodeURIComponent(json.data.id)}/qa?view=archive&limit=1`, { credentials: 'include' })
             const qaJson = await qaRes.json()
-            setQaCount(typeof qaJson?.count === 'number' ? qaJson.count : 0)
-          } catch { setQaCount(0) }
+            setQaCount(typeof qaJson?.total === 'number' ? qaJson.total : null)
+          } catch { setQaCount(null) }
         }
       } catch { /* silent */ } finally {
         setLoading(false)
@@ -981,7 +983,7 @@ export function MobileProductDetailPage() {
 
             {activeTab === 'qa' && (
               <motion.div key="qa" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
-                <ProductQas productId={productId} />
+                <ProductQas productId={product.id} />
               </motion.div>
             )}
 

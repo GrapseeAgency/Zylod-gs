@@ -1,294 +1,83 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
-import { useNavigationStore } from '@/store/navigation-store'
-import {
-  ArrowLeft, HelpCircle, Search, MessageSquarePlus, BadgeCheck,
-  Loader2, Package, ThumbsUp, AlertCircle, LogIn,
-} from 'lucide-react'
-import { PageLoader } from '@/components/ui/page-loader'
+import {useEffect,useRef,useState} from 'react'
+import {ArrowLeft,ArrowUpRight,MessageSquareText,Search} from 'lucide-react'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
 
-/**
- * REAL product Q&A — replaces the fabricated "IndustrialCorp asked about
- * industrial storage bins" dataset (fake questions, fake answers, fake
- * helpful counts that toggled nowhere).
- *
- * Source of truth: GET /api/products/[id]/qa (the Task 93 rail — public
- * read, server-side canAnswer). This page is the product-scoped Q&A browser:
- *   - pageParams.productId required → honest "no product selected" gate
- *     with a product search to pick one
- *   - REAL questions with the asker's real display name
- *   - REAL answers (immutable, one per question) with real helpful counts
- *   - All / Answered / Unanswered filter derived from the real answer field
- *   - Asking & answering happen on the product detail page (the rail's
- *     write surface) — this page deep-links there
- */
-
-interface ApiQa {
-  id: string
-  question: string
-  askedBy: string
-  askedAt: string
-  answer: string | null
-  answeredAt: string | null
-  helpful: number
+type Status='all'|'answered'|'unanswered'
+type Row={id:string;question:string;askedBy:string;askedAt:string;answer:string|null;answeredAt:string|null;answeredByRole:'supplier'|'admin'|null;helpful:number}
+type Result={success:true;product:{id:string;name:string};data:Row[];count:number;total:number;matching:number;counts:Record<Status,number>;nextCursor:string|null}
+async function read(id:string,status:Status,search:string,cursor:string|null,signal:AbortSignal):Promise<Result>{
+ const q=new URLSearchParams({view:'archive',status,limit:'20',search});if(cursor)q.set('cursor',cursor)
+ const r=await fetch('/api/products/'+encodeURIComponent(id)+'/qa?'+q,{signal,credentials:'include',cache:'no-store'})
+ const result=await r.json().catch(()=>null)
+ if(!r.ok || !result?.success || result.product?.id!==id || !Array.isArray(result.data) || !result.counts || !Number.isInteger(result.matching))throw Object.assign(new Error('Question archive unavailable'),{status:r.status||503})
+ return result
 }
 
-type Phase = 'loading' | 'error' | 'ready' | 'anon'
-
-function fmt(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  try {
-    return new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-  } catch { return iso }
+export function ProductQaPage({pageParams}:{pageParams?:Record<string,string>}){
+ const params=useNavigationStore(s=>s.pageParams),actor=useAuthStore(s=>s.user?.id)
+ const id=(pageParams??params).productId||(pageParams??params).id||''
+ return <QuestionArchive key={(actor??'guest')+':'+id} id={id}/>
 }
-
-export function ProductQaPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const pageParams = _pageParams || storeParams || {}
-  const productId = pageParams.productId || pageParams.id || ''
-
-  const [phase, setPhase] = useState<Phase>('loading')
-  const [errorMsg, setErrorMsg] = useState('')
-  const [productName, setProductName] = useState<string | null>(null)
-  const [qas, setQas] = useState<ApiQa[]>([])
-  const [filter, setFilter] = useState<'all' | 'answered' | 'unanswered'>('all')
-  const [search, setSearch] = useState('')
-
-  const load = React.useCallback(async () => {
-    if (!productId) return
-    setPhase('loading')
-    try {
-      const [prodRes, qaRes] = await Promise.all([
-        fetch(`/api/products/${encodeURIComponent(productId)}`, { credentials: 'include' }),
-        fetch(`/api/products/${encodeURIComponent(productId)}/qa`, { credentials: 'include' }),
-      ])
-      const prodJson = prodRes.ok ? await prodRes.json().catch(() => null) : null
-      const qaJson = qaRes.ok ? await qaRes.json().catch(() => null) : null
-      if (!prodRes.ok || !qaRes.ok) {
-        setPhase('error')
-        setErrorMsg(qaJson?.error || prodJson?.error || `HTTP ${!prodRes.ok ? prodRes.status : qaRes.status}`)
-        return
-      }
-      const p = prodJson?.data?.product ?? prodJson?.data ?? prodJson?.product ?? null
-      setProductName(p?.name ?? null)
-      setQas(Array.isArray(qaJson?.data) ? qaJson.data : [])
-      setPhase('ready')
-    } catch {
-      setPhase('error')
-      setErrorMsg('Network error — check your connection and retry.')
-    }
-  }, [productId])
-
-  useEffect(() => { load() }, [load])
-
-  // ── no-product gate ──
-  if (!productId) {
-    return (
-      <div className="min-h-[60vh] bg-slate-50 dark:bg-background flex items-center justify-center p-4">
-        <Card className="max-w-md w-full rounded-3xl border-slate-200 dark:border-neutral-800 shadow-sm">
-          <CardContent className="p-8 text-center space-y-3">
-            <div className="mx-auto h-12 w-12 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center">
-              <Search className="h-6 w-6 text-slate-500 dark:text-neutral-400 dark:text-neutral-500" />
-            </div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-neutral-100">No product selected</h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-              Q&amp;A is scoped to a single product. Open any product and choose its Q&amp;A tab to
-              ask the supplier a question.
-            </p>
-            <Button onClick={() => navigate('product-list')} className="bg-primary text-primary-foreground text-xs font-bold gap-2">
-              <Package className="h-4 w-4" /> Browse products
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-    )
-  }
-
-  const answered = qas.filter(q => q.answer)
-  const unanswered = qas.filter(q => !q.answer)
-  const visible = (filter === 'all' ? qas : filter === 'answered' ? answered : unanswered)
-    .filter(q =>
-      !search.trim() ||
-      q.question.toLowerCase().includes(search.toLowerCase()) ||
-      q.askedBy.toLowerCase().includes(search.toLowerCase()),
-    )
-
-  return (
-    <div className="min-h-screen bg-background pb-20 md:pb-8 text-slate-900 dark:text-neutral-100">
-      {/* Mobile header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back" aria-label="Back">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <h1 className="text-base font-black text-primary">Product Q&amp;A</h1>
-        <span className="w-6" />
-      </header>
-
-      <main className="px-4 py-4 md:px-6 md:py-8 space-y-4 max-w-3xl mx-auto">
-        <div className="hidden md:block">
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-neutral-100">Product Q&amp;A</h1>
-          {productName && (
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 truncate">
-              Questions about <span className="font-semibold text-slate-700 dark:text-neutral-300">{productName}</span>
-            </p>
-          )}
-        </div>
-
-        {/* Ask CTA — the write surface is the PDP */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-gray-900 rounded-3xl p-4 border border-slate-200 dark:border-neutral-800 shadow-2xs">
-          <div className="min-w-0">
-            <p className="text-xs font-bold text-slate-900 dark:text-neutral-100">{qas.length} question{qas.length === 1 ? '' : 's'} on record</p>
-            <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-              {unanswered.length > 0
-                ? `${unanswered.length} awaiting the supplier's answer`
-                : answered.length > 0
-                  ? 'All answered by the supplier'
-                  : 'Be the first to ask'}
-            </p>
-          </div>
-          <Button
-            onClick={() => navigate('product-detail', { productId })}
-            className="bg-primary text-primary-foreground text-xs font-bold gap-2 shrink-0"
-          >
-            <MessageSquarePlus className="h-4 w-4" /> Ask a question
-          </Button>
-        </div>
-
-        {/* Search + filters */}
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
-            <Input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Search questions…"
-              className="h-11 pl-10 rounded-2xl bg-white dark:bg-gray-900 border-slate-200 dark:border-neutral-800 text-xs"
-              aria-label="Search questions"
-            />
-          </div>
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1" role="group" aria-label="Filter questions">
-            {([
-              { key: 'all', label: `All (${qas.length})` },
-              { key: 'answered', label: `Answered (${answered.length})` },
-              { key: 'unanswered', label: `Unanswered (${unanswered.length})` },
-            ] as const).map(t => (
-              <button
-                key={t.key}
-                onClick={() => setFilter(t.key)}
-                aria-pressed={filter === t.key}
-                className={
-                  'px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ' +
-                  (filter === t.key
-                    ? 'bg-primary text-white shadow-xs'
-                    : 'bg-slate-200/80 text-slate-700 dark:text-neutral-300 hover:bg-slate-300/80')
-                }
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* States */}
-        {phase === 'loading' && (
-          <PageLoader />
-        )}
-        {phase === 'error' && (
-          <Card className="rounded-3xl border-red-200 shadow-sm">
-            <CardContent className="p-8 text-center space-y-3">
-              <div className="mx-auto h-12 w-12 rounded-full bg-red-100 flex items-center justify-center">
-                <AlertCircle className="h-6 w-6 text-red-600" />
-              </div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-neutral-100">Couldn't load Q&amp;A</h2>
-              <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-words">{errorMsg}</p>
-              <Button onClick={load} variant="outline" className="text-xs font-bold gap-2">
-                <Loader2 className="h-4 w-4" /> Retry
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-        {phase === 'ready' && visible.length === 0 && (
-          <Card className="rounded-3xl border-slate-200 dark:border-neutral-800 shadow-sm">
-            <CardContent className="p-10 text-center space-y-3">
-              <div className="mx-auto h-12 w-12 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center">
-                <HelpCircle className="h-6 w-6 text-slate-500 dark:text-neutral-400 dark:text-neutral-500" />
-              </div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-neutral-100">
-                {qas.length === 0 ? 'No questions yet' : 'Nothing matches'}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">
-                {qas.length === 0
-                  ? 'Ask the supplier about specs, bulk pricing, lead times, or anything else — the question goes straight to their seller console.'
-                  : 'Try a different search term or switch the filter.'}
-              </p>
-              {qas.length === 0 && (
-                <Button onClick={() => navigate('product-detail', { productId })} className="bg-primary text-primary-foreground text-xs font-bold gap-2">
-                  <MessageSquarePlus className="h-4 w-4" /> Ask the first question
-                </Button>
-              )}
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Real Q&A list */}
-        {phase === 'ready' && visible.map(qa => (
-          <Card key={qa.id} className="rounded-3xl border-slate-200 dark:border-neutral-800 shadow-2xs">
-            <CardContent className="p-5 space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-neutral-100 break-words">{qa.question}</h3>
-                  <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1">
-                    Asked by <span className="font-semibold">{qa.askedBy}</span> · {fmt(qa.askedAt)}
-                  </p>
-                </div>
-                {qa.answer ? (
-                  <Badge className="bg-emerald-100 text-emerald-700 shrink-0">Answered</Badge>
-                ) : (
-                  <Badge className="bg-amber-100 text-amber-700 shrink-0">Awaiting</Badge>
-                )}
-              </div>
-
-              {qa.answer ? (
-                <div className="rounded-2xl bg-slate-50 dark:bg-background border border-slate-100 dark:border-neutral-800 p-4 space-y-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-primary">
-                    <BadgeCheck className="h-3.5 w-3.5" /> Answered by the supplier
-                    {qa.answeredAt && <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium">· {fmt(qa.answeredAt)}</span>}
-                  </div>
-                  <p className="text-xs text-slate-700 dark:text-neutral-300 leading-relaxed break-words">{qa.answer}</p>
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 pt-1">
-                    <ThumbsUp className="h-3 w-3" /> {qa.helpful} found this helpful
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-2xl bg-amber-50/50 border border-amber-100 p-4">
-                  <p className="text-xs text-amber-800">
-                    The supplier has not answered yet. You'll be notified when they do.
-                  </p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        ))}
-
-        {phase === 'anon' && (
-          <Card className="rounded-3xl border-amber-200 shadow-sm">
-            <CardContent className="p-8 text-center space-y-3">
-              <LogIn className="h-6 w-6 text-amber-600 mx-auto" />
-              <h2 className="text-base font-bold">Sign in to participate</h2>
-              <Button onClick={() => navigate('login')} className="bg-primary text-primary-foreground text-xs font-bold">
-                Sign in
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-      </main>
-    </div>
-  )
+function QuestionArchive({id}:{id:string}){
+ const {navigate,goBack}=useNavigationStore(),{language}=useWebLocale(),bn=language==='bn'
+ const t=(en:string,bengali:string)=>bn?bengali:en
+ const [status,setStatus]=useState<Status>('all'),[search,setSearch]=useState(''),[retry,setRetry]=useState(0)
+ const [result,setResult]=useState<Result|null>(null),[rows,setRows]=useState<Row[]>([]),[busy,setBusy]=useState(true),[more,setMore]=useState(false),[err,setErr]=useState(0)
+ const controller=useRef<AbortController|null>(null),paging=useRef(false)
+ const query=search.trim()
+ useEffect(()=>{
+  const c=new AbortController();controller.current=c;paging.current=false;setMore(false);setBusy(!!id);setErr(0);setRows([]);setResult(null)
+  if(!id)return ()=>c.abort()
+  const timer=setTimeout(()=>read(id,status,query,null,c.signal).then(value=>{
+    if(!c.signal.aborted){setResult(value);setRows(value.data)}
+  }).catch(e=>{if(!c.signal.aborted)setErr(e.status||503)}).finally(()=>{if(!c.signal.aborted)setBusy(false)}),query?160:0)
+  return ()=>{clearTimeout(timer);c.abort()}
+ },[id,status,query,retry])
+ const next=async()=>{
+  const c=controller.current,token=result?.nextCursor
+  if(!c || c.signal.aborted || !token || paging.current)return
+  paging.current=true;setMore(true);setErr(0)
+  try{const value=await read(id,status,query,token,c.signal);if(c.signal.aborted)return
+   setRows(old=>{const ids=new Set(old.map(r=>r.id));return [...old,...value.data.filter(r=>!ids.has(r.id))]});setResult(value)
+  }catch(e){if(!c.signal.aborted){const error=(e as {status?:number}).status??503;setErr(error);if(error===400 || error===404){setResult(null);setRows([])}}}
+  finally{if(!c.signal.aborted){paging.current=false;setMore(false)}}
+ }
+ const number=(n:number)=>n.toLocaleString(bn?'bn-BD':'en-BD')
+ const date=(s:string)=>new Date(s).toLocaleDateString(bn?'bn-BD':'en-BD',{day:'numeric',month:'short',year:'numeric'})
+ const filters:{id:Status;label:string}[]=[{id:'all',label:t('All','সব')},{id:'answered',label:t('Answered','উত্তর দেওয়া হয়েছে')},{id:'unanswered',label:t('Awaiting an answer','উত্তরের অপেক্ষায়')}]
+ return <main lang={bn?'bn':'en'} className="mx-auto max-w-3xl space-y-5 px-4 py-5 pb-20 sm:px-6">
+  <button onClick={goBack} className="inline-flex min-h-11 items-center gap-2 text-sm text-muted-foreground"><ArrowLeft size={16}/>{t('Back','ফিরুন')}</button>
+  <header className="space-y-2 border-b border-border pb-5">
+   <p className="flex items-center gap-2 text-sm font-semibold text-primary"><MessageSquareText size={17}/>{t('Product questions','পণ্য সম্পর্কে প্রশ্ন')}</p>
+   <h1 className="break-words text-2xl font-semibold">{result?.product.name || t('Questions and answers','প্রশ্ন ও উত্তর')}</h1>
+   {result && <p className="text-sm text-muted-foreground">{bn?`এই পণ্য নিয়ে মোট ${number(result.total)}টি প্রশ্ন`:`${number(result.total)} questions on this product`}</p>}
+   {result && <button type="button" onClick={()=>navigate('product-detail',{productId:id,tab:'qa'})} className="inline-flex min-h-11 items-center gap-1 font-semibold text-primary">{t('Open product Q&A','পণ্যের প্রশ্নোত্তরে যান')}<ArrowUpRight size={16}/></button>}
+  </header>
+  {!id ? <div><p>{t('Choose a product to see its questions.','প্রশ্ন দেখতে একটি পণ্য বাছুন।')}</p><button className="mt-2 min-h-11 font-semibold text-primary" onClick={()=>navigate('product-list')}>{t('Browse products','পণ্য দেখুন')}</button></div> : <>
+   <div className="space-y-3">
+    <label className="flex min-h-11 items-center gap-2 rounded-lg border border-border px-3"><Search size={16} className="shrink-0 text-muted-foreground"/>
+     <input aria-label={t('Search questions and answers','প্রশ্ন ও উত্তর খুঁজুন')} type="search" maxLength={160} className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none" placeholder={t('Search questions, answers or names','প্রশ্ন, উত্তর বা নাম খুঁজুন')} value={search} onChange={e=>setSearch(e.target.value)}/>
+    </label>
+    <div role="group" aria-label={t('Question status','প্রশ্নের অবস্থা')} className="flex flex-wrap gap-2">{filters.map(f=><button type="button" key={f.id} aria-pressed={status===f.id} onClick={()=>setStatus(f.id)} className={'min-h-11 rounded-full border px-3 text-sm '+(status===f.id?'border-primary bg-primary text-primary-foreground':'border-border')}>{f.label}{result?' · '+number(result.counts[f.id]):''}</button>)}</div>
+   </div>
+   {busy && <p role="status" className="py-3 text-sm">{t('Loading questions…','প্রশ্ন লোড হচ্ছে…')}</p>}
+   {!!err && <div role="alert" className="rounded-lg border border-border p-4"><p>{err===404?t('This product is not available.','এই পণ্যটি এখন দেখা যাচ্ছে না।'):result?t('The next page could not be loaded. Your current questions are still here.','পরের পাতা লোড হয়নি। আগের প্রশ্নগুলো নিচে আছে।'):t('Questions could not be loaded.','প্রশ্নগুলো লোড হয়নি।')}</p>{!result && <button className="min-h-11 font-semibold text-primary" onClick={()=>setRetry(n=>n+1)}>{t('Retry','আবার চেষ্টা করুন')}</button>}</div>}
+   {result && <p aria-live="polite" className="text-sm text-muted-foreground">{bn?`${number(result.matching)}টি মিলের মধ্যে ${number(rows.length)}টি দেখানো হচ্ছে`:`Showing ${number(rows.length)} of ${number(result.matching)} matching questions`}</p>}
+   {result && !rows.length && <p className="rounded-lg border border-border p-4">{result.total?t('No questions match these filters.','এই বাছাইয়ে কোনো প্রশ্ন মেলেনি।'):t('No questions have been posted for this product.','এই পণ্য নিয়ে এখনও কোনো প্রশ্ন করা হয়নি।')}</p>}
+   <div className="divide-y divide-border">{rows.map(r=><article key={r.id} data-testid="product-question" className="space-y-2 py-4">
+    <p className="break-words text-xs text-muted-foreground">{r.askedBy} · <time dateTime={r.askedAt}>{date(r.askedAt)}</time></p>
+    <h2 className="whitespace-pre-wrap break-words text-base font-semibold">{r.question}</h2>
+    {r.answer?<div className="space-y-1 border-l-2 border-primary/40 pl-3">
+     <p className="text-xs font-semibold">{r.answeredByRole==='supplier'?t('Supplier answer','সরবরাহকারীর উত্তর'):r.answeredByRole==='admin'?t('Platform administrator answer','প্ল্যাটফর্ম প্রশাসকের উত্তর'):t('Recorded answer','নথিভুক্ত উত্তর')}{r.answeredAt?' · '+date(r.answeredAt):''}</p>
+     <p className="whitespace-pre-wrap break-words text-sm">{r.answer}</p></div>:<p className="text-xs text-muted-foreground">{t('Awaiting an answer','উত্তরের অপেক্ষায়')}</p>}
+    {r.helpful>0 && <p className="text-xs text-muted-foreground">{bn?`${number(r.helpful)} জন সহায়ক বলেছেন`:`${number(r.helpful)} marked helpful`}</p>}
+   </article>)}</div>
+   {result?.nextCursor && <button disabled={more} className="min-h-11 w-full rounded-lg border border-border px-4 font-semibold disabled:opacity-50" onClick={next}>{more?t('Loading…','লোড হচ্ছে…'):t('Show more questions','আরও প্রশ্ন দেখুন')}</button>}
+  </>}
+ </main>
 }
-
 export default ProductQaPage

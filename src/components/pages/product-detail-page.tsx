@@ -268,6 +268,8 @@ function DesktopProductDetailPage() {
   const buyButtonRef = useRef<HTMLDivElement | null>(null)
 
   const productId = pageParams.productId || pageParams.id || pageParams.slug || ''
+  const requestedQuestionTab=pageParams?.tab==='qa'
+  useEffect(()=>{setActiveTab(requestedQuestionTab?'qa':'details')},[productId,requestedQuestionTab])
 
   useEffect(() => {
     async function fetchProduct() {
@@ -316,10 +318,10 @@ function DesktopProductDetailPage() {
           .catch(() => setCertCount(0))
 
         // Task 93: real Q&A count for the tab label
-        fetch(`/api/products/${productId}/qa`, { credentials: 'include' })
+        fetch(`/api/products/${encodeURIComponent(result.data.id)}/qa?view=archive&limit=1`, { credentials: 'include' })
           .then((r) => (r.ok ? r.json() : null))
-          .then((j) => setQaCount(typeof j?.count === 'number' ? j.count : 0))
-          .catch(() => setQaCount(0))
+          .then((j) => setQaCount(typeof j?.total === 'number' ? j.total : null))
+          .catch(() => setQaCount(null))
       } catch {
         // Silently handle errors
       } finally {
