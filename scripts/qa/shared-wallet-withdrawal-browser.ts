@@ -26,7 +26,7 @@ try{
  const site=Bun.serve({port:0,hostname:'127.0.0.1',async fetch(req){const u=new URL(req.url)
   if(u.pathname==='/app.js')return new Response(js.outputFiles[0].contents,{headers:{'Content-Type':'application/javascript'}})
   if(u.pathname==='/app.css')return new Response(css,{headers:{'Content-Type':'text/css'}})
-  if(['/api/buyer/withdrawals','/api/wallet/balance','/api/profile/language'].includes(u.pathname)&&['GET','POST'].includes(req.method))return fetch(api.origin+u.pathname,{method:req.method,headers:{'Content-Type':'application/json',Cookie:req.headers.get('cookie')||'',Authorization:req.headers.get('authorization')||''},...(req.method==='POST'?{body:await req.text()}:{})})
+  if(['/api/buyer/withdrawals','/api/wallet/balance','/api/profile/language','/api/wallet/withdrawal-filings'].includes(u.pathname)&&['GET','POST'].includes(req.method))return fetch(api.origin+u.pathname+u.search,{method:req.method,headers:{'Content-Type':'application/json',Cookie:req.headers.get('cookie')||'',Authorization:req.headers.get('authorization')||''},...(req.method==='POST'?{body:await req.text()}:{})})
   if(u.pathname.startsWith('/api/')||u.pathname.startsWith('/socket.io'))return Response.json({error:'Unrelated route disabled'},{status:503})
   return new Response('<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="app"></div><script src="/app.js"></script></body></html>',{headers:{'Content-Type':'text/html;charset=utf-8'}})
  }})

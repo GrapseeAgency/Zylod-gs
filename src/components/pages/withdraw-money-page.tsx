@@ -6,13 +6,14 @@ import { Input } from '@/components/ui/input'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { useWebLocale } from '@/lib/web-locale'
+import { WithdrawalFilingHistory } from '@/components/wallet/withdrawal-filing-history'
 import { walletAmount } from '@/lib/wallet-display'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import { AccountGate } from '@/components/shared/account-gate'
 import {
   ArrowLeft, ArrowUpRight,
   CheckCircle2, AlertCircle, Loader2,
-  Lock, Clock, Ban,
+  Lock,
 } from 'lucide-react'
 
 interface PayoutRow {
@@ -36,13 +37,6 @@ interface WithdrawData {
   buyerHeld: number | null
   supplierHeld: number | null
   payouts: PayoutRow[]
-}
-
-const STATUS_STYLES: Record<string, { label: string; cls: string; icon: React.ComponentType<{ className?: string }> }> = {
-  pending: { label: 'Pending verification', cls: 'bg-amber-500/10 text-amber-600', icon: Clock },
-  processing: { label: 'Processing', cls: 'bg-amber-500/10 text-amber-600', icon: Clock },
-  completed: { label: 'Settled', cls: 'bg-emerald-500/10 text-emerald-600', icon: CheckCircle2 },
-  failed: { label: 'Rejected', cls: 'bg-rose-500/10 text-rose-600', icon: Ban },
 }
 
 export function WithdrawMoneyPage() {
@@ -73,6 +67,7 @@ function OwnedWithdrawals() {
   const [bankName, setBankName] = useState('')
 
   const [loading, setLoading] = useState(false)
+  const [historyRefresh,setHistoryRefresh]=useState(0)
   const [initialLoading, setInitialLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState('')
   const [successMsg, setSuccessMsg] = useState('')
@@ -142,12 +137,13 @@ function OwnedWithdrawals() {
       if (res.ok && json.success && json.data?.payoutId) {
         setSuccessMsg(json.message || `Withdrawal request for ৳${numeric.toLocaleString()} submitted — an admin verifies it before any money leaves.`)
         setAmount('')
+        setHistoryRefresh(n=>n+1)
         load()
       } else {
         setErrorMsg(json.error || 'Withdrawal failed. Please check details.')
       }
     } catch {
-      void load()
+      void load();setHistoryRefresh(n=>n+1)
       setErrorMsg('No receipt arrived. Your request may already be recorded. Refresh the request history before submitting again.')
     } finally {
       setLoading(false)
@@ -312,47 +308,7 @@ function OwnedWithdrawals() {
           </Button>
         </form>
 
-        {/* Payout requests — the queue the admin actually works from */}
-        <section className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{isBuyer ? 'Your withdrawal requests' : 'Your payout requests'}</h2>
-            <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">{data?.payouts.length ?? 0}</span>
-          </div>
-          {initialLoading ? (
-            <div className="space-y-2 animate-pulse">
-              {[1, 2].map((i) => <div key={i} className="h-12 bg-slate-100 dark:bg-card rounded-2xl" />)}
-            </div>
-          ) : !data || data.payouts.length === 0 ? (
-            <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 py-3 text-center">
-              {isBuyer ? 'No buyer withdrawal requests in this history.' : 'No supplier payout requests in this history.'}
-            </p>
-          ) : (
-            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-              {data.payouts.map((p) => {
-                const st = STATUS_STYLES[p.status] ?? STATUS_STYLES.pending
-                const Icon = st.icon
-                return (
-                  <div key={p.id} className="rounded-2xl border border-slate-100 dark:border-neutral-800 p-3 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-black font-mono">{formatPrice(p.amount)}</span>
-                      <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded flex items-center gap-1 ${st.cls}`}>
-                        <Icon className="h-3 w-3" /> {st.label}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono break-all">
-                      {p.destination ?? p.method}
-                      {p.reference ? ` · ref ${p.reference}` : ''}
-                    </p>
-                    <p className="text-[10px] text-slate-400 dark:text-neutral-300">
-                      {new Date(p.createdAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                      {p.status === 'pending' || p.status === 'processing' ? ' · amount held until verified' : ''}
-                    </p>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </section>
+        {token&&<WithdrawalFilingHistory token={token} initialRail={isBuyer?'buyer':'supplier'} refresh={historyRefresh}/>}
       </main>
     </div>
   )
