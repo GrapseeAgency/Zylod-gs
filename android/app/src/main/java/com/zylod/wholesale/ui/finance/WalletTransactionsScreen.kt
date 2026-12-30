@@ -105,7 +105,7 @@ import com.zylod.wholesale.ui.icons.Icon
             }
             StatementSection{
                 Row(Modifier.fillMaxWidth().clickable(role=Role.Button){advanced=!advanced}.heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text(l.t("সময়","Time"),Modifier.weight(1f));Text(if(draft.from.isBlank()&&draft.to.isBlank())l.t("তারিখ সীমা","Date range") else draft.from+" · "+draft.to)
+                    Text(l.t("সময়","Time"),Modifier.weight(1f));Text(if(draft.from.isBlank()&&draft.to.isBlank())l.t("তারিখ সীমা","Date range") else ledgerDisplayDate(draft.from,l.bn)+" · "+ledgerDisplayDate(draft.to,l.bn))
                 }
                 HorizontalDivider()
                 CompactStatementFact(l.t("অবস্থা","Status"),l.t("নথিভুক্ত","Recorded"))
@@ -119,7 +119,7 @@ import com.zylod.wholesale.ui.icons.Icon
                 for((key,label)in listOf("" to l.t("সকল","All"),"credit" to l.t("যোগ","Money in"),"debit" to l.t("বিয়োগ","Money out"),"zero" to l.t("শূন্য","Zero")))LedgerPill(label,draft.direction==key){draft=draft.copy(direction=key)}
             }
             OutlinedTextField(value=draft.search,onValueChange={if(it.length<=160)draft=draft.copy(search=it)},label={Text(l.t("রেফারেন্স বা বিবরণ","Reference or description"))},singleLine=true,modifier=Modifier.fillMaxWidth())
-            for(start in listOf(true,false))OutlinedTextField(value=if(start)draft.from else draft.to,onValueChange={val input=ledgerLatinDigits(it);if(input.length<=10)draft=if(start)draft.copy(from=input)else draft.copy(to=input)},label={Text(if(start)l.t("শুরু (ঢাকা)","From (Dhaka)")else l.t("শেষ (ঢাকা)","To (Dhaka)"))},placeholder={Text("YYYY-MM-DD")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            for(start in listOf(true,false))OutlinedTextField(value=ledgerDisplayDate(if(start)draft.from else draft.to,l.bn),onValueChange={val input=ledgerLatinDigits(it);if(input.length<=10)draft=if(start)draft.copy(from=input)else draft.copy(to=input)},label={Text(if(start)l.t("শুরু (ঢাকা)","From (Dhaka)")else l.t("শেষ (ঢাকা)","To (Dhaka)"))},placeholder={Text(l.t("বছর-মাস-দিন","YYYY-MM-DD"))},singleLine=true,modifier=Modifier.fillMaxWidth())
             if(!valid)Text(l.t("সঠিক তারিখসীমা দিন।","Enter a valid date range."),color=MaterialTheme.colorScheme.error)
             }
             TextButton(onClick={draft=LedgerFilters()},modifier=Modifier.heightIn(min=48.dp)){Text(l.t("ফিল্টার মুছুন","Clear filters"))}

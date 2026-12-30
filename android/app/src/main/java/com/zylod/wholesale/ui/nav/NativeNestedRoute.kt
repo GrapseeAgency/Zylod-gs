@@ -4,7 +4,13 @@ package com.zylod.wholesale.ui.nav
  * These paths must preserve both the original page and its exact entry query. */
 internal fun retainsNativeParent(route:String?,parent:String?,page:String,query:String):Boolean {
     if(route?.startsWith("native/")!=true) return false
+    // Commercial documents only drill down from an actually selected
+    // order. Generic missing-document/help destinations remain siblings.
+    val orderSelected=query.split('&').any{it.startsWith("orderId=") && it.substringAfter('=').isNotBlank()}
     return when(parent) {
+        "invoice-management","seller-tax-invoices" -> orderSelected && page in setOf("order-invoice","order-receipt","order-invoice-download")
+        "order-receipt" -> orderSelected && page=="order-invoice"
+        "invoice","order-invoice" -> orderSelected && page=="order-invoice-download"
         // Keep the filtered ledger and selected entry for hardware Back;
         // a generic support navigation is not a transfer-specific child.
         "transaction-history" -> page=="transaction-detail" && query.startsWith("id=") && query.substringAfter("id=").isNotBlank()

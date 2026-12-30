@@ -24,4 +24,17 @@ class NativeNestedRouteTest {
         assertFalse(retainsNativeParent(route,"transaction-detail","submit-ticket",""))
         assertFalse(retainsNativeParent(route,"settings","submit-ticket","walletDraft=bb4729ef-380f-481c-9cc9-c5fd297ec0cf"))
     }
+
+    @Test fun onlySelectedCommercialDocumentDrilldownsRetainTheExactOwner(){
+        val route="native/{pageId}?params={params}"
+        for(query in listOf("orderId=stored-001","orderId=stored-002&statementScope=supplier")){
+            for(parent in listOf("invoice-management","seller-tax-invoices"))
+                for(child in listOf("order-invoice","order-receipt","order-invoice-download"))
+                    assertTrue(retainsNativeParent(route,parent,child,query))
+            assertTrue(retainsNativeParent(route,"order-receipt","order-invoice",query))
+            assertTrue(retainsNativeParent(route,"order-invoice","order-invoice-download",query))
+        }
+        assertFalse(retainsNativeParent(route,"invoice-management","order-invoice","statementScope=supplier"))
+        assertFalse(retainsNativeParent(route,"order-invoice-download","order-invoice","orderId=stored-001"))
+    }
 }

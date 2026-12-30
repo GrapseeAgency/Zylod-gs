@@ -192,6 +192,12 @@ class CommercialStatementFlowDeviceTest{
                 chooser().let{it=="android"||it.contains("intentresolver")||it.contains("resolver")}
             }
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            shows("পিডিএফ সংরক্ষিত হয়েছে")
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("পাইকারি অর্ডারের চালান");shows("INV-QA-003")
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ")
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("ইনভয়েস রেকর্ড");shows("INV-QA-003")
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("ইনভয়েস পরিচালনা");shows("INV-QA-003")
+
         }
     }
     @Test fun missingSelectedRecordShowsDownloadFailure(){

@@ -27,3 +27,7 @@ internal fun ledgerValidDate(input:String):Boolean{
     return runCatching{val f=SimpleDateFormat("yyyy-MM-dd",Locale.US).apply{isLenient=false;timeZone=TimeZone.getTimeZone("UTC")};f.parse(input)?.let{f.format(it)==input}==true}.getOrDefault(false)
 }
 internal fun ledgerLatinDigits(input:String)=input.map{if(it in '০'..'৯')('0'+(it-'০')) else it}.joinToString("")
+
+/** Localize a calendar value only; record IDs, source references and API
+ * dates remain verbatim and never acquire locale-dependent normalization. */
+internal fun ledgerDisplayDate(iso:String,bn:Boolean)=if(!bn)iso else iso.map{if(it in '0'..'9')('০'+(it-'0'))else it}.joinToString("")

@@ -12,7 +12,7 @@ class WalletLedgerReadTest{
         assertEquals("Not recorded",en.ledgerMoney(null,"BDT"));assertEquals("Not recorded",en.ledgerMoney(9.0,null))
     }
     @Test fun dateFilterIsStrictAndAcceptsBengaliNumerals(){
-        assertTrue(ledgerValidDate(ledgerLatinDigits("২০২৪-০২-২৯")));assertFalse(ledgerValidDate("2026-02-29"));assertFalse(ledgerValidDate("2026-02-31"));assertFalse(ledgerValidDate("2026-2-2"))
+        assertEquals("২০২৪-০২-২৯",ledgerDisplayDate("2024-02-29",true));assertEquals("2024-02-29",ledgerDisplayDate("2024-02-29",false));assertEquals("2024-02-29",ledgerLatinDigits(ledgerDisplayDate("2024-02-29",true)));assertTrue(ledgerValidDate(ledgerLatinDigits("২০২৪-০২-২৯")));assertFalse(ledgerValidDate("2026-02-29"));assertFalse(ledgerValidDate("2026-02-31"));assertFalse(ledgerValidDate("2026-2-2"))
         assertEquals("2026-06-11",ledgerDateRange(java.util.Date.from(java.time.Instant.parse("2026-06-10T18:00:00Z")).time).second)
     }
     @Test fun refusesUnsupportedLedgerAndPartialCursor(){
