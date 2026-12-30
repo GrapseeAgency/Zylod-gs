@@ -1,3 +1,4 @@
+import { warehouseSkuPage } from '@/lib/warehouse-sku-page'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactNonNegativePurchaseQuantity } from '@/lib/purchase-quantity'
 import { inventorySteps } from '@/lib/inventory-quantity-grid'
@@ -28,7 +29,7 @@ const quantitySchema = z.number().min(0).max(maxQty).refine(precise, 'Use a nonn
 const idSchema = z.string().trim().min(1).max(255)
 const versionSchema = z.number().int().min(0).max(2_147_483_646)
 const readSchema = z.object({
-  after: idSchema.optional(),
+  after: z.string().trim().min(1).max(2400).optional(),
   q: z.string().trim().max(100).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 })
@@ -145,22 +146,25 @@ export async function GET(request: NextRequest) {
     const parsed = readSchema.safeParse({ after: params.get('after') ?? undefined, q: params.get('q') ?? undefined, limit: params.get('limit') ?? undefined })
     if (!parsed.success) return NextResponse.json({ error: 'Invalid warehouse inventory query' }, { status: 400 })
     const { after, q, limit } = parsed.data
-    const [products, warehouses] = await db.$transaction([
-      db.products.findMany({
-        where: { supplierId, ...(after ? { id: { gt: after } } : {}), ...(q ? { OR: [
-          { name: { contains: q } }, { sku: { contains: q } },
-          { variants: { some: { OR: [{ sku: { contains: q } }, { variantName: { contains: q } }, { variantValue: { contains: q } }] } } },
-        ] } : {}) },
-        orderBy: { id: 'asc' }, take: limit + 1, select: productSelect,
-      }),
-      db.warehouseLocations.findMany({ where: { supplierId }, orderBy: { name: 'asc' }, select: { id: true, name: true, isActive: true, locationRevision: true } }),
-    ])
-    const page = products.slice(0, limit)
-    const items = page.flatMap(p => p.variants.length ? p.variants.map(v => shapeSku(p, v, warehouses)) : [shapeSku(p, null, warehouses)])
-    return NextResponse.json({ success: true, data: {
-      items, warehouses, nextCursor: products.length > limit ? page[page.length - 1].id : null,
-      mode: 'reconciled_snapshot', locationScope: locationScope(warehouses), locationReservationsEnabled: false,
-    } }, { headers: { 'Cache-Control': 'private, no-store' } })
+    return await db.$transaction(async tx=>{
+      const page=await warehouseSkuPage(tx,supplierId,q??'',limit,after)
+      if(!page)return NextResponse.json({error:'This SKU page does not match the current inventory search. Start the search again.'},{status:400})
+      const [products,warehouses]=await Promise.all([
+        tx.products.findMany({where:{supplierId,id:{in:[...new Set(page.rows.map(r=>r.productId))]}},select:productSelect}),
+        tx.warehouseLocations.findMany({where:{supplierId},orderBy:[{name:'asc'},{id:'asc'}],select:{id:true,name:true,isActive:true,locationRevision:true}}),
+      ])
+      const parents=new Map(products.map(p=>[p.id,p]))
+      const items=page.rows.flatMap(row=>{
+        const product=parents.get(row.productId)
+        if(!product)return []
+        const variant=row.variantId?product.variants.find(v=>v.id===row.variantId):null
+        if(row.variantId&&!variant)return []
+        return [shapeSku(product,variant??null,warehouses)]
+      })
+      return NextResponse.json({success:true,data:{items,warehouses,nextCursor:page.nextCursor,
+        mode:'reconciled_snapshot',locationScope:locationScope(warehouses),locationReservationsEnabled:false}},
+        {headers:{'Cache-Control':'private, no-store'}})
+    })
   } catch (error) { return handleError(error) }
 }
 
