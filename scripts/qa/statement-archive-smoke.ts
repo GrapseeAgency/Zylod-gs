@@ -13,6 +13,7 @@ execFileSync('node',['node_modules/prisma/build/index.js','db','push','--skip-ge
 const [{db},{createSession},{NextRequest},archive,detail,{snapshotOrderFinancials},language,receipt]=await Promise.all([
   import('../../src/lib/db'),import('../../src/lib/auth'),import('next/server'),import('../../src/app/api/invoices/route'),import('../../src/app/api/orders/[id]/invoice/route'),import('../../src/lib/order-financials'),import('../../src/app/api/profile/language/route'),import('../../src/app/api/orders/[id]/receipt/route')])
 let failOneRead=false
+let failOneDetail=false
 const server=Bun.serve({hostname:'127.0.0.1',port:emulator?3187:0,async fetch(req){
   const path=new URL(req.url).pathname,request=new NextRequest(req)
   if(emulator && path==='/health/statement-fixture')return new Response(ready?'ready':'seeding',{status:ready?200:503})
@@ -20,6 +21,12 @@ const server=Bun.serve({hostname:'127.0.0.1',port:emulator?3187:0,async fetch(re
   if(emulator && path==='/api/profile/me')return (await import('../../src/app/api/profile/me/route')).GET(request)
   if(path==='/api/profile/language')return language.GET(request)
   // Local fixture fault switch only; this is not an application route.
+  if(emulator && path==='/qa/statement-fixture/refuse-next-detail' && req.method==='POST'){
+    failOneDetail=true;return new Response(null,{status:204})
+  }
+  if(emulator && failOneDetail && /^\/api\/orders\/[^/]+\/invoice$/.test(path)){
+    failOneDetail=false;return Response.json({error:'Disposable selected record read interrupted'},{status:503})
+  }
   if(emulator && path==='/qa/statement-fixture/refuse-next-archive' && req.method==='POST'){
     failOneRead=true;return new Response(null,{status:204})
   }

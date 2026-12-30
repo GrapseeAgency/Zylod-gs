@@ -131,6 +131,11 @@ class CommercialStatementFlowDeviceTest{
         }finally{con.disconnect()}
         markOnboardingSeen(ctx)
     }
+    private fun refuseNextFixtureRead(kind:String){
+        require(kind=="archive" || kind=="detail")
+        val con=URL("http://127.0.0.1:3000/qa/statement-fixture/refuse-next-"+kind).openConnection() as HttpURLConnection
+        try {con.requestMethod="POST";assertEquals(204,con.responseCode)} finally {con.disconnect()}
+    }
     private fun pageIntent(id:String)=Intent(ctx,NativeMainActivity::class.java).setAction(Intent.ACTION_VIEW)
         .setData(Uri.parse("https://zylod.com/?page="+id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
@@ -143,7 +148,10 @@ class CommercialStatementFlowDeviceTest{
             menu("ফিল্টার");shows("ইনভয়েস ফিল্টার");click("আংশিক পরিশোধিত");capture("118-01-filter")
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("INV-QA-045")
             menu("ফিল্টার");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
-            click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");shows("ইস্যু করা ফাইল রেকর্ডে নেই");capture("118-02-record")
+            click("INV-QA-003");refuseNextFixtureRead("detail");click("ইনভয়েস দেখুন")
+            shows("বিবরণী লোড করা যায়নি।");assertTrue(nodes("বিবরণী দেখুন").isEmpty())
+            capture("118-detail-retry");click("আবার চেষ্টা করুন");shows("ইনভয়েস রেকর্ড")
+            shows("ইস্যু করা ফাইল রেকর্ডে নেই");capture("118-02-record")
             scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ");shows("মূল পরিচয় যাচাই হয়নি");capture("069-receipt")
             menu("রসিদের পেমেন্ট অবস্থা")
             shows("রসিদের পেমেন্ট অবস্থা");scrollTo("৳৩২.২৫");shows("৳১০.০০");capture("069-01-payment")
@@ -195,8 +203,7 @@ class CommercialStatementFlowDeviceTest{
         signInFixture("statement-supplier@example.invalid")
         ActivityScenario.launch<NativeMainActivity>(pageIntent("invoice-management")).use{
             shows("INV-QA-046");shows("INV-BUY-OTHER");assertTrue(nodes("INV-QA-045").isEmpty())
-            val fault=URL("http://127.0.0.1:3000/qa/statement-fixture/refuse-next-archive").openConnection() as HttpURLConnection
-            try{fault.requestMethod="POST";assertEquals(204,fault.responseCode)}finally{fault.disconnect()}
+            refuseNextFixtureRead("archive")
             menu("চালান নতুন করে পড়ুন");scrollTo("আগে পড়া চালান দেখানো হচ্ছে।")
             shows("INV-BUY-OTHER");capture("118-refresh-interrupted");click("আবার চেষ্টা করুন");shows("INV-BUY-OTHER")
             waitFor("archive refresh reconfirmed"){nodes("আগে পড়া চালান দেখানো হচ্ছে।").isEmpty()}
