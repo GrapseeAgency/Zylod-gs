@@ -1,278 +1,125 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { Prisma } from '@prisma/client'
+import { askAuditId, askFingerprint, recoverAsk, validAskKey, AskFilingError } from '@/lib/product-question-filing'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
-import { resolveSupplierProfile } from '@/lib/supplier-scope'
-import { sendNotification } from '@/lib/notifications'
+import { persistNotification, broadcastPersistedNotification } from '@/lib/notifications'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { questionWindow, nextQuestionCursor } from '@/lib/product-question-window'
 
-/**
- * THE PRODUCT Q&A RAIL (Task 93 rewrite) — buyers ask, the product's OWN
- * supplier answers, both sides are told, and an open PDP updates live.
- *
- * The rail shipped earlier but was broken at its core: the answer path
- * compared products.supplierId (a supplierProfiles id) against the session
- * users.id — two different id spaces — so NO supplier could ever answer a
- * question on their own product (403 every time). The rewrite:
- *
- * GET /api/products/[id]/qa — PUBLIC read (Q&A is pre-purchase trust
- *      content): rows newest-first with the asker's REAL display name,
- *      plus canAnswer:true only when the CALLER is the product's owning
- *      supplier or an admin (session resolved from cookies; anonymous
- *      callers get canAnswer:false — ownership is decided server-side,
- *      never by client-sent ids).
- *
- * POST /api/products/[id]/qa — 401-first (the old rail answered a valid
- *      body with a naked 403 'Not authorized'):
- *      - ASK  { question }: 'product-qa-ask' 5/min; the product must exist
- *        AND be visible (isActive + isApproved) — invisible/phantom is the
- *        SAME 404; question 5..500; the asker is the SESSION user (the old
- *        client-sent userId is gone). The supplier is TOLD: a durable
- *        notification (preferences-checked) + a live 'qa:new' tap on the
- *        seller room + a public 'product:qa' tap on the product room.
- *      - ANSWER { qaId, answer }: 'product-qa-answer' 10/min; ONLY the
- *        owning supplier (profile.id === product.supplierId — the fix) or
- *        an admin; the question must belong to THIS product (foreign qaId
- *        is the SAME 404 as a phantom one); an already-answered question
- *        is a 409 (answers are immutable — corrections happen by the admin
- *        rail, not by silent overwrite); answer 2..2000. The asker is
- *        TOLD (durable + live), the public product room gets 'product:qa'.
- *      - Both actions are audited (qa_asked / qa_answered).
- */
-
-const QaAskSchema = z
-  .object({ question: z.string().trim().min(5).max(500) })
-  .strict()
-
-const QaAnswerSchema = z
-  .object({ qaId: z.string().trim().min(1).max(64), answer: z.string().trim().min(2).max(2000) })
-  .strict()
-
-async function loadProduct(id: string) {
-  return db.products.findUnique({
-    where: { id },
-    select: { id: true, name: true, supplierId: true, isActive: true, isApproved: true },
-  })
+const askSchema = z.object({ question: z.string().trim().min(5).max(500), recoverOnly:z.boolean().optional() }).strict()
+const answerSchema = z.object({ qaId: z.string().trim().min(1).max(64), answer: z.string().trim().min(2).max(2000) }).strict()
+const productFacts = { id:true, name:true, isActive:true, isApproved:true, supplier:{select:{id:true,userId:true}} } as const
+const privateHeaders = { 'Cache-Control':'private, no-store' }
+class QuestionError extends Error { constructor(readonly status:number, message:string) { super(message) } }
+const missing = () => new QuestionError(404,'Product not found')
+function failure(error:unknown) {
+  if (error instanceof AskFilingError) return NextResponse.json({error:error.message,code:error.code},{status:409,headers:privateHeaders})
+  if (error instanceof QuestionError) return NextResponse.json({error:error.message},{status:error.status,headers:privateHeaders})
+  if (isCheckoutBusy(error)) return NextResponse.json({error:'Product questions are temporarily busy. Refresh the list before retrying.'},{status:503,headers:{...privateHeaders,'Retry-After':'2'}})
+  console.error('Product question request failed:', error instanceof Error ? error.name : 'unknown error')
+  return NextResponse.json({error:'Internal server error'},{status:500,headers:privateHeaders})
 }
 
-/** Real display name from the actual profile rows — never 'Anonymous' when a profile exists. */
-function displayName(user: {
-  buyerProfile?: { fullName: string; businessName: string | null } | null
-  supplierProfile?: { companyName: string } | null
-} | null): string {
-  if (!user) return 'Anonymous'
-  return user.buyerProfile?.fullName
-    || user.buyerProfile?.businessName
-    || user.supplierProfile?.companyName
-    || 'Anonymous'
-}
-
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const rl = checkRateLimit(request, 'product-qa-public', 120, 60 * 1000)
-  if (!rl.ok) return rateLimitResponse(rl)
-
+export async function GET(request:NextRequest,{params}:{params:Promise<{id:string}>}) {
+  const rl=checkRateLimit(request,'product-qa-public',120,60_000)
+  if(!rl.ok)return rateLimitResponse(rl)
   try {
-    const { id } = await params
-    const product = await loadProduct(id)
-    if (!product) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-    }
-
-    // Ownership is decided HERE, server-side, from the caller's cookies.
-    let canAnswer = false
-    const auth = await authenticateRequest(request)
-    if (auth.authenticated && auth.user) {
-      if (auth.user.userType === 'admin') {
-        canAnswer = true
-      } else {
-        const profile = await resolveSupplierProfile(auth.user)
-        canAnswer = Boolean(profile && profile.id === product.supplierId)
-      }
-    }
-
-    const qas = await db.productQas.findMany({
-      where: { productId: id },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: {
-        user: {
-          select: {
-            buyerProfile: { select: { fullName: true, businessName: true } },
-            supplierProfile: { select: { companyName: true } },
-          },
-        },
-      },
+    const {id}=await params
+    const auth=await authenticateRequest(request)
+    const actor=auth.authenticated ? auth.user : null
+    const result=await db.$transaction(async tx=>{
+      const product=await tx.products.findUnique({where:{id},select:productFacts})
+      const canAnswer=Boolean(actor && product && (actor.userType==='admin' || actor.id===product.supplier.userId))
+      if(!product || ((!product.isActive || !product.isApproved) && !canAnswer))throw missing()
+      const window=questionWindow(request.nextUrl.searchParams,id)
+      if(!window)throw new QuestionError(400,'Invalid product question page. Reload the archive.')
+      const {archive,limit,after}=window
+      const rows=await tx.productQas.findMany({
+        where:{productId:id,...(after?{OR:[{createdAt:{lt:after.createdAt}},{createdAt:after.createdAt,id:{lt:after.id}}]}:{})},
+        orderBy:[{createdAt:'desc'},{id:'desc'}],take:archive?limit+1:limit,
+        select:{id:true,question:true,answer:true,answeredAt:true,createdAt:true,helpful:true,
+          user:{select:{buyerProfile:{select:{fullName:true,businessName:true}},supplierProfile:{select:{companyName:true}}}}},
+      })
+      const page=rows.slice(0,limit), hasMore=rows.length>limit
+      const data=page.map(qa=>({id:qa.id,question:qa.question,askedBy:qa.user.buyerProfile?.fullName || qa.user.buyerProfile?.businessName || qa.user.supplierProfile?.companyName || 'Anonymous',
+        askedAt:qa.createdAt.toISOString(),answer:qa.answer,answeredAt:qa.answeredAt?.toISOString()??null,helpful:qa.helpful}))
+      return {success:true,canAnswer,count:data.length,data,...(archive ? {
+        total:await tx.productQas.count({where:{productId:id}}),hasMore,nextCursor:hasMore?nextQuestionCursor(id,page[page.length-1]):null,
+      } : {})}
     })
-
-    return NextResponse.json({
-      success: true,
-      canAnswer,
-      count: qas.length,
-      data: qas.map((qa) => ({
-        id: qa.id,
-        question: qa.question,
-        askedBy: displayName(qa.user),
-        askedAt: qa.createdAt.toISOString(),
-        answer: qa.answer,
-        answeredAt: qa.answeredAt?.toISOString() || null,
-        helpful: qa.helpful,
-      })),
-    })
-  } catch (error) {
-    console.error('Product QA GET error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
+    return NextResponse.json(result,{headers:privateHeaders})
+  } catch(error){return failure(error)}
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const auth = await authenticateRequest(request)
-  if (!auth.authenticated || !auth.user) {
-    return NextResponse.json({ error: auth.error || 'Authentication required' }, { status: 401 })
-  }
-
-  try {
-    const { id } = await params
-    const product = await loadProduct(id)
-    if (!product) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
+export async function POST(request:NextRequest,{params}:{params:Promise<{id:string}>}){
+  const auth=await authenticateRequest(request)
+  if(!auth.authenticated || !auth.user) return NextResponse.json({error:auth.error || 'Authentication required'},{status:401})
+  const actor=auth.user
+  try{
+    const {id}=await params, body=await request.json().catch(()=>null)
+    if(!body || typeof body!=='object') throw new QuestionError(400,'Invalid request body')
+    const isAnswer='qaId' in body || 'answer' in body
+    const key=request.headers.get('Idempotency-Key')
+    if(key!==null && (isAnswer || !validAskKey(key))) throw new QuestionError(400,'A valid request key applies only to a new question or its receipt.')
+    const parsed=isAnswer?answerSchema.safeParse(body):askSchema.safeParse(body)
+    if(!parsed.success)return NextResponse.json({error:'Invalid '+(isAnswer?'answer':'question')+' payload',issues:parsed.error.flatten().fieldErrors},{status:400})
+    const input=parsed.data
+    const intent='question' in input?{productId:id,question:input.question}:null
+    if('recoverOnly' in input && input.recoverOnly && !key) throw new QuestionError(400,'Receipt recovery requires its original request key.')
+    const replay=(data:NonNullable<Awaited<ReturnType<typeof recoverAsk>>>)=>NextResponse.json({success:true,replayed:true,data},{status:200,headers:privateHeaders})
+    if(key && intent){
+      const limit=checkRateLimit(request,'product-qa-receipt',120,60_000)
+      if(!limit.ok)return rateLimitResponse(limit)
+      const receipt=await recoverAsk(db,actor.id,key,intent)
+      if(receipt)return replay(receipt)
+      if('recoverOnly' in input && input.recoverOnly) throw new AskFilingError('filing_not_found','No receipt exists for this question filing.')
     }
-
-    const body = await request.json().catch(() => null)
-    if (!body || typeof body !== 'object') {
-      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
-    }
-
-    /* ── ANSWER ── */
-    if ('qaId' in body || 'answer' in body) {
-      const rl = checkRateLimit(request, 'product-qa-answer', 10, 60 * 1000)
-      if (!rl.ok) return rateLimitResponse(rl)
-
-      const parsed = QaAnswerSchema.safeParse(body)
-      if (!parsed.success) {
-        return NextResponse.json(
-          { error: 'Invalid answer payload', issues: parsed.error.flatten().fieldErrors },
-          { status: 400 }
-        )
+    const rl=checkRateLimit(request,isAnswer?'product-qa-answer':'product-qa-ask',isAnswer?10:5,60_000)
+    if(!rl.ok)return rateLimitResponse(rl)
+    // Only persisted facts, audit and preference-aware in-app notice inside
+    // this transaction. A missing audit must not leave a published question.
+    const write=()=>checkoutTransaction(Boolean(key),async tx=>{
+      if(key && intent){const receipt=await recoverAsk(tx,actor.id,key,intent);if(receipt)return {kind:'replayed' as const,data:receipt}}
+      const product=await tx.products.findUnique({where:{id},select:productFacts})
+      if(!product)throw missing()
+      const visible=product.isActive && product.isApproved
+      if('answer' in input){
+        const owner=actor.id===product.supplier.userId,admin=actor.userType==='admin'
+        if(!owner && !admin)throw visible?new QuestionError(403,"Only the product's supplier can answer questions"):missing()
+        const qa=await tx.productQas.findFirst({where:{id:input.qaId,productId:id},select:{id:true,userId:true,answer:true}})
+        if(!qa)throw new QuestionError(404,'Question not found')
+        const answeredAt=new Date()
+        const write=await tx.productQas.updateMany({where:{id:qa.id,productId:id,answer:null},data:{answer:input.answer,answeredBy:actor.id,answeredAt}})
+        if(!write.count)throw new QuestionError(409,'This question is already answered')
+        await tx.auditLogs.create({data:{actorId:actor.id,action:'qa_answered',entityType:'productQas',entityId:qa.id,metadata:JSON.stringify({productId:id,byAdmin:admin&&!owner})}})
+        const notice=await persistNotification(tx,{userId:qa.userId,type:'chat',title:'Your question was answered — '+product.name,body:input.answer.slice(0,200),relatedEntityId:id})
+        return {kind:'answered' as const,visible,notice,data:{id:qa.id,answeredAt:answeredAt.toISOString()}}
       }
-
-      // THE FIX: products.supplierId is a supplierProfiles id — resolve the
-      // caller's PROFILE and compare in the SAME id space. (The old rail
-      // compared it against users.id, so no supplier could ever answer.)
-      const profile = await resolveSupplierProfile(auth.user)
-      const isOwner = Boolean(profile && profile.id === product.supplierId)
-      const isAdmin = auth.user.userType === 'admin'
-      if (!isOwner && !isAdmin) {
-        return NextResponse.json({ error: 'Only the product\'s supplier can answer questions' }, { status: 403 })
-      }
-
-      const qa = await db.productQas.findUnique({ where: { id: parsed.data.qaId } })
-      if (!qa || qa.productId !== id) {
-        // Same 404 for a foreign question and a phantom one.
-        return NextResponse.json({ error: 'Question not found' }, { status: 404 })
-      }
-      if (qa.answer) {
-        return NextResponse.json({ error: 'This question is already answered' }, { status: 409 })
-      }
-
-      const updated = await db.productQas.update({
-        where: { id: qa.id },
-        data: { answer: parsed.data.answer, answeredBy: auth.user.id, answeredAt: new Date() },
-      })
-
-      await db.auditLogs.create({
-        data: {
-          actorId: auth.user.id,
-          action: 'qa_answered',
-          entityType: 'productQas',
-          entityId: qa.id,
-          metadata: JSON.stringify({ productId: id, byAdmin: isAdmin && !isOwner }),
-        },
-      })
-
-      await Promise.allSettled([
-        sendNotification({
-          userId: qa.userId,
-          type: 'chat',
-          title: `Your question was answered — ${product.name}`,
-          body: parsed.data.answer.slice(0, 200),
-          relatedEntityId: id,
-        }),
-        broadcastToRoom(`product:${id}`, 'product:qa', { productId: id, action: 'answered', qaId: qa.id }),
-      ])
-
-      return NextResponse.json({ success: true, data: { id: updated.id, answeredAt: updated.answeredAt?.toISOString() ?? null } })
-    }
-
-    /* ── ASK ── */
-    const rl = checkRateLimit(request, 'product-qa-ask', 5, 60 * 1000)
-    if (!rl.ok) return rateLimitResponse(rl)
-
-    const parsed = QaAskSchema.safeParse(body)
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: 'Invalid question payload', issues: parsed.error.flatten().fieldErrors },
-        { status: 400 }
-      )
-    }
-
-    // Questions are pre-purchase content: only VISIBLE products accept them
-    // (an unapproved/hidden listing is the SAME 404 as a phantom one).
-    if (!product.isActive || !product.isApproved) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-    }
-
-    const qa = await db.productQas.create({
-      data: { productId: id, userId: auth.user.id, question: parsed.data.question },
+      if(!visible)throw missing()
+      const qa=await tx.productQas.create({data:{productId:id,userId:actor.id,question:input.question}})
+      await tx.auditLogs.create({data:{...(key?{id:askAuditId(actor.id,key)}:{}),actorId:actor.id,action:'qa_asked',entityType:'productQas',entityId:qa.id,
+        metadata:JSON.stringify(key && intent ? {productId:id,filingVersion:1,fingerprint:askFingerprint(intent),askedAt:qa.createdAt.toISOString()} : {productId:id})}})
+      const notice=await persistNotification(tx,{userId:product.supplier.userId,type:'chat',title:'New question on '+product.name,body:input.question.slice(0,200),relatedEntityId:id})
+      return {kind:'asked' as const,visible,notice,supplierId:product.supplier.id,data:{id:qa.id,...(key?{productId:id}:{}),question:qa.question,askedAt:qa.createdAt.toISOString()}}
     })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'qa_asked',
-        entityType: 'productQas',
-        entityId: qa.id,
-        metadata: JSON.stringify({ productId: id }),
-      },
-    })
-
-    const supplierProfile = await db.supplierProfiles.findUnique({
-      where: { id: product.supplierId },
-      select: { id: true, userId: true },
-    })
-
-    await Promise.allSettled([
-      // Durable, preferences-checked notice to the product's REAL owner.
-      supplierProfile
-        ? sendNotification({
-            userId: supplierProfile.userId,
-            type: 'chat',
-            title: `New question on ${product.name}`,
-            body: parsed.data.question.slice(0, 200),
-            relatedEntityId: id,
-          })
-        : Promise.resolve(),
-      // Live tap for the supplier's consoles.
-      supplierProfile
-        ? broadcastToRoom(`seller:${supplierProfile.id}`, 'qa:new', {
-            productId: id,
-            qaId: qa.id,
-            question: parsed.data.question,
-          })
-        : Promise.resolve(),
-      // Open PDPs refresh their Q&A live.
-      broadcastToRoom(`product:${id}`, 'product:qa', { productId: id, action: 'asked', qaId: qa.id }),
-    ])
-
-    return NextResponse.json({ success: true, data: { id: qa.id, question: qa.question, askedAt: qa.createdAt.toISOString() } }, { status: 201 })
-  } catch (error) {
-    console.error('Product QA POST error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
+    let saved:Awaited<ReturnType<typeof write>>
+    try{saved=await write()}catch(error){
+      if(key && intent && (isCheckoutBusy(error)||(error instanceof Prisma.PrismaClientKnownRequestError && error.code==='P2002'))){
+        const receipt=await recoverAsk(db,actor.id,key,intent)
+        if(receipt)return replay(receipt)
+      }
+      throw error
+    }
+    if(saved.kind==='replayed')return replay(saved.data)
+    if(saved.notice)broadcastPersistedNotification(saved.notice)
+    const pending:Promise<unknown>[]=[]
+    if(saved.visible)pending.push(broadcastToRoom('product:'+id,'product:qa',{productId:id,action:saved.kind,qaId:saved.data.id}))
+    if(saved.kind==='asked')pending.push(broadcastToRoom('seller:'+saved.supplierId,'qa:new',{productId:id,qaId:saved.data.id,question:saved.data.question}))
+    await Promise.allSettled(pending)
+    return NextResponse.json({success:true,data:saved.data,...(key?{replayed:false}:{})},{status:saved.kind==='asked'?201:200,headers:privateHeaders})
+  } catch(error){return failure(error)}
 }
