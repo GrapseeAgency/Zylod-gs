@@ -1,160 +1,83 @@
 'use client'
-
-import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { useEffect,useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { AccountGate } from '@/components/shared/account-gate'
+import { useWebLocale } from '@/lib/web-locale'
 import { useNavigationStore } from '@/store/navigation-store'
-import { Skeleton } from '@/components/ui/skeleton'
-import { ArrowLeft, Bell, BellOff, Search, TrendingDown, Plus, Trash2 } from 'lucide-react'
-import { useCurrencyStore } from '@/store/currency-store'
+import { useAuthStore } from '@/store/auth-store'
 
-interface PriceAlert {
-  id: string
-  query: string
-  targetPrice: number
-  currentBestPrice: number
-  currency: string
-  isActive: boolean
-  createdAt: string
-  matchCount: number
-}
-
+type Match={id:string;name:string;unit:string;baseUnit:string|null;bundleSize:number|null;moq:number|null}
+type Watch={id:string;query:string;targetPrice:number|null;currentBestPrice:number|null;bestListing:Match|null;targetReached:boolean|null;isActive:boolean;matchCount:number}
 export function SearchPriceAlertPage() {
-  const { navigate, goBack } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
-  const [alerts, setAlerts] = useState<PriceAlert[]>([])
-  const [loading, setLoading] = useState(true)
-  const [showAdd, setShowAdd] = useState(false)
-  const [newQuery, setNewQuery] = useState('')
-  const [newPrice, setNewPrice] = useState('')
-  const [saving, setSaving] = useState(false)
-
-  async function fetchAlerts() {
-    setLoading(true)
-    try {
-      const res = await fetch('/api/search/price-alerts')
-      if (res.ok) {
-        const json = await res.json()
-        setAlerts(json.data || [])
-      }
-    } catch {}
-    setLoading(false)
-  }
-
-  useEffect(() => { fetchAlerts() }, [])
-
-
-  async function saveAlert() {
-    if (!newQuery.trim() || !newPrice) return
-    setSaving(true)
-    try {
-      const res = await fetch('/api/search/price-alerts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: newQuery.trim(), targetPrice: Number(newPrice) }),
-      })
-      if (res.ok) {
-        setNewQuery(''); setNewPrice(''); setShowAdd(false)
-        fetchAlerts()
-      }
-    } catch {}
-    setSaving(false)
-  }
-
-  async function deleteAlert(id: string) {
-    setAlerts(prev => prev.filter(a => a.id !== id))
-    await fetch(`/api/search/price-alerts/${id}`, { method: 'DELETE' }).catch(() => {})
-  }
-
-  async function toggleAlert(id: string, isActive: boolean) {
-    setAlerts(prev => prev.map(a => a.id === id ? { ...a, isActive: !isActive } : a))
-    await fetch(`/api/search/price-alerts/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isActive: !isActive }),
-    }).catch(() => {})
-  }
-
-  return (
-    <div className="flex flex-col min-h-screen bg-white dark:bg-gray-900">
-      <div className="sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 pt-4 pb-3 md:px-6">
-        <div className="flex items-center gap-3">
-          <button onClick={goBack} className="md:hidden p-1.5 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800"><ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" /></button>
-          <span className="font-semibold text-gray-900 dark:text-gray-100 flex-1">Price Alerts</span>
-          <button onClick={() => setShowAdd(s => !s)} className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600 text-white text-xs font-medium rounded-xl hover:bg-red-700 transition">
-            <Plus className="w-3.5 h-3.5" />New Alert
-          </button>
-        </div>
-      </div>
-
-      {/* Add new alert */}
-      {showAdd && (
-        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} className="border-b border-gray-100 dark:border-gray-800 bg-red-50 px-4 py-3 space-y-2">
-          <p className="text-xs font-semibold text-red-700">New Price Alert</p>
-          <input type="text" placeholder="Search term (e.g. angle grinder)" value={newQuery} onChange={e => setNewQuery(e.target.value)}
-            className="w-full border border-red-200 rounded-xl px-3 py-2 text-sm bg-white dark:bg-gray-900 focus:outline-none focus:border-red-400" />
-          <div className="flex gap-2">
-            <input type="number" placeholder="Target price (BDT)" value={newPrice} onChange={e => setNewPrice(e.target.value)}
-              className="flex-1 border border-red-200 rounded-xl px-3 py-2 text-sm bg-white dark:bg-gray-900 focus:outline-none focus:border-red-400" />
-            <button onClick={saveAlert} disabled={saving || !newQuery || !newPrice}
-              className="px-4 py-2 bg-red-600 text-white text-sm rounded-xl font-medium disabled:opacity-50">
-              {saving ? '...' : 'Save'}
-            </button>
-          </div>
-          <p className="text-xs text-red-500">We&apos;ll notify you when products matching this search drop below your target price</p>
-        </motion.div>
-      )}
-
-      <div className="flex-1 overflow-y-auto pb-20 md:pb-10 md:px-6">
-        {loading ? (
-          <div className="px-4 pt-4 space-y-3">
-            {[1,2,3].map(i => <Skeleton key={i} className="h-24 w-full rounded-xl" />)}
-          </div>
-        ) : alerts.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-64 gap-3 px-6 text-center">
-            <TrendingDown className="w-12 h-12 text-gray-200" />
-            <p className="text-sm font-medium text-gray-500 dark:text-gray-400 dark:text-gray-500">No price alerts set</p>
-            <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">Set alerts to get notified when wholesale prices drop</p>
-          </div>
-        ) : (
-          <div className="px-4 pt-4 space-y-3">
-            {alerts.map((alert, idx) => (
-              <motion.div key={alert.id}
-                initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: idx * 0.04 }}
-                className={`rounded-xl border p-3 ${alert.isActive ? 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900' : 'border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-950'}`}>
-                <div className="flex items-start gap-2">
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${alert.isActive ? 'bg-red-100' : 'bg-gray-100 dark:bg-gray-900'}`}>
-                    <Bell className={`w-4 h-4 ${alert.isActive ? 'text-red-600' : 'text-gray-400 dark:text-gray-500'}`} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 truncate">"{alert.query}"</p>
-                    <div className="flex items-center gap-3 mt-1">
-                      <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">Target: <strong className="text-red-600">{formatPrice(alert.targetPrice)}</strong></span>
-                      <span className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">Best now: {formatPrice(alert.currentBestPrice)}</span>
-                    </div>
-                    {alert.currentBestPrice <= alert.targetPrice && (
-                      <span className="inline-block mt-1 text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">🎉 Price target reached!</span>
-                    )}
-                  </div>
-                  <div className="flex gap-1 flex-shrink-0">
-                    <button onClick={() => toggleAlert(alert.id, alert.isActive)} className="p-1.5 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 rounded-lg transition">
-                      {alert.isActive ? <Bell className="w-4 h-4 text-red-500" /> : <BellOff className="w-4 h-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" />}
-                    </button>
-                    <button onClick={() => deleteAlert(alert.id)} className="p-1.5 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 rounded-lg transition text-gray-400 dark:text-gray-500 dark:text-gray-400 hover:text-red-500">
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-                <button onClick={() => navigate('search-results', { query: alert.query })}
-                  className="mt-2.5 w-full py-1.5 border border-gray-200 dark:border-gray-800 rounded-lg text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 flex items-center justify-center gap-1.5 transition">
-                  <Search className="w-3 h-3" />Search Now ({alert.matchCount} products)
-                </button>
-              </motion.div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
+  const {isAuthenticated,user,token}=useAuthStore()
+  if(!isAuthenticated)return <AccountGate title="Sign in to view saved price searches" message="Your saved searches belong to your account."/>
+  return <SearchWatchList key={user?.id??token} token={token}/>
 }
-
+function SearchWatchList({token}:{token:string|null}){
+  const {t,language}=useWebLocale(),{navigate,goBack}=useNavigationStore()
+  const [items,setItems]=useState<Watch[]|null>(null),[loading,setLoading]=useState(true),[expired,setExpired]=useState(false),[error,setError]=useState(''),[refresh,reload]=useState(0)
+  const [query,setQuery]=useState(''),[price,setPrice]=useState(''),[pending,setPending]=useState(false),[open,setOpen]=useState(false)
+  const [actionError,setActionError]=useState('')
+  const number=(v:number)=>v.toLocaleString(language==='bn'?'bn-BD':'en-BD',{maximumFractionDigits:2})
+  useEffect(()=>{
+    const ctrl=new AbortController()
+    setLoading(true);setError('')
+    ;(async()=>{
+      try{
+        const r=await fetch('/api/search/price-alerts',{headers:token?{Authorization:'Bearer '+token}:{},signal:ctrl.signal,cache:'no-store'})
+        if(ctrl.signal.aborted)return
+        if(r.status===401||r.status===403){setExpired(true);return}
+        const j=await r.json()
+        if(!r.ok||!j.success||!Array.isArray(j.data))throw Error()
+        if(!ctrl.signal.aborted)setItems(j.data)
+      }catch{if(!ctrl.signal.aborted)setError('Could not refresh saved price searches.')}
+      finally{if(!ctrl.signal.aborted)setLoading(false)}
+    })()
+    return ()=>ctrl.abort()
+  },[token,refresh])
+  async function change(method:'POST'|'PATCH'|'DELETE',id?:string,body?:{query?:string;targetPrice?:string;isActive?:boolean}){
+    if(pending)return
+    setPending(true);setActionError('')
+    try{
+      const r=await fetch('/api/search/price-alerts'+(id?'/'+encodeURIComponent(id):''),{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})})
+      if(r.status===401||r.status===403){setExpired(true);return}
+      const j=await r.json()
+      if(!r.ok||!j.success){setActionError(typeof j.error==='string'?j.error:'Change not confirmed. Refresh before retrying.');return}
+      if(method==='POST'){setPrice('');setQuery('');setOpen(false)}
+      reload(n=>n+1)
+    }catch{setActionError('Change not confirmed. Refresh before retrying.')}
+    finally{setPending(false)}
+  }
+  if(expired)return <AccountGate title="Session expired" message="Sign in again to view your saved price searches."/>
+  return <section className="mx-auto max-w-3xl space-y-4 px-4 py-6">
+    <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-xl font-bold">{t('Saved price searches')}</h1><Button variant="outline" className="min-h-11" onClick={goBack}>{t('Go back')}</Button></div>
+    <p className="text-sm text-muted-foreground">{t('Refresh to compare current listing prices. This search does not send automatic price alerts.')}</p>
+    <div className="flex flex-wrap gap-2"><Button className="min-h-11" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{t('New price search')}</Button><Button variant="outline" className="min-h-11" disabled={loading||pending} onClick={()=>reload(n=>n+1)}>{t('Refresh')}</Button></div>
+    {open&&<form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();if(query.trim()&&price.trim())void change('POST',undefined,{query:query.trim(),targetPrice:price})}}>
+      <label className="block text-sm font-medium">{t('Search term')}<Input required value={query} onChange={e=>setQuery(e.target.value)} className="mt-1 min-h-11"/></label>
+      <label className="block text-sm font-medium">{t('Target price (BDT)')}<Input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} className="mt-1 min-h-11"/></label>
+      <Button className="min-h-11" disabled={pending||!query.trim()||!price.trim()}>{t('Save')}</Button>
+    </form>}
+    {(error||actionError)&&<p role="alert" className="text-sm text-destructive">{t(error||actionError)}</p>}
+    {loading&&<p role="status">{t('Refreshing…')}</p>}
+    {items?.length===0&&!error&&<p className="rounded-xl border p-4">{t('No saved price searches.')}</p>}
+    {!!items?.length&&<div className="grid gap-3 sm:grid-cols-2">{items.map(a=>{
+      const best=a.bestListing
+      const hasBest=!!best&&a.currentBestPrice!==null&&Number.isFinite(a.currentBestPrice)
+      const unit=best?.unit==='bundle'?(t('Bundle')+(best.bundleSize&&best.baseUnit?' ('+number(best.bundleSize)+' '+best.baseUnit+')':'')):best?.unit
+      return <article key={a.id} className="min-w-0 space-y-2 rounded-xl border bg-card p-4">
+        <h2 className="break-words font-semibold">{a.query}</h2>
+        <p>{t('Target price (BDT)')}: {typeof a.targetPrice==='number'&&Number.isFinite(a.targetPrice)?'৳'+number(a.targetPrice):t('Not recorded')}</p>
+        <p className="text-sm">{t('Matching listings')}: {number(a.matchCount)}</p>
+        {hasBest&&best?<div className="rounded-lg bg-muted p-3 text-sm"><p className="font-medium break-words">{best.name}</p><p>{t('Lowest listed base price')}: ৳{number(a.currentBestPrice!)}{unit?' / '+unit:''}</p>{best.moq!=null&&<p>{t('MOQ')}: {number(best.moq)} {unit}</p>}
+        {a.targetReached===true&&<p>{t('Base price meets this target.')}</p>}
+        <Button variant="link" className="min-h-11 px-0" onClick={()=>navigate('product-detail',{productId:best.id})}>{t('View listing')}</Button></div>:<p className="text-sm text-muted-foreground">{t('No current comparison price.')}</p>}
+        <p className="text-sm">{t('Status')}: {t(a.isActive?'Active':'Paused')}</p>
+        <div className="flex flex-wrap gap-2"><Button variant="outline" className="min-h-11" disabled={pending||loading||!!error} onClick={()=>void change('PATCH',a.id,{isActive:!a.isActive})}>{t(a.isActive?'Pause':'Resume')}</Button>
+        <Button variant="ghost" className="min-h-11" disabled={pending||loading||!!error} onClick={()=>void change('DELETE',a.id)}>{t('Delete')}</Button>
+        <Button variant="ghost" className="min-h-11" onClick={()=>navigate('search-results',{query:a.query})}>{t('Search again')}</Button></div>
+      </article>})}</div>}
+  </section>
+}
 export default SearchPriceAlertPage
