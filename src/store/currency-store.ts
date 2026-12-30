@@ -91,7 +91,8 @@ export const useCurrencyStore = create<CurrencyState>()(
         // Determine decimal places based on currency
         let formatted: string
         if (currentCurrency === 'BDT') {
-          formatted = Math.round(converted).toLocaleString('en-BD')
+          // A fractional taka is part of the actual price, not a whole-taka estimate.
+          formatted = converted.toLocaleString('en-BD', { minimumFractionDigits: Number.isInteger(converted) ? 0 : 2, maximumFractionDigits: 2 })
         } else {
           formatted = converted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         }

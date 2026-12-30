@@ -53,6 +53,7 @@ run() {
 node scripts/qa/registry-doctor.mjs
 node scripts/qa/order-overall-status-smoke.mjs
 node scripts/qa/wholesale-search-query-smoke.mjs
+bun scripts/qa/search-listing-terms-smoke.ts
 node scripts/qa/explicit-wholesale-decimal-smoke.mjs
 node scripts/qa/shipping-admin-input-smoke.mjs
 node --experimental-transform-types scripts/qa/auth-transport-smoke.mjs

@@ -1,5 +1,6 @@
 'use client'
 
+import { searchListingTerms } from '@/lib/search-listing-terms'
 import { useWebLocale } from '@/lib/web-locale'
 import {catalogSearchParams,catalogFilterKeys,hasCatalogSearchIntent,parseWholesaleProductQuery,wholesaleNavigationParams} from '@/lib/wholesale-search-query'
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
@@ -41,6 +42,8 @@ interface Product {
   supplierName: string
   imageUrls: string[]
   priceTiers: ClientPriceTier[]
+  currency: string
+  variants: {stockQuantity:number;priceOverride:number|null}[]
   requiresVariant: boolean
 }
 
@@ -60,6 +63,8 @@ function normalizeProduct(raw: Record<string, unknown>): Product {
     stockQuantity: (raw.stockQuantity as number) ?? 0,
     bundleSize: typeof raw.bundleSize === 'number' ? raw.bundleSize : null,
     weightKg: typeof raw.weightKg === 'number' ? raw.weightKg : null,
+    currency: typeof raw.currency==='string'?raw.currency:'',
+    variants: Array.isArray(raw.variants)?raw.variants.map(v=>({stockQuantity:v?.stockQuantity,priceOverride:v?.priceOverride})):[],
     requiresVariant: Array.isArray(raw.variants) && raw.variants.length > 0,
     soldCount: (raw.soldCount as number) ?? 0,
     thumbnailUrl: (raw.thumbnailUrl as string | null) ?? null,
@@ -274,13 +279,14 @@ export function SearchResultsPage() {
 
   const handleAddToCart = useCallback(async (e: React.MouseEvent, product: Product) => {
     e.stopPropagation()
+    if (product.requiresVariant) { navigate('product-detail',{productId:product.id});return }
     // t197 ACCOUNT WALL — parity with the PDP: a guest never grows a cart.
     if (!useAuthStore.getState().isAuthenticated) {
       toast.error('Sign in to add products to your cart')
       navigate('login')
       return
     }
-    if (product.requiresVariant) { navigate('product-detail',{productId:product.id});return }
+
     if (addingId) return
     setAddingId(product.id)
     try {
@@ -468,17 +474,10 @@ export function SearchResultsPage() {
           <div className="space-y-3">
             {visibleProducts.map((product) => {
               const inWish = isInWishlist(product.id)
-              // Real wholesale identity: the actual tier range of THIS product.
-              const bestTier = product.priceTiers.length > 0
-                ? product.priceTiers.reduce((best, t) => (t.pricePerUnit < best.pricePerUnit ? t : best))
-                : null
-              const lowPrice = bestTier ? bestTier.pricePerUnit : product.basePrice
-              const savingsPercent = bestTier && product.basePrice > 0
-                ? Math.round(((product.basePrice - bestTier.pricePerUnit) / product.basePrice) * 100)
-                : 0
-              const outOfStock = product.stockQuantity < product.moq
               const unit = product.bundleSize && product.bundleSize > 1 ? "bundle" : product.unit
               const minimumUnitPrice = resolveClientUnitPrice({basePrice:product.basePrice,priceTiers:product.priceTiers,quantity:product.moq})
+              const terms = searchListingTerms(product,minimumUnitPrice)
+              const outOfStock = !terms.available
 
               return (
                 <motion.div
@@ -524,19 +523,21 @@ export function SearchResultsPage() {
 
                     <div className="mt-2">
                       <div className="text-sm font-black text-primary">
-                        {formatPrice(product.requiresVariant ? product.basePrice : minimumUnitPrice)}
-                        <span className="text-[10px] font-medium text-muted-foreground"> /{unit}</span>
+                        {terms.min!==null && terms.max!==null ? <>
+                          {formatPrice(terms.min)}{terms.min!==terms.max && ('–'+formatPrice(terms.max))}
+                          <span className="text-[10px] font-medium text-muted-foreground"> /{unit}</span>
+                        </> : t("Minimum unavailable")}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 mt-1">
                         <span className="text-xs text-muted-foreground font-medium bg-slate-100 dark:bg-card rounded-md px-1.5 py-0.5">
                           {t("MOQ")}{" "}{product.moq.toLocaleString()} {unit}
                         </span>
                         {product.bundleSize && product.bundleSize>1 && <span className="text-xs text-muted-foreground">{product.bundleSize} {product.unit} {t("per bundle")}</span>}
-                        {!product.requiresVariant && !outOfStock && <span className="text-xs text-muted-foreground">{formatPrice(minimumUnitPrice*product.moq)} {t("min. before delivery")}</span>}
-                        {!product.requiresVariant && bestTier && savingsPercent > 0 && (
+                        {terms.goods!==null && <span className="text-xs text-muted-foreground">{formatPrice(terms.goods)} {t("min. before delivery")}</span>}
+                        {terms.savings && terms.savings.percent > 0 && (
                           <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-800 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-950 rounded-md px-1.5 py-0.5">
                             <Tag className="h-2.5 w-2.5" />
-                            {t("Save")}{" "}{savingsPercent}% at {bestTier.minQty.toLocaleString()}+ {unit}
+                            {t("Save")}{" "}{terms.savings.percent}% · {terms.savings.from.toLocaleString()}{terms.savings.through!==terms.savings.from && ('–'+terms.savings.through.toLocaleString())} {unit}
                           </span>
                         )}
                         {product.soldCount > 0 && (
