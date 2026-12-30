@@ -60,4 +60,10 @@ export const bnRfqHistoryMessages:Record<string,string>={
   "Review the current offered item":"প্রস্তাবিত পণ্যের বর্তমান তথ্য দেখুন",
   "New negotiated goods subtotal":"নতুন প্রস্তাবে পণ্যের উপমোট",
   "Excludes freight; this is not an order.":"পরিবহন খরচ ধরা হয়নি; এটি অর্ডার নয়।",
+  "The selected catalog lines could not be refreshed. Nothing was quoted.":"বেছে নেওয়া ক্যাটালগ পণ্যগুলোর বর্তমান তথ্য পাওয়া যায়নি। কোনো দরপত্র পাঠানো হয়নি।",
+  "A selected SKU changed. Reload the selected lines before sending the whole quote.":"নির্বাচিত SKU বদলেছে। পুরো দরপত্র পাঠানোর আগে পণ্যগুলোর বর্তমান তথ্য আবার দেখুন।",
+  "Reload selected catalog lines":"নির্বাচিত ক্যাটালগ পণ্যগুলো আবার দেখুন",
+  "Previously reviewed SKU":"আগে পর্যালোচিত SKU",
+  "Current catalog SKU":"ক্যাটালগের বর্তমান SKU",
+  "Use this current selection":"বর্তমান পছন্দটি ব্যবহার করুন",
 }

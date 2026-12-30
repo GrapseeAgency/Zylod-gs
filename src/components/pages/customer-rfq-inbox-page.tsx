@@ -39,7 +39,7 @@ import {SupplierQuoteArchive} from '@/components/rfq/supplier-quote-archive'
 import {RfqFulfillmentReference,type ConvertedFulfillment} from '@/components/rfq/fulfillment-reference'
 import {SubmittedQuoteHistory} from '@/components/rfq/submitted-quote-history'
 import {SellerRevisionRequest,RevisionSummary,type RevisionRequest} from '@/components/rfq/revision-request'
-import {BasketOfferDetails,BasketRequestLineDetails,BasketQuoteEditor,basketQuotePayload,hasWholeBasket,isBasketRequest,bdt,type BasketDraftPrices,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
+import {BasketOfferDetails,BasketRequestLineDetails,BasketQuoteEditor,reviewFromBasketOffer,basketQuotePayload,hasWholeBasket,isBasketRequest,bdt,type BasketDraftPrices,type BasketOfferLine,type BasketRequestedItem} from '@/components/rfq/whole-basket'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {supplierQuotePrice} from '@/lib/supplier-quote-input'
 import {sampleItem} from '@/lib/sample-request-terms'
@@ -375,7 +375,7 @@ function RfqOpportunityInbox() {
     const my = rfq.myQuote ?? null
     setRespondRfq(rfq)
     setPricePerUnit(my?.pricePerUnit!=null ? String(my.pricePerUnit) : '')
-    setBasketDraft(Object.fromEntries(rfq.items.map(item=>{const l=my?.lines?.find(l=>l.requestItemId===item.id);return [item.id,{price:l?String(l.pricePerUnit):'',productId:l?.productId??'',variantId:l?.variantId??'',ready:false}]})))
+    setBasketDraft(Object.fromEntries(rfq.items.map(item=>{const l=my?.lines?.find(l=>l.requestItemId===item.id);return [item.id,{price:l?String(l.pricePerUnit):'',productId:l?.productId??'',variantId:l?.variantId??'',ready:false,review:l?reviewFromBasketOffer(l):null}]})))
     setDeliveryDays(my && my.deliveryDays != null ? String(my.deliveryDays) : '')
     setMessage(my?.message ?? '')
     const eligible=!isBasketRequest(rfq.requestMode)&&orderableRequestQuantity(rfq)!==null
@@ -409,7 +409,7 @@ function RfqOpportunityInbox() {
   const submitQuote = async () => {
     if (!respondRfq || submitting) return
     setFormError('')
-    if(basketMode&&!basketPayload){setFormError(t('Price every exact requested line before sending.'));return}
+    if(basketMode&&(!basketPayload||offerStale)){setFormError(t('Price every exact requested line before sending.'));return}
     if(!basketMode&&offerBlocked){setFormError('Choose an eligible owned listing and its exact available variant, or send an inquiry-only quote.');return}
 
     const price=newPrice
@@ -875,7 +875,7 @@ function RfqOpportunityInbox() {
 
           <div className="space-y-3.5">
             {basketMode&&respondRfq?.myQuote?.revisionRequest?.status==='pending'&&<><RevisionSummary request={respondRfq.myQuote.revisionRequest}/><p className="text-xs text-muted-foreground">{t('Enter your own new unit prices. Buyer targets are proposals only.')}</p></>}
-            {basketMode&&respondRfq?<BasketQuoteEditor mode={basketMode} items={respondRfq.items} draft={basketDraft} onDraft={setBasketDraft} disabled={submitting}/>:<>
+            {basketMode&&respondRfq?<BasketQuoteEditor stale={offerStale} onRefreshed={()=>{setOfferStale(false);setFormError('')}} mode={basketMode} items={respondRfq.items} draft={basketDraft} onDraft={setBasketDraft} disabled={submitting}/>:<>
             <div className="rounded-xl border p-3 space-y-2">
               <Label htmlFor="quote-offer-product" className="text-xs font-bold">{t("Specific marketplace SKU (optional)")}</Label>
               {offerQuantity===null ? <p className="text-xs text-muted-foreground">{t("This request has no one unambiguous quantity and unit. You can send an inquiry-only quote; it cannot be converted to a marketplace order.")}</p> : <>
@@ -959,7 +959,7 @@ function RfqOpportunityInbox() {
             <Button variant="outline" onClick={closeRespond} disabled={submitting} className="min-h-11 px-5 rounded-xl text-xs font-bold border-slate-200 dark:border-neutral-800 dark:border-neutral-700">
               {t("Cancel")}
             </Button>
-            <Button onClick={() => void submitQuote()} disabled={submitting || (basketMode?!basketPayload:offerBlocked||newPrice===null||!!offerProductId&&newGoodsTotal===null)} className="min-h-11 px-5 rounded-xl text-xs font-bold gap-1.5">
+            <Button onClick={() => void submitQuote()} disabled={submitting || (basketMode?!basketPayload||offerStale:offerBlocked||newPrice===null||!!offerProductId&&newGoodsTotal===null)} className="min-h-11 px-5 rounded-xl text-xs font-bold gap-1.5">
               {submitting ? t('Submitting…') : <><SendHorizonal className="h-3.5 w-3.5" /> {t(respondRfq?.myQuote ? 'Update quote' : 'Send quote')}</>}
             </Button>
           </DialogFooter>

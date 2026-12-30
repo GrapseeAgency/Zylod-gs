@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { parseRequestedSku, rfqSku, sameRfqSku, offerSchema } from './rfq-offer'
 import {parseRfqReview,assertRfqReview,RfqReviewedItemChanged} from './rfq-reviewed-item'
+import {sameSampleItem,sampleItem} from './sample-request-terms'
 import { RfqContractError } from './rfq-write'
 
 const decimal = z.number().positive().refine(n => {
@@ -29,7 +30,7 @@ const sourcingLine=z.object({
 })
 export const sourcingRequestSchema=basketRequestSchema.omit({basketLines:true}).extend({sourcingLines:z.array(sourcingLine).min(2).max(50)}).strict()
 export const isBasketMode=(mode:string|null)=>mode==='basket'||mode==='sourcing-basket'
-export const basketPrices = z.array(z.object({requestItemId:id,pricePerUnit:decimal,offeredProductId:id.optional(),offeredVariantId:id.nullable().optional()}).strict()).min(2).max(50)
+export const basketPrices = z.array(z.object({requestItemId:id,pricePerUnit:decimal,offeredProductId:id.optional(),offeredVariantId:id.nullable().optional(),expectedItem:z.unknown().optional()}).strict()).min(2).max(50)
 const snapshotLines = z.array(offerSchema.extend({requestItemId:id}).strict()).min(2).max(50)
 type SnapshotLine = z.infer<typeof snapshotLines>[number]
 type Item = {id:string;requestedSkuSnapshot:string|null;quantity:number;unit:string;requestedBaseUnit:string|null;requestedBundleSize:number|null}
@@ -93,7 +94,8 @@ export async function createSourcingBasket(tx:Prisma.TransactionClient,buyerId:s
 
 /** Only dates/notes and each exact item's negotiated unit price can change.
  * Foreign, missing, duplicate and substituted lines never form an offer. */
-export async function priceBasket(tx:Prisma.TransactionClient,items:Item[],supplierId:string,prices:z.infer<typeof basketPrices>,mode:string|null){
+export async function priceBasket(tx:Prisma.TransactionClient,items:Item[],supplierId:string,prices:z.infer<typeof basketPrices>,mode:string|null,rawReviewPacks:unknown[]=[]){
+  const rawById=new Map(prices.map((p,i)=>[p.requestItemId,rawReviewPacks[i]]))
   const byId=new Map(prices.map(p=>[p.requestItemId,p]))
   if(items.length<2||items.length>50||byId.size!==prices.length||items.length!==byId.size||items.some(i=>!byId.has(i.id)))throw new RfqContractError('A whole-basket quote must price every requested item exactly once.')
   const requested=items.map(i=>parseRequestedSku(i.requestedSkuSnapshot))
@@ -106,7 +108,15 @@ export async function priceBasket(tx:Prisma.TransactionClient,items:Item[],suppl
   let totalCents=0
   const resolved=items.map((item,idx)=>{
     const wanted=requested[idx],input=byId.get(item.id)!
-    const {sku,product,variant}=catalogLine(products.find(p=>p.id===(sourcing?input.offeredProductId:wanted!.productId)),sourcing?(input.offeredVariantId??null):wanted!.variantId)
+    const review=parseRfqReview(input.expectedItem,rawById.get(item.id))
+    if(review&&(!sourcing||review.supplierId!==supplierId||review.productId!==input.offeredProductId||review.variantId!==(input.offeredVariantId??null)))throw new RfqContractError('Review the exact offered listing and option on each sourcing line.',400)
+    const live=products.find(p=>p.id===(sourcing?input.offeredProductId:wanted!.productId)),variantId=sourcing?(input.offeredVariantId??null):wanted!.variantId
+    if(review){
+      const selected=live&&variantId?live.variants.find(v=>v.id===variantId):null
+      const current=live&&(!variantId||selected)&&(!live.variants.length||selected)?rfqSku(live,selected):null
+      if(!live||!current||!sameSampleItem(review,sampleItem(current,live.variants.length>0)))throw new RfqContractError('One or more offered SKUs or options changed. Review current selections before sending the whole basket.',409,undefined,'supplier_offer_item_changed')
+    }
+    const {sku,product,variant}=catalogLine(live,variantId)
     const key=JSON.stringify([sku.productId,sku.variantId])
     if(seen.has(key))throw new RfqContractError('Each distinct request line needs a different explicit catalog SKU or variant.')
     if(sku.supplierId!==supplierId)throw new RfqContractError('Only the owner of every offered listing can quote it.')

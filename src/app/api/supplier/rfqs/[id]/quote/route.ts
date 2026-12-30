@@ -68,7 +68,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{id:stri
       if(isBasketMode(rfq.requestMode)){
         if(!input.lines || input.pricePerUnit!==undefined || input.offeredProductId!==undefined || input.offeredVariantId!==undefined)throw new RfqContractError('Quote each basket item separately, without an overall unit price or substitute SKU.',400)
         if(input.lines.some((line,index)=>!exactNegotiatedPriceToken(submitted?.rfqLinePrices[index]??line.pricePerUnit,line.pricePerUnit)))throw new RfqContractError('Enter exact positive negotiated unit prices with at most two decimal places for every basket line.',400)
-        const result=await priceBasket(tx,rfq.items,profile.id,input.lines,rfq.requestMode)
+        const result=await priceBasket(tx,rfq.items,profile.id,input.lines,rfq.requestMode,submitted?.supplierQuoteLinePackSizes)
         data={pricePerUnit:null,totalPrice:result.totalPrice,deliveryDays:input.deliveryDays??null,message:input.message??null,
           offeredProductId:null,offeredVariantId:null,offerMode:'basket',offerSnapshot:JSON.stringify(result.resolved.map(r=>r.offer))}
       }else{
