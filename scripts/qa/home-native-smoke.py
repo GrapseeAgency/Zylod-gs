@@ -362,7 +362,7 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     measured_supplier,unquoted_supplier=f["supplierId"],b["supplierId"]
     assert measured_supplier!=unquoted_supplier
     earlier={x["id"] for x in api("/api/orders?limit=50",token)["data"]}
-    return_home(); tap(by_tag("tab-cart")); has_text("Your Cart")
+    return_home(); tap(by_tag("tab-cart")); by_tag("cart-title")
     def checked_state(node): return node.get("checked")=="true" or node.get("selected")=="true"
     for x in before:
         selector=scroll_to_tag("cart-select-"+x["id"],attempts=12)
@@ -372,7 +372,7 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
             wait(lambda n:tag(n)=="cart-select-"+x["id"] and checked_state(n)==should_select,"actual cart item selection",20)
     has_text(f"2 of {len(before)} cart items selected")
     screenshot("21-real-selected-cart")
-    tap(scroll_to_tag("cart-checkout")); has_text("Review Order (2 items)")
+    tap(scroll_to_tag("cart-checkout")); by_tag("design-039-04-selected-review"); tap(by_tag("pdp-panel-confirm")); has_text("Review Order (2 items)")
     # Count heading and actual row identities must both agree. A longer
     # option/SKU label may cross a fold; verify both by real scroll position
     # rather than requiring an arbitrary simultaneous physical visibility.
@@ -701,7 +701,7 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     assert len([x for x in api("/api/orders?limit=50",token)["data"] if x["id"] not in earlier])==1
     remaining={x["id"] for x in cart_lines(token)}
     assert remaining=={x["id"] for x in before}-selected_ids,"Selected checkout removed unrelated server cart lines"
-    tap(has_text("Continue Shopping")); home(); tap(by_tag("tab-cart")); has_text("Your Cart")
+    tap(has_text("Continue Shopping")); home(); tap(by_tag("tab-cart")); by_tag("cart-title")
     for id in remaining: scroll_to_tag("cart-select-"+id,attempts=12)
     screenshot("24-real-unselected-cart-preserved")
     # Actual stored order detail, not a mock receipt: make the documented
@@ -725,7 +725,7 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     assert "৳22.25" in label(scroll_to_tag("order-freight-summary",attempts=12))
     assert "arranged separately" in label(scroll_to_tag("order-freight-note-0",attempts=12))
     screenshot("26-real-order-mixed-freight")
-    adb("shell","input","keyevent","4"); has_text("Your Cart")
+    adb("shell","input","keyevent","4"); by_tag("cart-title")
     for id in remaining: scroll_to_tag("cart-select-"+id,attempts=12)
     tap(by_tag("tab-home")); wait(home_marker,"Home before control order link")
     open_recorded_order("home")
@@ -1143,7 +1143,7 @@ try:
             facts=[{k:x.get(k) for k in ("productId","variantId","quantity","unitPrice","pricingIssue")} for x in cart_lines(token)]
             record(f"DIAGNOSTIC actual server cart selected product {pid}, before {prior}, MOQ {minimum}, expected {expected}, rows={json.dumps(facts,separators=(',',':'))}")
             raise
-        tap(by_tag("tab-cart")); has_text("Your Cart"); screenshot("09-cart")
+        tap(by_tag("tab-cart")); by_tag("cart-title"); screenshot("09-cart")
         record("PASS native cart line persisted with exact MOQ delta, server total quantity and applicable price")
     else:
         record("INFO Selected fixture not in stock; buying-options navigation verified, add not attempted")
@@ -1266,13 +1266,38 @@ try:
     assert "0.25" in label(scroll_to_tag("cart-confirmation-quantity")).translate(bn_decimal)
     assert variant["sku"] in label(scroll_to_tag("cart-confirmation-sku"))
     by_tag("cart-confirmation-id")
+    assert fractional_line()["id"] in label(scroll_to_tag("cart-confirmation-returned-item")), "040 immutable receipt omitted the actual server returned cartItemId"
     screenshot("040-01-exact-cart-add-receipt")
-    tap(by_tag("pdp-panel-confirm")); has_text("Your Cart")
+    tap(by_tag("pdp-panel-confirm")); by_tag("cart-title")
     item_id=fractional_line()["id"]
+    before_save_review=cart_lines(token)
+    tap(scroll_to_tag("cart-remove-"+item_id))
+    by_tag("design-039-02-remove-review")
+    screenshot("039-02-exact-remove-review")
+    tap(by_tag("cart-save-preview"))
+    by_tag("design-039-02-save-review")
+    assert "0.25" in label(scroll_to_tag("cart-save-quantity")).translate(bn_decimal)
+    screenshot("039-02-actual-save-for-later-review")
+    tap(by_tag("pdp-panel-back"))
+    assert cart_lines(token)==before_save_review, "Cancelled save-for-later preview mutated cart"
     tap(scroll_to_tag("cart-quantity-edit-"+item_id))
     enter_exact(by_tag("cart-quantity-input"),"0.26")
     tap(by_tag("cart-quantity-apply"))
+    by_tag("design-039-01-quantity-review")
+    assert "0.25" in label(scroll_to_tag("cart-quantity-review-before")).translate(bn_decimal)
+    assert "0.26" in label(scroll_to_tag("cart-quantity-review-target")).translate(bn_decimal)
+    assert "120" in label(scroll_to_tag("cart-quantity-review-price")).translate(bn_decimal)
+    assert frac_ok(0.25), "Preview changed quantity before explicit confirmation"
+    screenshot("039-01-exact-quantity-review")
+    tap(by_tag("pdp-panel-back"))
+    assert frac_ok(0.25), "Canceled exact quantity review mutated cart"
+    tap(scroll_to_tag("cart-quantity-edit-"+item_id))
+    enter_exact(by_tag("cart-quantity-input"),"0.26")
+    tap(by_tag("cart-quantity-apply"))
+    by_tag("design-039-01-quantity-review")
+    tap(by_tag("pdp-panel-confirm"))
     wait_server(lambda:frac_ok(0.26),"Cart edit rounded or changed the variant price")
+    scroll_to_tag("cart-quantity-receipt")
     time.sleep(2); screenshot("11-fractional-cart-edited")
     record("PASS native cart preserves 0.26kg and exact server-resolved variant price")
     return_home(); local_endpoint()
@@ -1309,7 +1334,7 @@ try:
     def bundle_ok():
         return any(x.get("productId")==bundle["id"] and x.get("quantity")==2 and x.get("unitPrice")==100 and not x.get("pricingIssue") for x in cart_lines(token))
     wait_server(bundle_ok,"Two purchase bundles were not added at their applicable tier")
-    tap(by_tag("tab-cart")); has_text("Your Cart")
+    tap(by_tag("tab-cart")); by_tag("cart-title")
     has_text("Bundle of 50"); screenshot("13-bundle-cart")
     record("PASS bundle of 50 pieces is priced per purchase bundle; exactly 2 bundles persisted at tier price")
 

@@ -56,6 +56,7 @@ data class CartItemData(
      * persisted variant rows must refresh before any new checkout. */
     val variantSku: String? = null,
     val variantIdentityAvailable: Boolean = variantId == null,
+    val reviewedLineRevision:String?=null,
 ) {
     val purchaseUnit: String get() = wholesaleOrderUnit(unit, bundleSize)
     val mergeKey: String get() = "$productId::${variantId ?: "null"}"
@@ -104,6 +105,7 @@ data class ServerCartItemDto(
     val totalPrice: Double? = null,
     val priceSource: String? = null,
     val pricingIssue: String? = null,
+    val reviewedLineRevision:String?=null,
 )
 
 @Serializable
@@ -231,6 +233,7 @@ fun ServerCartItemDto.toCartItemData(supplierName: String): CartItemData? {
         baseUnitPrice = product?.basePrice,
         variantUnitPrice = variant?.priceOverride,
         stockQuantity = listOfNotNull(product?.stockQuantity, variant?.stockQuantity).minOrNull(),
+        reviewedLineRevision=reviewedLineRevision,
     )
 }
 

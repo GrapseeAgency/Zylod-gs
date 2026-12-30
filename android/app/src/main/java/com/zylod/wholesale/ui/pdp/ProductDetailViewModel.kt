@@ -561,7 +561,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 }catch(e:CancellationException){throw e}catch(_:Exception){null}
                 if(!pdpCartScopeCurrent(appContext,scope))return@launch
                 if(actual!=null){
-                    CartStore.upsertServerLine(actual)
+                    CartStore.upsertServerLine(actual,scope.storage)
                     // A historical result may refer to a removed/recreated
                     // line. Store the observed current ID separately; never
                     // rebrand it as returned by the original mutation.

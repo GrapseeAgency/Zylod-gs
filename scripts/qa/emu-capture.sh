@@ -2290,12 +2290,12 @@ except Exception:
       for i in 1 2 3 4 5 6 7 8; do
         sleep 5
         if [ -n "$T273_NAME" ]; then
-          if any_text_on_screen "$T273_NAME" "Proceed to Checkout"; then
+          if any_text_on_screen "$T273_NAME" "Proceed to Checkout" "চেকআউট"; then
             CART_T275_SETTLED=yes
             break
           fi
         else
-          if any_text_on_screen "Proceed to Checkout"; then
+          if any_text_on_screen "Proceed to Checkout" "চেকআউট"; then
             CART_T275_SETTLED=yes
             break
           fi

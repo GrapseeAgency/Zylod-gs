@@ -6,6 +6,8 @@ import com.zylod.wholesale.ZylodApp
 import com.zylod.wholesale.data.api.CartItemData
 import com.zylod.wholesale.data.api.calculatePrice
 import com.zylod.wholesale.data.session.SessionManager
+import com.zylod.wholesale.data.api.ServerConfig
+import com.zylod.wholesale.ui.pdp.pdpCartScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,24 +21,19 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
 /**
- * Local persisted cart store — a faithful port of src/store/cart-store.ts
- * semantics (Phase 1 native owns the cart; the WebView's b2b-cart-storage is
- * intentionally NOT shared):
- *
- *  - merge key `productId::variantId` (cart-store.ts:70-71);
- *  - tier-based calculatePrice on every add/update (cart-store.ts:43-56);
- *  - add clamps quantity to ≥ MOQ (L77-98);
- *  - badge count = distinct items, NOT summed quantity (L147-151);
- *  - server items carry real cartItem ids so updates/deletes PUT/DELETE
- *    /api/cart/[itemId]; local-only items get ids prefixed "local-".
- *
- * Persistence: SharedPreferences JSON under "zylod_cart" (native storage —
- * b2b-cart-storage key parity not required on native per the Phase 1 brief).
+ * Device cache of confirmed cart rows, scoped by buyer and API origin.
+ * The server owns live cart state; unscoped legacy rows are not hydrated
+ * or imported. New server snapshots use a separate key from the legacy XML,
+ * and the ordinary logout flow clears both local snapshots.
  */
 object CartStore {
 
     private const val PREFS = "zylod_cart"
-    private const val KEY_ITEMS = "items"
+    private const val KEY_ITEMS = "scoped_items_v1"
+    private const val KEY_OWNER = "scoped_owner_v1"
+    private val ownerGate=Any()
+    @Volatile private var projectedOwner:String?=null
+    private val generation=java.util.concurrent.atomic.AtomicLong(0)
     private const val LOCAL_ID_PREFIX = "local-"
 
     data class State(val items: List<CartItemData> = emptyList())
@@ -65,60 +62,52 @@ object CartStore {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    val badgeCount: Int get() = _state.value.items.size
+    val badgeCount: Int get() = if(currentOwner()==projectedOwner) _state.value.items.size else 0
 
+    private fun currentOwner():String?=runCatching{ServerConfig.cached(ZylodApp.instance)?.let{pdpCartScope(it)?.storage}}.getOrNull()
+    /** Old unscoped carts were not safe to hydrate across identities. Only
+     * hydrate exact buyer/origin snapshots, and never race a current read. */
     init {
         ioScope.launch {
             runCatching {
-                val persisted = loadPersisted()
-                if (_state.value.items.isEmpty()) {
-                    if (persisted.isNotEmpty()) _state.update { it.copy(items = persisted) }
-                } else {
-                    // A mutation won the race — merge the persisted lines in
-                    // instead of clobbering live state.
-                    persisted.forEach { line ->
-                        if (_state.value.items.none { it.mergeKey == line.mergeKey }) {
-                            _state.update { s -> s.copy(items = s.items + line) }
-                        }
+                val owner=currentOwner() ?: return@runCatching
+                val stamp=generation.get()
+                val persisted=loadPersisted(owner)
+                synchronized(ownerGate){
+                    if(currentOwner()==owner&&generation.get()==stamp&&projectedOwner==null){
+                        projectedOwner=owner
+                        _state.value=State(persisted.filter(::isServerItem))
                     }
                 }
-            }.onFailure { Log.w("ZylodCart", "cart hydrate failed: ${it.message}") }
+            }.onFailure { Log.w("ZylodCart", "cart hydration unavailable") }
         }
     }
-
-    private fun loadPersisted(): List<CartItemData> {
-        return try {
-            val prefs = ZylodApp.instance.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_ITEMS, null)
-            if (raw.isNullOrBlank()) {
-                emptyList()
-            } else {
-                runCatching {
-                    ApiJson.json.decodeFromString(ListSerializer(CartItemData.serializer()), raw)
-                }.getOrElse {
-                    // t279 — a decode failure means the persisted payload no
-                    // longer matches the DTO shape (schema drift) or is
-                    // corrupt. DELETE it instead of leaving the dead string to
-                    // fail every future launch (and never resurrect as a
-                    // phantom line after a later format change).
-                    Log.w("ZylodCart", "persisted cart failed to decode — purging: ${it.message}")
-                    prefs.edit().remove(KEY_ITEMS).apply()
-                    emptyList()
-                }
-            }
-        } catch (_: Exception) {
-            emptyList()
-        }
+    private fun loadPersisted(owner:String):List<CartItemData> = try {
+        val prefs=ZylodApp.instance.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+        if(prefs.getString(KEY_OWNER,null)!=owner)emptyList()else
+            prefs.getString(KEY_ITEMS,null)?.let{raw->
+                ApiJson.json.decodeFromString(ListSerializer(CartItemData.serializer()),raw)
+            }?:emptyList()
+    }catch(_:Exception){emptyList()}
+    /** Call before every local projection change. A different account/origin
+     * never inherits another account's in-memory state or persisted rows. */
+    private fun prepareOwner(expectedOwner:String?=null):Boolean=synchronized(ownerGate){
+        val owner=currentOwner()?:return@synchronized false
+        if(expectedOwner!=null&&owner!=expectedOwner)return@synchronized false
+        generation.incrementAndGet()
+        if(projectedOwner!=owner){projectedOwner=owner;_state.value=State()}
+        true
     }
-
-    private fun persist(items: List<CartItemData>) {
-        try {
-            ZylodApp.instance.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_ITEMS, ApiJson.json.encodeToString(ListSerializer(CartItemData.serializer()), items))
-                .apply()
-        } catch (_: Exception) {
-            // Storage failure must never break cart interactions.
+    private fun persist(items:List<CartItemData>){
+        synchronized(ownerGate){
+            val owner=currentOwner()?:return@synchronized
+            if(projectedOwner!=owner)return@synchronized
+            try{
+                ZylodApp.instance.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit()
+                    .putString(KEY_OWNER,owner)
+                    .putString(KEY_ITEMS,ApiJson.json.encodeToString(ListSerializer(CartItemData.serializer()),items.filter(::isServerItem)))
+                    .apply()
+            }catch(_:Exception){/* Current cart is always re-read from server. */}
         }
     }
 
@@ -131,7 +120,7 @@ object CartStore {
         // a logged-out write is refused outright (no state mutation, no
         // persistence). The untouched argument is returned so the caller's
         // signature holds; no "Added" state can ever be observed for guests.
-        if (SessionManager.token() == null) return item
+        if (SessionManager.token() == null || !prepareOwner()) return item
         val existing = _state.value.items.firstOrNull { it.mergeKey == item.mergeKey }
         if (existing != null) {
             val newQuantity = maxOf(java.math.BigDecimal.valueOf(existing.quantity).add(java.math.BigDecimal.valueOf(item.quantity)).toDouble(), item.moq)
@@ -161,8 +150,8 @@ object CartStore {
     /** Adopt a confirmed server line without inventing a pending local add.
      * A POST response's real ID/merged quantity prevents replaying an
      * additive request on a later cart refresh. Other merge keys are kept. */
-    fun upsertServerLine(item: CartItemData) {
-        if (SessionManager.token() == null || !isServerItem(item)) return
+    fun upsertServerLine(item: CartItemData,expectedOwner:String?=null) = synchronized(ownerGate) {
+        if (SessionManager.token() == null || !isServerItem(item) || !prepareOwner(expectedOwner)) return@synchronized
         _state.update { state ->
             val index = state.items.indexOfFirst { it.mergeKey == item.mergeKey }
             if (index < 0) state.copy(items = state.items + item)
@@ -175,13 +164,15 @@ object CartStore {
 
     /** A confirmed selected checkout consumes only its own server row IDs.
      * The server already removed them; do not delete or clear other lines. */
-    fun removeItems(itemIds: Set<String>) {
+    fun removeItems(itemIds: Set<String>) = synchronized(ownerGate) {
+        if(!prepareOwner())return@synchronized
         _state.update { s -> s.copy(items = s.items.filterNot { it.id in itemIds }) }
         persist(_state.value.items)
     }
 
     /** cart-store.ts updateQuantity — tier price recomputed for the new qty. */
     fun updateQuantity(itemId: String, quantity: Double): CartItemData? {
+        if(!prepareOwner())return null
         val item = _state.value.items.firstOrNull { it.id == itemId } ?: return null
         val newPrice = calculatePrice(item, quantity)
         val updated = item.copy(
@@ -195,14 +186,21 @@ object CartStore {
     }
 
     /** Replaces local state with the authoritative server cart merge result. */
-    fun replaceItems(items: List<CartItemData>) {
-        _state.update { s -> s.copy(items = items) }
-        persist(items)
+    fun replaceItems(items: List<CartItemData>,expectedOwner:String?=null) = synchronized(ownerGate) {
+        if(!prepareOwner(expectedOwner))return@synchronized
+        val actual=items.filter(::isServerItem)
+        _state.update { s -> s.copy(items = actual) }
+        persist(actual)
     }
 
     fun clear() {
-        _state.update { State(emptyList()) }
-        persist(emptyList())
+        synchronized(ownerGate){
+            generation.incrementAndGet()
+            projectedOwner=null
+            _state.value=State()
+            try{ZylodApp.instance.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().remove(KEY_ITEMS).remove(KEY_OWNER).remove("items").apply()}
+            catch(_:Exception){/* Logout must still clear memory. */}
+        }
     }
 
     fun isServerItem(item: CartItemData): Boolean = !item.id.startsWith(LOCAL_ID_PREFIX)

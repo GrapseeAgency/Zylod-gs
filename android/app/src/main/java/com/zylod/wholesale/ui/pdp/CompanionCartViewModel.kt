@@ -144,7 +144,7 @@ internal class CompanionCartViewModel(private val context:Context):ViewModel(){
                     catch(e:CancellationException){throw e}catch(_:Exception){null}
                 if(!pdpCartScopeCurrent(context,scope))return@launch
                 val accepted=rows.filter{it.status!="rejected"}.map{it.productId to it.variantId}.toSet()
-                updated?.filter{it.mergeKey in keys}?.forEach{CartStore.upsertServerLine(it)}
+                updated?.filter{it.mergeKey in keys}?.forEach{CartStore.upsertServerLine(it,scope.storage)}
                 _state.update{state->state.copy(pending=if(cleared)null else saved,review=null,
                     receipt=saved.lines.zip(rows),historical=body?.replayed==true,rows=state.rows.map{r->
                         if((r.identity.id to r.variant) in accepted)r.copy(picked=false)else r
