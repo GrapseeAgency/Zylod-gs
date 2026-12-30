@@ -720,6 +720,52 @@ const f=JSON.parse(process.argv[1]);const db=new PrismaClient();
     record("PASS actual native order detail preserves recorded 25-piece pack, measured kg line and mixed quoted/separate delivery obligation")
     record("PASS actual selected native checkout exact 0.03666kg group quote, own BDT subtotal, changed fee and actual goods price require renewed selection/consent, actual controlled legacy pack change 50→25 and selected option rename require explicit basis/option and renewed shipping without quantity conversion, one disposable unpaid keyed order, same-key exact basis receipt replay and unselected cart preserved")
 
+def verify_withdrawn_listing_refresh(token, product, variant):
+    # Entire moderation/recovery rehearsal belongs to the disposable runner.
+    assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1" and BASE=="http://127.0.0.1:3000"
+    local_endpoint()
+    pid=product["id"]
+    assert product["name"]=="Native QA Fractional Rice"
+    login=api("/api/auth/login",body={"email":"market@zylod.bd","password":os.environ["ZYLOD_DEMO_PASSWORD"]})
+    assert login.get("success") and login.get("token")
+    admin=login["token"]
+    if os.environ.get("GITHUB_ACTIONS")=="true": print("::add-mask::"+admin,flush=True)
+    def set_approval(action):
+        req=Request(BASE+"/api/admin/products",method="PATCH",headers={"Content-Type":"application/json","Authorization":"Bearer "+admin},
+            data=json.dumps({"productId":pid,"action":action,"reason":"Disposable native availability rehearsal"}).encode())
+        with urlopen(req,timeout=20) as response: result=json.load(response)
+        assert result.get("success") and result["data"]["id"]==pid and result["data"]["isApproved"]==(action=="approve")
+    return_home()
+    search_product(product,"Native QA Fractional")
+    tap(scroll_to_tag("pdp-variant-"+variant["id"]))
+    enter_exact(scroll_to_tag("pdp-quantity-input"),"0.26")
+    assert scroll_to_tag("pdp-buy-now").get("enabled")=="true"
+    adb("logcat","-c"); tap(scroll_to_tag("pdp-buy-now"))
+    query="pageId=buy-now query=productId="+pid+"&quantity=0.26&variantId="+variant["id"]
+    wait_server(lambda:query in adb("logcat","-d","-s","ZylodDeepLink:I","*:S").decode(errors="replace"),"Buy Now exact draft before withdrawal",30)
+    # No purchase is submitted. Only this dedicated seeded listing is changed.
+    set_approval("reject")
+    try:
+        try: api("/api/products/"+pid,token)
+        except HTTPError as e: assert e.code==404
+        else: raise AssertionError("Ordinary buyer still saw the withdrawn fixture")
+        adb("shell","input","keyevent","4")
+        has_text("This listing is no longer available.")
+        assert not any(tag(n) in {"pdp-buy-now","pdp-add-to-cart"} for n in ui())
+        screenshot("27-withdrawn-pdp-no-purchase")
+    finally:
+        set_approval("approve")
+    tap(has_text("Retry"))
+    has_text(product["name"])
+    # Availability was removed, so Retry must fetch real terms and must not
+    # silently revive an earlier private variant/quantity choice.
+    assert scroll_to_tag("pdp-add-to-cart").get("enabled")=="false"
+    tap(scroll_to_tag("pdp-variant-"+variant["id"]))
+    assert variant["sku"] in label(scroll_to_tag("pdp-selected-sku"))
+    assert "0.25" in label(scroll_to_tag("pdp-quantity-input"))
+    return_home()
+    record("PASS real warm PDP withdrawal clears obsolete purchasing, Retry restores actual original SKU/MOQ after fixture approval")
+
 def barcode_manual(code):
     field=scroll_to_tag("barcode-manual-code")
     tap(field)
@@ -1090,6 +1136,7 @@ try:
     scan_result_expected(fractional,variant)
     record("PASS actual Android document picker and local ML Kit QR photo decode preserve exact catalog variant identity")
     verify_complete_category_directory()
+    verify_withdrawn_listing_refresh(token, fractional, variant)
     verify_native_selected_checkout(token, fractional, bundle, address["data"]["id"])
     record("One explicitly authorized disposable synthetic unpaid checkout; no live order or external payment was created.")
 except Exception as exc:

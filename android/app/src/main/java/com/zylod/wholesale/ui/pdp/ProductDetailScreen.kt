@@ -229,9 +229,8 @@ fun ProductDetailScreen(
         shareRequested = false
         val product = state.product ?: return@LaunchedEffect
         val url = productUrl(product.id, state.serverUrl, context)
-        val priceText = vm.applicablePrice()?.let { " - " + formatBdt(it) }.orEmpty()
-        val text = "Check out " + product.name + priceText + " on Zylod — " +
-            "Bangladesh's B2B Wholesale Marketplace!\n$url"
+        // The public URL identifies the listing, not this selected tier/option.
+        val text = productShareText(product.name, url)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
@@ -259,6 +258,12 @@ fun ProductDetailScreen(
                 onQr = { showQr = true },
             )
 
+            if (state.staleListing && product != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Showing saved listing details. Refresh to check price and availability.", modifier = Modifier.weight(1f), fontSize = 12.sp)
+                    TextButton(enabled = !state.checkingListing, onClick = { vm.load(productId, initialVariantId) }) { Text("Retry") }
+                }
+            }
             when {
                 state.loading -> PdpLoading()
                 state.error != null -> PdpError(state.error.orEmpty()) { vm.load(productId, initialVariantId) }
@@ -287,7 +292,7 @@ fun ProductDetailScreen(
                     }
                     item(key = "actions") {
                         ActionRow(
-                            canPurchase = product.purchaseIssue(state.quantityInput, state.selectedVariantId) == null && vm.applicablePrice() != null,
+                            canPurchase = state.purchaseReady && product.purchaseIssue(state.quantityInput, state.selectedVariantId) == null && vm.applicablePrice() != null,
                             adding = state.addingToCart,
                             justAdded = state.justAdded,
                             onAddToCart = vm::addToCart,
@@ -314,7 +319,7 @@ fun ProductDetailScreen(
 
         // Sticky buy bar (desktop product-detail-page.tsx:1628-1668).
         AnimatedVisibility(
-            visible = showStickyBar && state.error == null && !state.loading,
+            visible = showStickyBar && state.purchaseReady,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -346,6 +351,8 @@ fun ProductDetailScreen(
 
 /** LazyColumn item index of the main Add/Buy row (sticky-bar threshold). */
 private const val ACTION_ITEM_INDEX = 2
+
+internal fun productShareText(name: String, listingUrl: String): String = "$name\n$listingUrl"
 
 /** Deep link the SPA consumes on boot — ?page=product-detail&productId=<id>. */
 private fun productUrl(productId: String, serverUrl: String, context: android.content.Context): String {

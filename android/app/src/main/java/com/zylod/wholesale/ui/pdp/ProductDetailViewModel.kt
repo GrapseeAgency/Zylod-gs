@@ -58,6 +58,8 @@ data class PdpUiState(
     val loading: Boolean = true,
     val error: String? = null,
     val serverUrl: String = "",
+    val staleListing: Boolean = false,
+    val checkingListing: Boolean = false,
     val product: ProductDetailDto? = null,
     val specifications: Map<String, String> = emptyMap(),
     val quantityInput: String = "1",
@@ -89,7 +91,22 @@ data class PdpUiState(
     /** t209: guest tried to ask a question — one-shot sign-in nudge. */
     val qaNeedsLogin: Boolean = false,
 ) {
+    val purchaseReady: Boolean get() = product != null && !loading && !checkingListing && !staleListing && error == null
     val quantity: Double? get() = parseWholesaleQuantity(quantityInput)
+}
+
+/** Only a temporary failure can leave an existing draft on screen. A
+ * withdrawn/unavailable listing must lose its actions on both cold and warm opens. */
+private fun ProductDetailDto.matchesListingKey(key: String) = id == key || (!slug.isNullOrBlank() && slug == key)
+
+internal fun PdpUiState.refreshFailed(productId: String, status: Int?): PdpUiState {
+    val unavailable = status == 404 || status == 410
+    val temporary = status == null || status == 408 || status == 429 || status in 500..599
+    return if (!unavailable && temporary && product?.matchesListingKey(productId) == true) {
+        copy(loading = false, error = null, staleListing = true, checkingListing = false, qaLoading = false,
+            buyNowRequested = false, buyNowQuery = null)
+    } else PdpUiState(loading = false, authed = authed, qaLoading = false,
+        error = if (unavailable) "This listing is no longer available." else "Could not verify this listing. Check your connection and retry.")
 }
 
 class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
@@ -97,6 +114,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(PdpUiState())
     val state: StateFlow<PdpUiState> = _state
 
+    private var loadJob: kotlinx.coroutines.Job? = null
     private var api: ProductDetailApi? = null
     private var baseUrl: String? = null
 
@@ -106,8 +124,9 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun load(productId: String, initialVariantId: String? = null) {
+        loadJob?.cancel()
         if (productId.isBlank()) {
-            _state.update { it.copy(loading = false, error = "Product not found") }
+            _state.value = PdpUiState(loading = false, error = "Product not found")
             return
         }
         // t216: re-entering the PDP for the product ALREADY in the VM (Back
@@ -116,44 +135,38 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
         // screen behind a spinner on every return. A same-product reload now
         // refreshes silently and keeps the user's quantity/variant; a
         // DIFFERENT product (or the first load) keeps the honest spinner.
-        val alreadyLoaded = _state.value.product?.id == productId
-        _state.update {
-            it.copy(
+        val alreadyLoaded = _state.value.product?.matchesListingKey(productId) == true
+        _state.update { prior ->
+            val baseState = if (alreadyLoaded) prior else PdpUiState()
+            baseState.copy(
                 loading = !alreadyLoaded,
+                checkingListing = true,
                 error = null,
                 authed = SessionManager.token() != null,
                 qa = emptyList(),
                 qaLoading = true,
             )
         }
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             try {
                 val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
                 val client = client()
                 val productResponse = client.product(productId)
                 if (!productResponse.isSuccessful) {
-                    _state.update {
-                        // t216: a same-product SILENT refresh failure keeps the
-                        // cached product on screen (error only when nothing is
-                        // cached — otherwise one network blip on Back blanked
-                        // the whole PDP behind PdpError despite product!=null).
-                        it.copy(
-                            loading = false,
-                            error = if (alreadyLoaded) null else (if (productResponse.code() == 404) "Product not found" else "The server isn't responding. Check your connection and try again."),
-                        )
-                    }
+                    _state.update { it.refreshFailed(productId, productResponse.code()) }
                     return@launch
                 }
-                val body = productResponse.body()
-                val product: ProductDetailDto? = body?.takeIf { it.success }?.data
-                if (product == null) {
-                    _state.update { it.copy(loading = false, error = if (alreadyLoaded) null else "Product not found") }
+                val product = productResponse.body()?.takeIf { it.success }?.data
+                if (product == null || !product.matchesListingKey(productId)) {
+                    _state.update { it.refreshFailed(productId, 400) }
                     return@launch
                 }
                 _state.update {
                     it.copy(
                         loading = false,
                         serverUrl = base,
+                        staleListing = false,
+                        checkingListing = false,
                         product = product,
                         // t216: a same-product silent refresh must not reset
                         // the stepper/variant the user already chose (Back
@@ -171,12 +184,12 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 }
                 // Optional sub-fetch: specifications (mobile PDP L83-95).
                 try {
-                    val specResponse = client.specifications(productId)
+                    val specResponse = client.specifications(product.id)
                     val spec = specResponse.body()?.takeIf { it.success }?.data
                     _state.update { s ->
                         s.copy(specifications = flattenSpecifications(spec))
                     }
-                } catch (_: Exception) {
+                } catch (ce: CancellationException) { throw ce } catch (_: Exception) {
                     // specs optional
                 }
                 // t282 — THE recently-viewed recording (single fire — the
@@ -192,25 +205,25 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 // GET existed server-side all along). Failure degrades to the
                 // honest empty state, same policy as the specs sub-fetch.
                 try {
-                    val qaResponse = client.qa(productId)
+                    val qaResponse = client.qa(product.id)
                     val qa = qaResponse.body()?.takeIf { it.success }?.data
                     _state.update { s -> s.copy(qa = qa.orEmpty(), qaLoading = false) }
-                } catch (_: Exception) {
+                } catch (ce: CancellationException) { throw ce } catch (_: Exception) {
                     _state.update { s -> s.copy(qaLoading = false) }
                 }
                 if (SessionManager.token() != null) {
-                    checkWishlist(client, productId)
+                    checkWishlist(client, product.id)
                     // t282: the recently-viewed circuit — the web PDP's
                     // fire-and-forget POST (product-detail-page.tsx:316,
                     // mobile-product-detail-page.tsx:231). A failure never
                     // disturbs the product screen (the same best-effort
                     // policy as the specs/QA sub-fetches above).
-                    recordRecentlyViewed(productId)
+                    recordRecentlyViewed(product.id)
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = if (alreadyLoaded) null else "Can't reach Zylod servers") }
+                _state.update { it.refreshFailed(productId, null) }
             }
         }
     }
@@ -234,7 +247,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
             val response = ApiClient.wishlistApi(baseUrl ?: return).list(limit = 50)
             val wished = response.body()?.data?.any { it.productId == productId || it.product?.id == productId } ?: false
             _state.update { it.copy(wishlisted = wished) }
-        } catch (_: Exception) {
+        } catch (ce: CancellationException) { throw ce } catch (_: Exception) {
             // membership probe is best-effort
         }
     }
@@ -408,7 +421,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
     fun addToCart() {
         val state = _state.value
         val product = state.product ?: return
-        if (state.addingToCart) return
+        if (state.addingToCart || !state.purchaseReady) return
         val startToken = SessionManager.token()
         if (startToken == null) {
             _state.update { it.copy(cartNeedsLogin = true, toast = "Sign in to add products to your cart") }
@@ -528,6 +541,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
      */
     fun buyNow() {
         val state = _state.value
+        if (!state.purchaseReady) return
         val product = state.product ?: return
         if (SessionManager.token() == null) {
             _state.update { it.copy(cartNeedsLogin = true, toast = "Sign in required — You need a buyer account to place an order.") }
