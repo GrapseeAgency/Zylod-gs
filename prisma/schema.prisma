@@ -78,6 +78,7 @@ model users {
 
   // RFQ System
   rfqRequests rfqRequests[]
+  rfqFilingReceipts rfqFilingReceipts[]
 
   // Sample Orders
   sampleOrders sampleOrders[]
@@ -1431,6 +1432,7 @@ model rfqRequests {
   product products?   @relation(fields: [productId], references: [id], onDelete: SetNull)
   items   rfqItems[]
   quotes  rfqQuotes[]
+  filing  rfqFilingReceipts?
 
   @@index([buyerId])
   @@index([categorySlug])
@@ -1438,6 +1440,20 @@ model rfqRequests {
   @@index([deadline])
   @@index([productId])
   @@index([convertedOrderId])
+}
+
+// Only explicit keyed procurement submissions have a receipt. No old request
+// is content-matched or backfilled; removal of a request cannot reuse its key.
+model rfqFilingReceipts {
+  id          String @id @default(cuid())
+  rfqId       String? @unique
+  buyerId     String
+  requestKey  String
+  fingerprint String
+
+  rfq   rfqRequests? @relation(fields:[rfqId],references:[id],onDelete:SetNull)
+  buyer users @relation(fields:[buyerId],references:[id],onDelete:Cascade)
+  @@unique([buyerId, requestKey])
 }
 
 model rfqItems {

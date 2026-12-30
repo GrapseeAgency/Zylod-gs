@@ -9,7 +9,7 @@ export function isReviewedOrdinaryUnitPrice(value:unknown):value is number {
  * rounding rule. Compare original decimal digits to the lossless canonical
  * decimal of the parsed server number; decimal aliases/trailing zeros are
  * equivalent, hidden excess digits that Float drops are not. */
-function decimalIdentity(value:unknown):string|null {
+export function decimalIdentity(value:unknown):string|null {
   if(typeof value!=='number'&&typeof value!=='string')return null
   const m=/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value))
   if(!m)return null

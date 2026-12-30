@@ -1,4 +1,5 @@
-import { readPurchaseInputJson } from '@/lib/purchase-input-json'
+import {newRfqFilingRecord, previousRfqFiling, rfqFilingFingerprint, rfqFilingProof, validRfqFilingKey, type RfqFilingIntent} from '@/lib/rfq-filing-receipt'
+import { parsePurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactRfqGridToken } from '@/lib/rfq-negotiated-price'
 import { explicitRfqDeadlineCalendarValid } from '@/lib/explicit-calendar-date'
 import type { Prisma } from '@prisma/client'
@@ -6,7 +7,7 @@ import { buyerRfqHistoryPage, positivePageParam } from '@/lib/buyer-rfq-history'
 import { rfqFulfillmentLinks } from '@/lib/rfq-fulfillment-link'
 import { rfqSubmissionWindow } from '@/lib/rfq-submission-window'
 import { basketRequestSchema, createBasket, sourcingRequestSchema, createSourcingBasket, basketItemView, parseBasketOffer } from '@/lib/rfq-basket'
-import { checkoutTransaction } from '@/lib/checkout-write'
+import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { rfqErrorResponse } from '@/lib/rfq-write'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { rfqSku, parseRequestedSku, parseRfqOffer } from '@/lib/rfq-offer'
@@ -136,6 +137,8 @@ export async function GET(request: NextRequest) {
  */
 const productIdSchema = z.string().min(1).optional().nullable()
 export async function POST(request: NextRequest) {
+  let filing:RfqFilingIntent|null=null
+  let release:(()=>void)|undefined
   try {
     const auth = await authenticateRequest(request)
     if (!auth.authenticated || !auth.user) {
@@ -146,8 +149,17 @@ export async function POST(request: NextRequest) {
 
     const buyerId = auth.user.id
 
-    const submitted = await readPurchaseInputJson(request)
+    const raw=await request.text()
+    let submitted:ReturnType<typeof parsePurchaseInputJson>
+    try{submitted=parsePurchaseInputJson(raw)}catch{return NextResponse.json({error:'Enter a valid RFQ request.'},{status:400})}
     const body=submitted.body
+    const key=request.headers.get('Idempotency-Key')
+    if(key!==null&&!validRfqFilingKey(key))return NextResponse.json({error:'Use a valid sourcing request retry key.'},{status:400})
+    if(key){
+      filing={buyerId,key,fingerprint:rfqFilingFingerprint(raw,body)}
+      release=await acquireCheckoutKey('rfq-filing:'+buyerId,key)
+      const earlier=await previousRfqFiling(filing);if(earlier)return earlier
+    }
     if(body && Object.hasOwn(body,'sourcingLines')){
       const parsed=sourcingRequestSchema.safeParse(body)
       if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid sourcing basket'},{status:400})
@@ -157,16 +169,16 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({error:'Enter exact positive requesting quantities and bundle sizes with at most two decimal places.'},{status:400})
       // The parent and all its items are one atomic Prisma nested write; no
       // interactive transaction needs to time out around that single operation.
-      const rfq=await createSourcingBasket(db,buyerId,parsed.data)
-      return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)}},{status:201})
+      const rfq=await createSourcingBasket(db,buyerId,parsed.data,newRfqFilingRecord(filing))
+      return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)},...(filing?{filingReceipt:rfqFilingProof(rfq),replayed:false}:{})},{status:201})
     }
     if (body && Object.hasOwn(body,'basketLines')) {
       const parsed=basketRequestSchema.safeParse(body)
       if(!parsed.success)return NextResponse.json({error:parsed.error.issues[0]?.message||'Invalid basket request'},{status:400})
       if(parsed.data.basketLines.some((line,index)=>!exactRfqGridToken(submitted.rfqBasketQuantities[index]??line.quantity,line.quantity)))
         return NextResponse.json({error:'Enter exact positive basket quantities with at most two decimal places.'},{status:400})
-      const rfq=await checkoutTransaction(false,tx=>createBasket(tx,buyerId,parsed.data))
-      return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)}},{status:201})
+      const rfq=await checkoutTransaction(Boolean(filing),tx=>createBasket(tx,buyerId,parsed.data,newRfqFilingRecord(filing)))
+      return NextResponse.json({success:true,data:{...rfq,items:rfq.items.map(basketItemView)},...(filing?{filingReceipt:rfqFilingProof(rfq),replayed:false}:{})},{status:201})
     }
     const { title, description, categorySlug, quantity, unit, targetPrice, deliveryCity, deadline, items } = body
 
@@ -227,6 +239,7 @@ export async function POST(request: NextRequest) {
     const rfq = await db.rfqRequests.create({
       data: {
         buyerId,
+        ...newRfqFilingRecord(filing),
         title,
         description,
         categorySlug: categorySlug || null,
@@ -251,10 +264,13 @@ export async function POST(request: NextRequest) {
       include: { items: true },
     })
 
-    return NextResponse.json({ success: true, data: rfq }, { status: 201 })
+    return NextResponse.json({ success:true,data:rfq,...(filing?{filingReceipt:rfqFilingProof(rfq),replayed:false}:{}) }, { status:201 })
   } catch (error) {
+    if(filing&&(isCheckoutBusy(error)||(error&&typeof error==='object'&&'code'in error&&error.code==='P2002'))){
+      const earlier=await previousRfqFiling(filing);if(earlier)return earlier
+    }
     const known=rfqErrorResponse(error);if(known)return known
     console.error('RFQ POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
+  } finally {release?.()}
 }

@@ -1,3 +1,4 @@
+import type {newRfqFilingRecord} from './rfq-filing-receipt'
 import { stockSteps } from './rfq-stock'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -53,7 +54,7 @@ function catalogLine(product:LiveProduct|undefined,variantId:string|null){
   if(!sku)throw new RfqContractError('The catalog purchase unit is not available.')
   return {sku,product,variant:variant??null}
 }
-export async function createBasket(tx:Prisma.TransactionClient,buyerId:string,input:z.infer<typeof basketRequestSchema>){
+export async function createBasket(tx:Prisma.TransactionClient,buyerId:string,input:z.infer<typeof basketRequestSchema>,filing:ReturnType<typeof newRfqFilingRecord>={}){
   const products=await loadProducts(tx,input.basketLines.map(l=>l.productId))
   const seen=new Set<string>(),suppliers=new Set<string>()
   const items=input.basketLines.map(line=>{
@@ -65,12 +66,12 @@ export async function createBasket(tx:Prisma.TransactionClient,buyerId:string,in
     return {productName:sku.productName,quantity:line.quantity,unit:sku.unit,requestedSkuSnapshot:JSON.stringify(sku)}
   })
   if(suppliers.size!==1)throw new RfqContractError('A whole-basket award must use one supplier. Create a separate request for each supplier.',400)
-  return tx.rfqRequests.create({data:{buyerId,title:input.title,description:input.description,requestMode:'basket',
+  return tx.rfqRequests.create({data:{buyerId,...filing,title:input.title,description:input.description,requestMode:'basket',
     quantity:null,unit:'per-line',categorySlug:input.categorySlug,deliveryCity:input.deliveryCity,deadline:input.deadline?new Date(input.deadline):null,
     items:{create:items}},include:{items:true}})
 }
 
-export async function createSourcingBasket(tx:Prisma.TransactionClient,buyerId:string,input:z.infer<typeof sourcingRequestSchema>){
+export async function createSourcingBasket(tx:Prisma.TransactionClient,buyerId:string,input:z.infer<typeof sourcingRequestSchema>,filing:ReturnType<typeof newRfqFilingRecord>={}){
   const seen=new Set<string>()
   const items=input.sourcingLines.map(l=>{
     const baseUnit=l.baseUnit??l.unit,bundleSize=l.bundleSize??null
@@ -80,7 +81,7 @@ export async function createSourcingBasket(tx:Prisma.TransactionClient,buyerId:s
     return {productName:l.productName,specifications:l.specifications,quantity:l.quantity,unit:l.unit,
       requestedBaseUnit:baseUnit,requestedBundleSize:bundleSize}
   })
-  return tx.rfqRequests.create({data:{buyerId,title:input.title,description:input.description,requestMode:'sourcing-basket',
+  return tx.rfqRequests.create({data:{buyerId,...filing,title:input.title,description:input.description,requestMode:'sourcing-basket',
     quantity:null,unit:'per-line',categorySlug:input.categorySlug,deliveryCity:input.deliveryCity,deadline:input.deadline?new Date(input.deadline):null,
     items:{create:items}},include:{items:true}})
 }
