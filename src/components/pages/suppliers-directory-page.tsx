@@ -1,160 +1,91 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
-import { motion } from 'framer-motion'
+import { useEffect, useState } from 'react'
+import { ArrowLeft, Building2, ChevronRight, MapPin, Search, ShieldCheck, Star } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
-import { ArrowLeft, HelpCircle, Search, Star, ShieldCheck, AlertTriangle, Building2, ChevronRight } from 'lucide-react'
-import { PageLoader } from '@/components/ui/page-loader'
-interface SupplierRow {
-  id: string
-  companyName: string
-  ratingAvg: number | null
-  ratingCount?: number
-  verificationStatus: string
-  productCount?: number
-}
+import { useWebLocale } from '@/lib/web-locale'
+
+type Supplier = { id: string; companyName: string; city: string; district: string; productCount: number; rating: number | null; reviewCount: number }
+type Result = { items: Supplier[]; total: number; nextCursor: string | null }
+type Read = { key: string; data?: Result; error?: true }
+const btn = 'min-h-11 rounded-lg border border-border px-4 py-2 font-medium disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-primary'
 
 export function SuppliersDirectoryPage() {
   const { navigate, goBack } = useNavigationStore()
+  const { language, t } = useWebLocale()
   const [search, setSearch] = useState('')
-  const [suppliers, setSuppliers] = useState<SupplierRow[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
-
-  const load = useCallback(async (q: string) => {
-    setIsLoading(true)
-    setLoadError(null)
-    try {
-      const qs = q.trim() ? `&search=${encodeURIComponent(q.trim())}` : ''
-      const res = await fetch(`/api/suppliers?verificationStatus=approved&sort=rating&limit=30${qs}`)
-      const json = await res.json()
-      if (res.ok && json.success) {
-        setSuppliers(json.data)
-      } else {
-        setLoadError('Supplier directory is unavailable right now.')
-      }
-    } catch {
-      setLoadError('Network error. Please try again.')
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+  const [trail, setTrail] = useState<string[]>([''])
+  const [read, setRead] = useState<Read | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const q = search.trim(), after = trail.at(-1) || ''
+  const key = JSON.stringify([q, after, attempt])
+  const view = read?.key === key ? read : undefined
 
   useEffect(() => {
-    load('')
-  }, [load])
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q })
+        if (after) params.set('after', after)
+        const response = await fetch('/api/suppliers/directory?' + params, { signal: controller.signal, cache: 'no-store' })
+        const body = await response.json()
+        if (!response.ok || !body?.success || !Array.isArray(body.data?.items)) throw new Error()
+        if (!controller.signal.aborted) setRead({ key, data: body.data })
+      } catch { if (!controller.signal.aborted) setRead({ key, error: true }) }
+    }, q && !after ? 250 : 0)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [q, after, key])
 
-  // Debounced search
-  useEffect(() => {
-    if (!search.trim()) return
-    const t = setTimeout(() => load(search), 400)
-    return () => clearTimeout(t)
-  }, [search, load])
-
-  return (
-    <div className="min-h-screen bg-[#F8F9FA] dark:bg-gray-950 pb-[calc(64px+env(safe-area-inset-bottom)+24px)]">
-      {/* ─── Top Nav Bar ─── */}
-      <header className="md:hidden sticky top-0 z-40 bg-white dark:bg-gray-900 border-b border-[#E0E0E0] dark:border-gray-800 h-14 flex items-center justify-between px-4">
-        <button
-          onClick={goBack}
-          className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-          aria-label="Go back"
-        >
-          <ArrowLeft className="h-5 w-5 text-primary" />
-        </button>
-        <span className="text-lg font-bold text-primary">Zylod</span>
-        <button
-          onClick={() => navigate('help-center')}
-          className="p-2 -mr-2 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
-          aria-label="Help"
-        >
-          <HelpCircle className="h-5 w-5 text-[#6B7280] dark:text-gray-400" />
-        </button>
-      </header>
-
-      <div className="max-w-md mx-auto px-4 pt-4 space-y-4 md:max-w-2xl md:px-6 md:py-6">
-        <div className="text-center">
-          <h1 className="text-xl font-black text-[#1A1A1A] dark:text-white tracking-tight">Verified Suppliers</h1>
-          <p className="text-xs text-[#6B7280] dark:text-gray-400 mt-1">Trade-assured manufacturers ready for bulk orders.</p>
-        </div>
-
-        {/* ─── Search ─── */}
-        <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search suppliers..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full h-11 pl-10 pr-4 bg-white dark:bg-gray-900 border border-[#E0E0E0] dark:border-gray-800 rounded-xl text-sm text-[#1A1A1A] dark:text-white placeholder:text-[#9CA3AF] dark:text-gray-500 focus:outline-none focus:ring-2 focus:ring-[#C8102E]/20 focus:border-primary shadow-sm"
-          />
-        </div>
-
-        {/* ─── Loading / Error / Empty States ─── */}
-        {isLoading && (
-          <PageLoader label="Loading suppliers…" />
-        )}
-        {!isLoading && loadError && (
-          <div className="flex flex-col items-center gap-3 py-14">
-            <AlertTriangle className="w-8 h-8 text-primary" />
-            <p className="text-sm text-[#4B5563] dark:text-gray-300">{loadError}</p>
-          </div>
-        )}
-        {!isLoading && !loadError && suppliers.length === 0 && (
-          <div className="flex flex-col items-center gap-3 py-14 text-center">
-            <Building2 className="w-8 h-8 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-            <p className="text-sm text-[#6B7280] dark:text-gray-400 max-w-[260px]">
-              No verified suppliers match &ldquo;{search}&rdquo;.
-            </p>
-          </div>
-        )}
-
-        {/* ─── Supplier Cards ─── */}
-        <div className="space-y-3">
-          {suppliers.map((sup, idx) => (
-            <motion.div
-              key={sup.id}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: Math.min(idx * 0.04, 0.3) }}
-              onClick={() => navigate('seller-storefront', { supplierId: sup.id })}
-              className="bg-white dark:bg-gray-900 rounded-2xl border border-[#E0E0E0] dark:border-gray-800 p-4 flex items-center gap-3 shadow-sm hover:shadow-md transition-shadow cursor-pointer"
-            >
-              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#FFE4E6] to-[#FECDD3] flex items-center justify-center shrink-0">
-                <span className="text-sm font-black text-primary">
-                  {sup.companyName.slice(0, 2).toUpperCase()}
-                </span>
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <h3 className="font-bold text-sm text-[#1A1A1A] dark:text-white truncate">{sup.companyName}</h3>
-                  {sup.verificationStatus === 'approved' && (
-                    <ShieldCheck className="h-3.5 w-3.5 text-[#059669] shrink-0" />
-                  )}
-                </div>
-                <div className="flex items-center gap-3 mt-1 text-xs text-[#6B7280] dark:text-gray-400">
-                  {sup.ratingAvg !== null && sup.ratingAvg > 0 ? (
-                    <span className="flex items-center gap-1 font-semibold text-primary">
-                      <Star className="h-3 w-3 fill-[#C8102E]" />
-                      {sup.ratingAvg.toFixed(1)}
-                    </span>
-                  ) : (
-                    <span>New supplier</span>
-                  )}
-                  {typeof sup.productCount === 'number' && sup.productCount > 0 && (
-                    <span>{sup.productCount} products</span>
-                  )}
-                </div>
-              </div>
-
-              <ChevronRight className="h-4 w-4 text-gray-400 dark:text-gray-500 dark:text-gray-400 shrink-0" />
-            </motion.div>
-          ))}
-        </div>
+  const number = new Intl.NumberFormat(language === 'bn' ? 'bn-BD' : 'en-BD')
+  const setQuery = (value: string) => { setSearch(value); setTrail(['']) }
+  const data = view?.data
+  return <main className="mx-auto min-h-screen max-w-5xl px-4 pb-28 pt-5 sm:px-6 md:pt-10">
+    <button type="button" onClick={goBack} className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm text-muted-foreground"><ArrowLeft size={16}/>{t('Back')}</button>
+    <header className="max-w-2xl">
+      <h1 className="text-2xl font-bold tracking-tight md:text-3xl">{t('Verified suppliers')}</h1>
+      <p className="mt-2 text-sm text-muted-foreground">{t('Find an approved supplier by company or warehouse location. Open a storefront to check its published listings.')}</p>
+      <label className="mt-5 block text-sm font-semibold" htmlFor="verified-supplier-search">{t('Company, city or district')}</label>
+      <div className="relative mt-1.5">
+        <Search aria-hidden="true" className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground"/>
+        <input id="verified-supplier-search" type="search" maxLength={160} value={search} onChange={e=>setQuery(e.target.value)}
+          className="h-11 w-full rounded-lg border border-border bg-card pl-9 pr-3 text-sm focus-visible:ring-2 focus-visible:ring-primary"/>
       </div>
-    </div>
-  )
+    </header>
+    <section className="mt-6" aria-label={t('Supplier directory results')} aria-busy={!view}>
+      {!view && <p role="status" className="text-sm text-muted-foreground">{t('Loading suppliers…')}</p>}
+      {view?.error && <div role="alert" className="space-y-3 rounded-lg border p-4"><p>{t('Could not load the supplier directory.')}</p>
+        <button className={btn} onClick={()=>setAttempt(a=>a+1)}>{t('Try again')}</button></div>}
+      {data && <>
+        <div role="status" className="mb-3 flex flex-wrap justify-between gap-2 text-sm text-muted-foreground"><span>{t('Matching suppliers')}: {number.format(data.total)}</span><span>{t('Sorted by company name')}</span></div>
+        {data.items.length===0 && <div className="space-y-3 rounded-lg border p-5">
+          <p>{t(after?'No more suppliers at this position.':q?'No approved suppliers match this search.':'No approved suppliers are listed yet.')}</p>
+          {q && <button className={btn} onClick={()=>setQuery('')}>{t('Clear search')}</button>}
+        </div>}
+        <ul className="grid gap-3 md:grid-cols-2">{data.items.map(s => {
+          const params = new URLSearchParams({ page:'seller-storefront', supplierId:s.id })
+          const location = [...new Set([s.city,s.district].filter(Boolean))].join(', ')
+          return <li key={s.id}><a href={'/?'+params} onClick={e=>{
+            if (e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return
+            e.preventDefault(); navigate('seller-storefront',{supplierId:s.id})
+          }} className="flex h-full items-start gap-3 rounded-xl border bg-card p-4 hover:border-primary/50 focus-visible:outline-primary">
+            <Building2 aria-hidden="true" size={21} className="mt-0.5 shrink-0 text-primary"/>
+            <div className="min-w-0 flex-1">
+              <h2 className="flex items-start gap-2"><span className="break-words font-semibold">{s.companyName}</span><ShieldCheck aria-hidden="true" size={16} className="mt-1 shrink-0 text-emerald-600"/></h2>
+              {location && <p className="mt-1 flex items-start gap-1 break-words text-xs text-muted-foreground"><MapPin aria-hidden="true" size={13} className="shrink-0"/>{location}</p>}
+              <p className="mt-2 text-sm">{t('Published listings')}: {number.format(s.productCount)}</p>
+              <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">{s.rating===null?<span>{t('No recorded reviews')}</span>:<>
+                <Star aria-hidden="true" size={13}/><span>{number.format(Math.round(s.rating*10)/10)} / {number.format(5)} · {t('Reviews')}: {number.format(s.reviewCount)}</span></>}</p>
+            </div>
+            <ChevronRight aria-hidden="true" size={16} className="mt-1 shrink-0 text-muted-foreground"/>
+          </a></li>
+        })}</ul>
+      </>}
+      {(trail.length>1 || data?.nextCursor) && <nav aria-label={t('Supplier directory pages')} className="mt-5 flex flex-wrap items-center gap-2 text-sm">
+        <button className={btn} disabled={trail.length===1} onClick={()=>setTrail(old=>old.slice(0,-1))}>{t('Previous suppliers')}</button>
+        <span className="px-1">{t('Page')} {number.format(trail.length)}</span>
+        <button className={btn} disabled={!data?.nextCursor} onClick={()=>{if(data?.nextCursor)setTrail(old=>[...old,data.nextCursor!])}}>{t('Next suppliers')}</button>
+      </nav>}
+    </section>
+  </main>
 }
-
 export default SuppliersDirectoryPage
