@@ -5,7 +5,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { useWebLocale } from '@/lib/web-locale'
+import { walletAmount } from '@/lib/wallet-display'
+import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
+import { AccountGate } from '@/components/shared/account-gate'
 import {
   ArrowLeft, ArrowUpRight,
   CheckCircle2, AlertCircle, Loader2,
@@ -24,9 +27,14 @@ interface PayoutRow {
 }
 
 interface WithdrawData {
-  balance: number
-  onHold: number
-  available: number
+  balance: number | null
+  onHold: number | null
+  available: number | null
+  state: string
+  currency: string | null
+  recordedBalance: number | null
+  buyerHeld: number | null
+  supplierHeld: number | null
   payouts: PayoutRow[]
 }
 
@@ -38,10 +46,17 @@ const STATUS_STYLES: Record<string, { label: string; cls: string; icon: React.Co
 }
 
 export function WithdrawMoneyPage() {
+  const user=useAuthStore(s=>s.user),token=useAuthStore(s=>s.token)
+  if(!user?.id||!token)return <AccountGate title="Sign in to view withdrawals" message="Your withdrawal history and available wallet funds belong to your account." />
+  return <OwnedWithdrawals key={user.id+':'+user.userType} />
+}
+
+function OwnedWithdrawals() {
   const { goBack } = useNavigationStore()
   const { token } = useAuthStore()
   const sessionUser = useAuthStore((s) => s.user)
-  const { formatPrice } = useCurrencyStore()
+  const {language}=useWebLocale()
+  const formatPrice=(value:number|null|undefined,currency:string|null='BDT')=>walletAmount(value,currency,language)
 
   // Task 119: the rail is USER-TYPE AWARE — buyers withdraw from their
   // sourcing fund (/api/buyer/withdrawals, the Task 119 buyer rail with the
@@ -52,10 +67,10 @@ export function WithdrawMoneyPage() {
 
   const [data, setData] = useState<WithdrawData | null>(null)
   const [amount, setAmount] = useState('')
-  const [method, setMethod] = useState<'bank' | 'bKash' | 'Nagad' | 'Rocket'>('bank')
+  const [method, setMethod] = useState<'bank' | 'bKash' | 'Nagad' | 'Rocket' | 'Upay'>('bank')
   const [accountNumber, setAccountNumber] = useState('')
   const [holderName, setHolderName] = useState('')
-  const [bankName, setBankName] = useState('City Bank PLC')
+  const [bankName, setBankName] = useState('')
 
   const [loading, setLoading] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
@@ -69,9 +84,11 @@ export function WithdrawMoneyPage() {
         headers: { Authorization: `Bearer ${token}` },
       })
       const json = await res.json().catch(() => null)
-      if (res.ok && json?.success) setData(json.data)
-      else if (res.status === 401) setErrorMsg('Your session expired — sign in again to view your withdrawals.')
-      else if (json?.error) setErrorMsg(json.error)
+      if (res.ok && json?.success) { setData(json.data); return }
+      setData(null)
+      setErrorMsg(res.status===401?'Sign in again to view your withdrawal records.':json?.error||'Withdrawal records could not be loaded.')
+    } catch {
+      setData(null);setErrorMsg('Withdrawal records could not be loaded.')
     } finally {
       setInitialLoading(false)
     }
@@ -79,14 +96,17 @@ export function WithdrawMoneyPage() {
 
   useEffect(() => { load() }, [load])
 
-  const availableBalance = data?.available ?? 0
+  const availableBalance = data?.state==='recorded' && typeof data.available==='number' ? data.available : null
+  const parsedAmount=exactPurchaseQuantity(amount)
+  const fundsReason=data?.state==='incompatible'?'This wallet is not in BDT. Its balance cannot be withdrawn in taka here.':data?.state==='not_opened'?'No wallet is open for this account.':data?.state==='unavailable'?'These wallet records need reconciliation before withdrawal.':null
 
   const handleWithdraw = async (e: React.FormEvent) => {
     e.preventDefault()
-    const numeric = parseFloat(amount)
+    const numeric = parsedAmount
+    if(availableBalance===null){setErrorMsg(fundsReason||'Load available funds before submitting a request.');return}
 
-    if (isNaN(numeric) || numeric < 50) {
-      setErrorMsg('Minimum withdrawal threshold is ৳50')
+    if (numeric===null || numeric < 50) {
+      setErrorMsg('Enter at least ৳50 in whole poisha (at most two decimal places).')
       return
     }
     if (numeric > availableBalance) {
@@ -119,7 +139,7 @@ export function WithdrawMoneyPage() {
       })
 
       const json = await res.json()
-      if (res.ok && json.success) {
+      if (res.ok && json.success && json.data?.payoutId) {
         setSuccessMsg(json.message || `Withdrawal request for ৳${numeric.toLocaleString()} submitted — an admin verifies it before any money leaves.`)
         setAmount('')
         load()
@@ -127,7 +147,8 @@ export function WithdrawMoneyPage() {
         setErrorMsg(json.error || 'Withdrawal failed. Please check details.')
       }
     } catch {
-      setErrorMsg('Network error. Please try again.')
+      void load()
+      setErrorMsg('No receipt arrived. Your request may already be recorded. Refresh the request history before submitting again.')
     } finally {
       setLoading(false)
     }
@@ -153,15 +174,16 @@ export function WithdrawMoneyPage() {
             {initialLoading ? '…' : formatPrice(availableBalance)}
           </div>
           <div className="flex gap-4 pt-1 text-[11px] text-slate-600 dark:text-neutral-300 font-mono">
-            <span>Wallet {formatPrice(data?.balance ?? 0)}</span>
-            <span>· On hold {formatPrice(data?.onHold ?? 0)}</span>
+            <span>Recorded wallet {formatPrice(data?.recordedBalance,data?.currency)}</span>
+            <span>· BDT held across withdrawal requests {formatPrice(data?.onHold)}</span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-neutral-400 pt-1 flex items-start gap-1.5">
             <Lock className="h-3 w-3 shrink-0 mt-0.5" />
-            <span>Every request is held until an admin verifies the settlement — the same rule that protects buyer payments. Rejected requests release the hold instantly.</span>
+            <span>Pending and processing requests from either role reduce this wallet’s available BDT. A request is not a completed transfer.</span>
           </p>
         </div>
 
+        {fundsReason && <p role="status" className="text-sm">{fundsReason}</p>}
         <form onSubmit={handleWithdraw} className="space-y-4">
           {/* Amount */}
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-2">
@@ -171,7 +193,8 @@ export function WithdrawMoneyPage() {
               </label>
               <button
                 type="button"
-                onClick={() => setAmount(availableBalance.toString())}
+                disabled={availableBalance===null}
+                onClick={() => availableBalance!==null&&setAmount(availableBalance.toString())}
                 className="text-xs font-bold text-primary hover:underline"
               >
                 Withdraw Max
@@ -182,7 +205,7 @@ export function WithdrawMoneyPage() {
                 ৳
               </span>
               <Input
-                type="number"
+                aria-label="Payout amount in BDT" type="text" inputMode="decimal"
                 value={amount}
                 onChange={(e) => {
                   setAmount(e.target.value)
@@ -201,17 +224,19 @@ export function WithdrawMoneyPage() {
             </label>
             <div className="grid grid-cols-2 gap-2.5">
               {[
-                { id: 'bank', label: 'Commercial Bank', desc: 'BEFTN / RTGS corporate' },
-                { id: 'bKash', label: 'bKash Merchant', desc: 'Direct merchant wallet' },
-                { id: 'Nagad', label: 'Nagad Wallet', desc: 'Postal MFS payout' },
-                { id: 'Rocket', label: 'DBBL Rocket', desc: 'Dutch-Bangla MFS' },
+                { id: 'bank', label: 'Commercial Bank', desc: 'Bank transfer request' },
+                { id: 'bKash', label: 'bKash', desc: 'Mobile account' },
+                { id: 'Nagad', label: 'Nagad Wallet', desc: 'Mobile account' },
+                { id: 'Rocket', label: 'DBBL Rocket', desc: 'Mobile account' },
+                { id: 'Upay', label: 'Upay', desc: 'Mobile account' },
               ].map(({ id, label, desc }) => {
                 const isSelected = method === id
                 return (
                   <button
                     type="button"
+                    aria-pressed={isSelected}
                     key={id}
-                    onClick={() => setMethod(id as 'bank' | 'bKash' | 'Nagad' | 'Rocket')}
+                    onClick={() => setMethod(id as 'bank' | 'bKash' | 'Nagad' | 'Rocket' | 'Upay')}
                     className={`p-3.5 rounded-2xl border text-left space-y-1 transition-all ${
                       isSelected
                         ? 'border-primary bg-rose-50/60 dark:bg-rose-950/40 ring-2 ring-primary/20 shadow-xs'
@@ -230,17 +255,9 @@ export function WithdrawMoneyPage() {
               {method === 'bank' && (
                 <div>
                   <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">Bank Name</label>
-                  <select
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                    className="w-full h-11 rounded-2xl bg-slate-50 dark:bg-background border border-slate-200 dark:border-neutral-800 text-xs font-semibold px-3.5 text-slate-900 dark:text-neutral-100 focus:outline-none focus:border-primary"
-                  >
-                    <option value="City Bank PLC">City Bank PLC</option>
-                    <option value="BRAC Bank PLC">BRAC Bank PLC</option>
-                    <option value="Dutch-Bangla Bank (DBBL)">Dutch-Bangla Bank (DBBL)</option>
-                    <option value="Islami Bank Bangladesh PLC">Islami Bank Bangladesh PLC</option>
-                    <option value="Eastern Bank PLC (EBL)">Eastern Bank PLC (EBL)</option>
-                  </select>
+                  <Input aria-label="Destination bank" value={bankName} onChange={e=>setBankName(e.target.value)}
+                    autoComplete="off" maxLength={80} placeholder="Enter the bank for this destination"
+                    className="w-full h-11 rounded-2xl bg-slate-50 dark:bg-background text-xs" />
                 </div>
               )}
 
@@ -287,11 +304,11 @@ export function WithdrawMoneyPage() {
           {/* Submit */}
           <Button
             type="submit"
-            disabled={loading}
+            disabled={loading||availableBalance===null||parsedAmount===null||parsedAmount<50||parsedAmount>availableBalance}
             className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUpRight className="h-4 w-4" />}
-            {loading ? 'Submitting Request...' : `Request ৳${parseFloat(amount || '0').toLocaleString()} payout`}
+            {loading ? 'Submitting Request...' : (parsedAmount===null?'Submit withdrawal request':`Request ${formatPrice(parsedAmount)} payout`)}
           </Button>
         </form>
 
@@ -307,7 +324,7 @@ export function WithdrawMoneyPage() {
             </div>
           ) : !data || data.payouts.length === 0 ? (
             <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 py-3 text-center">
-              {isBuyer ? 'No withdrawal requests yet — the money in your wallet is all available.' : 'No payout requests yet — the money in your wallet is all available.'}
+              {isBuyer ? 'No buyer withdrawal requests in this history.' : 'No supplier payout requests in this history.'}
             </p>
           ) : (
             <div className="space-y-2 max-h-96 overflow-y-auto pr-1">

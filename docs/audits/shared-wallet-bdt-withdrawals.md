@@ -1,0 +1,7 @@
+# Withdrawal funds: one wallet, two possible roles
+
+Buyer and supplier withdrawals reserve money from one user's BDT wallet. The read APIs, request transaction and recorded-transfer completion now consider both pending/processing rails on that same account. A status change in one rail does not remove the other rail's hold. Malformed holds require reconciliation; a restored foreign wallet does not yield a BDT available amount. An empty or unavailable amount is not a balance of zero.
+
+Operator completion still requires the existing externally completed transfer evidence and consumes no provider. If currency or total reservations conflict, no new evidence reference, cash posting, claim decision or notice commits. On legitimate completion, the exact outgoing ledger row retains the existing payout.id link. Rejecting a request still frees only its hold; the underlying transfer decision is unchanged.
+
+The withdrawal page, balance overview and wallet credit page render the actual currency independently of catalog display preferences. The BDT withdrawal form blocks incompatible balances; past requests remain viewable. The fixture made real buyer and seller withdrawal filings on one wallet, refused encroachment on the sibling hold, and checked both operator postings and idempotent terminal refusals. Actual Chromium at 320/360/768/1280 checked the available amount, Bengali exact input/keyboard Max, visible foreign currency and separate BDT holds. No live transfer, account or provider was involved.

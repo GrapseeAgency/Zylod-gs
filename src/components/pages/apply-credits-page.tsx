@@ -3,17 +3,18 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { walletAmount } from '@/lib/wallet-display'
+import { useWebLocale } from '@/lib/web-locale'
 import { X, CreditCard, Wallet, Info, RefreshCw, AlertTriangle } from 'lucide-react'
 
 interface WalletBalance {
-  availableBalance: number
+  availableBalance: number | null
   currency: string
 }
 
 export function ApplyCreditsPage() {
   const { navigate, goBack } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
+  const {language}=useWebLocale()
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -107,9 +108,9 @@ export function ApplyCreditsPage() {
                 <span>Available Wallet Balance</span>
               </div>
               <div className="text-2xl font-black">
-                {formatPrice(balance.availableBalance)}
+                {walletAmount(balance.availableBalance,balance.currency,language)}
               </div>
-              <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium capitalize">Currency: {balance.currency || '--'}</p>
+              <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium capitalize">Ledger currency: {balance.currency || 'Not recorded'}{balance.availableBalance===null?' · No verified BDT amount is available.':''}</p>
             </div>
 
             {/* Honest availability notice */}

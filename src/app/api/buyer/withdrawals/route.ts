@@ -1,3 +1,5 @@
+import { accountWithdrawalHolds } from '@/lib/account-wallet-holds'
+import { withdrawalProjection, reviewedWithdrawalFunds, WithdrawalFundsConflict } from '@/lib/account-withdrawal-availability'
 import { PayoutConflict } from '@/lib/payouts'
 import { maskAccount } from '@/lib/financial-audit'
 import { NextRequest, NextResponse } from 'next/server'
@@ -42,10 +44,6 @@ import { buyerWithdrawSchema, normalizePayoutMethod } from '@/lib/payouts'
  * GET /api/wallet/withdraw.
  */
 
-function holdsOn(pendingRows: { amount: number }[]): number {
-  return pendingRows.reduce((s, r) => s + r.amount, 0)
-}
-
 export async function POST(request: NextRequest) {
   // 1) Buyer auth first — 401 before anything else.
   const auth = await requireUserType(request, ['buyer'])
@@ -78,12 +76,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 5) Holds math — the request-time hold, honestly computed.
-    const openRows = await tx.buyerPayouts.findMany({
-      where: { userId: userId, status: { in: ['pending', 'processing'] } },
-      select: { amount: true },
-    })
-    const onHold = holdsOn(openRows)
-    const available = wallet.balance - onHold
+    const {onHold,available}=await reviewedWithdrawalFunds(tx,userId,wallet)
     if (d.amount > available) {
       throw new PayoutConflict('Withdrawal exceeds available balance after existing holds',400)
     }
@@ -133,13 +126,14 @@ export async function POST(request: NextRequest) {
           payoutId: payout.id,
           amount: payout.amount,
           status: payout.status,
-          onHoldAfter: onHold + payout.amount,
-          availableAfter: available - payout.amount,
+          onHoldAfter: (Math.round(onHold*100)+Math.round(payout.amount*100))/100,
+          availableAfter: (Math.round(available*100)-Math.round(payout.amount*100))/100,
         },
       },
       { status: 201 }
     )
   } catch (error) {
+    if (error instanceof WithdrawalFundsConflict) return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     if (error instanceof PayoutConflict) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('Buyer withdrawal request error:', error)
     return NextResponse.json({ error: 'Failed to submit withdrawal request' }, { status: 500 })
@@ -156,23 +150,19 @@ export async function GET(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const [wallet, rows, holds] = await Promise.all([
-      db.wallets.findFirst({ where: { userId: auth.user.id }, select: { balance: true } }),
+    const userId=auth.user.id
+    const [funds, rows] = await Promise.all([
+      db.$transaction(async tx=>withdrawalProjection(await tx.wallets.findUnique({where:{userId},select:{currency:true,balance:true}}),await accountWithdrawalHolds(tx,userId))),
       db.buyerPayouts.findMany({
         where: { userId: auth.user.id },
         orderBy: [{ createdAt: 'desc' }],
         take: 100,
       }),
-      db.buyerPayouts.aggregate({where:{userId:auth.user.id,status:{in:['pending','processing']}},_sum:{amount:true}}),
     ])
-    const onHold = Math.round((holds._sum.amount??0)*100)/100
-    const balance = wallet?.balance ?? 0
     return NextResponse.json({
       success: true,
       data: {
-        balance,
-        onHold,
-        available: Math.max(0,Math.round((balance-onHold)*100)/100),
+        ...funds,
         payouts: rows.map((r) => ({
           id: r.id,
           amount: r.amount,

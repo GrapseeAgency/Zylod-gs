@@ -1,3 +1,4 @@
+import { postBdtWithdrawal, WithdrawalFundsConflict } from '@/lib/account-withdrawal-availability'
 import { recordExternalTransfer, validateExternalTransfer, TransferEvidenceConflict, shapeTransferEvidence } from '@/lib/outbound-transfers'
 import { PayoutConflict, assertUniquePayoutReference } from '@/lib/payouts'
 import { NextRequest, NextResponse } from 'next/server'
@@ -75,9 +76,7 @@ export async function PATCH(
       const referenceKey = await assertUniquePayoutReference(tx, reference!, payout.method)
       const evidence = await recordExternalTransfer(tx, {rail:'seller_payout', ledgerEntryId:payout.id, beneficiaryUserId:profile.userId,
         amount:payout.amount, method:payout.method, reference:reference!, referenceKey, evidence:transferEvidence!, settledAt, actorId:auth.user!.id})
-      const debited = await tx.wallets.updateMany({ where: { id: wallet.id, balance: { gte: payout.amount } }, data: { balance: { decrement: payout.amount } } })
-      if (debited.count !== 1) throw new PayoutConflict('Wallet balance changed; recheck available funds')
-      const newBalance = (await tx.wallets.findUniqueOrThrow({where:{id:wallet.id},select:{balance:true}})).balance
+      const newBalance=await postBdtWithdrawal(tx,wallet,payout.amount)
       await tx.walletTransactions.create({
         data: {
           walletId: wallet.id,
@@ -127,6 +126,7 @@ export async function PATCH(
     })
     return NextResponse.json({ success: true, data: { ...shapeAdminPayout(payout, undefined), transferEvidence: shapeTransferEvidence("evidence" in result ? result.evidence : null) }, message: action === 'complete' ? 'External payout recorded — wallet debited against operator-attested evidence' : 'Payout rejected — the hold is freed, no money moved' })
   } catch (error) {
+    if (error instanceof WithdrawalFundsConflict) return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     if (error instanceof PayoutConflict || error instanceof TransferEvidenceConflict) return NextResponse.json({error:error.message},{status:error.status})
     console.error('Admin payout decision error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

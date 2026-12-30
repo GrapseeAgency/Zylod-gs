@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
 import { AccountGate } from '@/components/shared/account-gate'
-import { useCurrencyStore } from '@/store/currency-store'
+import { walletAmount } from '@/lib/wallet-display'
+import { useWebLocale } from '@/lib/web-locale'
 import {
   ArrowLeft, Wallet, ShieldCheck,
   ArrowDownLeft, ArrowUpRight, TrendingUp,
@@ -17,10 +18,11 @@ import {
 export function BalanceOverviewPage() {
   const { goBack, navigate } = useNavigationStore()
   const { token, isAuthenticated } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
+  const {language}=useWebLocale()
 
   const [data, setData] = useState<{
-    availableBalance: number
+    availableBalance: number | null
+    currency: string | null
     totalInflow: number
     totalOutflow: number
     totalDeposits: number
@@ -29,7 +31,8 @@ export function BalanceOverviewPage() {
     totalRefunds: number
     totalCashback: number
   }>({
-    availableBalance: 0,
+    availableBalance: null,
+    currency: null,
     totalInflow: 0,
     totalOutflow: 0,
     totalDeposits: 0,
@@ -39,6 +42,7 @@ export function BalanceOverviewPage() {
     totalCashback: 0,
   })
 
+  const formatPrice=(value:number|null)=>walletAmount(value,data.currency,language)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [sessionExpired, setSessionExpired] = useState(false)
@@ -140,7 +144,7 @@ export function BalanceOverviewPage() {
           </div>
           <div className="flex items-center gap-2 pt-2 border-t border-black/10 dark:border-white/10 text-xs text-slate-600 dark:text-neutral-300">
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            <span>Figures come from your real wallet record and transaction history</span>
+            <span>{data.availableBalance===null?'No BDT amount is available for withdrawal from these records.':'After all open buyer and supplier withdrawal holds.'}</span>
           </div>
         </div>
 
@@ -155,7 +159,7 @@ export function BalanceOverviewPage() {
             <span className="text-base md:text-lg font-black text-slate-900 dark:text-neutral-100 block font-mono">
               {formatPrice(data.availableBalance)}
             </span>
-            <span className="text-[10px] text-emerald-600 font-bold block">Ready for instant payout</span>
+            <span className="text-[10px] text-emerald-600 font-bold block">Available after withdrawal holds</span>
           </div>
 
           <div className="bg-white dark:bg-gray-900 rounded-3xl p-4 md:p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-1">

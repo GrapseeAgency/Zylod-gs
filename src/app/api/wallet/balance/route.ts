@@ -1,4 +1,5 @@
-import { pendingBuyerHold } from '@/lib/payouts'
+import { accountWithdrawalHolds } from '@/lib/account-wallet-holds'
+import { withdrawalProjection } from '@/lib/account-withdrawal-availability'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -12,10 +13,12 @@ export async function GET(request: NextRequest) {
   try {
     const userId = auth.user.id
 
-    const wallet = await db.wallets.upsert({where:{userId},update:{},create:{userId,balance:0,currency:'BDT'}})
+    const {wallet,funds}=await db.$transaction(async tx=>{
+      const wallet=await tx.wallets.upsert({where:{userId},update:{},create:{userId,balance:0,currency:'BDT'}})
+      return {wallet,funds:withdrawalProjection(wallet,await accountWithdrawalHolds(tx,userId))}
+    })
     const profile = auth.user.userType === 'supplier' ? await db.supplierProfiles.findUnique({where:{userId},select:{id:true}}) : null
     const scope = profile ? {supplierId:profile.id} : {buyerId:userId}
-    const held = profile ? (await db.sellerPayouts.aggregate({where:{supplierId:profile.id,status:{in:['pending','processing']}},_sum:{amount:true}}))._sum.amount??0 : await pendingBuyerHold(db,userId)
     // Escrow Breakdown
     const heldEscrow = await db.escrowAccounts.aggregate({
       where: { ...scope, status: 'held' },
@@ -57,9 +60,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        availableBalance: Math.max(0, Math.round((wallet.balance-held)*100)/100),
+        availableBalance: funds.available,
+        withdrawalState: funds.state,
         ledgerBalance: wallet.balance,
-        reservedForWithdrawal: held,
+        reservedForWithdrawal: funds.onHold,
         currency: wallet.currency,
         heldInEscrow: heldEscrow._sum.amount || 0,
         releasedEscrow: releasedEscrow._sum.amount || 0,
