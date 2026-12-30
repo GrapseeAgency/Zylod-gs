@@ -1,6 +1,11 @@
 package com.zylod.wholesale.ui.screens
 
 import androidx.compose.runtime.Composable
+import com.zylod.wholesale.ui.legal.MarketPolicyRoute
+import com.zylod.wholesale.ui.legal.MarketplacePolicyScreen
+import com.zylod.wholesale.ui.finance.RouteQueryHelper
+import com.zylod.wholesale.ui.finance.paymentMethodIdFromQuery
+import com.zylod.wholesale.data.session.SessionManager
 import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
@@ -50,5 +55,7 @@ fun PaymentMethodsDetailScreen(
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
-    SharedPaymentMethodsDetailScreen(pageId = "payment-methods-detail", onBack = onBack, openPage = openPage, query = query)
+    if(RouteQueryHelper.queryParam(query,"mode")=="policy"||(SessionManager.token()==null&&paymentMethodIdFromQuery(query)==null))
+        MarketplacePolicyScreen(MarketPolicyRoute.PAYMENT_DETAIL,onBack,openPage)
+    else SharedPaymentMethodsDetailScreen(pageId = "payment-methods-detail", onBack = onBack, openPage = openPage, query = query)
 }

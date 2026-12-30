@@ -165,6 +165,9 @@ fun ProductSpecificationsScreen(onBack: (() -> Unit)?, openPage: (String, String
                                         "expired" -> zText("মেয়াদ শেষ","Expired")
                                         "expiring_soon" -> zText("শিগগির মেয়াদ শেষ","Expiry approaching")
                                         "active" -> zText("নথিতে মেয়াদ শেষ দেখানো হয়নি","Not marked expired")
+                                        "not_yet_issued" -> zText("নথির প্রদানের তারিখ ভবিষ্যতে","Recorded issue date is in the future")
+                                        "no_expiry_recorded" -> zText("মেয়াদের তারিখ নথিভুক্ত নেই","No expiry recorded")
+                                        "inconsistent_dates" -> zText("নথির তারিখে অসঙ্গতি","Inconsistent recorded dates")
                                         else -> zText("মেয়াদের অবস্থা অজানা","Expiry status unknown")
                                     })
                                 }
