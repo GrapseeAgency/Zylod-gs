@@ -1022,10 +1022,10 @@ function OrderDetailBody({pageParams}:{pageParams:Record<string,string>}) {
                 Payment Verification Rules
               </button>
               <button
-                onClick={() => navigate('buyer-protection-policy')}
-                className="hover:text-red-600 hover:underline"
+                onClick={() => navigate('buyer-protection-policy', isBuyerOwner ? { orderId: order.id } : {})}
+                className="min-h-11 px-1 hover:text-red-600 hover:underline"
               >
-                Buyer Protection Policy
+                {language === 'bn' ? 'অর্ডার সংক্রান্ত সাহায্য' : 'Order help and buyer protection'}
               </button>
             </div>
           </div>

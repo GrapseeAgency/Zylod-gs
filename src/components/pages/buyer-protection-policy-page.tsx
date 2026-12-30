@@ -1,109 +1,47 @@
 'use client'
 
-import { useState } from 'react'
-import { motion } from 'framer-motion'
+import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
-import {
-  ArrowLeft, ShieldCheck, CheckCircle2, Clock,
-  RefreshCw, DollarSign, ChevronRight, HelpCircle
-} from 'lucide-react'
+import { useAuthStore } from '@/store/auth-store'
+import { useWebLocale } from '@/lib/web-locale'
 
+const card = 'min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-6 space-y-3'
+const control = 'inline-flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-left text-sm font-medium hover:bg-muted'
+
+/** Help is navigation to real order records, not an insurance or refund offer. */
 export function BuyerProtectionPolicyPage() {
-  const { navigate, goBack } = useNavigationStore()
-
-  const protections = [
-    {
-      title: 'Report Delivery Problems',
-      desc: 'If products arrive broken, non-functional, or damaged in courier transit, report it with photos/video and your order number — the Zylod team reviews every case with the supplier.',
-      icon: DollarSign,
-    },
-    {
-      title: 'Specification Mismatch Guarantee',
-      desc: 'If the delivered product does not match the listed material, grade, wattage, or technical parameters, you are entitled to a full refund.',
-      icon: CheckCircle2,
-    },
-    {
-      title: '48-Hour Inspection Window',
-      desc: 'Every order gives you 48 hours after delivery to inspect carton counts and product build quality before payment is released.',
-      icon: Clock,
-    },
-    {
-      title: 'Guaranteed Dispatch Timeframes',
-      desc: 'If a seller fails to ship goods within the committed SLA timeframe, you can cancel the order for an instant 100% wallet/bKash refund.',
-      icon: RefreshCw,
-    },
-  ]
-
-  return (
-    <div className="flex flex-col min-h-screen bg-background">
-      <div className="sticky top-0 z-20 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 py-3.5 flex items-center justify-between shadow-sm md:hidden">
-        <div className="flex items-center gap-3">
-          <button onClick={goBack} className="p-1.5 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition">
-            <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-          </button>
-          <span className="font-bold text-gray-900 dark:text-gray-100 text-base">Buyer Protection Policy</span>
-        </div>
+  const { currentPage, pageParams, navigate, goBack } = useNavigationStore()
+  const signedIn = useAuthStore(s => !!s.user?.id && s.isAuthenticated)
+  const { language } = useWebLocale()
+  const pick = (english: string, bangla: string) => language === 'bn' ? bangla : english
+  const orderId = signedIn ? pageParams?.orderId : undefined
+  const inspectionEntry = currentPage === 'quality-check' || currentPage === 'quality-guarantee'
+  const openOrder = () => orderId ? navigate('order-detail', {orderId}) : navigate('orders')
+  const link = (label: string, press: () => void) => <button className={control} onClick={press}>{label}<ChevronRight size={16} aria-hidden="true"/></button>
+  return <main lang={language} className="mx-auto w-full min-w-0 max-w-3xl space-y-4 px-4 py-5 pb-24 sm:px-6">
+    <header className="flex items-center gap-3"><button className={control} onClick={goBack} aria-label={pick('Back','পেছনে যান')}><ArrowLeft size={18} aria-hidden="true"/></button>
+      <h1 className="text-2xl font-semibold">{inspectionEntry ? pick('Order inspections','অর্ডার পরিদর্শন') : pick('Order help and buyer protection','অর্ডার সংক্রান্ত সাহায্য')}</h1>
+    </header>
+    <section className={card}>
+      <h2 className="text-lg font-semibold">{inspectionEntry ? pick('Inspect a shipment','চালান পরিদর্শন') : pick('Find help for an order','অর্ডারের জন্য সাহায্য নিন')}</h2>
+      <p className="text-sm leading-relaxed">{inspectionEntry ? pick('Open an order and use its inspection section to request a check or read a recorded report. A request alone is not a completed inspection.','অর্ডার খুলে পরিদর্শন বিভাগ থেকে অনুরোধ করুন বা নথিভুক্ত প্রতিবেদন দেখুন। শুধু অনুরোধ করলেই পরিদর্শন সম্পন্ন হয় না।') : pick('Open the order to review its shipments, report a problem, or see inspection and return records.','চালানের তথ্য দেখতে, সমস্যা জানাতে বা পরিদর্শন ও ফেরতের নথি দেখতে অর্ডারটি খুলুন।')}</p>
+      <div className="flex flex-wrap gap-2">
+        {link(orderId ? pick('Open this order','এই অর্ডার খুলুন') : pick('Choose an order','অর্ডার বেছে নিন'), openOrder)}
+        {orderId && link(pick('View returns for this order','এই অর্ডারের ফেরতের নথি দেখুন'), () => navigate('return-detail',{orderId}))}
+        {orderId && link(pick('Report a problem with this order','এই অর্ডারের সমস্যা জানান'), () => navigate('raise-complaint',{orderId}))}
       </div>
-
-      <div className="flex-1 px-4 py-6 md:px-6 md:py-8 space-y-6 max-w-3xl mx-auto w-full pb-24 md:pb-8 lg:max-w-4xl">
-        {/* Banner */}
-        <div className="bg-gradient-to-r from-red-600 to-rose-600 text-white rounded-3xl p-6 shadow-md space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-red-200 uppercase tracking-wide">
-            <ShieldCheck className="w-4 h-4 text-white" />
-            Guaranteed Wholesale Safety
-          </div>
-          <h1 className="text-lg sm:text-xl md:text-2xl font-bold">Buyer Protection Policy</h1>
-          <p className="text-xs text-red-100 leading-relaxed">
-            Zylod does not hold funds in escrow. Our commitment: honest order status you can check at any time, payments verified before the supplier ships, and a human review of every reported problem.
-          </p>
-        </div>
-
-        {/* Protections List */}
-        <div className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0">
-          {protections.map((p, idx) => {
-            const Icon = p.icon
-            return (
-              <motion.div
-                key={p.title}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: idx * 0.04 }}
-                className="bg-white dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm flex items-start gap-4"
-              >
-                <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0 mt-0.5">
-                  <Icon className="w-5 h-5" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">{p.title}</h3>
-                  <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed">{p.desc}</p>
-                </div>
-              </motion.div>
-            )
-          })}
-        </div>
-
-        {/* CTA */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-100 dark:border-gray-800 shadow-sm text-center space-y-2">
-          <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">Have an active order with an issue?</h3>
-          <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">You can open an official support ticket or check dispute guidelines.</p>
-          <div className="flex justify-center gap-2 pt-2">
-            <button
-              onClick={() => navigate('submit-ticket')}
-              className="px-4 py-2 bg-red-600 text-white rounded-xl text-xs font-bold shadow hover:bg-red-700 transition"
-            >
-              Open Ticket
-            </button>
-            <button
-              onClick={() => navigate('dispute-resolution-guide')}
-              className="px-4 py-2 bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-300 rounded-xl text-xs font-bold hover:bg-gray-200 transition"
-            >
-              Dispute Guidelines
-            </button>
-          </div>
-        </div>
+    </section>
+    <section className={card}>
+      <h2 className="text-lg font-semibold">{pick('Returns and refunds','পণ্য ও অর্থ ফেরত')}</h2>
+      <p className="text-sm leading-relaxed">{pick('Filing a request does not record a refund. Check the return record for the decision and any recorded transfer amount and reference.','অনুরোধ জমা দিলেই অর্থ ফেরতের লেনদেন নথিভুক্ত হয় না। সিদ্ধান্ত এবং নথিভুক্ত লেনদেনের পরিমাণ ও রেফারেন্স ফেরতের নথিতে দেখুন।')}</p>
+      <div className="flex flex-wrap gap-2">{link(pick('Read the return policy','পণ্য ফেরত নীতি পড়ুন'),()=>navigate('return-policy'))}{link(pick('Read the refund policy','অর্থ ফেরত নীতি পড়ুন'),()=>navigate('refund-policy'))}</div>
+    </section>
+    <section className={card}><h2 className="text-lg font-semibold">{pick('Support','সহায়তা')}</h2>
+      <div className="flex flex-wrap gap-2">
+        {link(orderId ? pick('Support tickets for this order','এই অর্ডারের সহায়তা টিকিট') : pick('Help center','সহায়তা কেন্দ্র'),()=>orderId ? navigate('support-tickets',{relatedOrderId:orderId}) : navigate('help-center'))}
+        {orderId && link(pick('Open an order support ticket','অর্ডারের জন্য সহায়তা টিকিট খুলুন'),()=>navigate('submit-ticket',{orderId}))}
       </div>
-    </div>
-  )
+    </section>
+  </main>
 }
-
 export default BuyerProtectionPolicyPage
