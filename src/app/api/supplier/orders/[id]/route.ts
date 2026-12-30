@@ -1,3 +1,4 @@
+import { originalPickingIdentity, recordedOrderPickingIndex } from '@/lib/order-picking-identity'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { readNegotiatedOrderSource } from '@/lib/rfq-order-provenance'
 import { NextRequest, NextResponse } from 'next/server'
@@ -163,11 +164,12 @@ export async function GET(
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     }
 
+    const picking=recordedOrderPickingIndex(order.financialSnapshot)
     const bases = recordedOrderPurchaseBases(order.financialSnapshot)
     return NextResponse.json({
       success: true,
       data: { ...order, subOrders: subOrders.map(so => ({ ...so, items: so.items.map(item => ({
-        ...item, purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
+        ...item, pickingIdentity:originalPickingIdentity(picking,so,item), purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
       })) })), procurement:await readNegotiatedOrderSource(order,subOrders) }
     })
   } catch (error) {

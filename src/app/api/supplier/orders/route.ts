@@ -1,3 +1,4 @@
+import { originalPickingIdentity, recordedOrderPickingIndex } from '@/lib/order-picking-identity'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { supplierOrderHistoryPage } from '@/lib/supplier-order-history'
 import { orderPurchaseQuantitySummary } from '@/lib/order-purchase-quantity-summary'
@@ -69,18 +70,20 @@ export async function GET(request: NextRequest) {
       const subOrders = window.ids.flatMap(id => { const row = rowById.get(id); return row ? [row] : [] })
 
       const orders = subOrders.map((sub) => {
+        const picking=recordedOrderPickingIndex(sub.order.financialSnapshot)
         const bases = recordedOrderPurchaseBases(sub.order.financialSnapshot)
         const buyerName = sub.order.buyer?.buyerProfile?.fullName || 'Buyer'
         const buyerCompanyName = sub.order.buyer?.buyerProfile?.businessName || buyerName
-        const items = sub.items.map(i => ({
-          id: i.id,
-          purchaseBasis: purchaseBasisForOrderItem(bases, i.id, i.quantity),
-          name: i.product?.name || 'Product',
-          imageUrl: i.product?.thumbnailUrl || null,
-          quantity: i.quantity,
-          price: i.totalPrice,
-          unit: i.product?.unit || null,
-        }))
+        const items = sub.items.map(i => {
+          const identity=originalPickingIdentity(picking,sub,i)
+          const purchaseBasis=purchaseBasisForOrderItem(bases,i.id,i.quantity)
+          return {
+            id:i.id, pickingIdentity:identity, purchaseBasis,
+            name:identity?.productName || i.product?.name || 'Product',
+            imageUrl:i.product?.thumbnailUrl || null,
+            quantity:i.quantity, price:i.totalPrice, unit:purchaseBasis?.unit??null,
+          }
+        })
         return {
           id: sub.id,
           // t229: the fulfillment APIs (GET/PATCH /api/supplier/orders/[id]) resolve

@@ -1,6 +1,8 @@
 'use client'
 import {useReturnArchive} from '@/components/returns/use-return-archive'
 import {ReturnArchiveControls} from '@/components/returns/return-archive-controls'
+import {SellerPickingLabel} from '@/components/shared/seller-picking-label'
+import type {OrderPickingIdentity} from '@/lib/order-picking-identity'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 
@@ -77,7 +79,7 @@ interface SupplierOrderRow {
   buyerName: string;
   moqPackCount: number;
   totalAmount: number;
-  items: { id?:string; name: string; imageUrl: string | null; quantity: number; price: number; unit: string | null; purchaseBasis?: RecordedPurchaseBasis|null }[];
+  items: { id?:string; pickingIdentity?:OrderPickingIdentity|null; name: string; imageUrl: string | null; quantity: number; price: number; unit: string | null; purchaseBasis?: RecordedPurchaseBasis|null }[];
 }
 
 /** Real row shape of GET /api/seller/returns (Task 59-a). */
@@ -799,7 +801,8 @@ export function SellerOrderManagementPage() {
                       <p className="text-xs text-muted-foreground mt-1">{order.items?.length ?? 0} {t('order line(s)')}</p>
                       <ul className="text-xs text-muted-foreground space-y-1 mt-1">
                         {order.items?.slice(0,2).map((item,i)=><li key={item.id??i} className="break-words">
-                          {item.name} · {item.quantity} {recordedPurchaseBasisLabel(item.purchaseBasis)??t('Original purchasing unit not recorded')}
+                          {item.pickingIdentity?.productName??item.name} · {item.quantity} {recordedPurchaseBasisLabel(item.purchaseBasis)??t('Original purchasing unit not recorded')}
+                          <SellerPickingLabel identity={item.pickingIdentity}/>
                         </li>)}
                         {(order.items?.length??0)>2&&<li>{t('More order lines in details')}</li>}
                       </ul>
