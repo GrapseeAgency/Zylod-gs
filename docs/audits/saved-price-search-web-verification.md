@@ -12,3 +12,5 @@ Checked in Chromium at 320 CSS pixels against the actual saved-search handlers o
 No production searches, notifications, payments or supplier communications were used.
 
 A second signed-in Chromium check at 320 px used two matching listings: one at ৳1.75 per piece (MOQ 10), another at ৳15 per 50-piece pack (MOQ 5 packs). The result identified the former as the lowest *listed number*, displayed its unit and MOQ, and did not call it the cheapest unit price or the best order. Listings with different bases are not interchangeable quotations.
+
+The S72 consumer now expands real price groups for matching buying units instead of forcing the buyer to compare unlike packs. The same Chromium flow against real HTTP handlers added a second single-piece listing encoded with pack size 1 and a fourth legacy listing with an unknown basis. The first two piece listings formed one group (lowest ৳1.75/piece), the 50-piece pack formed a separate group (৳15/pack, MOQ 5 packs), and the unknown row was counted but not shown as comparable. The keyboard-opened group panel retained 320 px reflow.
