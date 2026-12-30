@@ -156,7 +156,7 @@ class WalletLedgerFlowDeviceTest{
             capture("106-02-issue");click("পরবর্তী ধাপ");shows("টিকিট পর্যালোচনা");shows("qa-b-SAME1234");shows("Disposable test narrative")
             capture("106-review-unsent")
             // Deliberately leave without sending a ticket or performing any financial transaction.
-            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("লেনদেন নিয়ে সমস্যা")
+            ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("লেনদেন নিয়ে সমস্যা");shows("Disposable test narrative")
             click("ফিরুন");shows("লেনদেনের বিস্তারিত");click("ফিরুন");shows("সকল জমা ও খরচ");shows("−৳৮.২৫")
         }
     }

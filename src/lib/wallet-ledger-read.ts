@@ -24,8 +24,13 @@ const noEvidence={basis:'wallet_record_only',paymentMethod:null as string|null,f
 export async function walletLedgerEvidence(t:walletTransactions,userId:string,currency:string){
   if(!t.relatedEntityId || !currency)return noEvidence
   if(t.type==='deposit' && t.amount>0){
-    const source=await db.walletTopups.findFirst({where:{id:t.relatedEntityId,userId,status:'credited',amount:t.amount,currency},select:{provider:true}})
-    return source?{...noEvidence,basis:'credited_topup',paymentMethod:source.provider}:noEvidence
+    // Manual verification writes the topup ID; the existing provider credit
+    // writer stores its verified gateway transaction reference instead.
+    // A gateway reference is unique only within a provider. Ambiguous
+    // historical matches cannot identify a method.
+    const matches=await db.walletTopups.findMany({where:{userId,status:'credited',amount:t.amount,currency,
+      OR:[{id:t.relatedEntityId},{gatewayTrxId:t.relatedEntityId,creditedAt:{not:null}}]},select:{provider:true},take:2})
+    return matches.length===1?{...noEvidence,basis:'credited_topup',paymentMethod:matches[0].provider}:noEvidence
   }
   if(t.type!=='withdrawal' || t.amount>=0 || currency!=='BDT')return noEvidence
   const transfers=await db.outboundTransferRecords.findMany({

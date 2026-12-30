@@ -18,11 +18,26 @@ internal class TransactionDetailViewModel(private val context:Context):ViewModel
     private var job:Job?=null
     private var owner:String?=null
     private var origin:String?=null
+    private var draftId:String?=null
+    private var draftToken:String?=null
+    private var draftOrigin:String?=null
+    private var issueText=""
+    fun issueFor(id:String):String=issueText.takeIf{
+        draftId==id && draftToken!=null && draftToken==SessionManager.token() && draftOrigin!=null && ServerConfig.cached(context)==draftOrigin
+    }.orEmpty()
+    fun editIssue(id:String,value:String):Boolean{
+        val row=mutable.value.row?:return false
+        if(!current(row,id) || value.length>2000)return false
+        draftId=id;draftToken=owner;draftOrigin=origin;issueText=value;return true
+    }
     fun current(d:WalletTransactionDetailDto,reference:String)=d.id==reference && d===mutable.value.row &&
         owner!=null && owner==SessionManager.token() && origin!=null && ServerConfig.cached(context)?.let{it==origin}!=false
     fun load(id:String){
         job?.cancel();owner=null;origin=null
         val token=SessionManager.token()
+        if(draftId!=id || draftToken!=token || draftOrigin!=ServerConfig.cached(context)){
+            draftId=null;draftToken=null;draftOrigin=null;issueText=""
+        }
         if(id.isBlank() || token==null){mutable.value=LedgerDetail(code=if(token==null)401 else 404);return}
         mutable.value=LedgerDetail(loading=true)
         job=viewModelScope.launch{

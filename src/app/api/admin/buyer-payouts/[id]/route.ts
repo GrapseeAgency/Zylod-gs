@@ -89,6 +89,7 @@ export async function PATCH(
         data: {
           walletId: walletNow.id,
           type: 'withdrawal',
+          relatedEntityId: payout.id,
           amount: -payout.amount,
           balanceAfter: newBalance,
           description: `Withdrawal settled (${payout.method}) · ref ${reference}${note ? ` · ${note}` : ''}`,

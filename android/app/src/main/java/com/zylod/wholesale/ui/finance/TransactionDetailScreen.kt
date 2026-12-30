@@ -26,7 +26,7 @@ import com.zylod.wholesale.ui.home.ZylodMark
     val l=statementLabels()
     var panel by rememberSaveable(id){mutableStateOf("detail")}
     LaunchedEffect(id,tick){vm.load(id)}
-    var note by remember(id,tick){mutableStateOf("")}
+    var note by remember(id,tick){mutableStateOf(vm.issueFor(id))}
     var invalid by remember(id,tick){mutableStateOf(false)}
     val row=state.row?.takeIf{vm.current(it,id)}
     val back:()->Unit={if(panel!="detail")panel="detail" else onBack?.invoke()}
@@ -41,7 +41,7 @@ import com.zylod.wholesale.ui.home.ZylodMark
                 "issue"->StatementButton(l.t("পরবর্তী ধাপ","Next step"),row!=null){
                     val selected=row
                     val key=if(selected!=null && vm.current(selected,id))WalletIssueHandoff.prepare(id,note,SessionManager.token(),com.zylod.wholesale.data.api.ServerConfig.cached(ctx))else null
-                    if(key==null)invalid=true else openPage("create-ticket","walletDraft="+key)
+                    if(key==null)invalid=true else openPage("submit-ticket","walletDraft="+key)
                 }
                 "reference"->StatementButton(l.t("ফিরে যান","Go back")){panel="detail"}
                 else->StatementButton(l.t("পেমেন্ট ইতিহাস","Payment history")){openPage("payment-history","")}
@@ -59,7 +59,7 @@ import com.zylod.wholesale.ui.home.ZylodMark
             }else if(panel=="issue"){
                 Text(l.t("লেনদেন নিয়ে সমস্যা","Problem with this entry"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                 StatementSection{CompactStatementFact(l.t("রেফারেন্স","Reference"),row.id!!);HorizontalDivider();CompactStatementFact(l.t("পথ","Next destination"),l.t("সহায়তা টিকিট ফর্ম","Support ticket form"))}
-                OutlinedTextField(value=note,onValueChange={if(it.length<=2000){note=it;invalid=false}},label={Text(l.t("সমস্যার বিবরণ","Problem description"))},isError=invalid,minLines=3,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(value=note,onValueChange={if(vm.editIssue(id,it)){note=it;invalid=false}},label={Text(l.t("সমস্যার বিবরণ","Problem description"))},isError=invalid,minLines=3,modifier=Modifier.fillMaxWidth())
                 if(invalid)Text(l.t("২০–২০০০ অক্ষরে সমস্যাটি লিখুন।","Describe the issue in 20–2000 characters."),color=MaterialTheme.colorScheme.error)
                 StatementNotice(l.t("এই ফর্মে নিরাপদ সংযুক্তি পাঠানোর ব্যবস্থা নেই। পিন, ব্যাংক নম্বর বা পরিচয়পত্র দেবেন না।","Secure attachments are unavailable here. Do not include a PIN, bank number or identity document."))
                 StatementNotice(l.t("পরের ধাপে খসড়া পর্যালোচনা করুন। নিজে জমা না দেওয়া পর্যন্ত টিকিট তৈরি হয় না।","Review the draft next. No ticket is created unless you submit it."))
