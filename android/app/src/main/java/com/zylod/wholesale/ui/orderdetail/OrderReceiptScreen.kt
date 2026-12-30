@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import com.zylod.wholesale.ui.icons.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +41,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zylod.wholesale.data.api.ApiClient
 import com.zylod.wholesale.data.api.OrderDetailReceipt
 import com.zylod.wholesale.data.api.ServerConfig
-import com.zylod.wholesale.ui.wallet.formatBdt
+import com.zylod.wholesale.data.api.OrderDetailOrder
 import com.zylod.wholesale.ui.logistics.orderIdFromQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +62,7 @@ data class OrderReceiptUiState(
     val needsAuth: Boolean = false,
     val error: String? = null,
     val receipt: OrderDetailReceipt? = null,
+    val order: OrderDetailOrder? = null,
 )
 
 class OrderReceiptViewModel(private val appContext: Context) : ViewModel() {
@@ -76,11 +76,12 @@ class OrderReceiptViewModel(private val appContext: Context) : ViewModel() {
             _state.update { it.copy(loading = false, hasOrderId = false) }
             return
         }
-        _state.update { it.copy(loading = true, hasOrderId = true, error = null, needsAuth = false) }
+        _state.value = OrderReceiptUiState(loading = true, hasOrderId = true)
         viewModelScope.launch {
             try {
                 val base = ServerConfig.resolve(appContext)
-                val response = ApiClient.orderDetailApi(base).receipt(orderId)
+                val api = ApiClient.orderDetailApi(base)
+                val response = api.receipt(orderId)
                 if (response.code() == 401 || response.code() == 403) {
                     _state.update { it.copy(loading = false, needsAuth = true) }
                     return@launch
@@ -97,6 +98,15 @@ class OrderReceiptViewModel(private val appContext: Context) : ViewModel() {
                     return@launch
                 }
                 _state.update { it.copy(loading = false, receipt = data) }
+                // Standalone statements have no parent order screen. Attach the
+                // separately authorized freight basis only to its exact full document.
+                if (data.documentType == "order_statement" && data.id == orderId) {
+                    val order = try {
+                        val result = api.order(orderId)
+                        result.body()?.takeIf { result.isSuccessful && it.success }?.data?.takeIf { it.id == orderId }
+                    } catch (ce: CancellationException) { throw ce } catch (_: Exception) { null }
+                    _state.update { if (it.receipt?.id == orderId) it.copy(order = order) else it }
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -114,7 +124,7 @@ fun OrderReceiptScreen(
     query: String,
 ) {
     val context = LocalContext.current
-    val vm: OrderReceiptViewModel = viewModel(key = "native-order-receipt") {
+    val vm: OrderReceiptViewModel = viewModel(key = "native-order-receipt:" + query) {
         OrderReceiptViewModel(context.applicationContext)
     }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -124,7 +134,7 @@ fun OrderReceiptScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Order Receipt", fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary) },
+                title = { Text("Order Statement", fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary) },
                 navigationIcon = {
                     if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
                 },
@@ -167,7 +177,7 @@ fun OrderReceiptScreen(
                 ) {
                     Column {
                         Text("Zylod", fontSize = 18.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
-                        Text(r.orderNumber?.let { "Receipt — Order $it" } ?: "Receipt", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(r.orderNumber?.let { "Statement · Order $it" } ?: "Statement", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         r.orderDate?.let { Text(it.take(19).replace('T', ' '), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     ReceiptSection("Items") {
@@ -175,14 +185,15 @@ fun OrderReceiptScreen(
                             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(item.productName ?: "Item", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    val qty = item.quantity.toString().trimEnd('0').trimEnd('.')
+                                    val basis = if (r.purchasePackMetadata == "order_time") recordedBasis(item.unit,item.baseUnit,item.bundleSize) else null
+                                    val qty = if (basis!=null && item.quantity!=null) basis.quantity(item.quantity) else recordedNumber(item.quantity)
                                     Text(
-                                        listOfNotNull("×$qty", item.sku?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                        listOfNotNull("×$qty", basis?.description ?: "Original unit not recorded", item.variant, item.sku?.takeIf { it.isNotBlank() }).joinToString(" · "),
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Text(formatBdt(item.total), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(recordedMoney(item.total), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -206,18 +217,11 @@ fun OrderReceiptScreen(
                             }
                         }
                     }
-                    ReceiptSection("Totals") {
-                        ReceiptLine("Subtotal", formatBdt(r.subtotal))
-                        ReceiptLine("Shipping", formatBdt(r.shipping))
-                        if (r.tax > 0.0) ReceiptLine("Tax", formatBdt(r.tax))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 6.dp))
-                        Row(Modifier.fillMaxWidth()) {
-                            Text("Total", fontSize = 13.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                            Text(formatBdt(r.total), fontSize = 13.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
-                        }
+                    ReceiptSection("Recorded amounts") {
+                        r.statementRows(state.order).forEach { (label,value) -> ReceiptLine(label,value) }
                     }
                     Text(
-                        "This receipt is generated from the real payments rows of the order — amounts move only when the seller verifies the payment.",
+                        "Commercial order statement, not a tax invoice.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
