@@ -1,232 +1,66 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import { Button } from '@/components/ui/button'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { AccountGate } from '@/components/shared/account-gate'
-import {
-  ArrowLeft, CreditCard, Plus, Trash2, CheckCircle2,
-  ShieldCheck, Check, Loader2, Lock, Building2, AlertCircle
-} from 'lucide-react'
-import { PageLoader } from '@/components/ui/page-loader'
-
-interface SavedCard {
-  id: string
-  cardType: string
-  brand: string
-  last4: string
-  holderName: string
-  expiry: string
-  isDefault: boolean
+import {useEffect,useRef,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {AccountGate} from '@/components/shared/account-gate'
+import {CardReferenceAvailability,useReferenceWords} from '@/components/shared/card-reference-availability'
+import {useAuthStore} from '@/store/auth-store'
+import {useNavigationStore} from '@/store/navigation-store'
+type Reference={id:string;last4:string|null;cardType:string;brand:string|null}
+function readRow(x:unknown):Reference[]{
+  if(!x||typeof x!=='object')return []
+  const r=x as Record<string,unknown>;if(typeof r.id!=='string'||!r.id)return []
+  // Older responses supplied placeholder network, holder and expiry. They are not evidence.
+  const supported=r.verification==='not_recorded'&&r.usableForCheckout===false
+  return [{id:r.id,last4:typeof r.last4==='string'&&/^\d{4}$/.test(r.last4)?r.last4:null,
+    brand:supported&&typeof r.brand==='string'&&r.brand.trim()?r.brand:null,
+    cardType:supported&&['Credit Card','Debit Card'].includes(String(r.cardType))?String(r.cardType):'Card'}]
 }
-
-export function CreditDebitCardsPage() {
-  const { goBack, navigate } = useNavigationStore()
-  const { token, isAuthenticated } = useAuthStore()
-
-  const [cards, setCards] = useState<SavedCard[]>([])
-  const [loading, setLoading] = useState(true)
-  const [actionLoading, setActionLoading] = useState<string | null>(null)
-  const [sessionExpired, setSessionExpired] = useState(false)
-  const [loadError, setLoadError] = useState('')
-
-  // Deep links can mount before the boot session probe settles — keep loading briefly.
-  useEffect(() => {
-    if (isAuthenticated) return
-    const t = setTimeout(() => setLoading(false), 1500)
-    return () => clearTimeout(t)
-  }, [isAuthenticated])
-
-  const loadCards = async () => {
-    if (!token) return
-    try {
-      const res = await fetch('/api/cards', {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (res.status === 401 || res.status === 403) {
-        setSessionExpired(true)
-        return
-      }
-      if (res.ok) {
-        const json = await res.json()
-        if (json.data) setCards(json.data)
-        setLoadError('')
-      } else {
-        setLoadError(`Could not load your saved cards (HTTP ${res.status}).`)
-      }
-    } catch {
-      setLoadError('Network error while loading your saved cards. Check your connection and retry.')
-    } finally {
-      setLoading(false)
-    }
+export function CreditDebitCardsPage(){
+  const {isAuthenticated,user,token}=useAuthStore(),{goBack}=useNavigationStore(),w=useReferenceWords()
+  const [window,setWindow]=useState<{owner:string;rows:Reference[]}|null>(null),[retry,refresh]=useState(0),[failed,setFailed]=useState(false),[expired,setExpired]=useState(false)
+  const [confirm,setConfirm]=useState<string|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState<'removed'|'recheck'|null>(null)
+  const owner=isAuthenticated?user?.id??'':'',current=useRef(owner);current.current=owner
+  useEffect(()=>{setConfirm(null);setBusy(false);setNotice(null)},[owner])
+  useEffect(()=>{
+    setWindow(null);setFailed(false);setExpired(false);if(!owner)return
+    const ctrl=new AbortController()
+    fetch('/api/cards',{signal:ctrl.signal,credentials:'include',cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{}})
+      .then(async r=>{if(ctrl.signal.aborted)return
+        if(r.status===401||r.status===403){setExpired(true);return}
+        const json=await r.json();if(ctrl.signal.aborted)return
+        if(!r.ok||json.success!==true||!Array.isArray(json.data))throw Error()
+        setWindow({owner,rows:json.data.flatMap(readRow)})})
+      .catch(()=>{if(!ctrl.signal.aborted)setFailed(true)})
+    return ()=>ctrl.abort()
+  },[owner,token,retry])
+  async function remove(id:string){
+    if(!owner||busy||confirm!==id)return
+    setBusy(true);setNotice(null);const expectedOwner=owner
+    try{const r=await fetch('/api/cards/'+encodeURIComponent(id),{method:'DELETE',credentials:'include',headers:token?{Authorization:'Bearer '+token}:{}})
+      const json=await r.json();if(current.current!==expectedOwner)return
+      if(r.status===401||r.status===403){setExpired(true);return}
+      setNotice(r.ok&&json.success===true?'removed':'recheck')
+    }catch{if(current.current===expectedOwner)setNotice('recheck')}
+    finally{if(current.current===expectedOwner){setBusy(false);setConfirm(null);refresh(v=>v+1)}}
   }
-
-  useEffect(() => {
-    if (token) loadCards()
-  }, [token])
-
-  if (sessionExpired) {
-    return <AccountGate title="Session expired" message="Your session has ended. Sign in again to view your saved cards." />
-  }
-  if (!loading && !isAuthenticated) {
-    return (
-      <AccountGate
-        title="Sign in to view your saved cards"
-        message="Saved cards are the real tokenized cards on your account. Sign in to continue."
-      />
-    )
-  }
-
-  const handleSetDefault = async (id: string) => {
-    setActionLoading(id)
-    try {
-      await fetch(`/api/cards/${id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ isDefault: true }),
-      })
-      loadCards()
-    } finally {
-      setActionLoading(null)
-    }
-  }
-
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to remove this card?')) return
-    setActionLoading(id)
-    try {
-      await fetch(`/api/cards/${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      loadCards()
-    } finally {
-      setActionLoading(null)
-    }
-  }
-
-  return (
-    <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-8">
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <span className="text-base font-black tracking-tight text-primary">Saved Payment Cards</span>
-        <button
-          onClick={() => navigate('add-card')}
-          className="w-8 h-8 rounded-full bg-rose-50 flex items-center justify-center text-primary hover:bg-rose-100"
-          title="Add Card"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-      </header>
-
-      <main className="max-w-lg lg:max-w-5xl mx-auto px-4 py-5 md:px-6 md:py-8 space-y-4 md:space-y-6">
-        {/* Banner */}
-        <div className="bg-gradient-to-br from-slate-100 to-rose-100 dark:from-neutral-900 dark:to-rose-950 rounded-3xl p-5 text-gray-900 dark:text-white shadow-xl space-y-2">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-black/5 dark:bg-gray-900/10 border border-black/10 dark:border-white/20 flex items-center justify-center">
-              <CreditCard className="h-5 w-5 text-rose-600 dark:text-rose-300" />
-            </div>
-            <div>
-              <h1 className="text-base font-black">Tokenized Corporate Cards</h1>
-              <p className="text-xs text-slate-600 dark:text-neutral-300">
-                PCI-DSS compliant encrypted card tokens for instant wholesale checkout.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Cards List */}
-        {loadError && (
-          <div className="bg-red-50 border border-red-200 rounded-3xl px-4 py-3 flex items-start gap-2">
-            <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-            <p className="text-xs font-bold text-red-600">{loadError}</p>
-          </div>
-        )}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:gap-4">
-          {loading ? (
-            <PageLoader label="Loading Saved Cards…" />
-          ) : cards.length > 0 ? (
-            cards.map((c) => (
-              <div
-                key={c.id}
-                className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3 relative overflow-hidden"
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center text-primary shrink-0">
-                      <CreditCard className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100">{c.brand} ({c.cardType})</h3>
-                        {c.isDefault && (
-                          <span className="text-[9px] font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
-                            DEFAULT
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-mono font-bold block mt-0.5">
-                        •••• •••• •••• {c.last4}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={() => handleDelete(c.id)}
-                    disabled={actionLoading === c.id}
-                    className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-
-                <div className="bg-slate-50 dark:bg-background rounded-2xl p-3 text-xs flex justify-between">
-                  <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium">Cardholder: <strong className="text-slate-800 dark:text-neutral-200">{c.holderName}</strong></span>
-                  <span className="text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-medium">Exp: <strong className="font-mono text-slate-800 dark:text-neutral-200">{c.expiry}</strong></span>
-                </div>
-
-                {!c.isDefault && (
-                  <Button
-                    onClick={() => handleSetDefault(c.id)}
-                    disabled={actionLoading === c.id}
-                    variant="outline"
-                    className="w-full h-9 rounded-xl border-slate-200 dark:border-neutral-800 text-xs font-bold text-slate-700 dark:text-neutral-300 hover:bg-slate-50 dark:bg-background dark:hover:bg-card"
-                  >
-                    {actionLoading === c.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Set as Default Payment Card'}
-                  </Button>
-                )}
-              </div>
-            ))
-          ) : (
-            <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
-              <CreditCard className="h-10 w-10 mx-auto text-slate-400 dark:text-neutral-300 stroke-[1.5]" />
-              <span className="text-xs font-bold text-slate-700 dark:text-neutral-300 block">No cards saved</span>
-              <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 max-w-xs mx-auto">
-                Save a corporate debit or credit card for seamless multi-item wholesale checkout.
-              </p>
-            </div>
-          )}
-        </div>
-
-        {/* Add CTA */}
-        <Button
-          onClick={() => navigate('add-card')}
-          className="w-full md:w-auto md:px-8 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
-        >
-          <Plus className="h-4 w-4" />
-          Add New Corporate Card
-        </Button>
-      </main>
-    </div>
-  )
+  if(!owner||expired)return <AccountGate title={w('Sign in to view saved card references','সংরক্ষিত কার্ডের তথ্য দেখতে সাইন ইন করুন')} message={w('Only you can manage your saved reference records.','আপনার সংরক্ষিত তথ্য পরিচালনা করতে নিজের অ্যাকাউন্টে সাইন ইন করুন।')} />
+  const rows=window?.owner===owner?window.rows:null
+  return <div className="mx-auto max-w-2xl px-4 py-5 space-y-4">
+    <Button type="button" variant="ghost" className="min-h-11" onClick={goBack}>{w('Back','ফিরে যান')}</Button>
+    <h1 className="text-2xl font-semibold">{w('Saved card references','সংরক্ষিত কার্ডের তথ্য')}</h1>
+    <CardReferenceAvailability showArchive={false} />
+    {notice&&<p role="status">{notice==='removed'?w('Reference removed. No payment was changed.','সংরক্ষিত তথ্য সরানো হয়েছে। কোনো পেমেন্ট বদলায়নি।'):w('Removal was not confirmed. Check the refreshed list before trying again.','তথ্য সরানো নিশ্চিত হয়নি। আবার চেষ্টা করার আগে হালনাগাদ তালিকা দেখুন।')}</p>}
+    {failed?<div role="alert" className="space-y-2"><p>{w('Saved references could not be loaded.','সংরক্ষিত তথ্য লোড করা যায়নি।')}</p><Button type="button" variant="outline" className="min-h-11" onClick={()=>refresh(v=>v+1)}>{w('Retry','আবার চেষ্টা করুন')}</Button></div>:
+      !rows?<p role="status">{w('Loading saved references…','সংরক্ষিত তথ্য লোড হচ্ছে…')}</p>:!rows.length?<p>{w('No saved card references.','কার্ডের কোনো সংরক্ষিত তথ্য নেই।')}</p>:
+      <ul className="space-y-3">{rows.map(r=><li key={r.id} className="rounded-xl border p-4 space-y-2">
+        <p className="font-semibold">{r.cardType==='Credit Card'?w('Credit card reference','ক্রেডিট কার্ডের তথ্য'):r.cardType==='Debit Card'?w('Debit card reference','ডেবিট কার্ডের তথ্য'):w('Card reference','কার্ডের তথ্য')}{r.brand?' · '+r.brand:''}{r.last4?' · ••'+r.last4:''}</p>
+        <p className="text-sm text-muted-foreground">{w('Verification not recorded · not usable at checkout','যাচাই নথিভুক্ত নেই · চেকআউটে ব্যবহারযোগ্য নয়')}</p>
+        {confirm===r.id?<div className="space-y-2"><p>{w('Remove only this saved reference?','শুধু এই সংরক্ষিত তথ্য সরাবেন?')}</p>
+          <div className="flex flex-wrap gap-2"><Button type="button" className="min-h-11" disabled={busy} onClick={()=>void remove(r.id)}>{w('Confirm removal','সরানো নিশ্চিত করুন')}</Button>
+          <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={()=>setConfirm(null)}>{w('Keep reference','তথ্য রাখুন')}</Button></div></div>:
+          <Button type="button" className="min-h-11" variant="outline" disabled={busy} onClick={()=>{setNotice(null);setConfirm(r.id)}}>{w('Remove reference','সংরক্ষিত তথ্য সরান')}</Button>}
+      </li>)}</ul>}
+  </div>
 }
-
 export default CreditDebitCardsPage

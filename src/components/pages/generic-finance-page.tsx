@@ -1,4 +1,5 @@
 'use client'
+import {CardReferenceAvailability} from '@/components/shared/card-reference-availability'
 
 import React, { useState, useEffect, useCallback } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
@@ -50,7 +51,6 @@ const WALLET_METHODS = [
   { type: 'Rocket', label: 'Rocket', color: '#8C3494', hint: 'Send Money via Rocket' },
 ]
 
-const CARD_NETWORKS = ['Visa', 'Mastercard', 'Amex'] as const
 
 function methodMeta(type: string) {
   const wallet = WALLET_METHODS.find(w => w.type === type)
@@ -110,7 +110,7 @@ export function GenericFinancePage({ pageId }: { pageId: string }) {
     try {
       const res = await fetch('/api/payment-methods', { headers: authHeaders() })
       const json = await res.json().catch(() => null)
-      if (res.ok && json?.success && Array.isArray(json.data)) setMethods(json.data)
+      if (res.ok && json?.success && Array.isArray(json.data)) setMethods(json.data.filter((m:PaymentMethod)=>WALLET_METHODS.some(w=>w.type.toLowerCase()===m.type?.toLowerCase())))
       else setMethods([])
     } catch { /* methods panel shows its own empty state; balance error covers the page */ }
     finally { setMethodsLoading(false) }
@@ -477,8 +477,7 @@ function MethodsPanel({ methods, loading, token, onChanged, formatPrice }: {
 }) {
   const { toast } = useToast()
   const [open, setOpen] = useState(false)
-  const [mode, setMode] = useState<'wallet' | 'card'>('wallet')
-  const [form, setForm] = useState({ type: 'bKash', label: '', accountNumber: '', holderName: '', expiry: '', cardNetwork: 'Visa' })
+  const [form, setForm] = useState({ type: 'bKash', label: '', accountNumber: '' })
   const [saving, setSaving] = useState(false)
 
   const remove = async (id: string) => {
@@ -496,9 +495,7 @@ function MethodsPanel({ methods, loading, token, onChanged, formatPrice }: {
   const save = async () => {
     setSaving(true)
     try {
-      const payload = mode === 'wallet'
-        ? { type: form.type, label: form.label || form.type, accountNumber: form.accountNumber }
-        : { type: 'debit', label: form.label || `${form.cardNetwork} Debit`, accountNumber: form.accountNumber, holderName: form.holderName, expiry: form.expiry, cardNetwork: form.cardNetwork }
+      const payload = {type:form.type,label:form.label||form.type,accountNumber:form.accountNumber}
       const res = await fetch('/api/payment-methods', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -508,7 +505,7 @@ function MethodsPanel({ methods, loading, token, onChanged, formatPrice }: {
       if (!res.ok || !json.success) throw new Error(json.error || 'Save failed')
       toast({ title: 'Payment method saved' })
       setOpen(false)
-      setForm({ type: 'bKash', label: '', accountNumber: '', holderName: '', expiry: '', cardNetwork: 'Visa' })
+      setForm({ type: 'bKash', label: '', accountNumber: '' })
       onChanged()
     } catch (e) {
       toast({ title: e instanceof Error ? e.message : 'Save failed', variant: 'destructive' })
@@ -518,7 +515,7 @@ function MethodsPanel({ methods, loading, token, onChanged, formatPrice }: {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-sm font-semibold">Saved payment methods</p>
+        <p className="text-sm font-semibold">Saved mobile wallet references</p>
         <Button size="sm" onClick={() => setOpen(true)}><Plus className="mr-1.5 h-4 w-4" /> Add Method</Button>
       </div>
 
@@ -528,8 +525,8 @@ function MethodsPanel({ methods, loading, token, onChanged, formatPrice }: {
         <Card className="border-border/50 bg-card">
           <CardContent className="p-10 text-center text-sm text-muted-foreground space-y-2">
             <CreditCard className="h-8 w-8 mx-auto opacity-50" />
-            <p className="font-medium">No payment methods yet</p>
-            <p className="text-xs">Add bKash, Nagad, Upay, Rocket, or a debit/credit card.</p>
+            <p className="font-medium">No saved mobile wallet references</p>
+            <p className="text-xs">Save a reference for a supported mobile wallet. This does not authorize a payment.</p>
             <Button size="sm" variant="outline" className="mt-2" onClick={() => setOpen(true)}><Plus className="mr-1.5 h-3.5 w-3.5" /> Add your first method</Button>
           </CardContent>
         </Card>
@@ -563,19 +560,14 @@ function MethodsPanel({ methods, loading, token, onChanged, formatPrice }: {
         </div>
       )}
 
+      <CardReferenceAvailability />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Add payment method</DialogTitle>
-            <DialogDescription>Pay with a mobile wallet or a card (Stripe-style, securely tokenized).</DialogDescription>
+            <DialogDescription>Save your own mobile wallet reference. This is not an order payment.</DialogDescription>
           </DialogHeader>
 
-          <div className="flex gap-2 mb-4">
-            <Button size="sm" variant={mode === 'wallet' ? 'default' : 'outline'} onClick={() => setMode('wallet')}><Smartphone className="mr-1.5 h-4 w-4" /> Mobile Wallet</Button>
-            <Button size="sm" variant={mode === 'card' ? 'default' : 'outline'} onClick={() => setMode('card')}><CreditCard className="mr-1.5 h-4 w-4" /> Card</Button>
-          </div>
-
-          {mode === 'wallet' ? (
             <div className="space-y-3">
               <div className="space-y-2">
                 <Label>Wallet</Label>
@@ -596,38 +588,6 @@ function MethodsPanel({ methods, loading, token, onChanged, formatPrice }: {
                 <Input placeholder={`e.g. My ${form.type}`} value={form.label} onChange={e => setForm(f => ({ ...f, label: e.target.value }))} />
               </div>
             </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="space-y-2">
-                <Label>Card Network</Label>
-                <div className="grid grid-cols-3 gap-2">
-                  {CARD_NETWORKS.map(n => (
-                    <button key={n} onClick={() => setForm(f => ({ ...f, cardNetwork: n }))} className={`p-2 rounded-lg border text-sm font-medium ${form.cardNetwork === n ? 'border-primary bg-primary/5' : 'border-border'}`}>{n}</button>
-                  ))}
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Card Number (last 4 digits)</Label>
-                <Input placeholder="4242" maxLength={4} value={form.accountNumber} onChange={e => setForm(f => ({ ...f, accountNumber: e.target.value.replace(/\D/g, '') }))} />
-                <p className="text-[11px] text-muted-foreground flex items-center gap-1"><ShieldCheck className="h-3 w-3" /> Only the last 4 digits are stored — the full number never leaves your device.</p>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label>Expiry</Label>
-                  <Input placeholder="MM/YY" maxLength={5} value={form.expiry} onChange={e => setForm(f => ({ ...f, expiry: e.target.value }))} />
-                </div>
-                <div className="space-y-2">
-                  <Label>Cardholder</Label>
-                  <Input placeholder="Full name" value={form.holderName} onChange={e => setForm(f => ({ ...f, holderName: e.target.value }))} />
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Label (optional)</Label>
-                <Input placeholder={`e.g. ${form.cardNetwork} Debit`} value={form.label} onChange={e => setForm(f => ({ ...f, label: e.target.value }))} />
-              </div>
-            </div>
-          )}
-
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
             <Button onClick={save} disabled={saving}>{saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Save Method</Button>

@@ -589,7 +589,7 @@ export function AccountSettingsPage() {
                       <CreditCard className="h-3.5 w-3.5 text-primary" />
                       <span className="text-[10px] font-black uppercase tracking-widest text-primary">{t("Payment Methods")}</span>
                     </div>
-                    <SettingsRow icon={CreditCard} label={t("Cards & Bank Transfer")} sub={t("Manage settlement bank accounts")} onClick={() => navigate('add-payment-method')} iconBg="rose" />
+                    <SettingsRow icon={CreditCard} label={t("Cards & Bank Transfer")} sub={t("Manage settlement bank accounts")} onClick={() => navigate('payment-method')} iconBg="rose" />
                     <SettingsRow icon={Receipt} label={t("Order statements & receipts")} sub={t("View recorded order invoices and receipts")} onClick={() => navigate('orders')} iconBg="slate" />
                     <SettingsRow icon={HistoryIcon} label={t("Payment History")} sub={t("Review completed transactions")} onClick={() => navigate('payment-history')} iconBg="slate" />
                   </div>

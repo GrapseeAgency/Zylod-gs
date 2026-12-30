@@ -1,4 +1,5 @@
 'use client'
+import {CardReferenceAvailability,useReferenceWords} from '@/components/shared/card-reference-availability'
 
 import React, { useState, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
@@ -12,24 +13,10 @@ import {
   Save, ShieldCheck, Loader2,
 } from 'lucide-react'
 
-/**
- * REAL add-payment-method (audit unit 22). The old page faked the save with
- * a setTimeout "success" — the card/wallet/bank went NOWHERE. All three real
- * rails exist and are wired here now, each with the server's honest verdict:
- *   - Wallets  → POST /api/payment-methods/mobile-banking (provider + number)
- *   - Cards    → POST /api/payment-methods (TOKENIZED: last 4 digits only —
- *                the API refuses full PANs, so this form never collects one;
- *                the old full-number+CVV inputs were a security smell with
- *                nowhere to send them)
- *   - Bank     → POST /api/bank-accounts (bank/routing/holder, audited via
- *                the financial-audit trail)
- * Unauthenticated visitors get the honest sign-in gate — a payment method
- * always belongs to an account.
- */
-
 type TabType = 'card' | 'mfs' | 'bank'
 
 export function AddPaymentMethodPage() {
+  const w=useReferenceWords()
   const { navigate, goBack } = useNavigationStore()
   const { isAuthenticated } = useAuthStore()
   const [activeTab, setActiveTab] = useState<TabType>('mfs')
@@ -44,13 +31,6 @@ export function AddPaymentMethodPage() {
     const t = setTimeout(() => setAuthChecking(false), 1500)
     return () => clearTimeout(t)
   }, [isAuthenticated])
-
-  // Card form state (tokenized — last 4 only)
-  const [cardLast4, setCardLast4] = useState('')
-  const [cardHolder, setCardHolder] = useState('')
-  const [expiry, setExpiry] = useState('')
-  const [cardNetwork, setCardNetwork] = useState<'visa' | 'mastercard' | 'amex' | 'other'>('visa')
-  const [cardType, setCardType] = useState<'debit' | 'credit'>('debit')
 
   // MFS form state
   const [mfsProvider, setMfsProvider] = useState<'bkash' | 'nagad' | 'rocket'>('bkash')
@@ -95,45 +75,6 @@ export function AddPaymentMethodPage() {
     }
   }
 
-  const saveCard = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (saving) return
-    const last4 = cardLast4.replace(/\D/g, '')
-    if (last4.length !== 4) {
-      setError('Enter exactly the last 4 digits of the card.')
-      return
-    }
-    setSaving(true)
-    setError(null)
-    try {
-      const res = await fetch('/api/payment-methods', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          type: cardType,
-          label: `${cardNetwork === 'other' ? 'Card' : cardNetwork[0].toUpperCase() + cardNetwork.slice(1)} ••${last4}`,
-          accountNumber: last4,
-          holderName: cardHolder.trim(),
-          expiry: expiry.trim() || undefined,
-          cardNetwork,
-        }),
-      })
-      const json = await res.json().catch(() => null)
-      if (res.status === 201 || res.status === 200) {
-        toast.success('Card tokenized and linked')
-        navigate('payment-method')
-        return
-      }
-      if (res.status === 401) return handleAuthFail()
-      setError(json?.error || `The server refused (HTTP ${res.status}).`)
-    } catch {
-      setError('Network error — the card was NOT linked. Please retry.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
   const saveBank = async (e: React.FormEvent) => {
     e.preventDefault()
     if (saving) return
@@ -172,7 +113,7 @@ export function AddPaymentMethodPage() {
     return (
       <AccountGate
         title="Sign in to add a payment method"
-        message="A payment method always belongs to an account. Sign in to link your wallet, card, or bank."
+        message="A payment method always belongs to an account. Sign in to manage your own wallet and bank references. Card setup is unavailable."
       />
     )
   }
@@ -193,13 +134,13 @@ export function AddPaymentMethodPage() {
         {/* Method Switcher Tabs */}
         <div className="grid grid-cols-3 p-1 bg-slate-100 dark:bg-card rounded-2xl gap-1">
           <button
-            onClick={() => setActiveTab('card')}
+            type="button" aria-pressed={activeTab==='card'} onClick={() => {setError(null);setActiveTab('card')}}
             className={`py-2 text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 ${
               activeTab === 'card' ? 'bg-white dark:bg-gray-900 text-primary shadow-xs' : 'text-slate-500 dark:text-neutral-400 hover:text-slate-900'
             }`}
           >
             <CreditCard className="h-3.5 w-3.5" />
-            Card
+            {w('Card','কার্ড')}
           </button>
           <button
             onClick={() => setActiveTab('mfs')}
@@ -227,97 +168,7 @@ export function AddPaymentMethodPage() {
           </div>
         )}
 
-        {/* Card Form — tokenized */}
-        {activeTab === 'card' && (
-          <form onSubmit={saveCard} className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-4">
-            <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Debit / Credit / Corporate Card</h2>
-
-            <div className="p-3 bg-slate-50 dark:bg-background rounded-2xl border border-slate-200 dark:border-neutral-800 text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-              The platform tokenizes cards: it stores ONLY the last 4 digits, network, expiry, and holder — never a
-              full card number or CVV. Actual charges run through the gateways at checkout.
-            </div>
-
-            <div className="flex gap-2">
-              {(['debit', 'credit'] as const).map((t) => (
-                <button
-                  type="button"
-                  key={t}
-                  onClick={() => setCardType(t)}
-                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                    cardType === t ? 'bg-rose-50 text-primary border-primary' : 'bg-slate-50 dark:bg-background text-slate-600 dark:text-neutral-400 border-slate-200 dark:border-neutral-800'
-                  }`}
-                >
-                  {t === 'debit' ? 'Debit card' : 'Credit card'}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label htmlFor="pm-last4" className="text-xs font-semibold text-slate-700 dark:text-neutral-300">Last 4 digits</label>
-                <Input
-                  id="pm-last4"
-                  placeholder="9010"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={cardLast4}
-                  onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold font-mono"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="pm-holder" className="text-xs font-semibold text-slate-700 dark:text-neutral-300">Cardholder name</label>
-                <Input
-                  id="pm-holder"
-                  placeholder="e.g. John Doe / Acme Corp"
-                  value={cardHolder}
-                  onChange={(e) => setCardHolder(e.target.value)}
-                  className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="pm-expiry" className="text-xs font-semibold text-slate-700 dark:text-neutral-300">Expiry (MM/YY)</label>
-                <Input
-                  id="pm-expiry"
-                  placeholder="09/28"
-                  value={expiry}
-                  onChange={(e) => setExpiry(e.target.value)}
-                  className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="pm-network" className="text-xs font-semibold text-slate-700 dark:text-neutral-300">Network</label>
-                <select
-                  id="pm-network"
-                  value={cardNetwork}
-                  onChange={(e) => setCardNetwork(e.target.value as typeof cardNetwork)}
-                  className="h-11 w-full rounded-2xl bg-slate-50 dark:bg-background border border-slate-200 dark:border-neutral-800 px-3 text-xs font-semibold text-slate-800 dark:text-neutral-200"
-                >
-                  <option value="visa">Visa</option>
-                  <option value="mastercard">Mastercard</option>
-                  <option value="amex">Amex</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-            </div>
-
-            <Button
-              type="submit"
-              disabled={saving}
-              className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md mt-2 flex items-center justify-center gap-2"
-            >
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              {saving ? 'Linking…' : 'Tokenize & Link Card'}
-            </Button>
-          </form>
-        )}
-
+        {activeTab === 'card' && <CardReferenceAvailability />}
         {/* MFS Form */}
         {activeTab === 'mfs' && (
           <form onSubmit={saveMfs} className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-4">
@@ -446,11 +297,6 @@ export function AddPaymentMethodPage() {
           </form>
         )}
 
-        {/* Security badge */}
-        <div className="bg-white dark:bg-gray-900 rounded-2xl p-3 border border-slate-200 dark:border-neutral-800 flex items-center gap-2.5 text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
-          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-          <span>Every link above is a real database row with a financial-audit entry — the server&apos;s verdict is shown verbatim, success is never faked.</span>
-        </div>
       </main>
     </div>
   )

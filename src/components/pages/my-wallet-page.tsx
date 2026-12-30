@@ -251,7 +251,7 @@ export function MyWalletPage() {
           {[
             { title: 'Commercial Bank Accounts', subtitle: 'Manage verified corporate bank routing', icon: Landmark, page: 'bank-accounts' },
             { title: 'UPI & Mobile Banking Setup', subtitle: 'bKash, Nagad, Rocket merchant links', icon: CreditCard, page: 'upi-payment-setup' },
-            { title: 'Credit & Debit Cards', subtitle: 'Manage wholesale corporate payment cards', icon: CreditCard, page: 'credit-debit-cards' },
+            { title: 'Saved card references', subtitle: 'View or remove references; cards cannot pay for orders', icon: CreditCard, page: 'credit-debit-cards' },
             { title: 'Trade Credit Facility', subtitle: 'Online credit currently unavailable', icon: ShieldCheck, page: 'credit-limit' },
             { title: 'VAT Commercial Invoices', subtitle: 'Mushak 6.3 compliant tax receipts', icon: FileText, page: 'invoice-management' },
           ].map(({ title, subtitle, icon: Icon, page }) => (

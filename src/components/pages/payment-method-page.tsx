@@ -1,20 +1,11 @@
 'use client'
+import {CardReferenceAvailability,useReferenceWords} from '@/components/shared/card-reference-availability'
 
 import { useEffect, useState } from 'react'
 import { Smartphone, Building2, Info, CreditCard, Wallet, Plus, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {useAuthStore} from '@/store/auth-store'
 import { useNavigationStore } from '@/store/navigation-store'
-
-// HONESTY HISTORY: this page previously showed fabricated saved methods
-// (a "Corporate Visa ending in 4242 — Acme Corp", invented bKash/Nagad
-// numbers, an L/C with named banks, a fake Net-30 credit limit) and was
-// stripped to a static "nothing is stored" note. Audit unit 22 corrected
-// the over-correction: the platform GENUINELY stores tokenized payment
-// methods (last-4 cards, MFS wallets with BD-format validation, bank
-// accounts — all financial-audited), so this page now LISTS the buyer's
-// real rows from GET /api/payment-methods + GET /api/bank-accounts, links
-// to the real add-page, and keeps an honest empty state for accounts that
-// genuinely have none. The escrow line stays because it is still true.
 
 interface MethodRow {
   id: string
@@ -25,6 +16,7 @@ interface MethodRow {
 }
 
 function maskAccount(num: string): string {
+  if (typeof num!=='string'||!num) return '—'
   if (num.length <= 4) return `••${num}`
   return `${num.slice(0, 2)}••••${num.slice(-4)}`
 }
@@ -37,20 +29,29 @@ function typeIcon(type: string) {
 }
 
 export function PaymentMethodPage() {
+  const w=useReferenceWords()
   const { navigate, goBack } = useNavigationStore()
-  const [methods, setMethods] = useState<MethodRow[]>([])
+  const {isAuthenticated,user,token}=useAuthStore()
+  const owner=isAuthenticated?user?.id??'':''
+  const [loaded,setLoaded]=useState<{owner:string;rows:MethodRow[]}|null>(null)
+  const methods=loaded?.owner===owner?loaded.rows:[]
+  const [attempt,retry]=useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [needsAuth, setNeedsAuth] = useState(false)
 
-  const load = async () => {
+  useEffect(()=>{
+    const ctrl=new AbortController()
+    const load = async () => {
+    setLoaded(null);setNeedsAuth(!owner);if(!owner){setLoading(false);return}
     setLoading(true)
     setError(null)
     try {
       const [pm, bank] = await Promise.all([
-        fetch('/api/payment-methods', { credentials: 'include' }),
-        fetch('/api/bank-accounts', { credentials: 'include' }),
+        fetch('/api/payment-methods', { credentials: 'include',signal:ctrl.signal,cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{} }),
+        fetch('/api/bank-accounts', { credentials: 'include',signal:ctrl.signal,cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{} }),
       ])
+      if(ctrl.signal.aborted)return
       if (pm.status === 401 || bank.status === 401) {
         setNeedsAuth(true)
         setLoading(false)
@@ -58,11 +59,13 @@ export function PaymentMethodPage() {
       }
       const pmJson = await pm.json().catch(() => null)
       const bankJson = await bank.json().catch(() => null)
+      if(!pm.ok||!bank.ok||pmJson?.success!==true||bankJson?.success!==true)throw Error()
       const rows: MethodRow[] = []
       if (pm.ok && pmJson?.success) {
         const arr = pmJson.data ?? pmJson.methods ?? []
         if (Array.isArray(arr)) {
           for (const m of arr) {
+            if(!['bkash','nagad','rocket','upay','bank'].includes(String(m.type).toLowerCase()))continue
             rows.push({ id: m.id, type: m.type, label: m.label, accountNumber: m.accountNumber, isDefault: Boolean(m.isDefault) })
           }
         }
@@ -75,28 +78,27 @@ export function PaymentMethodPage() {
           }
         }
       }
-      setMethods(rows)
+      if(!ctrl.signal.aborted)setLoaded({owner,rows})
     } catch {
-      setError('Network error. Please retry.')
+      if(!ctrl.signal.aborted)setError('Saved references could not be loaded. Please retry.')
     } finally {
-      setLoading(false)
+      if(!ctrl.signal.aborted)setLoading(false)
     }
   }
 
-  useEffect(() => {
-    load()
-  }, [])
+    void load();return()=>ctrl.abort()
+  },[owner,token,attempt])
 
   const routes = [
     {
       icon: Smartphone,
       title: 'Mobile Banking — bKash / Nagad',
-      subtitle: 'Send the order total to the bKash/Nagad merchant number shown on your order, then wait for verification.',
+      subtitle: 'Use the selected mobile method only if receiving instructions exist for your order. A saved wallet reference is not a payment.',
     },
     {
       icon: Building2,
       title: 'Bank Transfer',
-      subtitle: 'Transfer to the bank account details shown on your order. Payment is confirmed via bank webhook or admin review.',
+      subtitle: 'Open your order for its recorded balance and available bank receiving instructions. A submitted reference is not confirmation of payment.',
     },
   ]
 
@@ -131,15 +133,14 @@ export function PaymentMethodPage() {
           ) : error ? (
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-slate-200 dark:border-neutral-800 text-center space-y-3">
               <p className="text-sm font-semibold text-slate-700 dark:text-neutral-300">{error}</p>
-              <Button variant="outline" size="sm" onClick={load}><RefreshCw className="h-4 w-4 mr-1" /> Retry</Button>
+              <Button variant="outline" size="sm" onClick={()=>retry(n=>n+1)}><RefreshCw className="h-4 w-4 mr-1" /> Retry</Button>
             </div>
           ) : methods.length === 0 ? (
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-slate-200 dark:border-neutral-800 text-center space-y-2">
               <Wallet className="h-7 w-7 text-slate-300 mx-auto" />
-              <p className="text-sm font-bold text-slate-800 dark:text-neutral-200">No saved payment instruments yet</p>
+              <p className="text-sm font-bold text-slate-800 dark:text-neutral-200">No saved mobile or bank references</p>
               <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-                Link a wallet, tokenize a card (last 4 only), or add a bank account — every entry is a real
-                database row with a financial-audit trail. Payments themselves are made per order below.
+                Saved account references do not authorize payment. Check the specific order for available payment choices.
               </p>
             </div>
           ) : (
@@ -172,7 +173,8 @@ export function PaymentMethodPage() {
           )}
         </div>
 
-        {/* Real payment routes */}
+        <CardReferenceAvailability />
+        {/* Order-specific payment information */}
         <div className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0">
           {routes.map((opt) => (
             <div
@@ -195,7 +197,7 @@ export function PaymentMethodPage() {
         {/* Security badge */}
         <div className="bg-white dark:bg-gray-900 rounded-2xl p-3 border border-slate-200 dark:border-neutral-800 flex items-center gap-2.5 text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
           <Info className="h-4 w-4 text-emerald-600 shrink-0" />
-          <span>Zylod does not hold payments in escrow. An order stays UNPAID until your payment is verified.</span>
+          <span>{w('For recorded payments, refunds and any outstanding balance, open the individual order statement.','নথিভুক্ত পেমেন্ট, ফেরত এবং বকেয়া দেখতে সংশ্লিষ্ট অর্ডারের হিসাব খুলুন।')}</span>
         </div>
 
         <button
