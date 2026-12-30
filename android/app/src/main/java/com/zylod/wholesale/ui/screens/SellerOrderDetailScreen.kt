@@ -1,116 +1,96 @@
 package com.zylod.wholesale.ui.screens
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import com.zylod.wholesale.ui.icons.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zylod.wholesale.ui.pages.NativePageBody
+import androidx.compose.ui.unit.dp
+import com.zylod.wholesale.data.api.*
+import com.zylod.wholesale.ui.icons.Icon
+import com.zylod.wholesale.ui.logistics.orderIdFromQuery
+import com.zylod.wholesale.ui.nav.RouteOwnership.queryParam
+import com.zylod.wholesale.ui.orderdetail.recordedMoney
 import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
-import com.zylod.wholesale.ui.pages.NativePageViewModel
+import com.zylod.wholesale.ui.sellerops.sellerArchiveOwner
+import com.zylod.wholesale.ui.suppliercore.pickingFacts
+import com.zylod.wholesale.ui.suppliercore.shipmentsFor
+import kotlinx.coroutines.CancellationException
 
-/**
- * t233 — NATIVE Kotlin screen for the SPA pageId "seller-order-detail"
- * (src/lib/page-loader.ts registry entry, now owned by Compose — the
- * WebView is fallback-only for unregistered ids).
- *
- * Live data: GET api/orders/my-orders through NativePageRepository, cached on-device for offline.
-"Seller Order Detail — order, shipping and delivery operations for Zylod buyers. Content streams live from the Zylod API and renders through the shared native page model."
- */
 data object SellerOrderDetailPageMeta : NativePageMeta() {
-    override val pageId = "seller-order-detail"
-    override val title = "Seller Order Detail"
-    override val category = "Orders & Logistics"
-    override val kind = NativePageKind.ORDERS
-    override val endpoint: String? = "api/orders/my-orders"
-    override val summary = "Seller Order Detail — order, shipping and delivery operations for Zylod buyers. Content streams live from the Zylod API and renders through the shared native page model."
-    override val tabHint = ""
-    override val bullets = listOf(
-        "Live order list fetched from api/orders/my-orders — the same call the web page makes.",
-        "Rows render real order number, status badge, payment state and total.",
-        "Offline: the last-saved list renders first — never a white screen.",
-    )
-    override val related = listOf(
-        NativePageLink("buyer-orders", "Buyer Orders"),
-        NativePageLink("order-tracking", "Order Tracking"),
-        NativePageLink("shipping-info", "Shipping Info"),
-    )
+    override val pageId="seller-order-detail"
+    override val title="Shipment packing details"
+    override val category="Orders & Logistics"
+    override val kind=NativePageKind.ORDERS
+    override val endpoint:String?=null
+    override val summary="Recorded picking information for the supplier's selected order and shipment."
+    override val tabHint=""
+    override val bullets=emptyList<String>()
+    override val related=listOf(NativePageLink("supplier-orders","Supplier orders"))
 }
 
-/**
- * Real themed Compose screen: native top bar (back arrow pops the back
- * stack toward Home), sections driven by the shared [NativePageData] model
- * through [NativePageBody] — live data when the endpoint feeds it, the
- * device-saved cache offline, curated Kotlin metadata otherwise, with a
- * working retry state. Stable keys inside the shared renderer.
- */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SellerOrderDetailScreen(
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    val context = LocalContext.current
-    val vm: NativePageViewModel = viewModel(key = "native-page-seller-order-detail") {
-        NativePageViewModel(context.applicationContext, SellerOrderDetailPageMeta)
+@Composable fun SellerOrderDetailScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String) {
+    val ctx=LocalContext.current.applicationContext
+    val id=orderIdFromQuery(query)
+    val sid=queryParam(query,"subOrderId").takeIf(String::isNotBlank)
+    val owner=sellerArchiveOwner()
+    var retry by remember(id,sid,owner){mutableIntStateOf(0)}
+    var loading by remember(id,sid,owner){mutableStateOf(false)}
+    var failure by remember(id,sid,owner){mutableStateOf<String?>(null)}
+    var record by remember(id,sid,owner){mutableStateOf<SellerPickOrder?>(null)}
+    LaunchedEffect(id,sid,retry,owner) {
+        record=null;failure=null
+        if(id==null || owner==null) return@LaunchedEffect
+        loading=true
+        try {
+            val base=ServerConfig.resolve(ctx)
+            val response=ApiClient.supplierCoreApi(base).pickOrder(id)
+            val actual=response.body()?.takeIf {response.isSuccessful && it.success}?.data
+            if(sellerArchiveOwner()!=owner || ServerConfig.cached(ctx)?.trimEnd('/')!=base.trimEnd('/')) {
+                failure="The signed-in account or source changed. Reopen this shipment."
+            } else if(actual?.shipmentsFor(id,sid)==null) {
+                failure=if(response.code() in setOf(401,403,404) || response.isSuccessful) "This shipment is not available to the current account."
+                    else "Could not verify this shipment. Retry when connected."
+            } else record=actual
+        } catch(c:CancellationException){throw c} catch(_:Exception){failure="Could not verify this shipment. Retry when connected."}
+        finally {loading=false}
     }
-    val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refresh(query) }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "Seller Order Detail",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.ArrowBack,
-                                "Go back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
+    Scaffold(topBar={TopAppBar(title={Text("Shipment packing details")},navigationIcon={
+        if(onBack!=null) IconButton(onClick=onBack){ Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
+    })}){inset ->
+        LazyColumn(Modifier.fillMaxSize().padding(inset).testTag("seller-picking-scroll"),
+            contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            if(id==null) item {OutlinedButton(onClick={openPage("supplier-orders","")}){Text("Choose a shipment")}}
+            else if(owner==null) item {OutlinedButton(onClick={openPage("login","")}){Text("Sign in to view your shipments")}}
+            else if(loading) item {LinearProgressIndicator(Modifier.fillMaxWidth())}
+            else if(failure!=null) item {Column{Text(failure.orEmpty()); TextButton(onClick={retry++}){Text("Retry")}}}
+            else record?.let {order ->
+                item{Text(order.orderNumber?:"Recorded order",fontWeight=FontWeight.Bold)
+                    Text("Order payment status: "+(order.paymentStatus?:"Not recorded"))}
+                order.shipmentsFor(id,sid).orEmpty().forEach {ship ->
+                    item(key="heading-"+ship.id){Column{Text("Shipment: "+ship.id,modifier=Modifier.testTag("seller-picking-shipment-"+ship.id))
+                        Text("Status: "+(ship.status?:"Not recorded")+" · Goods: "+recordedMoney(ship.subtotal))}}
+                    items(ship.items,key={ship.id+":"+it.id}) {line ->
+                        OutlinedCard(Modifier.fillMaxWidth().testTag("seller-pick-line-"+line.id)) {
+                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                pickingFacts(line.pickingIdentity,line.product?.name,line.purchaseBasis,line.quantity,line.totalPrice).forEachIndexed { index,fact ->
+                                    Text(fact,fontWeight=if(index==0) FontWeight.Bold else FontWeight.Normal)
+                                }
+                                Text("Recorded unit price: "+recordedMoney(line.unitPrice))
+                            }
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            NativePageBody(
-                meta = SellerOrderDetailPageMeta,
-                state = state,
-                onRetry = { vm.refresh() },
-                openPage = openPage,
-            )
+                }
+            }
         }
     }
 }

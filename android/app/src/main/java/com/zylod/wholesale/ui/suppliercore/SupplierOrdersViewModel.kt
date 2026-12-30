@@ -1,6 +1,8 @@
 package com.zylod.wholesale.ui.suppliercore
 
 import android.content.Context
+import com.zylod.wholesale.ui.sellerops.sellerArchiveOwner
+import com.zylod.wholesale.ui.sellerops.sellerArchiveScope
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -55,6 +57,9 @@ data class SupplierOrdersUiState(
     val offlineFromCache: Boolean = false,
     /** 401/403/404: signed-out or account without a supplier profile. */
     val notSeller: Boolean = false,
+    val nextCursor: String? = null,
+    val totalMatching: Int? = null,
+    val pageMessage: String? = null,
 )
 
 class SupplierOrdersViewModel(private val appContext: Context) : ViewModel() {
@@ -62,7 +67,7 @@ class SupplierOrdersViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(SupplierOrdersUiState())
     val state: StateFlow<SupplierOrdersUiState> = _state.asStateFlow()
 
-    private var baseUrl: String? = null
+    private var scope: String? = null
     private var fetchJob: Job? = null
 
     /** Entry pull / retry — called on EVERY entry (the VM survives back stack). */
@@ -72,37 +77,53 @@ class SupplierOrdersViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun retry() = refresh()
+    fun loadMore() {
+        val cursor=_state.value.nextCursor ?: return
+        if(fetchJob?.isActive==true || _state.value.offline || _state.value.offlineFromCache) return
+        startLoad(cursor)
+    }
 
     /** Status chip — re-fetches with the handler's exact lowercase token. */
     fun setStatusFilter(status: String) {
         if (_state.value.statusFilter == status) return
-        _state.update { it.copy(statusFilter = status) }
+        _state.value = SupplierOrdersUiState(statusFilter=status)
         startLoad()
     }
 
-    private fun startLoad() {
+    private fun startLoad(cursor:String?=null) {
         fetchJob?.cancel()
+        val owner=sellerArchiveOwner()
+        if(owner==null) { _state.value=SupplierOrdersUiState(loading=false,notSeller=true);return }
         val hasRows = _state.value.rows.isNotEmpty()
         _state.update {
             it.copy(
                 loading = !hasRows,
                 refreshing = hasRows,
                 error = null,
+                pageMessage=null,
                 offline = false,
                 offlineFromCache = false,
                 notSeller = false,
             )
         }
-        fetchJob = viewModelScope.launch { fetch() }
+        fetchJob = viewModelScope.launch { fetch(owner,cursor) }
     }
 
-    private suspend fun fetch() {
+    private suspend fun fetch(owner:String,cursor:String?) {
         val s = _state.value
         try {
             Log.i(TAG, "fetch supplier orders status=${s.statusFilter.ifBlank { "all" }}")
-            val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
+            val base=ServerConfig.resolve(appContext)
+            val key=sellerArchiveScope(base,owner)+"|"+s.statusFilter
+            if(scope!=null && scope!=key) {
+                _state.value=SupplierOrdersUiState(statusFilter=s.statusFilter)
+                scope=key
+                if(cursor!=null) { fetch(owner,null);return }
+            }
+            scope=key
             val api: SupplierCoreApi = ApiClient.supplierCoreApi(base)
-            val response = api.orders(status = s.statusFilter.takeIf(String::isNotBlank))
+            val response=api.orders(status=s.statusFilter.takeIf(String::isNotBlank),cursor=cursor)
+            if(sellerArchiveOwner()!=owner) { _state.value=SupplierOrdersUiState(loading=false,notSeller=true);return }
             // Honest supplier gate: signed-out callers are 401, sessions
             // without a supplier profile are 403 on the sibling routes but
             // 404 HERE ("No supplier profile found for this account").
@@ -120,19 +141,27 @@ class SupplierOrdersViewModel(private val appContext: Context) : ViewModel() {
                     ?.takeIf(String::isNotBlank)
                     ?: "Could not load orders (HTTP ${response.code()})"
                 Log.w(TAG, "orders error: $message")
-                degrade(message)
+                if(cursor!=null && response.code()==400) _state.update {it.copy(nextCursor=null)}
+                degrade(message,owner,cursor)
                 return
             }
             val body: SupplierCoreOrdersEnvelope? = response.body()
             if (body == null || !body.success) {
-                degrade("Could not load orders")
+                degrade("Could not load orders",owner,cursor)
                 return
             }
-            val rows = body.orders
+            val incoming=body.orders
+            val pg=body.pagination
+            if(cursor!=null && (pg==null || pg.nextCursor==cursor || (pg.hasMore && pg.nextCursor.isNullOrBlank()))) {
+                _state.update {it.copy(loading=false,refreshing=false,nextCursor=null,pageMessage="Shipment history changed. Refresh the archive.")};return
+            }
+            val rows=if(cursor==null) incoming else (_state.value.rows+incoming).distinctBy {it.id}
             _state.value = _state.value.copy(
                 loading = false,
                 refreshing = false,
                 rows = rows,
+                nextCursor=pg?.takeIf {it.hasMore}?.nextCursor?.takeIf(String::isNotBlank),
+                totalMatching=pg?.total,
                 error = null,
                 offline = false,
                 offlineFromCache = false,
@@ -140,14 +169,14 @@ class SupplierOrdersViewModel(private val appContext: Context) : ViewModel() {
             )
             // Save cache ONLY on success with non-empty rows (wire DTOs —
             // the offline render maps through the same objects).
-            if (rows.isNotEmpty()) {
+            if (cursor==null) {
                 persistCache(rows, s.statusFilter)
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             Log.w(TAG, "orders fetch failed: ${e.message}")
-            degrade("Network error while loading orders. Check your connection and retry.")
+            degrade("Network error while loading orders. Check your connection and retry.",owner,cursor)
         }
     }
 
@@ -156,15 +185,18 @@ class SupplierOrdersViewModel(private val appContext: Context) : ViewModel() {
      * first, then the saved cache; with neither, the first-launch offline
      * state. Rows are mapped on the MAIN thread after the IO cache read.
      */
-    private suspend fun degrade(message: String) {
+    private suspend fun degrade(message: String, owner:String, cursor:String?) {
+        if(sellerArchiveOwner()!=owner) { _state.value=SupplierOrdersUiState(loading=false,notSeller=true);return }
+        if(cursor!=null) { _state.update {it.copy(loading=false,refreshing=false,pageMessage=message)};return }
+        val key=scope
         if (_state.value.rows.isNotEmpty()) {
             _state.update {
                 it.copy(loading = false, refreshing = false, offline = true, error = null)
             }
             return
         }
-        val cached = withContext(Dispatchers.IO) { SupplierOrdersCacheStore.read(appContext) }
-        if (cached != null && cached.rows.isNotEmpty()) {
+        val cached = withContext(Dispatchers.IO) { key?.let {SupplierOrdersCacheStore.read(appContext,it)} }
+        if (cached != null && cached.statusFilter==_state.value.statusFilter && cached.rows.isNotEmpty()) {
             _state.value = SupplierOrdersUiState(
                 loading = false,
                 rows = cached.rows,
@@ -179,8 +211,9 @@ class SupplierOrdersViewModel(private val appContext: Context) : ViewModel() {
     /** Persist the wire DTOs — the offline render matches the online one. */
     private fun persistCache(rows: List<SupplierCoreOrderRow>, statusFilter: String) {
         val payload = CachedSupplierOrdersPage(rows = rows, statusFilter = statusFilter)
+        val key=scope ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            SupplierOrdersCacheStore.write(appContext, payload)
+            SupplierOrdersCacheStore.write(appContext, key, payload)
         }
     }
 
@@ -206,18 +239,18 @@ private object SupplierOrdersCacheStore {
     private const val PREFS = "zylod_config"
     const val KEY = "native_supplier_core_supplier-orders_cache"
 
-    fun read(context: Context): CachedSupplierOrdersPage? = runCatching {
+    fun read(context: Context,scope:String): CachedSupplierOrdersPage? = runCatching {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY, null) ?: return null
+            .getString(KEY+"|"+scope,null) ?: return null
         ApiClient.json.decodeFromString(CachedSupplierOrdersPage.serializer(), raw)
     }.onFailure { Log.w(TAG, "orders cache read failed: ${it.message}") }.getOrNull()
 
-    fun write(context: Context, page: CachedSupplierOrdersPage) {
+    fun write(context: Context,scope:String, page: CachedSupplierOrdersPage) {
         runCatching {
             val raw = ApiClient.json.encodeToString(CachedSupplierOrdersPage.serializer(), page)
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY, raw)
+                .putString(KEY+"|"+scope,raw)
                 .apply()
         }.onFailure { Log.w(TAG, "orders cache write failed: ${it.message}") }
     }

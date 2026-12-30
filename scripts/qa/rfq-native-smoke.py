@@ -565,6 +565,21 @@ def check_bell_handoffs(buyer,s,address,single,q):
     open_seller("seller-customer-insights")
     assert label(find_tag("seller-booked-customers","seller-customers-scroll")).strip()==amount(customers["summary"]["bookedMerchandiseBDT"])
     record("PASS actual signed-in seller: canonical all-line count, gross and paid bookings, recognition unavailable, customer bookings match server; no disbursements")
+    oid=detail(b,single["id"])["convertedOrderId"]
+    ship_order=api("/api/supplier/orders/"+oid,tok)["data"]
+    shipment=next(x for x in ship_order["subOrders"] if any(i["productId"]==pid for i in x["items"]))
+    item=next(i for i in shipment["items"] if i["productId"]==pid)
+    pick=item["pickingIdentity"]; assert pick["evidence"]=="order_time" and pick["optionEvidence"]=="recorded_option"
+    assert pick["recordedSku"]=="NATIVE-QA-STANDARD" and item["purchaseBasis"]["unit"]=="kg"
+    open_seller("supplier-orders")
+    tap(find_tag("seller-open-picking-"+shipment["id"],"supplier-orders-scroll"))
+    by_tag("seller-picking-shipment-"+shipment["id"]);find_tag("seller-pick-line-"+item["id"],"seller-picking-scroll")
+    has_text("Recorded option: "+pick["variantLabel"]);has_text("Recorded SKU: "+pick["recordedSku"])
+    has_text("Ordered: 0.25 kg")
+    screenshot("15-seller-recorded-variant-picking")
+    adb("shell","input","keyevent","4");by_tag("supplier-orders-scroll")
+    record("PASS native owned shipment packing shows the stored original SKU, option and fractional unit; Back returns to seller archive")
+
 
 def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     b=buyer["token"]

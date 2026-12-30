@@ -71,7 +71,10 @@ import retrofit2.http.Query
 interface SupplierCoreApi {
 
     @GET("api/supplier/orders")
-    suspend fun orders(@Query("status") status: String?): Response<SupplierCoreOrdersEnvelope>
+    suspend fun orders(@Query("status") status: String?, @Query("limit") limit: Int=30, @Query("cursor") cursor: String?=null): Response<SupplierCoreOrdersEnvelope>
+
+    @GET("api/supplier/orders/{id}")
+    suspend fun pickOrder(@Path("id") id: String): Response<SellerPickOrderEnvelope>
 
     @GET("api/supplier/products")
     suspend fun products(
@@ -124,6 +127,7 @@ interface SupplierCoreApi {
 data class SupplierCoreOrdersEnvelope(
     val success: Boolean = false,
     val orders: List<SupplierCoreOrderRow> = emptyList(),
+    val pagination: SupplierArchivePosition? = null,
 )
 
 /** One subOrder for the supplier, joined to its parent order + buyer. */
@@ -149,6 +153,7 @@ data class SupplierCoreOrderRow(
     /** The subOrder subtotal. */
     val totalAmount: Double = 0.0,
     val items: List<SupplierCoreOrderItem> = emptyList(),
+    val purchaseQuantitySummary: SellerQuantitySummary? = null,
 )
 
 @Immutable
@@ -157,10 +162,13 @@ data class SupplierCoreOrderItem(
     /** product.name || "Product" (route rule). */
     val name: String? = null,
     val imageUrl: String? = null,
-    val quantity: Double = 0.0,
+    val quantity: Double? = null,
     /** The line total (orderItem.totalPrice). */
-    val price: Double = 0.0,
+    val price: Double? = null,
     val unit: String? = null,
+    val id: String? = null,
+    val pickingIdentity: SellerPickingIdentity? = null,
+    val purchaseBasis: OrderDetailPurchaseBasis? = null,
 )
 
 /* ── products (GET api/supplier/products) ───────────────────────────────── */
