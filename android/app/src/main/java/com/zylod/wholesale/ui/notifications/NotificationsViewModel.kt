@@ -140,6 +140,8 @@ data class MarkReadResponse(
     val error: String? = null,
 )
 
+internal fun noticeMutationRecorded(successfulStatus: Boolean, successBody: Boolean?) = successfulStatus && successBody == true
+
 interface NotificationsApi {
     @GET("api/notifications")
     suspend fun notifications(
@@ -166,6 +168,8 @@ data class NotificationsUiState(
     val loadingMore: Boolean = false,
     val offline: Boolean = false,
     val error: String? = null,
+    val markingAll: Boolean = false,
+    val readMessage: String? = null,
 ) {
     val canLoadMore: Boolean get() = page < totalPages && !loadingMore
 }
@@ -233,52 +237,37 @@ class NotificationsViewModel(private val appContext: Context) : ViewModel() {
         fetchJob = viewModelScope.launch { fetch(page = s.page + 1, replace = false) }
     }
 
-    /**
-     * Row tap — web openNotification parity: optimistic read flip +
-     * unreadCount decrement, fire-and-forget PATCH {id} (a failed PATCH
-     * never blocks navigation and never reverts — the server row heals on
-     * the next feed pull).
-     */
+    private val readJobs = mutableSetOf<String>()
+    /** Keep the last verified feed visible. Both read count and filtered rows
+     * are refreshed from their source only after PATCH actually succeeds. */
     fun markRead(id: String) {
-        val current = _state.value.notifications.firstOrNull { it.id == id } ?: return
-        if (current.isRead) return
-        _state.update { s ->
-            s.copy(
-                notifications = s.notifications.map { if (it.id == id) it.copy(isRead = true) else it },
-                unreadCount = (s.unreadCount - 1).coerceAtLeast(0),
-            )
-        }
-        viewModelScope.launch {
-            try {
-                val baseUrl = ServerConfig.resolve(appContext)
-                val client = client(baseUrl)
-                client.markRead(MarkReadBody(id = id))
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.w(TAG, "mark-read failed (best-effort): ${e.message}")
-            }
-        }
+        if (_state.value.notifications.none { it.id==id && !it.isRead }) return
+        mark(MarkReadBody(id=id),id)
     }
 
-    /** "Mark all read" — PATCH {markAll:true}, optimistic all-flip (web parity). */
     fun markAllRead() {
-        if (_state.value.unreadCount <= 0) return
-        _state.update { s ->
-            s.copy(
-                notifications = s.notifications.map { it.copy(isRead = true) },
-                unreadCount = 0,
-            )
-        }
+        if (_state.value.unreadCount<=0 || _state.value.offline) return
+        mark(MarkReadBody(markAll=true),"all")
+    }
+
+    private fun mark(body: MarkReadBody, key: String) {
+        val expected=scope() ?: return
+        if(expected!=visibleScope || !readJobs.add(key)) return
+        _state.update { it.copy(readMessage=null,markingAll=it.markingAll || body.markAll==true) }
         viewModelScope.launch {
             try {
-                val baseUrl = ServerConfig.resolve(appContext)
-                val client = client(baseUrl)
-                client.markRead(MarkReadBody(markAll = true))
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.w(TAG, "mark-all-read failed (best-effort): ${e.message}")
+                val base=ServerConfig.resolve(appContext)
+                if(scope(base)!=expected) return@launch
+                val response=client(base).markRead(body)
+                if(scope()!=expected) return@launch
+                if (noticeMutationRecorded(response.isSuccessful,response.body()?.success)) {
+                    refresh()
+                } else _state.update { it.copy(readMessage="The server did not confirm the read status. Refresh and try again.") }
+            } catch (ce: CancellationException) { throw ce } catch (_: Exception) {
+                if(scope()==expected) _state.update { it.copy(readMessage="Read status not verified. Refresh your feed when connected.") }
+            } finally {
+                readJobs.remove(key)
+                if(body.markAll==true && scope()==expected) _state.update { it.copy(markingAll=false) }
             }
         }
     }

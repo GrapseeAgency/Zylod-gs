@@ -30,9 +30,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -101,6 +103,7 @@ data class NotificationDetailUiState(
     val errorMsg: String? = null,
     val notification: NativeNotificationDto? = null,
     val deleting: Boolean = false,
+    val deleteError: String? = null,
     val destination: Pair<String,String>? = null,
 )
 
@@ -187,21 +190,28 @@ class NotificationDetailViewModel(private val appContext: Context) : ViewModel()
     }
 
     fun delete(id: String, onDeleted: () -> Unit) {
-        if (_state.value.deleting) return
-        _state.update { it.copy(deleting = true) }
+        if (_state.value.deleting || _state.value.notification?.id != id) return
+        val token=SessionManager.token() ?: return
+        val origin=ServerConfig.cached(appContext)?.trimEnd('/') ?: return
+        _state.update { it.copy(deleting=true,deleteError=null) }
         viewModelScope.launch {
             try {
-                val base = ServerConfig.resolve(appContext)
-                val api = ApiClient.retrofit(base).create(NotificationDetailApi::class.java)
-                api.delete(id)
-                _state.update { it.copy(deleting = false) }
-                onDeleted()
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                _state.update { it.copy(deleting = false) }
+                val base=ServerConfig.resolve(appContext)
+                if(base.trimEnd('/')!=origin || SessionManager.token()!=token) return@launch
+                val result=ApiClient.retrofit(base).create(NotificationDetailApi::class.java).delete(id)
+                if (_state.value.notification?.id!=id || SessionManager.token()!=token || ServerConfig.cached(appContext)?.trimEnd('/')!=origin) return@launch
+                when {
+                    noticeMutationRecorded(result.isSuccessful,result.body()?.success) -> onDeleted()
+                    result.code()==404 -> _state.value=NotificationDetailUiState(phase=NotificationDetailPhase.NOT_FOUND)
+                    else -> _state.update { it.copy(deleteError="The notification was not removed. Refresh and try again.") }
+                }
+            } catch (ce: CancellationException) { throw ce } catch (_: Exception) {
+                if (_state.value.notification?.id==id) _state.update { it.copy(deleteError="Removal not verified. Reopen this notification before retrying.") }
+            } finally {
+                if (_state.value.notification?.id==id) _state.update { it.copy(deleting=false) }
             }
         }
+
     }
 }
 
@@ -316,13 +326,19 @@ fun NotificationDetailScreen(
                             Text("View ${targetPage.replace('-', ' ')}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                    var confirmRemoval by androidx.compose.runtime.remember(n.id) { androidx.compose.runtime.mutableStateOf(false) }
+                    if(confirmRemoval) androidx.compose.material3.AlertDialog(
+                        onDismissRequest={confirmRemoval=false}, title={Text("Remove this notification?")},
+                        text={Text("This removes the message from your inbox, not the linked order or request.")},
+                        dismissButton={androidx.compose.material3.TextButton(onClick={confirmRemoval=false},modifier=Modifier.testTag("notice-keep")){Text("Keep")}},
+                        confirmButton={androidx.compose.material3.TextButton(onClick={confirmRemoval=false;vm.delete(n.id){onBack?.invoke()}},modifier=Modifier.testTag("notice-confirm-delete")){Text("Remove")}},
+                    )
+                    state.deleteError?.let { Text(it,color=MaterialTheme.colorScheme.error) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
-                            onClick = {
-                                vm.delete(n.id) { onBack?.invoke() }
-                            },
+                            onClick = { confirmRemoval=true },
                             enabled = !state.deleting,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).testTag("notice-delete"),
                         ) {
                             if (state.deleting) {
                                 CircularProgressIndicator(Modifier.height(16.dp), strokeWidth = 2.dp)

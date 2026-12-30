@@ -98,8 +98,9 @@ fun NotificationsScreen(
     // to the notification's REAL target (order / product / ticket), never the
     // generic card when a relatedId exists.
     val openNotification: (NativeNotificationDto) -> Unit = { notification ->
-        vm.markRead(notification.id)
         val (targetPage, targetQuery) = vm.openTarget(notification)
+        // Reading an exact notice already marks it on the detail endpoint.
+        if (targetPage != "notification-detail") vm.markRead(notification.id)
         openPage(targetPage, targetQuery)
     }
 
@@ -178,11 +179,14 @@ private fun NotificationsList(
                     FilterChip(
                         selected = false,
                         onClick = onMarkAllRead,
-                        label = { Text("Mark all read", fontSize = 11.sp) },
+                        enabled = !state.markingAll && !state.offline,
+                        modifier = Modifier.testTag("notice-mark-all"),
+                        label = { Text(if (state.markingAll) "Updating…" else "Mark all read", fontSize = 11.sp) },
                     )
                 }
             }
         }
+        state.readMessage?.let { message -> item(key="read-message") { Text(message,color=MaterialTheme.colorScheme.error) } }
         if (state.offline) {
             item(key = "offline-banner", contentType = "banner") { OfflineBanner() }
         }

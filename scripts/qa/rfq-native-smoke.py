@@ -512,6 +512,26 @@ def check_bell_handoffs(buyer,s,address,single,q):
     check(notice(b,lambda n:rev(n,"declined")),["RFQ: "+rfq["id"],"Quote: "+quote_row["id"],"Recorded revision: "+str(quote_row["revision"]),"Recorded event: declined"])
     check(notice(b,lambda n:(n.get("serviceTarget") or {}).get("id")==sample),["Sample request: "+sample])
     check(notice(b,lambda n:n.get("type")=="system" and n.get("relatedId")==ticket),["Confirmed the recorded receipt","View ticket detail"])
+    # A new genuine support reply guarantees an unread row; only this
+    # disposable notification is removed. The linked ticket must survive.
+    api("/api/support/tickets/"+ticket+"/messages",admin,{"message":"Disposable follow-up inbox receipt check."},status=201)
+    unread=notice(b,lambda n:n.get("relatedId")==ticket and n.get("message")=="Disposable follow-up inbox receipt check.")
+    assert not unread["isRead"]
+    adb("shell","input","keyevent","4");open_bell()
+    tap(by_tag("notice-mark-all"))
+    end=time.monotonic()+30
+    while time.monotonic()<end:
+        if api("/api/notifications?limit=50",b)["unreadCount"]==0:break
+        time.sleep(.5)
+    else:raise AssertionError("Mark all read wasn't confirmed by the current buyer feed")
+    tap(find_tag("notice-row-"+unread["id"],"notifications-list"))
+    has_text("Disposable follow-up inbox receipt check.")
+    tap(by_tag("notice-delete"));tap(by_tag("notice-keep"))
+    assert notice(b,lambda n:n["id"]==unread["id"])["isRead"]
+    tap(by_tag("notice-delete"));tap(by_tag("notice-confirm-delete"));by_tag("notifications-list")
+    api("/api/notifications/"+unread["id"],b,status=404)
+    assert api("/api/support/tickets/"+ticket,b)["data"]["id"]==ticket
+    record("PASS actual native mark-all persisted, Keep preserved notice, confirmed removal deleted only the message and not its linked ticket")
     seller=login("bengal.agro@zylod.bd")
     cmd="am broadcast -a com.zylod.wholesale.DEBUG_SET_SESSION -p "+PKG+" --es token "+shlex.quote(seller["token"])+" --es user_json "+shlex.quote(json.dumps(seller["user"],separators=(",",":")))+" --es user_type supplier"
     adb("shell",cmd);adb("shell","am","force-stop",PKG);open_app();open_bell()

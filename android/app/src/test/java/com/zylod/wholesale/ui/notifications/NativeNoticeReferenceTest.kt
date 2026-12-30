@@ -29,4 +29,10 @@ class NativeNoticeReferenceTest {
     @Test fun historicDecisionIsNotCurrentApproval() {
         assertEquals(listOf("RFQ: r","Quote: q","Recorded revision: 2","Decision: not selected"), read(""" "rfqOutcome":{"rfqId":"r","quoteId":"q","revision":2,"status":"rejected","reason":"not_selected"} """))
     }
+
+    @Test fun readAndRemovalRequireAServerConfirmation() {
+        org.junit.Assert.assertTrue(noticeMutationRecorded(true,true))
+        for (value in listOf(false,null)) org.junit.Assert.assertFalse(noticeMutationRecorded(true,value))
+        for (value in listOf(true,false,null)) org.junit.Assert.assertFalse(noticeMutationRecorded(false,value))
+    }
 }
