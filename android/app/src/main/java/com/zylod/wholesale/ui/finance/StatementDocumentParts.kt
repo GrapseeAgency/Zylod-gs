@@ -25,7 +25,7 @@ import com.zylod.wholesale.ui.home.ZylodMark
         if (!receipt) add(l.t("ইনভয়েস","Statement") to d.invoiceNumber)
         add(l.t("অর্ডার","Order") to d.orderNumber)
         d.items.take(4).forEach { line ->
-            add((line.originalItem?.productName ?: line.productName ?: line.name ?: l.t("অর্ডার লাইন","Order line")) to l.money(line.total))
+            add(l.compactLineName(line) to l.money(line.total))
         }
         add(l.t("অন্তর্ভুক্ত পরিবহন খরচ","Included freight") to l.money(d.freightEvidence?.includedAmount ?: d.shipping))
         val separate = d.freightEvidence?.separateShipments

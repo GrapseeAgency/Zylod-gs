@@ -36,6 +36,13 @@ internal class StatementLabels(val bn:Boolean) {
         return if(b.bundleSize!=null && b.bundleSize>1 && b.unit=="bundle") "${unit(b.unit)} (${qty(b.bundleSize)} ${unit(b.baseUnit)})"
             else if(b.bundleSize==null && b.unit==b.baseUnit)unit(b.unit) else null
     }
+    /** Compact registers must not pass a mutable catalog label off as
+     * the name verified at purchase. The full detail has a separate fact. */
+    fun compactLineName(line:CommercialLine):String{
+        line.originalItem?.productName?.takeIf{it.isNotBlank()}?.let{return it}
+        val label=line.productName?.takeIf{it.isNotBlank()} ?: line.name?.takeIf{it.isNotBlank()} ?: t("অর্ডার লাইন","Order line")
+        return label+" · "+t("মূল পরিচয় যাচাই হয়নি","Order-time identity unverified")
+    }
     fun facts(d:CommercialDocument)=buildList<Pair<String,String>> {
         add(t("ইনভয়েস","Statement") to d.invoiceNumber)
         add(t("অর্ডার","Order") to d.orderNumber)

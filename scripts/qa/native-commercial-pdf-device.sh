@@ -37,13 +37,22 @@ case "$h" in 1920|2400) ;; *) exit 2 ;; esac
   for n in failure "${labels[@]}"; do
     adb shell run-as com.zylod.wholesale.debug rm -f "cache/qa-statement-images/$n.png"
   done
-  adb shell am instrument -w -r -e class com.zylod.wholesale.ui.finance.CommercialStatementFlowDeviceTest "$runner" | tee "$out/statement-flow-verdict-$h.txt"
+  flow_ok=true
+  for method in archiveFilterRecordReceiptsAndActualChosenPdf missingSelectedRecordShowsDownloadFailure wholesaleBuyerSeesAndRechecksOwnPurchases sameWholesalerSeesOnlyOwnSellerShipment; do
+    # Independent signed-in persona/entry cases get independent real app
+    # processes. Warm Back, cancellation and the picker are still exercised
+    # inside the uninterrupted buyer journey rather than replaced by relaunches.
+    adb shell am force-stop com.zylod.wholesale.debug
+    verdict="$out/statement-flow-verdict-$h-$method.txt"
+    adb shell am instrument -w -r -e class "com.zylod.wholesale.ui.finance.CommercialStatementFlowDeviceTest#$method" "$runner" | tee "$verdict"
+    if ! grep -Eq 'OK \(1 test\)' "$verdict"; then flow_ok=false; break; fi
+  done
   for label in failure "${labels[@]}"; do
     if adb shell run-as com.zylod.wholesale.debug test -f "cache/qa-statement-images/$label.png"; then
       adb exec-out run-as com.zylod.wholesale.debug cat "cache/qa-statement-images/$label.png" > "$target/$label.png"
     fi
   done
-  grep -Eq 'OK \(1 test\)' "$out/statement-flow-verdict-$h.txt"
+  test "$flow_ok" = true
   test "$(find "$target" -name '*.png' -size +0c | wc -l)" -eq "${#labels[@]}"
   python3 - "$target" "$h" <<'PYVERIFY'
 import pathlib, struct, sys

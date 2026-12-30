@@ -33,6 +33,14 @@ class CommercialStatementTest {
         val own=full.copy(documentType="supplier_order_statement",releasedSupplierProceeds=0.0)
         assertTrue(bn.paymentFacts(own).none{it.first=="সফল প্রাপ্তি" || it.first=="নথিভুক্ত মূল্যের অবশিষ্ট"})
     }
+    @Test fun compactDocumentMakesUnverifiedHistoricalLabelsVisible(){
+        val l=StatementLabels(false)
+        val old=CommercialLine(name="Renamed catalog display",quantity=1.25,total=25.0)
+        assertEquals("Renamed catalog display · Order-time identity unverified",l.compactLineName(old))
+        assertEquals("Original order line",l.compactLineName(old.copy(originalItem=CommercialIdentity(productName="Original order line"))))
+        val bn=StatementLabels(true)
+        assertTrue(bn.compactLineName(old).contains("মূল পরিচয় যাচাই হয়নি"))
+    }
     @Test fun selectedPdfExportsFrozenBytes(){
         val doc=CommercialDocument(id="order",currency="BDT",documentType="order_statement")
         val bytes=byteArrayOf(1,2,3,4)

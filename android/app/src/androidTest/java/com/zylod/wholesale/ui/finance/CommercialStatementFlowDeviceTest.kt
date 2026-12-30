@@ -3,6 +3,9 @@ package com.zylod.wholesale.ui.finance
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.InputDevice
 import android.net.Uri
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -62,7 +65,27 @@ class CommercialStatementFlowDeviceTest{
             nodes(text).any { n->
                 var a:AccessibilityNodeInfo?=n
                 var hit=false
-                for(i in 0..5){val current=a?:break;if(current.isClickable && current.isEnabled){hit=current.performAction(AccessibilityNodeInfo.ACTION_CLICK);break};a=current.parent}
+                for(i in 0..8){
+                    val current=a?:break
+                    if(current.isClickable && current.isEnabled && current.isVisibleToUser){
+                        hit=current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        if(!hit){
+                            // Some virtual providers decline ACTION_CLICK on a
+                            // visible button. Perform a normal touch on that
+                            // same enabled node's current on-screen bounds.
+                            val bounds=Rect();current.getBoundsInScreen(bounds)
+                            if(!bounds.isEmpty && bounds.left>=0 && bounds.top>=0){
+                                val now=SystemClock.uptimeMillis();val x=bounds.exactCenterX();val y=bounds.exactCenterY()
+                                val down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,x,y,0)
+                                val up=MotionEvent.obtain(now,now+50,MotionEvent.ACTION_UP,x,y,0)
+                                down.source=InputDevice.SOURCE_TOUCHSCREEN;up.source=InputDevice.SOURCE_TOUCHSCREEN
+                                try{hit=ui.injectInputEvent(down,true) && ui.injectInputEvent(up,true)}finally{down.recycle();up.recycle()}
+                            }
+                        }
+                        break
+                    }
+                    a=current.parent
+                }
                 hit
             }
         }
@@ -121,14 +144,14 @@ class CommercialStatementFlowDeviceTest{
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("INV-QA-045")
             menu("ফিল্টার");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
             click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");capture("118-02-record")
-            scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ");capture("069-receipt")
+            scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ");shows("মূল পরিচয় যাচাই হয়নি");capture("069-receipt")
             menu("রসিদের পেমেন্ট অবস্থা")
             shows("রসিদের পেমেন্ট অবস্থা");scrollTo("৳৩২.২৫");shows("৳১০.০০");capture("069-01-payment")
             click("ফিরে যান");menu("রসিদ শেয়ার")
             shows("ব্যক্তিগত তথ্য");shows("পর্যালোচনা শেষ");capture("069-02-privacy")
             // No chooser or external recipient is opened just by reading a receipt.
             click("পর্যালোচনা শেষ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ")
-            click("ইনভয়েস দেখুন");shows("পাইকারি অর্ডারের চালান");capture("056-invoice")
+            click("ইনভয়েস দেখুন");shows("পাইকারি অর্ডারের চালান");shows("মূল পরিচয় যাচাই হয়নি");capture("056-invoice")
             menu("ইনভয়েসের পূর্ণ বিবরণ");shows("INV-QA-003");capture("056-01-details")
             scrollTo("৳৩২.২৫");shows("সফল প্রাপ্তি");shows("৳১০.০০");capture("056-reconciliation")
             click("ফিরে যান");menu("ইনভয়েস প্রিভিউ ও শেয়ার")
@@ -157,6 +180,9 @@ class CommercialStatementFlowDeviceTest{
             }
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         }
+    }
+    @Test fun missingSelectedRecordShowsDownloadFailure(){
+        signInFixture("statement-buyer@example.invalid")
         val missing=Intent(ctx,NativeMainActivity::class.java).setAction(Intent.ACTION_VIEW)
             .setData(Uri.parse("https://zylod.com/?page=order-invoice-download&orderId=qa-no-such-statement"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -164,6 +190,8 @@ class CommercialStatementFlowDeviceTest{
             shows("ডাউনলোড ব্যর্থ");shows("অর্ডারটি পাওয়া যায়নি।");capture("070-02-failure")
             assertTrue(nodes("পিডিএফ সংরক্ষণ").isEmpty())
         }
+    }
+    @Test fun wholesaleBuyerSeesAndRechecksOwnPurchases(){
         signInFixture("statement-supplier@example.invalid")
         ActivityScenario.launch<NativeMainActivity>(pageIntent("invoice-management")).use{
             shows("INV-QA-046");shows("INV-BUY-OTHER");assertTrue(nodes("INV-QA-045").isEmpty())
@@ -177,6 +205,9 @@ class CommercialStatementFlowDeviceTest{
             shows("৳২৫.০০");scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ")
             shows("goods-B");shows("BUY-OTHER")
         }
+    }
+    @Test fun sameWholesalerSeesOnlyOwnSellerShipment(){
+        signInFixture("statement-supplier@example.invalid")
         ActivityScenario.launch<NativeMainActivity>(pageIntent("seller-tax-invoices")).use{
             shows("INV-QA-045-SUP");click("INV-QA-046-SUP");click("ইনভয়েস দেখুন")
             shows("৳১২.২৫");scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ")
