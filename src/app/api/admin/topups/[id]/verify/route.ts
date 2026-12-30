@@ -1,3 +1,4 @@
+import { postBdtCredit, WalletFundingConflict } from '@/lib/payments/bdt-wallet-credit'
 import { PaymentConflict, assertNotCreditedAsOrder, validAmount } from '@/lib/order-payments'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -127,38 +128,33 @@ export async function POST(
       },
     }
 
-    // Balance BEFORE the decision (for the honest audit before/after).
-    const walletBefore = await db.wallets.findFirst({ where: { userId: topup.userId } })
-    const balanceBefore = walletBefore?.balance ?? 0
-
     // 6) ONE transaction: topup flip (+ wallet credit + ledger row on verify) + audit.
     let newBalance: number | null = null
     await db.$transaction(async (tx) => {
+      let balanceBefore:number
       if (verifying) {
         if(!validAmount(topup.amount)) throw new PaymentConflict('Invalid topup amount',422)
         await assertNotCreditedAsOrder(tx,topup.reference)
       }
-      const moved = await tx.walletTopups.updateMany({where:{id:topup.id,status:'pending'},data:{status:verifying?'credited':'rejected',creditedAt:verifying?new Date():null,gatewayTrxId:verifying?topup.reference:topup.gatewayTrxId,claimDetails:mergedClaimDetails}})
+      const moved = await tx.walletTopups.updateMany({where:{id:topup.id,userId:topup.userId,currency:topup.currency,amount:topup.amount,status:'pending'},data:{status:verifying?'credited':'rejected',creditedAt:verifying?new Date():null,gatewayTrxId:verifying?topup.reference:topup.gatewayTrxId,claimDetails:mergedClaimDetails}})
       if(moved.count!==1) throw new PaymentConflict('Topup already decided; no further credit recorded')
       if (verifying) {
-        // Find-or-create the wallet INSIDE the tx so the credited balance
-        // can never race a missing wallet row.
-        const wallet = await tx.wallets.upsert({where:{userId:topup.userId},update:{},create:{userId:topup.userId,balance:0,currency:'BDT'}})
-        const updated = await tx.wallets.update({
-          where: { id: wallet.id },
-          data: { balance: { increment: topup.amount } },
-        })
-        newBalance = updated.balance
+        const posted=await postBdtCredit(tx,topup)
+        newBalance=posted.balanceAfter
+        balanceBefore=posted.balanceBefore
         await tx.walletTransactions.create({
           data: {
-            walletId: wallet.id,
+            walletId: posted.walletId,
             type: 'deposit',
             amount: topup.amount,
-            balanceAfter: updated.balance,
+            balanceAfter: posted.balanceAfter,
             description: `Wallet top-up verified (${topup.provider} · ${topup.reference})`,
             relatedEntityId: topup.id,
           },
         })
+      } else {
+        const account=await tx.wallets.findUnique({where:{userId:topup.userId},select:{balance:true}})
+        balanceBefore=account?.balance??0
       }
       await tx.auditLogs.create({
         data: {
@@ -169,6 +165,7 @@ export async function POST(
           metadata: JSON.stringify({
             actorType: 'admin',
             amount: topup.amount,
+            currency: topup.currency,
             provider: topup.provider,
             reference: topup.reference,
             before: { topupStatus: topup.status, walletBalance: balanceBefore },
@@ -179,15 +176,29 @@ export async function POST(
           }),
         },
       })
+
+      const claimAmount=(topup.currency==='BDT'?'৳':(topup.currency || 'Unrecorded currency')+' ')+topup.amount.toLocaleString()
+      await tx.notifications.create({
+        data: {
+          userId: topup.userId,
+          type: 'payment',
+          title: verifying ? 'Wallet top-up verified' : 'Wallet top-up claim rejected',
+          body: verifying
+            ? `Your ${claimAmount} top-up (ref ${topup.reference}) was verified. New balance: ৳${(newBalance ?? 0).toLocaleString()}.`
+            : `Your ${claimAmount} top-up claim (ref ${topup.reference}) was rejected. ${note ?? 'No reason recorded.'} Your balance was not changed.`,
+          relatedEntityId: topup.id,
+        },
+      })
+
     })
 
-    // 7) Fire-and-forget broadcasts of REAL persisted state + a REAL
-    // notification row for the claimant either way.
+    // The real claimant notification committed with the decision. Broadcast only after it commits.
     const admins = await db.users.findMany({ where: { userType: 'admin' }, select: { id: true } })
     const payload = {
       topupId: topup.id,
       userId: topup.userId,
       amount: topup.amount,
+      currency: topup.currency,
       provider: topup.provider,
       reference: topup.reference,
       status: verifying ? 'credited' : 'rejected',
@@ -199,32 +210,20 @@ export async function POST(
       )
     )
 
-    const displayName =
-      topup.user.buyerProfile?.fullName ?? topup.user.buyerProfile?.businessName ?? topup.user.supplierProfile?.companyName ?? 'Zylod user'
-    await db.notifications.create({
-      data: {
-        userId: topup.userId,
-        type: 'payment',
-        title: verifying ? 'Wallet top-up verified' : 'Wallet top-up claim rejected',
-        body: verifying
-          ? `Your ৳${topup.amount.toLocaleString()} top-up (ref ${topup.reference}) was verified. New balance: ৳${(newBalance ?? 0).toLocaleString()}.`
-          : `Your ৳${topup.amount.toLocaleString()} top-up claim (ref ${topup.reference}) was rejected. ${note ?? 'No reason recorded.'} Your balance was not changed.`,
-        relatedEntityId: topup.id,
-      },
-    })
-
     return NextResponse.json({
       success: true,
       data: {
         topupId: topup.id,
         status: verifying ? 'credited' : 'rejected',
         amount: topup.amount,
+        currency: topup.currency,
         newBalance,
       },
     })
   } catch (error) {
+    if(error instanceof WalletFundingConflict) return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     if(error instanceof PaymentConflict) return NextResponse.json({error:error.message},{status:error.status})
-    console.error('Admin topup verify POST error:', error)
+    console.error('Admin top-up decision could not be recorded.')
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

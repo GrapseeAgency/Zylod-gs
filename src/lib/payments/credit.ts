@@ -1,5 +1,6 @@
 import { assertNotCreditedAsOrder, validAmount } from '@/lib/order-payments'
 import { db } from '@/lib/db'
+import { postBdtCredit } from '@/lib/payments/bdt-wallet-credit'
 
 /**
  * Credit a wallet for a verified gateway top-up. Idempotent — the unique
@@ -31,13 +32,11 @@ export async function creditVerifiedTopup(params: {
     const claimed = await tx.walletTopups.updateMany({ where: { reference, status: { in: ['pending', 'failed', 'cancelled'] } }, data: { status:'credited', gatewayTrxId, creditedAt:new Date() } })
     if(claimed.count !== 1) return false
 
-    const wallet = await tx.wallets.upsert({where:{userId:topup.userId},update:{},create:{userId:topup.userId,balance:0,currency:'BDT'}})
-    const credited = await tx.wallets.update({where:{id:wallet.id},data:{balance:{increment:topup.amount}}})
-    const newBalance=credited.balance
+    const {walletId,balanceBefore,balanceAfter:newBalance}=await postBdtCredit(tx,topup)
 
     await tx.walletTransactions.create({
       data: {
-        walletId: wallet.id,
+        walletId,
         type: 'deposit',
         amount: topup.amount,
         balanceAfter: newBalance,
@@ -54,12 +53,13 @@ export async function creditVerifiedTopup(params: {
         actorId: topup.userId,
         action: 'wallet_topup_credited',
         entityType: 'wallets',
-        entityId: wallet.id,
+        entityId: walletId,
         metadata: JSON.stringify({
           reference,
           gatewayTrxId: gatewayTrxId || null,
           amount: topup.amount,
-          balanceBefore: wallet.balance,
+          balanceBefore,
+          currency: topup.currency,
           balanceAfter: newBalance,
           providerDescription,
         }),
