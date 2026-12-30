@@ -1,3 +1,5 @@
+import {featuredIds} from '@/lib/store-featured-ids'
+import {sectionObject} from '@/lib/storefront-sections'
 import {saveStorefront,storefrontWriteFailure} from '@/lib/save-storefront-sections'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
@@ -133,6 +135,18 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: 'asc' },
     })
 
+    const sections=sectionObject(supplier.storeCustomization?.customSections)
+    const savedIds=sections?(Object.hasOwn(sections,'featuredProductIds')?featuredIds(sections.featuredProductIds):[]):null
+    const eligible=savedIds?.length?await db.products.findMany({where:{supplierId:supplier.id,id:{in:savedIds},isActive:true,isApproved:true},
+      select:{id:true,name:true,sku:true,unit:true,bundleSize:true,currency:true,moq:true,basePrice:true,maxOrderQty:true,stockQuantity:true,thumbnailUrl:true,
+        images:{select:{imageUrl:true},orderBy:{sortOrder:'asc'},take:1},priceTiers:{select:{minQty:true,maxQty:true,pricePerUnit:true},orderBy:{minQty:'asc'}},
+        variants:{select:{stockQuantity:true,priceOverride:true}}}}):[]
+    const byId=new Map(eligible.map(p=>[p.id,p])),featuredProducts=(savedIds??[]).flatMap(id=>byId.has(id)?[byId.get(id)!]:[])
+    // A visitor only receives currently published collection IDs. Keep the owner's
+    // full ordered selection so they can explicitly remove a withdrawn item.
+    const customization=supplier.storeCustomization&&supplierId&&sections&&Object.hasOwn(sections,'featuredProductIds')
+      ?{...supplier.storeCustomization,customSections:JSON.stringify({...sections,featuredProductIds:featuredProducts.map(p=>p.id)})}:supplier.storeCustomization
+
     /* PUBLIC PROJECTION — this endpoint serves guests. The old code returned
        the raw supplierProfiles row, leaking KYC data (NID, trade license,
        TIN, bank details, rejection internals) AND reviewer emails/phones via
@@ -144,7 +158,8 @@ export async function GET(request: NextRequest) {
       ratingAvg: supplier.ratingAvg,
       ratingCount: supplier.ratingCount,
       memberSince: supplier.createdAt,
-      storeCustomization: supplier.storeCustomization,
+      storeCustomization: customization,
+      featuredProducts,featuredReadable:savedIds!==null,
       products: supplier.products,
       certificationRollup,
       warehouses: warehouseRows.map(shapeWarehouse),

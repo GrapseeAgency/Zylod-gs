@@ -24,6 +24,7 @@ interface StorefrontData {
   ratingCount?: number;
   storeCustomization?: { customSections?:string|null; bannerUrl?: string | null; logoUrl?: string | null; theme?: string; layout?: string } | null;
   products?: Record<string,unknown>[];
+  featuredProducts?:Record<string,unknown>[];featuredReadable?:boolean;
   _count?: { products?: number; supplierReviews?: number };
   // Task 96: the server-computed rollup of the Task-92 certification rail
   // across this store's PUBLIC products. Null/absent = honest empty state.
@@ -55,9 +56,10 @@ function StoreInitials({ name, className }: { name: string; className: string })
 
 export const SellerStorefrontPage = () => {
   const viewedSupplierId=useNavigationStore(s=>s.pageParams.supplierId||s.pageParams.id||'')
-  return <StorefrontBody key={viewedSupplierId} viewedSupplierId={viewedSupplierId}/>
+  const initialTab=useNavigationStore(s=>s.pageParams.tab==='featured'?'featured':'products')
+  return <StorefrontBody key={viewedSupplierId+':'+initialTab} viewedSupplierId={viewedSupplierId} initialTab={initialTab}/>
 }
-function StorefrontBody({viewedSupplierId}:{viewedSupplierId:string}){
+function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;initialTab:string}){
   const {goBack,navigate}=useNavigationStore();
   const [data, setData] = useState<StorefrontData | null>(null);
   const [error, setError] = useState('');
@@ -95,6 +97,7 @@ function StorefrontBody({viewedSupplierId}:{viewedSupplierId:string}){
   const companyName = data?.companyName ?? '';
   const {t,language}=useWebLocale()
   const listings=(data?.products??[]).map(supplierCardData).filter(p=>p!==null)
+  const collection=(data?.featuredProducts??[]).map(supplierCardData).filter(p=>p!==null)
   const productCount=listings.length
   const count=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD')
   // Task 115: the campaign rail needs the supplier's profile id — present
@@ -218,11 +221,11 @@ function StorefrontBody({viewedSupplierId}:{viewedSupplierId:string}){
           </div>
 
           {/* Tabs Content */}
-          <Tabs defaultValue="products" className="w-full">
+          <Tabs defaultValue={initialTab} className="w-full">
             <div className="bg-white dark:bg-gray-900 dark:bg-gray-800 px-4 pt-2 sticky top-0 z-10 shadow-sm">
               <TabsList className="w-full h-auto p-0 bg-transparent gap-6 flex justify-start overflow-x-auto scrollbar-hide border-b border-gray-200 dark:border-gray-800 dark:border-gray-700 rounded-none">
                 <TabsTrigger value="products" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">{t('Products')}</TabsTrigger>
-                <TabsTrigger value="featured" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">Featured</TabsTrigger>
+                <TabsTrigger value="featured" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">{t('Featured listings')}</TabsTrigger>
                 <TabsTrigger value="certifications" className="p-0 pb-3 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
                   Certifications{!loading && data?.certificationRollup && data.certificationRollup.total > 0 ? ` (${data.certificationRollup.total})` : ''}
                 </TabsTrigger>
@@ -264,19 +267,13 @@ function StorefrontBody({viewedSupplierId}:{viewedSupplierId:string}){
                 {!viewedSupplierId&&data?.id&&<Button type="button" variant="outline" onClick={()=>navigate('store-story-about')}>{t('Edit company profile')}</Button>}
               </TabsContent>
               <TabsContent value="featured" className="mt-0 outline-none">
-                {viewedSupplierId ? (
-                  <div className="text-center py-10">
-                    <Package className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-                    <h3 className="text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium mb-1">No featured collection published</h3>
-                    <p className="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">This store has not set up featured products yet.</p>
-                  </div>
-                ) : (
-                  <div className="text-center py-10">
-                    <Package className="w-12 h-12 text-gray-300 mx-auto mb-4" />
-                    <h3 className="text-gray-500 dark:text-gray-400 dark:text-gray-500 font-medium mb-4">Set up featured collections</h3>
-                    <Button onClick={() => navigate('store-featured-products')}>Manage Featured Products</Button>
-                  </div>
-                )}
+                <section aria-label={t('Featured listings')} className="space-y-3">
+                  <h2 className="text-lg font-semibold">{t('Featured listings')}</h2>
+                  {loading?<Skeleton className="h-24"/>:data?.featuredReadable===false?<p role="status">{t('This collection could not be read.')}</p>:
+                    collection.length?<div className="grid grid-cols-2 gap-3 md:grid-cols-3">{collection.map(item=><PublicListingCard key={item.id} item={item}/>)}</div>:
+                    <p className="text-sm text-muted-foreground">{t('This supplier has no published featured listings.')}</p>}
+                  {!viewedSupplierId&&data?.id&&<Button type="button" variant="outline" onClick={()=>navigate('store-featured-products')}>{t('Edit featured listings')}</Button>}
+                </section>
               </TabsContent>
               <TabsContent value="certifications" className="mt-0 outline-none">
                 <div aria-label="Store certifications">
