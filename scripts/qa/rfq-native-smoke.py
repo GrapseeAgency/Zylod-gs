@@ -510,6 +510,25 @@ def check_bell_handoffs(buyer,s,address,single,q):
     adb("shell",cmd);adb("shell","am","force-stop",PKG);open_app();open_bell()
     check(notice(seller["token"],lambda n:rev(n,"requested")),["RFQ: "+rfq["id"],"Quote: "+quote_row["id"],"Recorded event: requested"])
     record("PASS actual native bell: exact buyer/supplier RFQ revision evidence, exact sample notice, verified buyer support destination and Back to feed")
+    # Same signed-in disposable seller, regular native pages, never a payout.
+    tok=seller["token"]
+    rev=api("/api/supplier/revenue?page=1&limit=50",tok)["data"]
+    customers=api("/api/supplier/customers?page=1&limit=50",tok)["data"]
+    assert rev["summary"]["totalLines"]>0 and rev["summary"]["recognizedRevenueBDT"] is None
+    assert customers["summary"]["totalCustomers"]>0
+    def open_seller(page):
+        adb("shell","input","keyevent","4");home();local_endpoint()
+        adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://"+page,"-n",ACTIVITY,timeout=90)
+    def amount(value): return "৳"+format(d(value),",.2f")
+    open_seller("seller-revenue")
+    for field,key in (("grossLineValueBDT","seller-booked-value"),("paidOrderLineValueBDT","seller-paid-order-value")):
+        assert label(find_tag(key,"seller-revenue-scroll")).strip()==amount(rev["summary"][field])
+    assert label(find_tag("seller-recognized-value","seller-revenue-scroll")).strip()=="Not reported"
+    assert label(find_tag("seller-total-lines","seller-revenue-scroll")).strip()==str(rev["summary"]["totalLines"])
+    screenshot("14-seller-booked-not-recognized")
+    open_seller("seller-customer-insights")
+    assert label(find_tag("seller-booked-customers","seller-customers-scroll")).strip()==amount(customers["summary"]["bookedMerchandiseBDT"])
+    record("PASS actual signed-in seller: canonical all-line count, gross and paid bookings, recognition unavailable, customer bookings match server; no disbursements")
 
 def physical(buyer,s,address,single,q,basket,bq,inquiry,iq,sku,sourcing,sq):
     b=buyer["token"]

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import retrofit2.Response
+import retrofit2.http.Query
 import retrofit2.http.GET
 
 /**
@@ -70,7 +71,7 @@ interface SellerOpsApi {
     suspend fun payouts(): Response<SellerOpsPayoutsEnvelope>
 
     @GET("api/supplier/revenue")
-    suspend fun revenue(): Response<SellerOpsRevenueEnvelope>
+    suspend fun revenue(@Query("page") page: Int = 1, @Query("limit") limit: Int = 50): Response<SellerOpsRevenueEnvelope>
 
     @GET("api/supplier/analytics")
     suspend fun analytics(): Response<SellerOpsAnalyticsEnvelope>
@@ -79,7 +80,7 @@ interface SellerOpsApi {
     suspend fun inventory(): Response<SellerOpsInventoryEnvelope>
 
     @GET("api/supplier/customers")
-    suspend fun customers(): Response<SellerOpsCustomersEnvelope>
+    suspend fun customers(@Query("page") page: Int = 1, @Query("limit") limit: Int = 50): Response<SellerOpsCustomersEnvelope>
 
     @GET("api/supplier/reviews")
     suspend fun reviews(): Response<SellerOpsReviewsEnvelope>
@@ -135,6 +136,14 @@ data class SellerOpsPayoutRow(
     val createdAt: String? = null,
 )
 
+@Serializable
+data class SellerArchivePage(val page: Int, val limit: Int, val total: Int, val totalPages: Int, val hasMore: Boolean) {
+    fun nextAfter(requested: Int): Int? = if (page==requested && page>=1 && limit>0 && total>=0 && hasMore && page<totalPages) page+1 else null
+}
+
+@Serializable
+data class SellerLedgerBasis(val unit: String? = null, val baseUnit: String? = null, val bundleSize: Double? = null)
+
 /* ── revenue (GET api/supplier/revenue) ─────────────────────────────────── */
 
 @Immutable
@@ -150,6 +159,7 @@ data class SellerOpsRevenueData(
     val summary: SellerOpsRevenueSummary? = null,
     val dailySeries: List<SellerOpsRevenueDay> = emptyList(),
     val ledger: List<SellerOpsRevenueLedgerRow> = emptyList(),
+    val pagination: SellerArchivePage? = null,
 )
 
 /** Fee/payout sources do not exist yet — those four arrive as real nulls. */
@@ -162,6 +172,10 @@ data class SellerOpsRevenueSummary(
     val deliveryDeductions: Double? = null,
     val netRevenue: Double? = null,
     val availableForPayout: Double? = null,
+    val totalLines: Int? = null,
+    val grossLineValueBDT: Double? = null,
+    val paidOrderLineValueBDT: Double? = null,
+    val recognizedRevenueBDT: Double? = null,
 )
 
 /** One grouped day: "2025-01-05" + the day's gross. */
@@ -178,7 +192,7 @@ data class SellerOpsRevenueDay(
 data class SellerOpsRevenueLedgerRow(
     val id: String? = null,
     val orderNumber: String? = null,
-    /** The parent order's real paymentStatus ('paid' = recognized). */
+    /** The parent order's real paymentStatus (not a seller collections ledger). */
     val paymentStatus: String? = null,
     /** The parent subOrder's real fulfillment status. */
     val fulfillmentStatus: String? = null,
@@ -189,6 +203,8 @@ data class SellerOpsRevenueLedgerRow(
     val gross: Double = 0.0,
     val commission: Double? = null,
     val net: Double? = null,
+    val purchaseBasis: SellerLedgerBasis? = null,
+    val productNameSource: String? = null,
 )
 
 /* ── analytics (GET api/supplier/analytics) ─────────────────────────────── */
@@ -349,6 +365,7 @@ data class SellerOpsCustomersEnvelope(
 data class SellerOpsCustomersData(
     val summary: SellerOpsCustomersSummary? = null,
     val customers: List<SellerOpsCustomerRow> = emptyList(),
+    val pagination: SellerArchivePage? = null,
 )
 
 /** avgOrdersPerCustomer is null only when there is nobody yet. */
@@ -359,6 +376,7 @@ data class SellerOpsCustomersSummary(
     val repeatCustomers: Int = 0,
     val avgOrdersPerCustomer: Double? = null,
     val lifetimeValue: Double = 0.0,
+    val bookedMerchandiseBDT: Double? = null,
 )
 
 /** Buyer aggregate over the supplier's own subOrders (top 100 by spend). */
@@ -376,6 +394,7 @@ data class SellerOpsCustomerRow(
     val repeat: Boolean = false,
     val firstOrderAt: String? = null,
     val lastOrderAt: String? = null,
+    val bookedMerchandiseBDT: Double? = null,
 )
 
 /* ── reviews (GET api/supplier/reviews) ─────────────────────────────────── */

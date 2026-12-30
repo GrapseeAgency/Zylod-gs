@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,14 +53,15 @@ fun SellerCustomerInsightsScreen(
     query: String,
 ) {
     val context = LocalContext.current
-    val vm: SellerCustomerInsightsViewModel = viewModel(key = "native-seller-ops-$pageId") {
+    val owner=sellerArchiveOwner().orEmpty()
+    val vm: SellerCustomerInsightsViewModel = viewModel(key = "native-seller-ops-$pageId:$owner") {
         SellerCustomerInsightsViewModel(context.applicationContext)
     }
     val state by vm.state.collectAsStateWithLifecycle()
 
     // Re-pull on EVERY entry (t208 parity) — the silent refresh keeps visible
     // data mounted instead of a spinner swap.
-    LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(owner) { vm.refresh() }
 
     SellerOpsPageScaffold(title = "Seller Customer Insights", onBack = onBack) {
         when {
@@ -68,15 +71,15 @@ fun SellerCustomerInsightsScreen(
                 message = "No customer insights saved yet — connect once to save them",
                 onRetry = vm::retry,
             )
-            else -> CustomersList(state)
+            else -> CustomersList(state,vm::nextPage,vm::retry)
         }
     }
 }
 
 @Composable
-private fun CustomersList(state: SellerCustomerInsightsUiState) {
+private fun CustomersList(state: SellerCustomerInsightsUiState, next: () -> Unit, refresh: () -> Unit) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("seller-customers-scroll"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -87,9 +90,10 @@ private fun CustomersList(state: SellerCustomerInsightsUiState) {
                         "Customers" to sellerOpsCount(s.totalCustomers),
                         "Repeat" to sellerOpsCount(s.repeatCustomers),
                         "Avg orders" to (s.avgOrdersPerCustomer?.let { sellerOpsQty(it) } ?: "—"),
-                        "Lifetime" to sellerOpsMoney(s.lifetimeValue),
                     ),
                 )
+                SellerRecordedFact("Booked merchandise",sellerOpsMoney(s.bookedMerchandiseBDT),"seller-booked-customers")
+                Text("Booked goods values, not verified customer payments or seller earnings.",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         when {
@@ -106,7 +110,7 @@ private fun CustomersList(state: SellerCustomerInsightsUiState) {
         if (state.rows.isEmpty()) {
             item(key = "cus-empty", contentType = "empty") {
                 Text(
-                    "No customers yet — buyers who order your products appear here, top spenders first.",
+                    "No customers yet — buyers who order your products appear here, highest booked goods value first.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -120,6 +124,13 @@ private fun CustomersList(state: SellerCustomerInsightsUiState) {
                 CustomerCard(row)
             }
         }
+        state.pageMessage?.let { message -> item(key="cus-page-message") { Text(message,color=MaterialTheme.colorScheme.error) } }
+        if (state.nextPage!=null && !state.offline && !state.offlineFromCache) item(key="cus-more") {
+            OutlinedButton(onClick=next,enabled=!state.refreshing,modifier=Modifier.fillMaxWidth()) { Text("Load more customers") }
+        }
+        if (state.offline || state.offlineFromCache || state.pageMessage!=null) item(key="cus-retry-page") {
+            OutlinedButton(onClick=refresh,enabled=!state.refreshing,modifier=Modifier.fillMaxWidth()) { Text("Refresh archive") }
+        }
         item(key = "cus-spacer", contentType = "spacer") { Spacer(Modifier.height(4.dp)) }
     }
 }
@@ -127,7 +138,7 @@ private fun CustomersList(state: SellerCustomerInsightsUiState) {
 /** One customer row: name + repeat badge, spend, order-state counts, dates. */
 @Composable
 private fun CustomerCard(row: SellerOpsCustomerRow) {
-    val spentLabel = remember(row) { sellerOpsMoney(row.totalSpent) }
+    val spentLabel = remember(row) { sellerOpsMoney(row.bookedMerchandiseBDT) }
     val firstLabel = remember(row) { sellerOpsDateOrDash(row.firstOrderAt) }
     val lastLabel = remember(row) { sellerOpsDateOrDash(row.lastOrderAt) }
 
@@ -149,7 +160,7 @@ private fun CustomerCard(row: SellerOpsCustomerRow) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        spentLabel,
+                        "Booked goods: "+spentLabel,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.primary,

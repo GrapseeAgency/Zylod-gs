@@ -38,6 +38,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -370,5 +371,15 @@ internal fun SellerOpsStatsStrip(stats: List<Pair<String, String>>) {
                 }
             }
         }
+    }
+}
+
+/** Financial facts can be much longer than the four-up count strip. Give the
+ * label and exact amount independent lines rather than clipping either. */
+@Composable
+internal fun SellerRecordedFact(label: String, value: String, tag: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical=3.dp)) {
+        Text(label,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value,fontSize=14.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.testTag(tag))
     }
 }

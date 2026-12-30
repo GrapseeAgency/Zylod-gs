@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,14 +52,15 @@ fun SellerRevenueScreen(
     query: String,
 ) {
     val context = LocalContext.current
-    val vm: SellerRevenueViewModel = viewModel(key = "native-seller-ops-$pageId") {
+    val owner=sellerArchiveOwner().orEmpty()
+    val vm: SellerRevenueViewModel = viewModel(key = "native-seller-ops-$pageId:$owner") {
         SellerRevenueViewModel(context.applicationContext)
     }
     val state by vm.state.collectAsStateWithLifecycle()
 
     // Re-pull on EVERY entry (t208 parity) — the silent refresh keeps visible
     // data mounted instead of a spinner swap.
-    LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(owner) { vm.refresh() }
 
     SellerOpsPageScaffold(title = "Seller Revenue", onBack = onBack) {
         when {
@@ -67,28 +70,26 @@ fun SellerRevenueScreen(
                 message = "No revenue saved yet — connect once to save it",
                 onRetry = vm::retry,
             )
-            else -> RevenueList(state)
+            else -> RevenueList(state,vm::nextPage,vm::retry)
         }
     }
 }
 
 @Composable
-private fun RevenueList(state: SellerRevenueUiState) {
+private fun RevenueList(state: SellerRevenueUiState, next: () -> Unit, refresh: () -> Unit) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("seller-revenue-scroll"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "rev-stats", contentType = "stats") {
             state.summary?.let { s ->
-                SellerOpsStatsStrip(
-                    stats = listOf(
-                        "Gross" to sellerOpsMoney(s.gross),
-                        "Recognized" to sellerOpsMoney(s.recognized),
-                        "Lines" to sellerOpsCount(state.ledger.size),
-                        "Days" to sellerOpsCount(state.dailySeries.size),
-                    ),
-                )
+                Column(verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                    SellerRecordedFact("Gross booked line value",sellerOpsMoney(s.grossLineValueBDT),"seller-booked-value")
+                    SellerRecordedFact("Line value on paid orders",sellerOpsMoney(s.paidOrderLineValueBDT),"seller-paid-order-value")
+                    SellerRecordedFact("Recognized revenue",s.recognizedRevenueBDT?.let {sellerOpsMoney(it)} ?: "Not reported","seller-recognized-value")
+                    SellerRecordedFact("All recorded order lines",sellerOpsCount(s.totalLines),"seller-total-lines")
+                }
             }
         }
         item(key = "rev-nulls", contentType = "note") {
@@ -98,7 +99,7 @@ private fun RevenueList(state: SellerRevenueUiState) {
             } == true
             if (hasNulls) {
                 Text(
-                    "Commission, delivery deductions, net revenue and payout availability are not tracked by the platform yet — no numbers are invented here.",
+                    "An order marked paid does not, by itself, establish verified seller receipts, earned revenue or payout entitlement.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -118,7 +119,7 @@ private fun RevenueList(state: SellerRevenueUiState) {
         if (state.dailySeries.isNotEmpty()) {
             item(key = "rev-daily-header", contentType = "header") {
                 SellerOpsSectionHeader(
-                    "Daily gross",
+                    "Daily booked line value",
                     "${state.dailySeries.size} day${if (state.dailySeries.size != 1) "s" else ""} with recorded order lines",
                 )
             }
@@ -132,11 +133,11 @@ private fun RevenueList(state: SellerRevenueUiState) {
         }
         item(key = "rev-ledger-header", contentType = "header") {
             SellerOpsSectionHeader(
-                "Ledger",
+                "Booked order lines",
                 if (state.ledger.isEmpty()) {
                     "No sales yet — order lines on your products land here"
                 } else {
-                    "${state.ledger.size} line${if (state.ledger.size != 1) "s" else ""} · newest first"
+                    "${state.ledger.size} line${if (state.ledger.size != 1) "s" else ""} shown · newest first"
                 },
             )
         }
@@ -146,6 +147,13 @@ private fun RevenueList(state: SellerRevenueUiState) {
             contentType = { "ledger-row" },
         ) { row ->
             LedgerCard(row)
+        }
+        state.pageMessage?.let { message -> item(key="rev-page-message") { Text(message,color=MaterialTheme.colorScheme.error) } }
+        if (state.nextPage!=null && !state.offline && !state.offlineFromCache) item(key="rev-more") {
+            OutlinedButton(onClick=next,enabled=!state.refreshing,modifier=Modifier.fillMaxWidth()) { Text("Load more order lines") }
+        }
+        if (state.offline || state.offlineFromCache || state.pageMessage!=null) item(key="rev-retry-page") {
+            OutlinedButton(onClick=refresh,enabled=!state.refreshing,modifier=Modifier.fillMaxWidth()) { Text("Refresh archive") }
         }
         item(key = "rev-spacer", contentType = "spacer") { Spacer(Modifier.height(4.dp)) }
     }
@@ -225,8 +233,11 @@ private fun LedgerCard(row: SellerOpsRevenueLedgerRow) {
                     row.paymentStatus.orEmpty(),
                 )
             }
-            row.productName?.let { SellerOpsKeyValue("Product:", it) }
-            SellerOpsKeyValue("Line:", "$qtyLabel × $unitLabel")
+            row.productName?.let { SellerOpsKeyValue("Current catalog name:", it) }
+            val b=row.purchaseBasis
+            val unit=b?.unit?.takeIf { it.isNotBlank() }
+            val pack=if (b?.bundleSize!=null && !b.baseUnit.isNullOrBlank()) " ("+sellerOpsQty(b.bundleSize)+" "+b.baseUnit+" per bundle)" else ""
+            SellerOpsKeyValue("Recorded line:",qtyLabel+" "+(unit ?: "original unit unknown")+pack+" × "+unitLabel)
             SellerOpsKeyValue("Fulfillment:", row.fulfillmentStatus?.replace('_', ' ') ?: "—")
             SellerOpsKeyValue("Date:", dateLabel)
         }

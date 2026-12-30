@@ -53,6 +53,9 @@ data class SellerRevenueUiState(
     val offlineFromCache: Boolean = false,
     /** 401/403: signed-out or account without a supplier profile. */
     val notSeller: Boolean = false,
+    val archiveTotal: Int? = null,
+    val nextPage: Int? = null,
+    val pageMessage: String? = null,
 )
 
 class SellerRevenueViewModel(private val appContext: Context) : ViewModel() {
@@ -60,8 +63,8 @@ class SellerRevenueViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(SellerRevenueUiState())
     val state: StateFlow<SellerRevenueUiState> = _state.asStateFlow()
 
-    private var baseUrl: String? = null
     private var fetchJob: Job? = null
+    private var scope: String? = null
 
     /** Entry pull / retry — called on EVERY entry (the VM survives back stack). */
     fun refresh() {
@@ -70,8 +73,15 @@ class SellerRevenueViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun retry() = refresh()
+    fun nextPage() {
+        val page=_state.value.nextPage ?: return
+        if (fetchJob?.isActive == true) return
+        startLoad(page)
+    }
 
-    private fun startLoad() {
+    private fun startLoad(page: Int = 1) {
+        val owner=sellerArchiveOwner()
+        if (owner==null) { _state.value=SellerRevenueUiState(loading=false,notSeller=true);return }
         fetchJob?.cancel()
         val hasRows = _state.value.ledger.isNotEmpty()
         _state.update {
@@ -79,21 +89,29 @@ class SellerRevenueViewModel(private val appContext: Context) : ViewModel() {
                 loading = !hasRows,
                 refreshing = hasRows,
                 error = null,
+                pageMessage = null,
                 offline = false,
                 offlineFromCache = false,
                 notSeller = false,
             )
         }
-        fetchJob = viewModelScope.launch { fetch() }
+        fetchJob = viewModelScope.launch { fetch(page,owner) }
     }
 
-    private suspend fun fetch() {
-        val s = _state.value
+    private suspend fun fetch(page: Int, owner: String) {
         try {
             Log.i(TAG, "fetch seller revenue")
-            val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
+            val base = ServerConfig.resolve(appContext)
+            val currentScope=sellerArchiveScope(base,owner)
+            if (scope!=null && scope!=currentScope) {
+                _state.value=SellerRevenueUiState()
+                scope=currentScope
+                if(page!=1) { fetch(1,owner);return }
+            }
+            scope=currentScope
             val api: SellerOpsApi = ApiClient.sellerOpsApi(base)
-            val response = api.revenue()
+            val response = api.revenue(page,50)
+            if (sellerArchiveOwner()!=owner) { _state.value=SellerRevenueUiState(loading=false,notSeller=true);return }
             // Honest seller gate: signed-out callers are 401; sessions
             // without a supplier profile are 403 (SUPPLIER_PROFILE_REQUIRED).
             if (response.code() == 401 || response.code() == 403) {
@@ -106,19 +124,32 @@ class SellerRevenueViewModel(private val appContext: Context) : ViewModel() {
                     ?.takeIf(String::isNotBlank)
                     ?: "Could not load revenue (HTTP ${response.code()})"
                 Log.w(TAG, "revenue error: $message")
-                degrade(message)
+                degrade(message,page,owner)
                 return
             }
             val body: SellerOpsRevenueEnvelope? = response.body()
-            if (body == null || !body.success) {
-                degrade("Could not load revenue")
+            if (body == null || !body.success || body.data==null) {
+                degrade("Could not load revenue",page,owner)
                 return
             }
             val ledger = body.data?.ledger.orEmpty()
+            val paging=body.data.pagination
+            if ((paging!=null && paging.page!=page) || (page>1 && (paging==null || ledger.isEmpty() && paging.hasMore))) {
+                degrade("The archive changed. Refresh before loading more.",page,owner);return
+            }
+            val ids=ledger.map { it.id }
+            if (paging!=null && (ids.any { it.isNullOrBlank() } || ids.toSet().size!=ids.size ||
+                (page>1 && (paging.total!=_state.value.archiveTotal || _state.value.ledger.any { it.id in ids })))) {
+                _state.update {it.copy(loading=false,refreshing=false,nextPage=null,pageMessage="The archive changed. Refresh before loading more.")};return
+            }
+            val merged=if(page==1) ledger else _state.value.ledger+ledger
             _state.value = _state.value.copy(
+                archiveTotal=paging?.total,
+                nextPage=paging?.nextAfter(page),
+                pageMessage=null,
                 loading = false,
                 refreshing = false,
-                ledger = ledger,
+                ledger = merged,
                 dailySeries = body.data?.dailySeries.orEmpty(),
                 summary = body.data?.summary,
                 error = null,
@@ -128,14 +159,14 @@ class SellerRevenueViewModel(private val appContext: Context) : ViewModel() {
             )
             // Save cache ONLY on success with non-empty rows (wire DTOs —
             // the offline render maps through the same objects).
-            if (ledger.isNotEmpty()) {
+            if (page==1) {
                 persistCache(ledger, body.data?.dailySeries.orEmpty(), body.data?.summary)
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             Log.w(TAG, "revenue fetch failed: ${e.message}")
-            degrade("Network error while loading revenue. Check your connection and retry.")
+            degrade("Network error while loading revenue. Check your connection and retry.",page,owner)
         }
     }
 
@@ -144,14 +175,17 @@ class SellerRevenueViewModel(private val appContext: Context) : ViewModel() {
      * first, then the saved cache; with neither, the first-launch offline
      * state. Rows are mapped on the MAIN thread after the IO cache read.
      */
-    private suspend fun degrade(message: String) {
+    private suspend fun degrade(message: String, page: Int, owner: String) {
+        if(sellerArchiveOwner()!=owner) { _state.value=SellerRevenueUiState(loading=false,notSeller=true);return }
+        if(page>1) { _state.update { it.copy(loading=false,refreshing=false,pageMessage=message) };return }
+        val key=scope
         if (_state.value.ledger.isNotEmpty()) {
             _state.update {
                 it.copy(loading = false, refreshing = false, offline = true, error = null)
             }
             return
         }
-        val cached = withContext(Dispatchers.IO) { SellerRevenueCacheStore.read(appContext) }
+        val cached = withContext(Dispatchers.IO) { key?.let { SellerRevenueCacheStore.read(appContext,it) } }
         if (cached != null && cached.ledger.isNotEmpty()) {
             _state.value = SellerRevenueUiState(
                 loading = false,
@@ -172,8 +206,9 @@ class SellerRevenueViewModel(private val appContext: Context) : ViewModel() {
         summary: SellerOpsRevenueSummary?,
     ) {
         val payload = CachedSellerRevenuePage(ledger = ledger, dailySeries = dailySeries, summary = summary)
+        val key=scope ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            SellerRevenueCacheStore.write(appContext, payload)
+            SellerRevenueCacheStore.write(appContext, key, payload)
         }
     }
 
@@ -200,18 +235,18 @@ private object SellerRevenueCacheStore {
     private const val PREFS = "zylod_config"
     const val KEY = "native_seller_ops_seller-revenue_cache"
 
-    fun read(context: Context): CachedSellerRevenuePage? = runCatching {
+    fun read(context: Context, scope: String): CachedSellerRevenuePage? = runCatching {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY, null) ?: return null
+            .getString(KEY+"|"+scope, null) ?: return null
         ApiClient.json.decodeFromString(CachedSellerRevenuePage.serializer(), raw)
     }.onFailure { Log.w(TAG, "revenue cache read failed: ${it.message}") }.getOrNull()
 
-    fun write(context: Context, page: CachedSellerRevenuePage) {
+    fun write(context: Context, scope: String, page: CachedSellerRevenuePage) {
         runCatching {
             val raw = ApiClient.json.encodeToString(CachedSellerRevenuePage.serializer(), page)
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY, raw)
+                .putString(KEY+"|"+scope, raw)
                 .apply()
         }.onFailure { Log.w(TAG, "revenue cache write failed: ${it.message}") }
     }
