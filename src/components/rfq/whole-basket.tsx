@@ -1,6 +1,6 @@
 'use client'
 
-import {SellerQuoteCatalogSearch,useSellerQuoteCatalog,type SellerQuoteListing} from './seller-quote-catalog'
+import {SellerQuoteCatalogSearch,useBuyerQuoteCatalog,useSellerQuoteCatalog,type SellerQuoteListing} from './seller-quote-catalog'
 import React, {useEffect,useRef,useState} from 'react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
@@ -72,9 +72,8 @@ const purchaseUnit=(p:CatalogProduct)=>p.bundleSize&&p.bundleSize>1?'bundle':p.u
 const purchaseLabel=(p:CatalogProduct)=>purchaseUnit(p)==='bundle'?`bundle (${p.bundleSize} ${p.unit})`:p.unit
 export function CatalogBasketRequest({onBack}:{onBack:()=>void}){
  const {t,language}=useWebLocale(),{isAuthenticated,user}=useAuthStore(),filing=useRfqFiling('basket')
- const [title,setTitle]=useState(''),[description,setDescription]=useState(''),[query,setQuery]=useState(''),[catalog,setCatalog]=useState<CatalogProduct[]>([])
+ const [title,setTitle]=useState(''),[description,setDescription]=useState('')
  const [productId,setProductId]=useState(''),[variantId,setVariantId]=useState(''),[lines,setLines]=useState<BasketDraft[]>([])
- const [loading,setLoading]=useState(false),[catalogError,setCatalogError]=useState(''),[retry,setRetry]=useState(0)
  const [error,setError]=useState(''),submitting=filing.busy
  const [refreshing,setRefreshing]=useState(false),[freshNeeded,setFreshNeeded]=useState(false)
  const refreshBasket=async()=>{
@@ -89,21 +88,10 @@ export function CatalogBasketRequest({onBack}:{onBack:()=>void}){
   }catch{setError(t('Could not reload the basket listings. Review current catalog terms before sending.'))}
   finally{setRefreshing(false)}
  }
- const supplierId=lines[0]?.product.supplierId,product=catalog.find(p=>p.id===productId)
- useEffect(()=>{
-  const controller=new AbortController()
-  setLoading(true);setCatalogError('');setProductId('');setVariantId('')
-  const timer=setTimeout(async()=>{
-   try{
-    const params=new URLSearchParams({limit:'40',page:'1',...(query.trim()?{search:query.trim()}:{}),...(supplierId?{supplierId}:{})})
-    const r=await fetch('/api/products?'+params,{signal:controller.signal}),j=await r.json()
-    if(!r.ok||!Array.isArray(j.data))throw Error(j.error||'Catalog unavailable')
-    if(!controller.signal.aborted)setCatalog(j.data.filter((p:CatalogProduct)=>p.id&&p.supplierId&&p.unit&&Array.isArray(p.variants)&&(!supplierId||p.supplierId===supplierId)))
-   }catch(e){if(!controller.signal.aborted){setCatalog([]);setCatalogError(e instanceof Error?e.message:'Catalog unavailable')}}
-   finally{if(!controller.signal.aborted)setLoading(false)}
-  },250)
-  return()=>{clearTimeout(timer);controller.abort()}
- },[query,supplierId,retry])
+ const supplierId=lines[0]?.product.supplierId
+ const publicCatalog=useBuyerQuoteCatalog(true,supplierId)
+ const catalog=publicCatalog.rows,loading=publicCatalog.loading||publicCatalog.error,product=catalog.find(p=>p.id===productId)
+ useEffect(()=>{setProductId('');setVariantId('')},[publicCatalog.query,publicCatalog.page,supplierId])
  const add=()=>{
   if(!product||loading||lines.length>=50||product.variants.length>0&&!product.variants.some(v=>v.id===variantId))return
   if(supplierId&&product.supplierId!==supplierId){setError(t('Choose all items from the same supplier.'));return}
@@ -133,11 +121,11 @@ export function CatalogBasketRequest({onBack}:{onBack:()=>void}){
    <section className="rounded-xl border bg-card p-4 space-y-3">
     <h2 className="font-bold">{t('Choose actual catalog products')}</h2>
     {supplierId&&<p className="rounded-lg p-2 bg-muted text-xs">{t('Supplier')}: {lines[0].product.supplier?.companyName||supplierId}</p>}
-    <Label htmlFor="basket-search">{t('Search products')}</Label><Input id="basket-search" value={query} onChange={e=>setQuery(e.target.value)} className="min-h-11" disabled={submitting}/>
-    {loading?<p role="status" className="text-xs text-muted-foreground">{t('Loading products…')}</p>:catalogError?<div role="alert" className="space-y-2 text-sm text-destructive"><p>{catalogError}</p><Button type="button" variant="outline" className="min-h-11" onClick={()=>setRetry(x=>x+1)}>{t('Retry')}</Button></div>:!catalog.length?<p className="text-sm text-muted-foreground">{t('No products found')}</p>:null}
+    <SellerQuoteCatalogSearch buyer id="basket-search" model={publicCatalog} disabled={submitting}/>
+    {!loading&&!catalog.length&&<p className="text-sm text-muted-foreground">{t('No products found')}</p>}
     <Label htmlFor="basket-product">{t('Choose product')}</Label>
     <select id="basket-product" value={productId} onChange={e=>{setProductId(e.target.value);setVariantId('')}} disabled={submitting||loading} className="w-full min-h-11 rounded-lg border bg-background px-2 text-sm">
-     <option value="">{t('Select a product')}</option>{catalog.map(p=><option key={p.id} value={p.id}>{p.name} · {p.supplier?.companyName} · {purchaseLabel(p)}</option>)}
+     <option value="">{t('Select a product')}</option>{catalog.map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?' · '+p.sku:''} · {p.supplier?.companyName} · {purchaseLabel(p)}</option>)}
     </select>
     {!!product?.variants.length&&<><Label htmlFor="basket-variant">{t('Exact offered variant *')}</Label><select id="basket-variant" value={variantId} onChange={e=>setVariantId(e.target.value)} disabled={submitting} className="w-full min-h-11 rounded-lg border bg-background px-2 text-sm"><option value="">{t('Choose the exact SKU')}</option>{product.variants.map(v=><option key={v.id} value={v.id}>{v.variantName}: {v.variantValue} {v.sku?'· '+v.sku:''} ({v.stockQuantity})</option>)}</select></>}
     <Button type="button" variant="outline" className="min-h-11 gap-2 w-full" disabled={!product||loading||submitting||lines.length>=50||!!product.variants.length&&!variantId} onClick={add}><Plus className="h-4 w-4" aria-hidden/>{t('Add exact SKU')}</Button>

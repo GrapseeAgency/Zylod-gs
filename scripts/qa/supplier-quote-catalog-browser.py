@@ -19,7 +19,7 @@ with sync_playwright() as pw:
         ctx=b.new_context(viewport={'width':w,'height':840})
         ctx.add_cookies([{'url':base,'name':'auth-token','value':f['token']}])
         ctx.add_init_script('localStorage.setItem("b2b-auth-storage",'+json.dumps(json.dumps({'version':0,'state':{'isAuthenticated':True,'token':f['token'],'user':{'id':f['userId'],'userType':'supplier','companyName':'Synthetic fabrics'}}}))+')')
-        ctx.route('**/*',lambda r:r.continue_() if urlparse(r.request.url).hostname=='127.0.0.1' else r.abort())
+        ctx.route('**/*',lambda r:r.continue_() if urlparse(r.request.url).hostname=='127.0.0.1' and urlparse(r.request.url).path!='/api/currency/rates' and 'XTransformPort=' not in urlparse(r.request.url).query else r.abort())
         p=ctx.new_page();p.set_default_timeout(55000)
         # The stored language and live session are source data, not mocked HTTP.
         loc=ctx.request.patch(base+'/api/profile/language',data={'language':'bn' if bn else 'en'},timeout=120000)

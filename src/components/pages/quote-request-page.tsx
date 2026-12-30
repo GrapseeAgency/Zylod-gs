@@ -20,6 +20,7 @@
 
 import { useWebLocale } from '@/lib/web-locale'
 import {exactRfqPurchaseQuantity} from '@/lib/rfq-purchase-quantity'
+import {SellerQuoteCatalogSearch,useBuyerQuoteCatalog} from '@/components/rfq/seller-quote-catalog'
 import { CatalogBasketRequest,SourcingBasketRequest } from '@/components/rfq/whole-basket'
 import React, { useState, useMemo, useCallback, useEffect } from 'react'
 import { motion } from 'framer-motion'
@@ -127,11 +128,8 @@ export function QuoteRequestPage() {
   const variantBlocked=!!product?.variants.length && !product.variants.some(v=>v.id===selectedVariantId)
 
   /* ─── Picker state (only when navigated without a productId) ─── */
-  const [pickerQuery, setPickerQuery] = useState('')
-  const [pickerResults, setPickerResults] = useState<PickerProduct[]>([])
-  const [pickerLoading, setPickerLoading] = useState(false)
-  const [pickerError, setPickerError] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const picker=useBuyerQuoteCatalog(pickerOpen&&!activeProductId&&!basketMode)
 
   const [categories, setCategories] = useState<CategoryOption[]>([])
   const [form, setForm] = useState<FormState>({...EMPTY_FORM,quantity:typeof pageParams?.quantity==='string'?pageParams.quantity:''})
@@ -237,35 +235,8 @@ export function QuoteRequestPage() {
     return () => { mounted = false }
   }, [])
 
-  /* ─── Picker search ─── */
-  const runPickerSearch = useCallback(async () => {
-    setPickerLoading(true)
-    setPickerError(null)
-    try {
-      const params = new URLSearchParams({ limit: '8', page: '1' })
-      if (pickerQuery.trim()) params.set('search', pickerQuery.trim())
-      const res = await fetch(`/api/products?${params.toString()}`)
-      if (res.ok) {
-        const data = await res.json()
-        const items = Array.isArray(data?.data) ? data.data.map(normalizePickerProduct) : []
-        setPickerResults(items)
-      } else {
-        setPickerError(`Product search failed (HTTP ${res.status}). Try again.`)
-        setPickerResults([])
-      }
-    } catch {
-      setPickerError('Could not reach the product service. Check your connection and try again.')
-      setPickerResults([])
-    } finally {
-      setPickerLoading(false)
-    }
-  }, [pickerQuery, normalizePickerProduct])
-
-  // Open the picker with the first page of real products already loaded.
-  const openPicker = useCallback(() => {
-    setPickerOpen(true)
-    runPickerSearch()
-  }, [runPickerSearch])
+  const pickerResults=picker.rows.map(normalizePickerProduct)
+  const openPicker=()=>{picker.reset();setPickerOpen(true)}
 
   const attachProduct = useCallback((p: PickerProduct) => {
     setProduct(null);setSelectedVariantId('');setPickedProductId(p.id);setPickerOpen(false);setProductError(null)
@@ -447,46 +418,17 @@ export function QuoteRequestPage() {
               <p className="text-xs font-bold text-slate-800 dark:text-neutral-200">{t("Link a marketplace product (optional)")}</p>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-              Request an exact catalog SKU, or describe a single sourcing need. A seller can attach their own orderable SKU to a freeform quote; quotes without a SKU remain inquiries.
+              {t('Request an exact catalog SKU, or describe a single sourcing need. A seller can attach their own orderable SKU to a freeform quote; quotes without a SKU remain inquiries.')}
             </p>
             {!pickerOpen ? (
               <Button variant="outline" className="w-full min-h-11 text-xs font-bold rounded-xl border-slate-200 dark:border-neutral-800" onClick={openPicker}>
-                <Search className="h-4 w-4 mr-1.5" /> Choose from catalog
+                <Search className="h-4 w-4 mr-1.5" /> {t('Choose from catalog')}
               </Button>
             ) : (
               <div className="space-y-2">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    runPickerSearch()
-                  }}
-                  className="relative flex items-center"
-                >
-                  <Search className="absolute left-3 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400 pointer-events-none" />
-                  <Input
-                    value={pickerQuery}
-                    onChange={(e) => setPickerQuery(e.target.value)}
-                    placeholder="Search products…"
-                    aria-label={t("Search products to attach")}
-                    className="pl-9 pr-4 h-11 bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 rounded-xl text-xs font-medium"
-                  />
-                </form>
-                {pickerLoading ? (
-                  <div className="space-y-2">
-                    {Array.from({ length: 3 }).map((_, i) => (
-                      <div key={i} className="flex gap-2 items-center border border-slate-100 dark:border-neutral-800 rounded-xl p-2">
-                        <Skeleton className="w-10 h-10 rounded-lg" />
-                        <Skeleton className="h-3 flex-1" />
-                      </div>
-                    ))}
-                  </div>
-                ) : pickerError ? (
-                  <p className="text-[11px] font-bold text-primary">{pickerError}</p>
-                ) : pickerResults.length === 0 ? (
-                  <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 text-center py-3">
-                    No approved products match this search.
-                  </p>
-                ) : (
+                <SellerQuoteCatalogSearch buyer id="rfq-public-search" model={picker} disabled={submitting}/>
+                {!picker.loading&&!picker.error&&!pickerResults.length&&<p className="text-xs text-muted-foreground">{t('No products found')}</p>}
+                {!picker.loading&&!picker.error&&pickerResults.length>0&&(
                   <ul className="divide-y divide-slate-100 dark:divide-neutral-800 max-h-64 overflow-y-auto">
                     {pickerResults.map((p) => (
                       <li key={p.id} className="py-2 flex items-center gap-2">
@@ -499,12 +441,13 @@ export function QuoteRequestPage() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-[11px] font-bold text-slate-800 dark:text-neutral-200 line-clamp-1">{p.name}</p>
-                          <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
+                          <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-words">
+                            {p.supplierName} {p.reviewedListing?.sku&&<>· {p.reviewedListing.sku}</>}<br/>
                             {t('Catalog base price before options and tiers')}: {quoteContext(p,language==='bn').price??t('Not recorded')} / {quoteContext(p,language==='bn').unit??t('Not recorded')} · {t("MOQ")}: {quoteContext(p,language==='bn').minimum??t('Not recorded')} {quoteContext(p,language==='bn').unit??''}
                           </p>
                         </div>
-                        <Button size="sm" variant="outline" className="min-h-11 px-3 text-[11px] font-bold rounded-lg border-slate-200 dark:border-neutral-800" onClick={() => attachProduct(p)}>
-                          <Plus className="h-3.5 w-3.5 mr-0.5" /> Attach
+                        <Button size="sm" variant="outline" className="min-h-11 px-3 text-[11px] font-bold rounded-lg border-slate-200 dark:border-neutral-800" aria-label={t('Attach')+': '+p.name+(p.reviewedListing?.sku?' · '+p.reviewedListing.sku:'')} onClick={() => attachProduct(p)}>
+                          <Plus className="h-3.5 w-3.5 mr-0.5" /> {t('Attach')}
                         </Button>
                       </li>
                     ))}
