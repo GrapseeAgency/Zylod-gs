@@ -541,7 +541,7 @@ def check_saved_cart_move(b):
     before=cart();old_orders=order_ids(b)
     initial=api(path,b,{"action":"preview"})["data"];assert not initial["ready"] and d(initial["savedQuantity"])==Decimal(".12") and d(initial["moq"])==Decimal(".25")
     intended=api(path,b,{"action":"preview","quantity":"0.25"})["data"];assert intended["ready"] and intended["variantSku"]=="NATIVE-QA-NATURAL"
-    adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d","zylod://save-for-later","-n",ACTIVITY,timeout=90)
+    tap(by_tag("tab-cart"));tap(by_tag("cart-open-saved"))
     by_tag("saved-list");has_text("Saved quantity: 0.12")
     tap(await_enabled_tag("saved-review-"+sid,"saved-list"));by_tag("saved-move-scroll")
     has_text("below the current minimum");assert not enabled(by_tag("saved-confirm-move"))
@@ -558,7 +558,9 @@ def check_saved_cart_move(b):
     assert facts([r for r in before if r["id"]!=line_id])==facts([r for r in after if r["id"]!=line_id])
     assert not any(r["id"]==sid for r in api("/api/save-for-later",b)["data"]) and order_ids(b)==old_orders
     screenshot("13b-native-saved-move-receipt")
-    tap(has_text("Close"));by_tag("saved-list");tap(by_tag("tab-home"));home()
+    tap(has_text("View cart"));tap(await_enabled_tag("cart-open-product-"+line_id,"cart-lines-scroll"))
+    by_tag("native-pdp-scroll");assert "NATIVE-QA-NATURAL" in label(find_tag("pdp-selected-sku","native-pdp-scroll"))
+    adb("shell","input","keyevent","4");by_tag("cart-lines-scroll");tap(by_tag("tab-home"));home()
     record("PASS native saved 0.12 kg stayed below MOQ; explicit 0.25 kg exact SKU review made no mutation, atomic receipt matched resulting cart, unrelated rows and orders unchanged")
 
 def check_bell_handoffs(buyer,s,address,single,q):

@@ -152,7 +152,7 @@ fun CartScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        CartHeader(onBack)
+        CartHeader(onBack,if(authed) ({openPage("save-for-later","")}) else null)
         if (authed && recoverable) TextButton(onClick = { openPage("checkout", "recover=true") },
             modifier = Modifier.fillMaxWidth().testTag("cart-recover-checkout")) { Text("Recover previous checkout") }
 
@@ -175,7 +175,7 @@ fun CartScreen(
         } else {
             Box(Modifier.weight(1f)) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("cart-lines-scroll"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -212,7 +212,7 @@ fun CartScreen(
                                     vm.removeItem(item)
                                     scope.launch { snackbar.showSnackbar("Removed from cart") }
                                 },
-                                onOpenProduct = { openPage("product-detail", "productId=${item.productId}") },
+                                onOpenProduct = { cartProductLink(item.productId,item.variantId)?.let {openPage("product-detail",it)} },
                             )
                         }
                     }
@@ -236,7 +236,7 @@ fun CartScreen(
 }
 
 @Composable
-private fun CartHeader(onBack: (() -> Unit)?) {
+private fun CartHeader(onBack: (() -> Unit)?, onOpenSaved:(()->Unit)?) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -255,8 +255,9 @@ private fun CartHeader(onBack: (() -> Unit)?) {
             fontSize = 18.sp,
             fontWeight = FontWeight.Black,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 8.dp),
+            modifier = Modifier.weight(1f).padding(start = 8.dp),
         )
+        if(onOpenSaved!=null)TextButton(onClick=onOpenSaved,modifier=Modifier.heightIn(min=44.dp).testTag("cart-open-saved")){Text("Saved items")}
     }
 }
 
@@ -323,7 +324,7 @@ private fun CartItemCard(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
-                        .size(80.dp)
+                        .size(80.dp).testTag("cart-open-product-"+item.id)
                         .clickable(onClick = onOpenProduct),
                 ) {
                     val url = resolveImageUrl(item.productImage)
