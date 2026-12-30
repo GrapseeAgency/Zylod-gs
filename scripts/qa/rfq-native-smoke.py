@@ -537,8 +537,15 @@ def check_bell_handoffs(buyer,s,address,single,q):
     assert pid==q["offer"]["productId"] and vid!=q["offer"]["variantId"]
     assert d(option["stockQuantity"])>=Decimal(".25") and d(product["stockQuantity"])>=Decimal(".25")
     admin=login("market@zylod.bd")["token"]
-    rfq=api("/api/rfq",b,{"title":"Native notification exact variant","description":"Disposable notice review only; no order.","productId":pid,"variantId":vid,"quantity":.25,"unit":"kg"},status=201)["data"]
-    quote_row=api(qpath(rfq),s,{"offeredProductId":pid,"offeredVariantId":vid,"pricePerUnit":112.20,"deliveryDays":4,"message":"Exact quote for notice QA."},status=201)["data"]
+    # Revision requests are a whole-basket negotiation, not a single SKU
+    # supplier edit. Exercise the actual eligible path without awarding an order.
+    plain=find_product("Premium Basmati Rice — 50kg Bag")
+    rfq=api("/api/rfq",b,{"title":"Native notification exact basket","description":"Disposable buyer request for the supplier's two exact catalog lines.",
+        "basketLines":[{"productId":pid,"variantId":vid,"quantity":.25,"unit":"kg"},{"productId":plain["id"],"quantity":10,"unit":"pcs"}]},status=201)["data"]
+    prices={pid:112.20,plain["id"]:3850.25}
+    lines=[{"requestItemId":i["id"],"pricePerUnit":prices[i["requestedSku"]["productId"]]} for i in rfq["items"]]
+    quote_row=api(qpath(rfq),s,{"lines":lines,"deliveryDays":4,"message":"Complete catalog basket for recorded buyer revision."},status=201)["data"]
+    assert quote_row["offerMode"]=="basket" and len(quote_row["lines"])==2 and any(x.get("variantId")==vid for x in quote_row["lines"])
     path="/api/rfq/"+rfq["id"]+"/quotes/"+quote_row["id"]+"/revision-request"
     request=api(path,b,{"expectedRevision":quote_row["revision"],"note":"Review delivery timing for this test quotation."},status=201)["data"]
     api(path,s,{"action":"decline","expectedRevision":quote_row["revision"],"note":"The quoted delivery terms remain unchanged."},"PATCH")
