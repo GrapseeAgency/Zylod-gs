@@ -64,7 +64,7 @@ fun ShippingCalculatorScreen(pageId:String,onBack:(()->Unit)?,openPage:(String,S
                 FreightResult.Unrequested -> Unit
                 FreightResult.Loading -> LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
                 is FreightResult.Quoted -> {
-                    Text(t("শিপিং কোটের ফল","Available estimates"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                    Text(t("শিপিং কোটের ফল","Available estimates"),modifier=Modifier.testTag("freight-results"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                     val kg=lang.digits(BigDecimal.valueOf(r.input.weight).stripTrailingZeros().toPlainString())
                     Text(r.input.district+" · "+kg+t(" কেজি"," kg")+(r.input.subtotal?.let{" · ৳"+homeNumber(it,lang)}?:""))
                     r.rows.forEach{row->

@@ -233,7 +233,7 @@ def open_home_category_directory():
         if item is not None:
             a,_,c,_=map(int,re.findall(r"\d+",item.get("bounds","")))
             if c-a>=round(48*(480 if VIEWPORT=="compact" else 420)/160)-2:
-                tap(item);return
+                tap(item);tap(scroll_to_tag("home-category-directory"));return
         adb("shell","input","swipe",str(r-8),str((t+b)//2),str(l+8),str((t+b)//2),"300")
     raise AssertionError("Home category directory control never fully visible")
 
@@ -331,6 +331,24 @@ def verify_native_selected_checkout(token, fractional, bundle, address_id):
     # cart subtotal (231.20) were used instead of its actual supplier goods.
     wrong=api("/api/shipping/quote?district=Dhaka&weightKg=0.03666&subtotal=231.2")
     assert any(x["methodId"]==mid and x["price"]==0 for x in wrong["data"])
+    # Real Home → district → read-only 083. The same rate book intentionally
+    # has a narrow band, so a stale row surviving a changed input would be visible.
+    return_home();tap(scroll_to_tag("home-delivery-address"))
+    tap(scroll_to_tag("home-area-estimate"));has_text("Dhaka")
+    enter_exact(scroll_to_tag("freight-weight"),"0.03666")
+    enter_exact(scroll_to_tag("freight-subtotal"),"31.20");tap(scroll_to_tag("freight-quote"))
+    # Scroll down to actual quoted rows before looking for their labels.
+    scroll_to_tag("freight-results")
+    has_text("Native QA measured courier");has_text("৳২১.২৫")
+    screenshot("06c-real-083-district-weight-subtotal")
+    enter_exact(scroll_to_tag("freight-weight"),"5")
+    assert all("৳২১.২৫" not in label(n) for n in ui()),"Earlier quote survived an input edit"
+    enter_exact(scroll_to_tag("freight-district"),"NoCoveredDistrict")
+    tap(scroll_to_tag("freight-quote"));scroll_to_tag("freight-status")
+    has_text("চালু ভাড়া পাওয়া যায়নি")
+    assert not api("/api/shipping/quote?district=NoCoveredDistrict&weightKg=5&subtotal=31.2")["data"]
+    return_home()
+    record("PASS 011 saved district → 083 exact quote; editing inputs invalidates it and uncovered district yields no rates")
     before=cart_lines(token)
     chosen=[x for x in before if x.get("productId") in {fractional["id"],bundle["id"]}]
     assert len(chosen)==2 and len(before)>2, "Need two genuine selected rows and a real unselected row"
@@ -979,6 +997,7 @@ try:
     has_text("Dhaka, Bangladesh"); time.sleep(4); screenshot("06-authenticated-home")
     record("PASS actual account default address in Home (disposable API login/debug session)")
     tap(by_tag("home-delivery-address"))
+    has_text("Dhaka");tap(scroll_to_tag("home-area-addresses"))
     has_text("Shipping Address")
     has_text("Disposable QA fixture")
     screenshot("06b-real-delivery-address")

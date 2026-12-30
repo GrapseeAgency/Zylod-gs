@@ -126,7 +126,6 @@ sealed interface HomeSuggestion {
     data class Product(
         val id: String,
         val name: String,
-        val price: Double?,
         val thumbnailUrl: String?,
         val categoryName: String?,
     ) : HomeSuggestion

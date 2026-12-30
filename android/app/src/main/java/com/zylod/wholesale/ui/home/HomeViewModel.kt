@@ -80,7 +80,8 @@ data class HomeUiState(
     val suggestions: List<HomeSuggestion> = emptyList(),
     val suggestionsLoading: Boolean = false,
     val unreadNotifications: Int = 0,
-    val deliveryLocation: String? = null,
+    val deliveryGeneration:Int = 0,
+    val deliveryDistricts: HomeDeliveryDistricts = HomeDeliveryDistricts.Guest,
     val wishedIds: Set<String> = emptySet(),
     val wishesReady: Boolean = false,
     val savingIds: Set<String> = emptySet(),
@@ -175,7 +176,7 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         ++accountGeneration
         accountJob?.cancel()
         accountToken = null
-        _state.update { it.copy(deliveryLocation = null, wishedIds = emptySet(), wishesReady = false,
+        _state.update { it.copy(deliveryGeneration=accountGeneration, deliveryDistricts = if(SessionManager.token()==null) HomeDeliveryDistricts.Guest else HomeDeliveryDistricts.Loading, wishedIds = emptySet(), wishesReady = false,
             savingIds = emptySet(), unreadNotifications = 0, feedback = null) }
     }
 
@@ -189,14 +190,8 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         accountJob = viewModelScope.launch {
             coroutineScope {
                 val address = async {
-                    safeCall { ApiClient.addressesApi(base).list() }?.body()
-                        ?.takeIf { it.success }?.data.orEmpty().firstOrNull { it.isDefault }
-                        ?.let { row ->
-                            listOfNotNull(
-                                row.city?.takeIf(String::isNotBlank) ?: row.district?.takeIf(String::isNotBlank),
-                                row.country?.takeIf(String::isNotBlank),
-                            ).distinct().joinToString(", ").takeIf(String::isNotBlank)
-                        }
+                    homeDistricts(safeCall { ApiClient.addressesApi(base).list() }?.takeIf { it.isSuccessful }
+                        ?.body()?.takeIf { it.success }?.data)
                 }
                 val wishes = async { safeCall { fetchWishes(base) } }
                 val notifications = async {
@@ -204,7 +199,7 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
                         ?.takeIf { it.isSuccessful }?.body()?.unreadCount ?: 0
                 }
                 val location = address.await()
-                if (accountCurrent(attempt, base, generation, token)) _state.update { it.copy(deliveryLocation = location) }
+                if (accountCurrent(attempt, base, generation, token)) _state.update { it.copy(deliveryDistricts = location) }
                 val ids = wishes.await()
                 if (accountCurrent(attempt, base, generation, token)) _state.update { it.copy(wishedIds = ids.orEmpty(), wishesReady = ids != null) }
                 val unread = notifications.await()
@@ -349,7 +344,7 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
                 data.products.forEach { p ->
                     val id = p.effectiveId ?: return@forEach
                     val name = p.effectiveName ?: return@forEach
-                    add(HomeSuggestion.Product(id, name, p.basePrice, p.thumbnailUrl, p.category?.name))
+                    add(HomeSuggestion.Product(id, name, p.thumbnailUrl, p.category?.name))
                 }
                 data.categories.forEach { c ->
                     val id = c.effectiveId ?: return@forEach
@@ -437,6 +432,7 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            if(attempt==origin.generation && resolvedBase==null && SessionManager.token()!=null) _state.update{it.copy(deliveryDistricts=HomeDeliveryDistricts.Failed)}
             Log.w(TAG, "home refresh failed: ${e.message}")
             degrade(attempt, "Network error while loading Home. Check your connection and retry.")
         }

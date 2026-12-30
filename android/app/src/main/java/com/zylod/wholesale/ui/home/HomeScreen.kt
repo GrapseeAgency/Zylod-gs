@@ -124,7 +124,7 @@ internal fun HomeContent(
             contentPadding = PaddingValues(horizontal = inset, vertical = if (compact) 6.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)) {
             item(key = "brand") { HomeHeaderRow(state.unreadNotifications, openPage, narrow) }
-            item(key = "delivery") { DeliveryWholesaleRow(state.deliveryLocation, openPage, narrow) }
+            item(key = "delivery") { DeliveryWholesaleRow(state.deliveryDistricts, state.deliveryGeneration, openPage, narrow) }
             item(key = "search") { HomeSearchSection(state.searchQuery, state.suggestions, state.suggestionsLoading, onSearchQueryChange, openPage, narrow, state.catalogOrigin) }
             if (state.offline) item(key = "offline") {
                 Surface(color = p.pink, shape = RoundedCornerShape(10.dp)) {
@@ -177,13 +177,16 @@ internal fun HomeContent(
 }
 
 @Composable
-private fun DeliveryWholesaleRow(location: String?, openPage: (String, String) -> Unit, narrow: Boolean) {
+private fun DeliveryWholesaleRow(areas: HomeDeliveryDistricts, generation:Int, openPage: (String, String) -> Unit, narrow: Boolean) {
     val p = homePalette()
     var menu by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf(false) }
+    val location=(areas as? HomeDeliveryDistricts.Known)?.defaultLabel
+    if(sheet) key(generation){ DeliveryAreaSheet(areas,{sheet=false},openPage) }
     val visualHeight = if (narrow) 36.dp else 38.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).heightIn(min = 48.dp).testTag("home-delivery-address")
-            .clickable(role = Role.Button, onClickLabel = zText("ডেলিভারির ঠিকানা বেছে নিন","Choose delivery address")) { openPage("address-book", "") },
+            .clickable(role = Role.Button, onClickLabel = zText("ডেলিভারি এলাকা বেছে নিন","Choose delivery area")) { sheet = true },
             contentAlignment = Alignment.Center) {
             Surface(shape = RoundedCornerShape(13.dp), color = p.card, shadowElevation = .6.dp, border = BorderStroke(.7.dp, p.border),
                 modifier = Modifier.fillMaxWidth().heightIn(min=visualHeight)) {
@@ -259,6 +262,8 @@ private fun primaryCategories(categories: List<CategoryDto>): List<CategoryTile>
 
 @Composable
 private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, String) -> Unit, narrow: Boolean) {
+    var sheet by remember { mutableStateOf(false) }
+    if(sheet) HomeDepartmentsSheet(categories,{sheet=false},openPage)
     val p = homePalette()
     val lang = LocalZylodLanguage.current
     val tiles = remember(categories,lang) { primaryCategories(categories).map { tile ->
@@ -289,7 +294,7 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
                     modifier = Modifier.width(tileWidth).heightIn(min = if (narrow) 57.dp else 62.dp).testTag("home-category-" + (tile.category?.id ?: tile.kind.name.lowercase())).clickable(role = Role.Button, onClickLabel = tile.category?.name ?: tile.name) {
                         when (tile.kind) {
                             CategoryArtKind.All -> openPage("category-browser", "")
-                            CategoryArtKind.More -> openPage("category-browser", "")
+                            CategoryArtKind.More -> sheet = true
                             else -> tile.category?.let { openPage("category-products", "category=" + Uri.encode(it.slug ?: it.id)) }
                         }
                     }) {
