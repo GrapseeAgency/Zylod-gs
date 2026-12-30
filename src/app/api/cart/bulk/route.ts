@@ -85,6 +85,8 @@ const bulkBodySchema = z.object({
 type BulkItem = z.infer<typeof bulkBodySchema>['items'][number]
 
 interface BulkItemResult {
+  /** Actual accepted cart row at filing; absent on rejection and older receipts. */
+  cartItemId?: string
   productId: string
   variantId: string | null
   status: 'added' | 'merged' | 'rejected'
@@ -299,21 +301,24 @@ export async function POST(request: NextRequest) {
         }
         if (existing) {
           // MERGE — never replace.
-          await tx.cartItems.update({
+          const changed=await tx.cartItems.update({
             where: { id: existing.id },
             data: { quantity: mergedQuantity },
+            select:{id:true},
           })
           results.push({
             productId: item.productId,
             variantId,
             status: 'merged',
+            cartItemId:changed.id,
             quantity: mergedQuantity,
             previousQuantity,
             ...(key?{cartQuoteAtAdd}:{}),
           })
         } else {
           // NEW line — supplierId always comes from the product row (never the client).
-          await tx.cartItems.create({
+          const created=await tx.cartItems.create({
+            select:{id:true},
             data: {
               cartId: cart.id,
               productId: item.productId,
@@ -322,7 +327,7 @@ export async function POST(request: NextRequest) {
               supplierId: product.supplierId,
             },
           })
-          results.push({ productId: item.productId, variantId, status: 'added', quantity: item.quantity,...(key?{cartQuoteAtAdd}:{}) })
+          results.push({ productId: item.productId, variantId, status: 'added', cartItemId:created.id, quantity: item.quantity,...(key?{cartQuoteAtAdd}:{}) })
         }
       }
 
