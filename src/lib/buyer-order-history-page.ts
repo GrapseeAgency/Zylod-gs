@@ -9,7 +9,7 @@ export const buyerOrderSearch = (query: URLSearchParams) => query.get('search') 
  * original shipment states, including all terminal/mixed/empty cases.
  * It selects matching parent orders before page hydration; the response
  * still uses the shared canonical JS projection on the actual shipments. */
-const overallStatusSql = Prisma.sql`(
+export const buyerOverallStatusSql = Prisma.sql`(
   SELECT CASE WHEN count(*)=0 THEN 'pending'
     WHEN sum(CASE WHEN lower(s.status)='delivered' THEN 1 ELSE 0 END)=count(*) THEN 'delivered'
     WHEN sum(CASE WHEN lower(s.status)='cancelled' THEN 1 ELSE 0 END)=count(*) THEN 'cancelled'
@@ -39,8 +39,8 @@ export async function buyerOrderHistoryPage(tx: Prisma.TransactionClient, query:
   `) : []
   const matchingSuppliers = names.filter(n => (n.companyName || 'Supplier').toLowerCase().includes(search.toLowerCase())).map(n => n.id)
   const statusMatch = status === 'processing'
-    ? Prisma.sql`${overallStatusSql} IN ('pending','confirmed','packed')`
-    : Prisma.sql`${overallStatusSql}=${status}`
+    ? Prisma.sql`${buyerOverallStatusSql} IN ('pending','confirmed','packed')`
+    : Prisma.sql`${buyerOverallStatusSql}=${status}`
   const window = await procurementHistoryPage(tx, Prisma.sql`
     SELECT o.id,o.placedAt AS createdAt FROM orders o WHERE o.buyerId=${buyerId}
     ${orderId ? Prisma.sql`AND o.id=${orderId}` : Prisma.empty}

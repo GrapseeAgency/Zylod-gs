@@ -245,6 +245,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
   // row (?page=order-detail&orderId=X&payment=Y) — the matching chip is
   // highlighted and scrolled into view when the order loads.
   const highlightPaymentId = pageParams.payment || ''
+  const highlightShipmentId = pageParams.subOrderId || ''
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -280,6 +281,7 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
   const [scopedShipment, setScopedShipment] = useState<{ id: string; label: string } | null>(null)
 
   // Task 68-c: the deep-linked payment chip scrolls into view once loaded.
+  const highlightedShipmentRef = useRef<HTMLDivElement | null>(null)
   const highlightedPaymentRef = useRef<HTMLDivElement | null>(null)
 
   const loadOrder = useCallback(async () => {
@@ -348,6 +350,12 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
       highlightedPaymentRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
   }, [loading, order, highlightPaymentId])
+  useEffect(()=>{
+    if(!loading && order?.id===orderId && highlightShipmentId && !highlightPaymentId && highlightedShipmentRef.current){
+      highlightedShipmentRef.current.focus({preventScroll:true})
+      highlightedShipmentRef.current.scrollIntoView({block:'center'})
+    }
+  },[loading,order,orderId,highlightShipmentId,highlightPaymentId])
 
   const openPayDialog = () => {
     setPayMethodIdx(0)
@@ -758,7 +766,8 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
             Items in Order ({allItems.length})
           </h2>
 
-          {allItems.length === 0 ? (
+          {highlightShipmentId&&!order.subOrders.some(s=>s.id===highlightShipmentId)&&<p role="status" className="rounded-lg border p-3 text-sm">{t('The linked shipment is not present on this order.')}</p>}
+          {order.subOrders.length === 0 ? (
             <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 py-4 text-center">No items recorded on this order.</p>
           ) : (
             <div className="space-y-4 pt-1">
@@ -768,7 +777,11 @@ export function OrderDetailPage({ pageParams: _pageParams }: { pageParams?: Reco
                   canCancelOrder &&
                   ['pending', 'confirmed'].includes(soStatus)
                 return (
-                  <div key={so.id} className="rounded-2xl border border-slate-100 dark:border-neutral-800 p-3 space-y-3">
+                  <div key={so.id} ref={so.id===highlightShipmentId?highlightedShipmentRef:undefined}
+                    tabIndex={so.id===highlightShipmentId?-1:undefined} data-linked-shipment={so.id===highlightShipmentId?so.id:undefined}
+                    className={'rounded-2xl border border-slate-100 dark:border-neutral-800 p-3 space-y-3'+(so.id===highlightShipmentId?' ring-2 ring-primary':'')}>
+                    {so.id===highlightShipmentId&&<p className="text-sm font-semibold text-primary">{t('Shipment linked from your notice')}</p>}
+                    {!so.items?.length&&<p className="text-xs text-muted-foreground">{t('No items recorded for this shipment.')}</p>}
                     {/* Shipment header: supplier + real status + per-shipment cancel */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
