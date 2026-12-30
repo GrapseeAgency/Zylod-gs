@@ -6,8 +6,10 @@ import {Input} from '@/components/ui/input'
 import {Textarea} from '@/components/ui/textarea'
 import {Label} from '@/components/ui/label'
 import {useWebLocale} from '@/lib/web-locale'
-import {useNavigationStore} from '@/store/navigation-store'
+import {useRfqFiling,RfqFilingPanel,RfqFilingNote} from '@/components/rfq/recoverable-filing'
+import {parseServiceListing,reviewedServiceItem,serviceUnitText} from '@/components/product/use-reviewed-service-item'
 import {useAuthStore} from '@/store/auth-store'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import {normalizeWholesaleNumber} from '@/lib/wholesale-search-query'
 import {offerUnitLabel,sameRfqSku,type RfqOffer,type RfqSku} from '@/lib/rfq-offer'
 import {ArrowLeft,Plus,Trash2} from 'lucide-react'
@@ -20,8 +22,8 @@ export type BasketRequestedItem={
 export type BasketRequestMode='basket'|'sourcing-basket'
 export const isBasketRequest=(mode?:string|null):mode is BasketRequestMode=>mode==='basket'||mode==='sourcing-basket'
 export const basketPrice=(value:string):number|null=>{
- const n=normalizeWholesaleNumber(value)
- return n!==undefined&&n>0&&Number.isSafeInteger(Math.round(n*100))&&Math.round(n*100)/100===n?n:null
+ // Check the typed digits before JavaScript Number can erase a meaningful fraction.
+ return normalizeWholesaleNumber(value)===undefined?null:exactPurchaseQuantity(value)
 }
 export function basketLineTotal(qty:number,price:number):number|null {
  const product=Math.round(qty*100)*Math.round(price*100),cents=Math.round(product/100)
@@ -67,11 +69,24 @@ type BasketDraft={id:string;product:CatalogProduct;variantId:string|null;quantit
 const purchaseUnit=(p:CatalogProduct)=>p.bundleSize&&p.bundleSize>1?'bundle':p.unit
 const purchaseLabel=(p:CatalogProduct)=>purchaseUnit(p)==='bundle'?`bundle (${p.bundleSize} ${p.unit})`:p.unit
 export function CatalogBasketRequest({onBack}:{onBack:()=>void}){
- const {t}=useWebLocale(),{navigate}=useNavigationStore(),{isAuthenticated,user}=useAuthStore()
+ const {t,language}=useWebLocale(),{isAuthenticated,user}=useAuthStore(),filing=useRfqFiling('basket')
  const [title,setTitle]=useState(''),[description,setDescription]=useState(''),[query,setQuery]=useState(''),[catalog,setCatalog]=useState<CatalogProduct[]>([])
  const [productId,setProductId]=useState(''),[variantId,setVariantId]=useState(''),[lines,setLines]=useState<BasketDraft[]>([])
  const [loading,setLoading]=useState(false),[catalogError,setCatalogError]=useState(''),[retry,setRetry]=useState(0)
- const [error,setError]=useState(''),[submitting,setSubmitting]=useState(false),[created,setCreated]=useState('')
+ const [error,setError]=useState(''),submitting=filing.busy
+ const [refreshing,setRefreshing]=useState(false),[freshNeeded,setFreshNeeded]=useState(false)
+ const refreshBasket=async()=>{
+  setFreshNeeded(true);setRefreshing(true);setError('')
+  try{
+   const refreshed=await Promise.all(lines.map(async l=>{
+    const resp=await fetch('/api/products/'+encodeURIComponent(l.product.id),{credentials:'include',cache:'no-store'}),j=await resp.json().catch(()=>null)
+    if(!resp.ok||!j?.success||!parseServiceListing(j.data,l.product.id))throw Error()
+    return {...l,product:j.data as CatalogProduct}
+   }))
+   setLines(refreshed);setFreshNeeded(false)
+  }catch{setError(t('Could not reload the basket listings. Review current catalog terms before sending.'))}
+  finally{setRefreshing(false)}
+ }
  const supplierId=lines[0]?.product.supplierId,product=catalog.find(p=>p.id===productId)
  useEffect(()=>{
   const controller=new AbortController()
@@ -98,19 +113,15 @@ export function CatalogBasketRequest({onBack}:{onBack:()=>void}){
   e.preventDefault();setError('')
   if(!isAuthenticated||user?.userType!=='buyer'){setError(t('Sign in as a buyer to send a quote request.'));return}
   if(lines.length<2||lines.length>50||!title.trim()||!description.trim()||lines.some(l=>basketPrice(l.quantity)===null)){setError(t('Enter a title, description and valid quantities for 2–50 exact SKUs.'));return}
-  if(submitting)return
-  setSubmitting(true)
-  try{
-   const res=await fetch('/api/rfq',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:title.trim(),description:description.trim(),basketLines:lines.map(l=>({productId:l.product.id,variantId:l.variantId,quantity:basketPrice(l.quantity),unit:purchaseUnit(l.product)}))})})
-   const body=await res.json().catch(()=>null)
-   if(res.status!==201||!body?.success||!body?.data?.id||body.data.requestMode!=='basket')throw Error(body?.error||'Could not create your basket request')
-   setCreated(body.data.id)
-  }catch(e){setError(e instanceof Error?e.message:'Could not create your basket request')}
-  finally{setSubmitting(false)}
+  if(submitting||refreshing||freshNeeded||!filing.ready)return
+  const reviewed=lines.map(l=>({l,item:reviewedServiceItem(parseServiceListing(l.product,l.product.id),l.variantId??'')}))
+  if(reviewed.some(({item,l})=>!item||!l.variantId&&l.product.variants.length>0)){setFreshNeeded(true);setError(t('Review each current catalog SKU and option before sending.'));return}
+  await filing.file({title:title.trim(),description:description.trim(),basketLines:reviewed.map(({l,item})=>({productId:l.product.id,variantId:l.variantId,quantity:basketPrice(l.quantity),unit:item!.unit,expectedItem:item}))},[title.trim(),description.trim(),...reviewed.map(({l,item})=>[item!.productName,item!.productSku,item!.variantSku,l.quantity+' '+serviceUnitText(item!,language==='bn')].filter(Boolean).join(' · '))])
  }
+ if(filing.receipt||filing.attempt||filing.invalid)return <RfqFilingPanel filing={filing} onFreshReview={()=>void refreshBasket()}/>
  return <div className="min-h-screen bg-background px-4 py-5 pb-24 md:pb-8 max-w-3xl mx-auto space-y-4">
   <Button variant="ghost" className="min-h-11 px-2 gap-2" onClick={onBack} disabled={submitting}><ArrowLeft className="h-4 w-4" aria-hidden/>{t('Single item or inquiry')}</Button>
-  {created?<section className="rounded-2xl border bg-card p-5 space-y-3"><h1 className="text-lg font-bold">{t('Quote request submitted')}</h1><p className="text-sm break-all">{t('Reference')}: {created}</p><Button className="min-h-11 w-full" onClick={()=>navigate('rfq-list')}>{t('View My Quote Requests')}</Button></section>:
+  {freshNeeded&&<Button type="button" variant="outline" className="min-h-11" disabled={refreshing} onClick={()=>void refreshBasket()}>{t('Reload basket listings')}</Button>}
   <form onSubmit={submit} className="space-y-4">
    <div><h1 className="text-xl font-bold">{t('Request a catalog basket quote')}</h1><p className="text-sm text-muted-foreground mt-1">{t('Choose 2–50 different exact SKUs from one supplier. Review all negotiated lines together. No inventory is reserved until you place the accepted order.')}</p></div>
    <section className="rounded-xl border bg-card p-4 space-y-3">
@@ -142,8 +153,9 @@ export function CatalogBasketRequest({onBack}:{onBack:()=>void}){
     </fieldset>})}
    </section>
    {error&&<p role="alert" className="text-sm text-destructive break-words">{error}</p>}
-   <Button type="submit" className="w-full min-h-11" disabled={submitting||lines.length<2||lines.some(l=>basketPrice(l.quantity)===null)}>{t(submitting?'Submitting…':'Submit basket request')}</Button>
-  </form>}
+   <Button type="submit" className="w-full min-h-11" disabled={!filing.ready||submitting||refreshing||freshNeeded||lines.length<2||lines.some(l=>basketPrice(l.quantity)===null)}>{t(submitting?'Submitting…':'Submit basket request')}</Button>
+   <RfqFilingNote/>
+  </form>
  </div>
 }
 
@@ -151,29 +163,21 @@ const sourcingUnits=['pcs','dozen','kg','carton','box','set','bundle','meter','l
 type SourcingDraft={key:number;productName:string;specifications:string;quantity:string;unit:string;baseUnit:string;bundleSize:string}
 const sourceDraft=(key:number):SourcingDraft=>({key,productName:'',specifications:'',quantity:'',unit:'pcs',baseUnit:'pcs',bundleSize:''})
 export function SourcingBasketRequest({onBack}:{onBack:()=>void}){
- const {t}=useWebLocale(),{navigate}=useNavigationStore(),{isAuthenticated,user}=useAuthStore()
+ const {t}=useWebLocale(),{isAuthenticated,user}=useAuthStore(),filing=useRfqFiling('sourcing-basket')
  const [title,setTitle]=useState(''),[description,setDescription]=useState(''),[lines,setLines]=useState<SourcingDraft[]>([sourceDraft(1),sourceDraft(2)])
- const [serial,setSerial]=useState(3),[error,setError]=useState(''),[submitting,setSubmitting]=useState(false),[created,setCreated]=useState('')
+ const [serial,setSerial]=useState(3),[error,setError]=useState(''),submitting=filing.busy
  const set=(key:number,change:Partial<SourcingDraft>)=>setLines(prev=>prev.map(l=>l.key===key?{...l,...change}:l))
  const valid=lines.length>=2&&lines.length<=50&&lines.every(l=>l.productName.trim()&&l.specifications.trim()&&basketPrice(l.quantity)!==null&&(l.unit!=='bundle'||(basketPrice(l.bundleSize)??0)>1&&l.baseUnit!=='bundle'))
  const submit=async(e:React.FormEvent)=>{
   e.preventDefault();setError('')
   if(!isAuthenticated||user?.userType!=='buyer'){setError(t('Sign in as a buyer to send a quote request.'));return}
   if(!valid||!title.trim()||!description.trim()){setError(t('Enter every item requirement, exact purchase unit and quantity.'));return}
-  if(submitting)return
-  setSubmitting(true)
-  try{
-   const res=await fetch('/api/rfq',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:title.trim(),description:description.trim(),
-    sourcingLines:lines.map(l=>({productName:l.productName.trim(),specifications:l.specifications.trim(),quantity:basketPrice(l.quantity),unit:l.unit,baseUnit:l.unit==='bundle'?l.baseUnit:l.unit,bundleSize:l.unit==='bundle'?basketPrice(l.bundleSize):null}))})})
-   const j=await res.json().catch(()=>null)
-   if(res.status!==201||!j?.success||!j?.data?.id||j.data.requestMode!=='sourcing-basket')throw Error(j?.error||'Could not create your sourcing request')
-   setCreated(j.data.id)
-  }catch(e){setError(e instanceof Error?e.message:'Could not create your sourcing request')}
-  finally{setSubmitting(false)}
+  if(submitting||!filing.ready)return
+  await filing.file({title:title.trim(),description:description.trim(),sourcingLines:lines.map(l=>({productName:l.productName.trim(),specifications:l.specifications.trim(),quantity:basketPrice(l.quantity),unit:l.unit,baseUnit:l.unit==='bundle'?l.baseUnit:l.unit,bundleSize:l.unit==='bundle'?basketPrice(l.bundleSize):null}))},[title.trim(),description.trim(),...lines.map(l=>l.productName.trim()+' · '+l.specifications.trim()+' · '+l.quantity+' '+(l.unit==='bundle'?'bundle ('+l.bundleSize+' '+l.baseUnit+')':l.unit))])
  }
+ if(filing.receipt||filing.attempt||filing.invalid)return <RfqFilingPanel filing={filing}/>
  return <div className="min-h-screen bg-background px-4 py-5 pb-24 md:pb-8 max-w-3xl mx-auto space-y-4">
   <Button variant="ghost" className="min-h-11 px-2 gap-2" onClick={onBack} disabled={submitting}><ArrowLeft className="h-4 w-4" aria-hidden/>{t('Single item or inquiry')}</Button>
-  {created?<section className="rounded-2xl border bg-card p-5 space-y-3"><h1 className="text-lg font-bold">{t('Quote request submitted')}</h1><p className="text-sm break-all">{t('Reference')}: {created}</p><Button className="min-h-11 w-full" onClick={()=>navigate('rfq-list')}>{t('View My Quote Requests')}</Button></section>:
   <form onSubmit={submit} className="space-y-4">
    <div><h1 className="text-xl font-bold">{t('Compare supplier sourcing baskets')}</h1><p className="text-sm text-muted-foreground mt-1">{t('Describe 2–50 distinct purchasing requirements. Suppliers offer specific catalog SKUs that you compare. You choose one entire supplier quote, not separate lines.')}</p></div>
    <section className="rounded-xl border bg-card p-4 space-y-3"><Label htmlFor="source-title">{t('Title *')}</Label><Input id="source-title" required maxLength={250} value={title} onChange={e=>setTitle(e.target.value)} className="min-h-11" disabled={submitting}/>
@@ -191,8 +195,9 @@ export function SourcingBasketRequest({onBack}:{onBack:()=>void}){
    </fieldset>)}
    <Button type="button" variant="outline" className="min-h-11 gap-2 w-full" onClick={()=>{setLines(prev=>[...prev,sourceDraft(serial)]);setSerial(n=>n+1)}} disabled={submitting||lines.length>=50}><Plus className="h-4 w-4" aria-hidden/>{t('Add requirement')}</Button>
    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-   <Button type="submit" className="min-h-11 w-full" disabled={submitting||!valid}>{t(submitting?'Submitting…':'Submit sourcing basket')}</Button>
-  </form>}
+   <Button type="submit" className="min-h-11 w-full" disabled={!filing.ready||submitting||!valid}>{t(submitting?'Submitting…':'Submit sourcing basket')}</Button>
+   <RfqFilingNote/>
+  </form>
  </div>
 }
 

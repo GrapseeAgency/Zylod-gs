@@ -29,30 +29,38 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {useRfqFiling,RfqFilingPanel,RfqFilingNote} from '@/components/rfq/recoverable-filing'
+import {parseServiceListing,reviewedServiceItem,serviceUnitText,type ServiceListing} from '@/components/product/use-reviewed-service-item'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import { PRODUCT_UNITS, PRODUCT_UNIT_LABELS, type ProductUnit } from '@/lib/product-contract'
 import {
   ArrowLeft, FileText, Loader2, Package, Plus, Search,
-  AlertTriangle, LogIn, RotateCcw, Tag, X, CheckCircle2,
+  AlertTriangle, LogIn, RotateCcw, X,
 } from 'lucide-react'
 
 /* ─── Real API shapes ─── */
 
 interface PickerProduct {
+  reviewedListing:ServiceListing|null
   id: string
   name: string
   unit: string
-  moq: number
+  moq: number|null
   bundleSize: number | null
   variants: { id:string;variantName:string;variantValue:string;sku:string|null;stockQuantity:number }[]
-  basePrice: number
+  basePrice: number|null
+  currency:string|null
   supplierName: string
   imageUrl: string | null
   categorySlug: string | null
   priceTiers: { minQty: number; maxQty: number | null; pricePerUnit: number }[]
 }
 
+function quoteContext(p:PickerProduct,bn:boolean){
+ const item=reviewedServiceItem(p.reviewedListing,''),locale=bn?'bn-BD':'en-BD'
+ return {unit:item?serviceUnitText(item,bn):null,minimum:p.moq===null?null:p.moq.toLocaleString(locale,{maximumFractionDigits:20}),
+  price:p.basePrice!==null&&p.currency?new Intl.NumberFormat(locale,{style:'currency',currency:p.currency,currencyDisplay:'narrowSymbol',minimumFractionDigits:0,maximumFractionDigits:20}).format(p.basePrice):null}
+}
 interface CategoryOption {
   id: string
   name: string
@@ -98,8 +106,7 @@ interface FieldErrors {
 export function QuoteRequestPage() {
   const {t,language}=useWebLocale()
   const { goBack, navigate, pageParams } = useNavigationStore()
-  const { token } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
+  const filing=useRfqFiling('single')
   const [basketMode,setBasketMode]=useState<'basket'|'sourcing-basket'|null>(pageParams?.mode==='basket'?'basket':pageParams?.mode==='sourcing-basket'?'sourcing-basket':null)
 
   // product-detail-page navigates here with { productId: product?.id || '' }
@@ -129,10 +136,9 @@ export function QuoteRequestPage() {
   const [categories, setCategories] = useState<CategoryOption[]>([])
   const [form, setForm] = useState<FormState>({...EMPTY_FORM,quantity:typeof pageParams?.quantity==='string'?pageParams.quantity:''})
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
-  const [submitting, setSubmitting] = useState(false)
+  const submitting=filing.busy
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitStatus, setSubmitStatus] = useState<number | null>(null)
-  const [created, setCreated] = useState<{ id: string } | null>(null)
 
   const normalizePickerProduct = useCallback((raw: Record<string, unknown>): PickerProduct => {
     const supplier = raw.supplier as { companyName?: string } | undefined
@@ -140,13 +146,15 @@ export function QuoteRequestPage() {
     const images = raw.images as { imageUrl?: string }[] | undefined
     const tiers = raw.priceTiers as { minQty: number; maxQty: number | null; pricePerUnit: number }[] | undefined
     return {
+      reviewedListing: typeof raw.id==='string'?parseServiceListing(raw,raw.id):null,
       id: (raw.id as string) ?? '',
       name: (raw.name as string) ?? '',
       unit: typeof raw.unit==='string'?raw.unit:'',
-      moq: (raw.moq as number) ?? 1,
+      moq: typeof raw.moq==='number'&&Number.isFinite(raw.moq)&&raw.moq>0?raw.moq:null,
       bundleSize: typeof raw.bundleSize==='number' && raw.bundleSize>1 ? raw.bundleSize:null,
       variants:Array.isArray(raw.variants)?raw.variants.filter(v=>v && typeof v.id==='string'):[],
-      basePrice: (raw.basePrice as number) ?? 0,
+      basePrice: typeof raw.basePrice==='number'&&Number.isFinite(raw.basePrice)&&raw.basePrice>=0?raw.basePrice:null,
+      currency:typeof raw.currency==='string'&&/^[A-Z]{3}$/.test(raw.currency)?raw.currency:null,
       supplierName: supplier?.companyName ?? '',
       imageUrl: (raw.thumbnailUrl as string | null) ?? (images?.[0]?.imageUrl as string | undefined) ?? null,
       categorySlug: category?.slug ?? null,
@@ -177,7 +185,7 @@ export function QuoteRequestPage() {
           setForm((prev) => ({
             ...prev,
             title: prev.title || `Bulk quote: ${p.name}`,
-            quantity: prev.quantity || String(p.moq),
+            quantity: prev.quantity || (p.moq===null?'':String(p.moq)),
             unit: p.bundleSize ? 'bundle' : p.unit,
             categorySlug: prev.categorySlug || p.categorySlug || '',
           }))
@@ -279,15 +287,14 @@ export function QuoteRequestPage() {
       if(exactRfqPurchaseQuantity(form.quantity)===null) errors.quantity='Enter a positive exact quantity without rounding to hundredths.'
     }
     if (form.targetPrice.trim()) {
-      const p = Number(form.targetPrice)
-      if (!Number.isFinite(p) || p <= 0) errors.targetPrice = 'Target price must be a positive number.'
+      if (exactPurchaseQuantity(form.targetPrice)===null) errors.targetPrice=t('Enter a positive target price with up to two decimal places.')
     }
     if (form.deadline) {
       const d = new Date(form.deadline)
       if (Number.isNaN(d.getTime())) errors.deadline = 'Deadline must be a valid date.'
     }
     return errors
-  }, [form,product])
+  }, [form,product,t])
 
   const today = useMemo(() => new Date().toISOString().slice(0, 10), [])
 
@@ -314,7 +321,7 @@ export function QuoteRequestPage() {
 
     // Exact POST /api/rfq contract — nothing invented, nothing missing.
     const quantityText=form.quantity.trim()||null
-    const targetPriceNum = form.targetPrice.trim() ? Number(form.targetPrice) : null
+    const targetPriceNum=form.targetPrice.trim()?exactPurchaseQuantity(form.targetPrice):null
     const unitValue = form.unit
 
     const body: Record<string, unknown> = {
@@ -327,7 +334,10 @@ export function QuoteRequestPage() {
     if (targetPriceNum != null) body.targetPrice = targetPriceNum
     if (form.deliveryCity.trim()) body.deliveryCity = form.deliveryCity.trim()
     if (form.deadline) body.deadline = form.deadline
-    if (product) {
+    const requested=product?reviewedServiceItem(product.reviewedListing,selectedVariantId):null
+    if(product&&!requested){setSubmitError(t('The current SKU and purchasing unit could not be verified. Nothing has been filed.'));return}
+    if (product && requested) {
+      body.expectedItem=requested
       // Task 55-b: LINK the RFQ to the marketplace product — this is what makes
       // an accepted quote convertible into a real order later. The id is the
       // real catalog id (param or picker), never invented.
@@ -345,71 +355,13 @@ export function QuoteRequestPage() {
       ]
     }
 
-    setSubmitting(true)
-    try {
-      const res = await fetch('/api/rfq', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify(body),
-      })
-
-      const data = await res.json().catch(() => null)
-
-      if (res.status === 201 && data?.success && data?.data?.id) {
-        // Real success only — with the real RFQ id from the server.
-        setCreated({ id: data.data.id })
-        toast.success('Quote request submitted', { description: `Request ${data.data.id} is now visible to suppliers.` })
-        return
-      }
-
-      if (res.status === 401) {
-        setSubmitError(data?.error || 'Authentication required')
-      } else if (res.status === 400) {
-        setSubmitError(data?.error || 'The request was rejected as invalid.')
-      } else {
-        setSubmitError(data?.error || `The quote service returned HTTP ${res.status}.`)
-      }
-      setSubmitStatus(res.status)
-    } catch {
-      setSubmitError('Could not reach the quote service. Check your connection and try again.')
-    } finally {
-      setSubmitting(false)
-    }
-  }, [submitting, attachedProductBlocked, variantBlocked, validate, form, product, selectedVariantId, token])
+    if(!filing.signedIn){setSubmitStatus(401);setSubmitError(t('Sign in as a buyer to send a quote request.'));return}
+    await filing.file(body,[form.title.trim(),form.description.trim(),...(requested?[requested.productName+' · '+[requested.productSku,requested.variantSku].filter(Boolean).join(' · '),String(quantityText??product?.moq)+' '+serviceUnitText(requested,language==='bn')]:quantityText?[quantityText+' '+unitValue]:[]),...(targetPriceNum===null?[]:['৳'+targetPriceNum]),...[form.categorySlug,form.deliveryCity,form.deadline].filter(Boolean)])
+  }, [submitting, attachedProductBlocked, variantBlocked, validate, form, product, selectedVariantId, filing,language,t])
 
   if(basketMode)return basketMode==='basket'?<CatalogBasketRequest onBack={()=>setBasketMode(null)}/>:<SourcingBasketRequest onBack={()=>setBasketMode(null)}/>
 
-  /* ─── Success state — real id, real navigation ─── */
-  if (created) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center px-4 py-10">
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 shadow-sm p-8 max-w-md w-full text-center space-y-3"
-        >
-          <CheckCircle2 className="h-12 w-12 mx-auto text-emerald-600" />
-          <h1 className="text-lg font-black text-slate-900 dark:text-neutral-100">{t("Quote request submitted")}</h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-            Your RFQ was saved with the reference{' '}
-            <span className="font-bold text-slate-800 dark:text-neutral-200 break-all">{created.id}</span>. Suppliers can now respond with quotes — track them in your quote requests list.
-          </p>
-          <div className="space-y-2 pt-2">
-            <Button className="w-full min-h-11 text-xs font-bold rounded-xl" onClick={() => navigate('rfq-list')}>
-              {t('View My Quote Requests')}
-            </Button>
-            <Button variant="outline" className="w-full min-h-11 text-xs font-bold rounded-xl border-slate-200 dark:border-neutral-800" onClick={() => navigate('home')}>
-              {t("Back to Home")}
-            </Button>
-          </div>
-        </motion.div>
-      </div>
-    )
-  }
+  if(filing.receipt||filing.attempt||filing.invalid)return <RfqFilingPanel filing={filing} onFreshReview={()=>setProductRetry(v=>v+1)}/>
 
   return (
     <div className="min-h-screen bg-background pb-16 text-slate-900 dark:text-neutral-100">
@@ -456,25 +408,10 @@ export function QuoteRequestPage() {
                 {product.supplierName ? (
                   <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 line-clamp-1">{product.supplierName}</p>
                 ) : null}
-                <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                  <span className="text-[10px] font-medium text-slate-600 dark:text-neutral-400 dark:text-neutral-500 bg-slate-100 dark:bg-card rounded-md px-1.5 py-0.5">
-                    {formatPrice(product.basePrice)}/{product.unit}
-                  </span>
-                  <span className="text-[10px] font-medium text-slate-600 dark:text-neutral-400 dark:text-neutral-500 bg-slate-100 dark:bg-card rounded-md px-1.5 py-0.5">
-                    {t("MOQ")}{" "}{product.moq.toLocaleString()} {product.unit}
-                  </span>
-                  {product.priceTiers.length > 0 && product.basePrice > 0
-                    ? (() => {
-                        const best = product.priceTiers.reduce((b, t) => (t.pricePerUnit < b.pricePerUnit ? t : b))
-                        const pct = Math.round(((product.basePrice - best.pricePerUnit) / product.basePrice) * 100)
-                        return pct > 0 ? (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 rounded-md px-1.5 py-0.5">
-                            <Tag className="h-2.5 w-2.5" />
-                            {t("Save")}{" "}{pct}% at {best.minQty.toLocaleString()}+ {product.unit}
-                          </span>
-                        ) : null
-                      })()
-                    : null}
+                <div className="text-xs space-y-1 mt-1 break-words" data-testid="rfq-reviewed-product-terms">
+                  <p>{t('Listing SKU')}: <span className="font-mono break-all">{product.reviewedListing?.sku??t('Not recorded')}</span></p>
+                  <p>{t('Catalog base price before options and tiers')}: {quoteContext(product,language==='bn').price??t('Not recorded')}{quoteContext(product,language==='bn').unit?' / '+quoteContext(product,language==='bn').unit:''}</p>
+                  <p>{t('Bulk MOQ')}: {quoteContext(product,language==='bn').minimum??t('Not recorded')} {quoteContext(product,language==='bn').unit??''}</p>
                 </div>
               </div>
               {!productId ? (
@@ -563,7 +500,7 @@ export function QuoteRequestPage() {
                         <div className="flex-1 min-w-0">
                           <p className="text-[11px] font-bold text-slate-800 dark:text-neutral-200 line-clamp-1">{p.name}</p>
                           <p className="text-[10px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-                            {formatPrice(p.basePrice)}/{p.unit}{" "}{t("· MOQ")}{" "}{p.moq.toLocaleString()}
+                            {t('Catalog base price before options and tiers')}: {quoteContext(p,language==='bn').price??t('Not recorded')} / {quoteContext(p,language==='bn').unit??t('Not recorded')} · {t("MOQ")}: {quoteContext(p,language==='bn').minimum??t('Not recorded')} {quoteContext(p,language==='bn').unit??''}
                           </p>
                         </div>
                         <Button size="sm" variant="outline" className="min-h-11 px-3 text-[11px] font-bold rounded-lg border-slate-200 dark:border-neutral-800" onClick={() => attachProduct(p)}>
@@ -625,7 +562,7 @@ export function QuoteRequestPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="rfq-quantity" className="text-[11px] font-bold text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
-                {t("Quantity")}{" "}{product ? `· listing MOQ ${product.moq.toLocaleString()} ${product.bundleSize?'bundles':product.unit}` : ''}
+                {t("Quantity")}{" "}{product?'· '+t('Bulk MOQ')+': '+(quoteContext(product,language==='bn').minimum??t('Not recorded'))+' '+(quoteContext(product,language==='bn').unit??''):''}
               </Label>
               <Input
                 id="rfq-quantity"
@@ -665,10 +602,7 @@ export function QuoteRequestPage() {
               </Label>
               <Input
                 id="rfq-target-price"
-                type="number"
                 inputMode="decimal"
-                min={0}
-                step="0.01"
                 value={form.targetPrice}
                 onChange={(e) => setField({ targetPrice: e.target.value })}
                 placeholder={t("What you're aiming to pay")}
@@ -743,7 +677,7 @@ export function QuoteRequestPage() {
             </div>
           )}
 
-          <Button type="submit" disabled={submitting || attachedProductBlocked || variantBlocked} className="w-full min-h-11 text-xs font-bold rounded-2xl shadow-md">
+          <Button type="submit" disabled={!filing.ready || submitting || attachedProductBlocked || variantBlocked} className="w-full min-h-11 text-xs font-bold rounded-2xl shadow-md">
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> {t('Submitting request…')}
@@ -756,9 +690,7 @@ export function QuoteRequestPage() {
               t('Submit Quote Request')
             )}
           </Button>
-          <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 text-center">
-            Suppliers respond with per-unit quotes — you accept only if the price works for your shop.
-          </p>
+          <RfqFilingNote/>
         </form>
       </div>
     </div>
