@@ -1,3 +1,4 @@
+import { originalPickingIdentity, recordedOrderPickingIndex } from '@/lib/order-picking-identity'
 import { NextRequest, NextResponse } from 'next/server'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { receiptMeasurementView } from '@/lib/return-receipt-measurements'
@@ -46,7 +47,8 @@ export async function GET(
       sellerScope=profile.id
     }
     const lines=await db.returnRequestItems.findMany({where:{returnRequestId:ret.id}})
-    const itemSupplierRows=await db.orderItems.findMany({where:{id:{in:lines.map(i=>i.orderItemId)},subOrder:{orderId:ret.orderId}},select:{id:true,quantity:true,subOrder:{select:{supplierId:true}}}})
+    const itemSupplierRows=await db.orderItems.findMany({where:{id:{in:lines.map(i=>i.orderItemId)},subOrder:{orderId:ret.orderId}},select:{id:true,quantity:true,unitPrice:true,totalPrice:true,subOrder:{select:{id:true,supplierId:true}}}})
+    const originalLines=new Map(itemSupplierRows.map(i=>[i.id,i]))
     const receiptLines = new Map(itemSupplierRows.map(i => [i.id, { supplierId: i.subOrder.supplierId, quantity: i.quantity }]))
     const scopedIds=new Set(itemSupplierRows.filter(i=>!sellerScope||i.subOrder.supplierId===sellerScope).map(i=>i.id))
     const retItems=lines.filter(i=>scopedIds.has(i.orderItemId))
@@ -60,6 +62,7 @@ export async function GET(
       select: { id: true, orderNumber: true, paymentStatus: true, financialSnapshot: true },
     })
 
+    const picking=recordedOrderPickingIndex(order?.financialSnapshot??null)
     const bases = recordedOrderPurchaseBases(order?.financialSnapshot ?? null)
     return NextResponse.json({
       success: true,
@@ -78,14 +81,17 @@ export async function GET(
         resolvedAt: ret.resolvedAt?.toISOString() ?? null,
         createdAt: ret.createdAt.toISOString(),
         updatedAt: ret.updatedAt.toISOString(),
-        items: retItems.map(i => ({
+        items: retItems.map(i => {
+          const line=originalLines.get(i.orderItemId)
+          return {
+          pickingIdentity:line?originalPickingIdentity(picking,line.subOrder,line):null,
           id: i.id,
           orderItemId: i.orderItemId,
           reason: i.reason,
           quantity: i.quantity,
           purchaseBasis: purchaseBasisForOrderItem(bases, i.orderItemId, receiptLines.get(i.orderItemId)?.quantity),
           comments: i.comments,
-        })),
+        }}),
         refunds: retRefunds.map(f => ({
           id: f.id,
           amount: f.amount,

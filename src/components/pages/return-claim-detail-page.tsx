@@ -1,4 +1,6 @@
 'use client'
+import {SellerPickingLabel} from '@/components/shared/seller-picking-label'
+import type {OrderPickingIdentity} from '@/lib/order-picking-identity'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 
@@ -77,6 +79,7 @@ import { useAuthStore } from '@/store/auth-store';
 import { Skeleton } from '@/components/ui/skeleton';
 
 interface ReturnItem {
+  pickingIdentity?:OrderPickingIdentity|null;
   id: string;
   orderItemId: string;
   reason: string;
@@ -418,12 +421,13 @@ export function ReturnClaimDetailPage() {
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="text-xs font-mono text-gray-500 dark:text-gray-400 dark:text-gray-500">
-                      {t("Line")}{" "}{it.orderItemId.slice(-8)}
+                      {it.pickingIdentity?.productName??(t("Line")+" "+it.orderItemId.slice(-8))}
                     </span>
                     <span className="text-xs font-bold text-gray-900 dark:text-gray-100 text-right break-words">
                       {t("Qty")}{" "}{it.quantity} {recordedPurchaseBasisLabel(it.purchaseBasis)??t("Original purchasing unit not recorded")}
                     </span>
                   </div>
+                  <SellerPickingLabel identity={it.pickingIdentity}/>
                   <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{it.reason}</p>
                   {it.comments && (
                     <p className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 mt-1 italic">“{it.comments}”</p>

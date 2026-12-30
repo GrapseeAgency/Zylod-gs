@@ -92,7 +92,8 @@ interface SellerReturnRow {
   status: string;
   shippingMethod: string;
   estimatedRefund: number;
-  sellerShare: number;
+  requestedLineValueBDT:number;
+  recordedSupplierRefundFundingBDT:number|null;
   resolutionNote: string | null;
   resolvedAt: string | null;
   createdAt: string;
@@ -106,6 +107,7 @@ interface SellerReturnRow {
   items: {
     id: string;
     productName: string | null;
+    pickingIdentity?:OrderPickingIdentity|null;
     unit: string | null;
     purchaseBasis?: RecordedPurchaseBasis|null;
     variant: string | null;
@@ -633,7 +635,8 @@ export function SellerOrderManagementPage() {
                           <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium capitalize ${RETURN_STATUS_CHIP[r.status] || 'bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-300'}`}>
                             {t(r.status)}
                           </span>
-                          <p className="text-xs font-bold text-primary mt-1">{formatSettlementBdt(r.sellerShare)} <span className="font-normal text-gray-400 dark:text-gray-500 dark:text-gray-400">{t("your share")}</span></p>
+                          <p className="text-xs font-bold text-primary mt-1">{formatSettlementBdt(r.requestedLineValueBDT)} <span className="font-normal text-muted-foreground">{language==='bn'?'অনুরোধকৃত পণ্যের মূল্য; ফেরত টাকার পরিমাণ নয়':'requested goods value; not a refund'}</span></p>
+                          {r.recordedSupplierRefundFundingBDT!=null&&<p className="text-xs text-muted-foreground">{language==='bn'?'সরবরাহকারীর রেকর্ড করা ফেরত অর্থায়ন':'Recorded supplier refund funding'}: {formatSettlementBdt(r.recordedSupplierRefundFundingBDT)}</p>}
                         </div>
                       </div>
                       <div className="space-y-1.5">
@@ -641,7 +644,8 @@ export function SellerOrderManagementPage() {
                           <div key={it.id} className="bg-gray-50 dark:bg-gray-950 border border-gray-100 dark:border-gray-800 rounded-md px-2.5 py-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <p className="text-sm font-medium text-gray-800 dark:text-gray-200 min-w-0 break-words">
-                                {it.productName ?? 'Item'}{it.variant ? ` (${it.variant})` : ''}
+                                {it.pickingIdentity?.productName??it.productName??t('Item')}
+                                <SellerPickingLabel identity={it.pickingIdentity}/>
                               </p>
                               <span className="text-xs text-gray-600 dark:text-gray-400 text-right min-w-0 break-words">
                                 {it.quantity}/{it.orderedQuantity ?? '?'} {recordedPurchaseBasisLabel(it.purchaseBasis??null) ?? t('Original purchasing unit not recorded')} · {formatSettlementBdt(it.estimatedItemValue)}

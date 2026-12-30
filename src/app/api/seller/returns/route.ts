@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client'
+import { originalPickingIdentity, recordedOrderPickingIndex } from '@/lib/order-picking-identity'
 import { NextRequest, NextResponse } from 'next/server'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { returnHistoryPage, invalidReturnStatus, RETURN_HISTORY_STATUS_ERROR } from '@/lib/return-history-page'
@@ -89,8 +91,8 @@ export async function GET(request: NextRequest) {
         select: {
           id: true,
           quantity: true,
-          totalPrice: true,
-          subOrder: { select: { orderId: true } },
+          totalPrice: true, unitPrice:true,
+          subOrder: { select: { id:true,supplierId:true,orderId: true } },
           product: { select: { name: true, unit: true } },
           variant: { select: { variantName: true, variantValue: true } },
         },
@@ -114,25 +116,34 @@ export async function GET(request: NextRequest) {
       })
       const receiptByReturnId = new Map(myReceipts.map((rc) => [rc.returnRequestId, rc]))
 
+      // A requested line value is not a seller liability. Only completed
+      // refund records explicitly funded by this supplier substantiate the separate figure.
+      const allocations=returns.length?await tx.$queryRaw<Array<{returnId:string;amount:number}>>(Prisma.sql`
+        SELECT a.returnRequestId AS returnId,SUM(a.amount) AS amount FROM refundFundingAllocations a
+        JOIN refunds f ON f.id=a.refundId AND f.orderId=a.orderId AND f.returnRequestId=a.returnRequestId
+        WHERE a.supplierId=${profile.id} AND a.returnRequestId IN (${Prisma.join(returns.map(r=>r.id))})
+          AND f.status='processed' GROUP BY a.returnRequestId`):[]
+      const recordedFunding=new Map(allocations.map(a=>[a.returnId,Math.round(Number(a.amount)*100)/100]))
       let sellerShareTotal = 0
       const data = returns.map((r) => {
         const order = orderById.get(r.orderId)
+        const picking=recordedOrderPickingIndex(order?.financialSnapshot??null)
         const bases = recordedOrderPurchaseBases(order?.financialSnapshot ?? null)
         const items = myItems
           .filter((i) => i.returnRequestId === r.id)
           .map((i) => {
             const oi = orderItemById.get(i.orderItemId)
+            const identity=oi?originalPickingIdentity(picking,oi.subOrder,oi):null
+            const purchaseBasis=purchaseBasisForOrderItem(bases,i.orderItemId,oi?.quantity)
             const prorated = oi ? Math.round(((oi.totalPrice * i.quantity) / oi.quantity) * 100) / 100 : 0
             sellerShareTotal += prorated
             return {
               id: i.id,
               orderItemId: i.orderItemId,
-              productName: oi?.product.name ?? null,
-              unit: oi?.product.unit ?? null,
-              purchaseBasis: purchaseBasisForOrderItem(bases, i.orderItemId, oi?.quantity),
-              variant: oi?.variant
-                ? `${oi.variant.variantName}: ${oi.variant.variantValue}`
-                : null,
+              pickingIdentity:identity,
+              productName:identity?.productName??oi?.product.name??null,
+              unit:purchaseBasis?.unit??null, purchaseBasis,
+              variant:identity?.variantLabel??null,
               quantity: i.quantity,
               orderedQuantity: oi?.quantity ?? null,
               reason: i.reason,
@@ -150,6 +161,8 @@ export async function GET(request: NextRequest) {
           status: r.status,
           shippingMethod: r.shippingMethod,
           estimatedRefund: r.estimatedRefund,
+          recordedSupplierRefundFundingBDT:recordedFunding.get(r.id)??null,
+          requestedLineValueBDT:Math.round(items.reduce((n,i)=>n+i.estimatedItemValue,0)*100)/100,
           sellerShare: Math.round(items.reduce((s, i) => s + i.estimatedItemValue, 0) * 100) / 100,
           resolutionNote: r.resolutionNote,
           resolvedAt: r.resolvedAt?.toISOString() ?? null,
@@ -175,6 +188,7 @@ export async function GET(request: NextRequest) {
         meta: {
           count: data.length,
           scope: 'page',
+          requestedLineValueBDT:Math.round(sellerShareTotal*100)/100,
           sellerShareTotal: Math.round(sellerShareTotal * 100) / 100,
           note: 'Returns are reviewed and resolved by the Zylod team. Once a return is approved, confirm receipt here when the goods physically arrive — that is what restores your stock.'
         },
