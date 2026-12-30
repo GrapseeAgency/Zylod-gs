@@ -103,12 +103,13 @@ data class PdpUiState(
     val pendingCartAttempt: PdpCartAttempt? = null,
     val cartNotFound: Boolean = false,
     val cartJournalError: Boolean = false,
+    val pendingCompanionAnchor: String? = null,
     val reviewChange: PdpCartReviewChange? = null,
 ) {
     val purchaseReady: Boolean get() = product != null && !loading && !checkingListing && !staleListing && error == null
     val quantity: Double? get() = parseWholesaleQuantity(quantityInput)
     val purchaseActionsReady:Boolean get() = purchaseReady && !cartRecoveryChecking && pendingCartAttempt==null &&
-        !cartJournalError && reviewChange==null && product?.currency=="BDT" &&
+        !cartJournalError && pendingCompanionAnchor==null && reviewChange==null && product?.currency=="BDT" &&
         product?.bundleSize?.let{it.isFinite()&&it>=1}!=false
 }
 
@@ -169,6 +170,7 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 cartRecoveryChecking = SessionManager.token()!=null,
                 cartNotFound = false,
                 cartJournalError = false,
+                pendingCompanionAnchor = null,
             )
         }
         loadJob = viewModelScope.launch {
@@ -179,11 +181,13 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                 var journalError=false
                 val pending=if(scope!=null)try{cartJournal.stored(scope)}catch(e:CancellationException){throw e}
                     catch(_:Exception){journalError=true;null}else null
+                val companion=if(scope!=null)try{CompanionCartJournal(appContext).stored(scope)}catch(e:CancellationException){throw e}
+                    catch(_:Exception){journalError=true;null}else null
                 if(scope!=null && !pdpCartScopeCurrent(appContext,scope)){
                     _state.value=PdpUiState(loading=false,error="Your account changed. Reopen this listing.")
                     return@launch
                 }
-                _state.update{it.copy(cartRecoveryChecking=false,pendingCartAttempt=pending,cartJournalError=journalError)}
+                _state.update{it.copy(cartRecoveryChecking=false,pendingCartAttempt=pending,cartJournalError=journalError,pendingCompanionAnchor=companion?.anchorId)}
                 // One public response supplies both UI DTO and exact reviewed
                 // commercial identity. Never silently mix different snapshots.
                 val productResponse=ApiClient.retrofit(base).create(NativeSampleFilingApi::class.java).listing(productId)
@@ -561,7 +565,9 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
                     var journalError=false
                     val stored=try{cartJournal.stored(scope)}catch(e:CancellationException){throw e}
                         catch(_:Exception){journalError=true;null}
-                    _state.update{it.copy(pendingCartAttempt=stored,cartJournalError=journalError,
+                    val companion=try{CompanionCartJournal(appContext).stored(scope)}catch(e:CancellationException){throw e}
+                        catch(_:Exception){journalError=true;null}
+                    _state.update{it.copy(pendingCartAttempt=stored,cartJournalError=journalError,pendingCompanionAnchor=companion?.anchorId,
                         toast=if(stored!=null)"Could not confirm the original cart action. Recover its receipt."
                         else "Could not prepare the cart action. Refresh before trying again.")}
                 }

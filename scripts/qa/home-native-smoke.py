@@ -1207,6 +1207,28 @@ try:
     assert "0.25" in label(qty),"Back discarded exact quantity"
     local_endpoint()
     before_variant_cart=cart_lines(token)
+    # 037 actual anchor, selector, per-option quantity and reviewed total.
+    # Cancel leaves the original cart exactly unchanged; actual partial
+    # acceptance/lost-response protocol is verified by focused backend tests.
+    tap(scroll_to_tag("pdp-buy-together"))
+    by_tag("design-037-companions")
+    has_text(fractional["name"])
+    tap(scroll_to_tag("companion-open-selection"))
+    by_tag("design-037-01-selection")
+    tap(scroll_to_tag("companion-select-"+frac_id))
+    screenshot("037-01-real-companion-selection")
+    tap(by_tag("pdp-panel-confirm"))
+    tap(scroll_to_tag("companion-option-"+variant["id"]))
+    assert scroll_to_tag("companion-price-"+frac_id) is not None
+    tap(by_tag("pdp-panel-confirm"))
+    by_tag("design-037-02-review")
+    bn_companion=str.maketrans("০১২৩৪৫৬৭৮৯","0123456789")
+    assert "0.25" in label(scroll_to_tag("companion-review-quantity-"+frac_id)).translate(bn_companion)
+    assert "120" in label(scroll_to_tag("companion-review-price-"+frac_id)).translate(bn_companion)
+    screenshot("037-02-real-companion-review")
+    tap(by_tag("pdp-panel-back"))
+    tap(by_tag("pdp-panel-back"))
+    assert cart_lines(token)==before_variant_cart, "Cancelled companion review wrote to the cart"
     tap(scroll_to_tag("pdp-all-variants"))
     by_tag("design-038-variants")
     has_text(fractional["name"])

@@ -26,20 +26,21 @@ internal fun pdpCartScopeCurrent(context:Context,scope:PdpCartScope):Boolean =
 /** Persist before any write, one unresolved PDP action per buyer+origin.
  * Tokens never enter the journal. A later session for that same buyer may
  * explicitly recover the original key. Another account/origin cannot see it. */
-internal class PdpCartJournal(context:Context) {
+internal val reviewedCartJournalGate=Mutex()
+internal class PdpCartJournal(private val context:Context) {
     private val prefs=context.getSharedPreferences("native_pdp_cart_attempt",Context.MODE_PRIVATE)
-    private companion object {val gate=Mutex()}
     suspend fun stored(scope:PdpCartScope):PdpCartAttempt?=withContext(Dispatchers.IO){
         prefs.getString(scope.storage,null)?.let{ApiClient.json.decodeFromString(PdpCartAttempt.serializer(),it)}
     }
-    suspend fun reserve(scope:PdpCartScope,attempt:PdpCartAttempt):PdpCartAttempt=gate.withLock{
+    suspend fun reserve(scope:PdpCartScope,attempt:PdpCartAttempt):PdpCartAttempt=reviewedCartJournalGate.withLock{
+        check(CompanionCartJournal(context).stored(scope)==null){"Resolve the original companion cart action first."}
         stored(scope) ?: run {
             check(withContext(Dispatchers.IO){prefs.edit().putString(scope.storage,
                 ApiClient.json.encodeToString(PdpCartAttempt.serializer(),attempt)).commit()})
             attempt
         }
     }
-    suspend fun clear(scope:PdpCartScope,key:String):Boolean=gate.withLock {
+    suspend fun clear(scope:PdpCartScope,key:String):Boolean=reviewedCartJournalGate.withLock {
         val old=stored(scope)
         when{old==null->true;old.key!=key->false;else->withContext(Dispatchers.IO){prefs.edit().remove(scope.storage).commit()}}
     }

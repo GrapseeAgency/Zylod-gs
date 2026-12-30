@@ -150,6 +150,12 @@ fun ProductVariantsScreen(
             if(correct){review=currentLine;step=VariantStep.Review}
         },enabled=correct,headerTitle=zText("পণ্যের ধরন","Product variants")){
         PdpCartRecoveryBanner(st,vm::recoverCart,vm::retryOriginalCart,{vm.load(productKey,initial)})
+        st.pendingCompanionAnchor?.let{anchor->
+            OutlinedButton(onClick={openPage("frequently-bought-together","productId="+android.net.Uri.encode(anchor))},
+                modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
+                Text(zText("আগের একসঙ্গে কার্ট যোগের রসিদ যাচাই করুন","Check the original related-listing cart receipt"))
+            }
+        }
         if(st.staleListing || st.checkingListing){
             Text(zText("বর্তমান পণ্যের তথ্য যাচাই করুন।","Verify the current listing."))
             OutlinedButton(onClick={vm.load(productKey,initial)},enabled=!st.checkingListing){Text(zText("আবার চেষ্টা করুন","Retry"))}

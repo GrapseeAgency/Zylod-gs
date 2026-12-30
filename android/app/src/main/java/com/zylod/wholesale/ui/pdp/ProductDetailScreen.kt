@@ -287,6 +287,12 @@ fun ProductDetailScreen(
 
             PdpCartRecoveryBanner(state,onRecover=vm::recoverCart,onRetry=vm::retryOriginalCart,
                 onRefresh={vm.load(productId,initialVariantId)})
+            state.pendingCompanionAnchor?.let{anchor ->
+                OutlinedButton(onClick={openPage("frequently-bought-together","productId="+android.net.Uri.encode(anchor))},
+                    modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).heightIn(min=48.dp).testTag("pdp-companion-recovery")){
+                    Text(zText("আগের একসঙ্গে কার্ট যোগের রসিদ যাচাই করুন","Check the original related-listing cart receipt"))
+                }
+            }
             if (state.staleListing && product != null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Showing saved listing details. Refresh to check price and availability.", modifier = Modifier.weight(1f), fontSize = 12.sp)
@@ -329,6 +335,12 @@ fun ProductDetailScreen(
                                 state.selectedVariantId?.let{"&variantId="+android.net.Uri.encode(it)}.orEmpty())},
                             modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).heightIn(min=48.dp).testTag("pdp-all-variants")){
                             Text(zText("পণ্যের ধরন ও পরিমাণ","Product variants and quantity"))
+                        }
+                    }
+                    item(key = "companion-route") {
+                        OutlinedButton(onClick={openPage("frequently-bought-together","productId="+android.net.Uri.encode(product.id))},
+                            modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).heightIn(min=48.dp).testTag("pdp-buy-together")){
+                            Text(zText("দোকানের জন্য মিলিয়ে স্টক করুন","Stock related products"))
                         }
                     }
                     item(key = "sample") {
