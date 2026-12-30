@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import {readRfqOutcome,type RfqOutcome} from '@/lib/rfq-notification-route'
-import {typedNoticeDestination,hasTypedNoticeTarget,typedNoticeActionLabel,needsLegacyNoticeVerification,verifiedLegacyNoticeDestination,readComplaintTarget,readServiceTarget,readRfqRevisionTarget,type ComplaintTarget,type ServiceTarget,type RfqRevisionTarget} from '@/lib/notification-destination'
+import {typedNoticeDestination,hasTypedNoticeTarget,typedNoticeActionLabel,needsLegacyNoticeVerification,verifiedLegacyNoticeDestination,readRefundTarget,readComplaintTarget,readServiceTarget,readRfqRevisionTarget,type RefundTarget,type ComplaintTarget,type ServiceTarget,type RfqRevisionTarget} from '@/lib/notification-destination'
 import {useWebLocale} from '@/lib/web-locale'
 import { useAuthStore } from '@/store/auth-store'
 import { Button } from '@/components/ui/button'
@@ -28,6 +28,7 @@ interface NotificationDetail {
   /** Task 68-c: the exact payments row a payment notification is about. */
   relatedPaymentId?: string | null
   rfqOutcome?:RfqOutcome|null
+  refundTarget?:RefundTarget|null
   complaintTarget?:ComplaintTarget|null
   serviceTarget?:ServiceTarget|null
   rfqRevisionTarget?:RfqRevisionTarget|null
@@ -166,6 +167,7 @@ function NotificationDetail() {
     }
   }
 
+  const refundTarget=readRefundTarget(notification?.refundTarget)
   const complaintTarget=readComplaintTarget(notification?.complaintTarget)
   const serviceTarget=readServiceTarget(notification?.serviceTarget)
   const revisionTarget=readRfqRevisionTarget(notification?.rfqRevisionTarget)
@@ -258,6 +260,7 @@ function NotificationDetail() {
               </p>
 
               {readRfqOutcome(notification.rfqOutcome)&&<div className="rounded-lg border p-3 space-y-1 text-sm" data-testid="rfq-notification-outcome"><p className="font-semibold">{t('RFQ quote revision')}: {notification.rfqOutcome!.revision}</p><p>{t(notification.rfqOutcome!.reason==='accepted'?'Quote accepted':notification.rfqOutcome!.reason==='declined'?'Quote declined':'Quote not selected')}</p></div>}
+              {refundTarget&&<section data-testid="refund-notification-target" className="rounded-lg border p-3 space-y-1 text-sm break-words"><p className="font-semibold">{t(refundTarget.kind==='refund'?'Recorded refund reference':refundTarget.kind==='return'?'Recorded return decision':'The specific refund or return could not be verified.')}</p>{refundTarget.kind!=='notice_only'&&<p>{t('Return reference')}: <span className="font-mono break-all">{refundTarget.returnId}</span></p>}{refundTarget.kind==='refund'&&<p>{t('Refund record')}: <span className="font-mono break-all">{refundTarget.refundId}</span></p>}</section>}
               {complaintTarget&&<section className="rounded-lg border p-3 space-y-1 text-sm break-words" data-testid="complaint-notification-target">{complaintTarget.kind==='complaint'?<p>{t('Complaint reference')}: <span className="font-mono break-all text-xs">{complaintTarget.id}</span></p>:complaintTarget.kind==='shipment'?<><p>{t('Order reference')}: <span className="font-mono break-all text-xs">{complaintTarget.orderId}</span></p><p>{t('Shipment reference')}: <span className="font-mono break-all text-xs">{complaintTarget.shipmentId}</span></p></>:<p>{t('This notice has no verified specific shipment reference. No shipment is selected.')}</p>}<p className="text-xs text-muted-foreground">{t(complaintTarget.evidence==='recorded'?'Recorded complaint notification reference':'Earlier notice matched to an actual complaint record')}</p></section>}
               {serviceTarget&&<section className="rounded-lg border p-3 space-y-1 text-sm" data-testid="service-notification-target"><p className="font-semibold">{t(serviceTarget.kind==='sample'?'Sample reference':'Inspection reference')}</p><p className="font-mono break-all text-xs">{serviceTarget.id}</p>{serviceTarget.kind==='inspection'&&<p className="break-all">{t('Related order reference')}: {serviceTarget.orderId}</p>}<p className="text-xs text-muted-foreground">{t(serviceTarget.evidence==='recorded'?'Recorded service notification reference':'Earlier notice matched to an actual service record')}</p></section>}
               {revisionTarget&&<section className="rounded-lg border p-3 space-y-1 text-sm" data-testid="rfq-revision-notification-target"><p className="font-semibold">{t('RFQ reference')}: <span className="font-mono break-all text-xs">{revisionTarget.rfqId}</span></p>{revisionTarget.evidence==='recorded'?<><p>{t(revisionTarget.event==='requested'?'Quote revision requested':revisionTarget.event==='declined'?'Quote revision declined':'Revised quote submitted')}</p><p>{t('RFQ quote revision')}: {revisionTarget.revision}</p><p className="font-mono break-all text-xs">{t('Quote reference')}: {revisionTarget.quoteId}</p></>:<p className="text-xs text-muted-foreground">{t('Earlier notice matched to an actual RFQ; exact historical quote revision not recorded.')}</p>}</section>}

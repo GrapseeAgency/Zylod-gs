@@ -1,4 +1,6 @@
 'use client'
+import {ReturnNoticeRecord} from '@/components/shared/return-notice-record'
+import {useAuthStore} from '@/store/auth-store'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
 import { formatSettlementBdt } from '@/lib/settlement-display'
 
@@ -88,7 +90,15 @@ function refundMethodLabel(method: string): string {
   return method // any other real value, verbatim
 }
 
-export function ReturnDetailPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
+export function ReturnDetailPage({pageParams}:{pageParams?:Record<string,string>}){
+  const store=useNavigationStore(s=>s.pageParams),owner=useAuthStore(s=>s.user?.id),p=pageParams??store??{}
+  if(p.source==='refund-notification'||p.source==='return-notification'){
+    const refund=p.source==='refund-notification'?(p.notifiedRefundId??''):null
+    return <ReturnNoticeRecord key={JSON.stringify([owner,p.orderId,p.returnId,refund])} orderId={p.orderId??''} returnId={p.returnId??''} refundId={refund}/>
+  }
+  return <ReturnArchive pageParams={p}/>
+}
+function ReturnArchive({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''

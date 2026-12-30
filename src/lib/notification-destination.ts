@@ -1,5 +1,9 @@
 import {readRfqOutcome,rfqOutcomeLink,type RfqOutcome} from './rfq-notification-route'
 
+export type RefundTarget=
+ | {kind:'refund';orderId:string;returnId:string;refundId:string;evidence:'recorded'}
+ | {kind:'return';orderId:string;returnId:string;evidence:'recorded'}
+ | {kind:'notice_only';evidence:'recorded'}
 export type ServiceTarget =
  | {kind:'sample';id:string;evidence:'recorded'|'legacy_exact_reference'}
  | {kind:'inspection';id:string;orderId:string;evidence:'recorded'|'legacy_exact_reference'}
@@ -11,9 +15,19 @@ export type RfqRevisionTarget =
  | {rfqId:string;quoteId:string;revision:number;revisionRequestId:string;event:'requested'|'declined'|'revised';evidence:'recorded'}
  | {rfqId:string;evidence:'legacy_exact_request'}
 export type NoticeDestination={page:string;params?:Record<string,string>}
-type TargetFields={complaintTarget?:unknown;serviceTarget?:unknown;rfqRevisionTarget?:unknown;rfqOutcome?:unknown;unavailableTypedTarget?:boolean}
+type TargetFields={refundTarget?:unknown;complaintTarget?:unknown;serviceTarget?:unknown;rfqRevisionTarget?:unknown;rfqOutcome?:unknown;unavailableTypedTarget?:boolean}
 type LegacyFields={type?:string;relatedId?:string|null;relatedShipmentId?:string|null;relatedPaymentId?:string|null;actionUrl?:string|null}
 const id=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>0
+export function readRefundTarget(value:unknown):RefundTarget|null{
+  if(!value||typeof value!=='object')return null
+  const v=value as Record<string,unknown>
+  if(v.evidence!=='recorded')return null
+  if(v.kind==='notice_only')return {kind:'notice_only',evidence:'recorded'}
+  if(!id(v.orderId)||!id(v.returnId))return null
+  if(v.kind==='return'&&v.refundId==null)return {kind:'return',orderId:v.orderId,returnId:v.returnId,evidence:'recorded'}
+  if(v.kind==='refund'&&id(v.refundId))return {kind:'refund',orderId:v.orderId,returnId:v.returnId,refundId:v.refundId,evidence:'recorded'}
+  return null
+}
 export function readComplaintTarget(value:unknown):ComplaintTarget|null{
   if(!value||typeof value!=='object')return null
   const v=value as Record<string,unknown>
@@ -39,19 +53,26 @@ export function readRfqRevisionTarget(value:unknown):RfqRevisionTarget|null{
   if(v.evidence!=='recorded'||!id(v.quoteId)||!id(v.revisionRequestId)||typeof v.revision!=='number'||!Number.isSafeInteger(v.revision)||v.revision<0||!(v.event==='requested'||v.event==='declined'||v.event==='revised'))return null
   return {rfqId:v.rfqId,quoteId:v.quoteId,revision:v.revision,revisionRequestId:v.revisionRequestId,event:v.event,evidence:v.evidence}
 }
-export function typedNoticeFields(v:TargetFields):{complaintTarget:ComplaintTarget|null;serviceTarget:ServiceTarget|null;rfqRevisionTarget:RfqRevisionTarget|null;rfqOutcome:RfqOutcome|null;unavailableTypedTarget:boolean}{
-  const complaintTarget=readComplaintTarget(v.complaintTarget),serviceTarget=readServiceTarget(v.serviceTarget),rfqRevisionTarget=readRfqRevisionTarget(v.rfqRevisionTarget),rfqOutcome=readRfqOutcome(v.rfqOutcome)
-  return {complaintTarget,serviceTarget,rfqRevisionTarget,rfqOutcome,unavailableTypedTarget:!!v.unavailableTypedTarget||v.complaintTarget!=null&&!complaintTarget||v.serviceTarget!=null&&!serviceTarget||v.rfqRevisionTarget!=null&&!rfqRevisionTarget||v.rfqOutcome!=null&&!rfqOutcome}
+export function typedNoticeFields(v:TargetFields):{refundTarget:RefundTarget|null;complaintTarget:ComplaintTarget|null;serviceTarget:ServiceTarget|null;rfqRevisionTarget:RfqRevisionTarget|null;rfqOutcome:RfqOutcome|null;unavailableTypedTarget:boolean}{
+  const refundTarget=readRefundTarget(v.refundTarget),complaintTarget=readComplaintTarget(v.complaintTarget),serviceTarget=readServiceTarget(v.serviceTarget),rfqRevisionTarget=readRfqRevisionTarget(v.rfqRevisionTarget),rfqOutcome=readRfqOutcome(v.rfqOutcome)
+  return {refundTarget,complaintTarget,serviceTarget,rfqRevisionTarget,rfqOutcome,unavailableTypedTarget:!!v.unavailableTypedTarget||v.refundTarget!=null&&!refundTarget||v.complaintTarget!=null&&!complaintTarget||v.serviceTarget!=null&&!serviceTarget||v.rfqRevisionTarget!=null&&!rfqRevisionTarget||v.rfqOutcome!=null&&!rfqOutcome}
 }
 export function hasTypedNoticeTarget(v:TargetFields){
-  return !!v.unavailableTypedTarget||v.complaintTarget!=null||v.serviceTarget!=null||v.rfqRevisionTarget!=null||v.rfqOutcome!=null
+  return !!v.unavailableTypedTarget||v.refundTarget!=null||v.complaintTarget!=null||v.serviceTarget!=null||v.rfqRevisionTarget!=null||v.rfqOutcome!=null
 }
 export function typedNoticeDestination(v:TargetFields,userType?:string|null):NoticeDestination|null{
   const target=typedNoticeFields(v)
   // Conflicting or malformed typed relations are not a reason to guess a
   // generic legacy route. Let the recipient inspect the actual notice.
-  const count=Number(!!target.complaintTarget)+Number(!!target.serviceTarget)+Number(!!target.rfqRevisionTarget)+Number(!!target.rfqOutcome)
+  const count=Number(!!target.refundTarget)+Number(!!target.complaintTarget)+Number(!!target.serviceTarget)+Number(!!target.rfqRevisionTarget)+Number(!!target.rfqOutcome)
   if(target.unavailableTypedTarget||count!==1)return null
+  const refund=target.refundTarget
+  if(refund){
+    if(userType!=='buyer'||refund.kind==='notice_only')return null
+    const params:Record<string,string>={returnId:refund.returnId,orderId:refund.orderId,source:refund.kind==='refund'?'refund-notification':'return-notification'}
+    if(refund.kind==='refund')params.notifiedRefundId=refund.refundId
+    return {page:'return-detail',params}
+  }
   const complaint=target.complaintTarget
   if(complaint){
     if(complaint.kind==='complaint'&&(userType==='buyer'||userType==='admin'))return {page:userType==='admin'?'admin-complaints':'buyer-complaints',params:{complaintId:complaint.id}}
@@ -85,6 +106,8 @@ export function typedNoticeDestination(v:TargetFields,userType?:string|null):Not
 }
 export function typedNoticeActionLabel(v:TargetFields,userType?:string|null):string|null{
   if(!typedNoticeDestination(v,userType))return hasTypedNoticeTarget(v)?'Back to notifications':null
+  const refund=readRefundTarget(v.refundTarget)
+  if(refund)return refund.kind==='refund'?'View this recorded refund':'View this return decision'
   const complaint=readComplaintTarget(v.complaintTarget)
   if(complaint)return complaint.kind==='shipment'?'View related shipment':'View recorded complaint'
   const service=readServiceTarget(v.serviceTarget)

@@ -5,7 +5,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import type {RfqOutcome} from '@/lib/rfq-notification-route'
-import {typedNoticeDestination,hasTypedNoticeTarget,needsLegacyNoticeVerification,verifiedLegacyNoticeDestination,type ComplaintTarget,type ServiceTarget,type RfqRevisionTarget,type NoticeDestination} from '@/lib/notification-destination'
+import {typedNoticeDestination,hasTypedNoticeTarget,needsLegacyNoticeVerification,verifiedLegacyNoticeDestination,type RefundTarget,type ComplaintTarget,type ServiceTarget,type RfqRevisionTarget,type NoticeDestination} from '@/lib/notification-destination'
 import { useAuthStore } from '@/store/auth-store'
 import { useRealtimeRoom } from '@/hooks/use-realtime-room'
 import { Button } from '@/components/ui/button'
@@ -31,6 +31,7 @@ interface NotificationItem {
   /** Task 68-c: the exact payments row a payment notification is about. */
   relatedPaymentId?: string | null
   rfqOutcome?:RfqOutcome|null
+  refundTarget?:RefundTarget|null
   complaintTarget?:ComplaintTarget|null
   serviceTarget?:ServiceTarget|null
   rfqRevisionTarget?:RfqRevisionTarget|null

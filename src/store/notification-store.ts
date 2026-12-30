@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import {useAuthStore} from '@/store/auth-store'
 import type {RfqOutcome} from '@/lib/rfq-notification-route'
-import {typedNoticeFields,type ComplaintTarget,type ServiceTarget,type RfqRevisionTarget} from '@/lib/notification-destination'
+import {typedNoticeFields,type RefundTarget,type ComplaintTarget,type ServiceTarget,type RfqRevisionTarget} from '@/lib/notification-destination'
 
 /* ─── Types ─── */
 
@@ -23,6 +23,7 @@ export interface Notification {
   /** Task 68-c: exact payments row for payment deep-links (optional passthrough). */
   relatedPaymentId?: string | null
   rfqOutcome?:RfqOutcome|null
+  refundTarget?:RefundTarget|null
   complaintTarget?:ComplaintTarget|null
   serviceTarget?:ServiceTarget|null
   rfqRevisionTarget?:RfqRevisionTarget|null
