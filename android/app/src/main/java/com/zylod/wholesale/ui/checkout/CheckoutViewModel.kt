@@ -1,5 +1,6 @@
 package com.zylod.wholesale.ui.checkout
 
+import com.zylod.wholesale.ui.shipping.*
 import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.Immutable
@@ -105,6 +106,7 @@ data class CheckoutUiState(
     val placedOrder: CheckoutCreatedOrder? = null,
     /** Increments per quote run — the retry affordance's stability key. */
     val quoteTick: Int = 0,
+    val shippingChoiceChanged:Boolean=false,
 ) {
     val subtotal: Double get() = checkoutGroupExactSubtotal(items)?.toDouble() ?: 0.0
 
@@ -151,7 +153,7 @@ data class CheckoutUiState(
         }
 }
 
-class CheckoutViewModel internal constructor(private val appContext: Context, private val selection: CheckoutSelection = CheckoutSelection()) : ViewModel() {
+class CheckoutViewModel internal constructor(private val appContext: Context, private val selection: CheckoutSelection = CheckoutSelection(), private val shippingRoute:ShippingRoute=ShippingRoute()) : ViewModel() {
     private val _state = MutableStateFlow(CheckoutUiState())
     val state: StateFlow<CheckoutUiState> = _state.asStateFlow()
 
@@ -167,6 +169,10 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
     private data class RevisedQuote(val supplierId: String, val quote: CheckoutQuoteOption,
         val cartFingerprint: String, val addressId: String)
     private var revisedQuotes: Map<String, RevisedQuote> = emptyMap()
+    private var shippingReview:ShippingReview?=null
+    private var initialAddressPending=true
+    private var addressNeedsReview=false
+    private val attemptedRateRestore=mutableSetOf<String>()
     private var contextJob: Job? = null
     private var quoteJob: Job? = null
     private var couponJob: Job? = null
@@ -215,6 +221,7 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                 val scope = checkoutAttemptScope(base, profile.id)
                 if (activeScope != scope) {
                     quoteJob?.cancel(); couponJob?.cancel()
+                    initialAddressPending=true;addressNeedsReview=false;attemptedRateRestore.clear();shippingReview=null
                     selectedIds = selection.ids
                     lastValidatedSubtotal = null
                     pendingAttempt = null
@@ -234,6 +241,15 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                 val pending = pendingResult.getOrNull()
                 pendingAttempt = pending
                 if (pending != null) selectedIds = pending.cartItemIds
+                // A pending commercial filing takes precedence over a new route; never rewrite its address.
+                if(pending==null && (shippingRoute.invalid || shippingRoute.handoff!=null)){
+                    shippingReview=ShippingHandoffs.get(shippingRoute.handoff,base,profile.id,shippingRoute)
+                    if(shippingRoute.invalid || shippingReview==null){
+                        _state.update{it.copy(intentLoading=false,cartLoading=false,recoveryBlocked=true,
+                            error="আগের ডেলিভারি নির্বাচন আর সক্রিয় নেই। কার্ট থেকে ঠিকানা ও ভাড়া আবার দেখুন।")}
+                        return@launch
+                    }
+                }
                 _state.update { it.copy(intentLoading = false, needsAuth = false, recoveryBlocked = false,
                     codLocked = !profile.isEmailVerified && !profile.isPhoneVerified,
                     pendingRecovery = pending != null, pendingItemCount = pending?.cartItemIds?.size ?: 0,
@@ -374,30 +390,27 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                     return@launch
                 }
                 if (rows.isEmpty()) {
+                    if(_state.value.selectedAddressId.isNotBlank()||shippingRoute.addressId!=null)addressNeedsReview=true
                     _state.update {
                         it.copy(
                             addressesLoading = false,
                             addresses = emptyList(),
-                            selectedAddressId = "",
+                            selectedAddressId = "",shippingChoices=emptyMap(),quotes=emptyMap(),separateShippingAccepted=false,
                             addressesError = "No shipping address on file. Add a real delivery address to continue.",
                         )
                     }
                     return@launch
                 }
-                val preferred = rows.firstOrNull { it.isDefault } ?: rows.first()
-                val preferredId = preferred.id.orEmpty()
-                Log.i(TAG, "addresses loaded rows=${rows.size} default=$preferredId")
-                _state.update {
-                    val keep = it.selectedAddressId
-                    val nextSelected =
-                        if (keep.isNotEmpty() && rows.any { row -> row.id == keep }) keep else preferredId
-                    it.copy(
-                        addressesLoading = false,
-                        addresses = rows,
-                        addressesError = "",
-                        selectedAddressId = nextSelected,
-                    )
+                _state.update { st ->
+                    val chosen=if(addressNeedsReview && st.selectedAddressId.isBlank())ResolvedAddress("",true) else resolveCheckoutAddress(rows,st.selectedAddress,st.selectedAddressId,
+                        if(initialAddressPending)shippingRoute.addressId else null,if(initialAddressPending)shippingReview?.address else null)
+                    if(chosen.changed)addressNeedsReview=true
+                    st.copy(addressesLoading=false,addresses=rows,selectedAddressId=chosen.id,
+                        addressesError=if(chosen.changed)"নির্বাচিত ঠিকানা বদলেছে বা আর নেই। বর্তমান ঠিকানা বেছে নিন।" else "",
+                        shippingChoiceChanged=st.shippingChoiceChanged||chosen.changed)
                 }
+                // A missing requested address cannot silently become another saved default on a later read.
+                if(_state.value.selectedAddressId.isNotBlank())initialAddressPending=false
                 refreshQuotes()
             } catch (ce: CancellationException) {
                 throw ce
@@ -442,7 +455,8 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
 
     fun selectAddress(id: String) {
         if (_state.value.selectedAddressId == id || _state.value.submitting || _state.value.pendingRecovery || _state.value.addresses.none { it.id == id }) return
-        _state.update { it.copy(selectedAddressId = id) }
+        initialAddressPending=false;addressNeedsReview=false;shippingReview=null;attemptedRateRestore.clear()
+        _state.update { it.copy(selectedAddressId = id, addressesError="",shippingChoiceChanged=false) }
         refreshQuotes()
     }
 
@@ -507,7 +521,15 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
 
     private suspend fun applyQuoteResult(scope: String?, tick: Int, supplierId: String, result: CheckoutQuoteState) {
         if (!currentScope(scope)) return
-        _state.update { st -> if (st.quoteTick != tick) st else st.copy(quotes = st.quotes + (supplierId to result)) }
+        _state.update { st ->
+            if(st.quoteTick!=tick)st else {
+                val old=shippingReview;val restore=old?.chosen?.any{it.supplier==supplierId}==true && supplierId !in attemptedRateRestore && !result.loading
+                val matched=if(restore)restoredShippingMethod(old,st.selectedAddress,checkoutCartFingerprint(st.items),supplierId,result.options) else null
+                if(restore)attemptedRateRestore+=supplierId
+                st.copy(quotes=st.quotes+(supplierId to result),shippingChoices=if(matched==null)st.shippingChoices else st.shippingChoices+(supplierId to matched),
+                    shippingChoiceChanged=st.shippingChoiceChanged || restore&&matched==null)
+            }
+        }
     }
 
     fun selectShipping(supplierId: String, methodId: String) {
@@ -725,8 +747,12 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                     _state.update { it.copy(error = "Checkout changed while verifying shipping. Please review and confirm again.") }
                     return@launch
                 }
+                if(shippingRoute.handoff!=null && snapshot.selectedAddress?.revision.isNullOrBlank()){
+                    _state.update{it.copy(error="এই সার্ভারে ঠিকানার সংস্করণ যাচাই করা যায়নি। যাচাই ছাড়া অর্ডার জমা হয়নি।")}
+                    return@launch
+                }
                 val intent = buildCheckoutAttempt(ApiClient.json, fresh.items, snapshot.selectedAddressId, snapshot.paymentMethod,
-                    snapshot.couponApplied?.code, choices, snapshot.separateShippingAccepted)
+                    snapshot.couponApplied?.code, choices, snapshot.separateShippingAccepted,expectedAddressRevision=snapshot.selectedAddress?.revision)
                 if (!attemptStore.save(scope, intent)) {
                     _state.update { it.copy(recoveryBlocked = true,
                         error = "Could not safely save this checkout attempt. Reload checkout to recover any previous attempt.") }
@@ -769,7 +795,12 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
             return
         }
         verifiedToken = token
-        val response = pinned.create(CheckoutApi::class.java).createOrder(intent.key, intent.body.toRequestBody("application/json".toMediaType()))
+        val checkout=pinned.create(CheckoutApi::class.java)
+        val frozen=ApiClient.json.decodeFromString(com.zylod.wholesale.data.api.CheckoutCreatePayload.serializer(),intent.body)
+        val requestBody=intent.body.toRequestBody("application/json".toMediaType())
+        // Pick solely from the frozen body, including after lost acknowledgement.
+        val response=if(frozen.expectedShippingAddressRevision!=null)checkout.createOrderAtReviewedAddress(intent.key,requestBody)
+            else checkout.createOrder(intent.key,requestBody)
         if (activeScope != scope) return
         // A rotated token may still represent the same buyer. Verify it
         // again before using the receipt or releasing the durable old key.
@@ -820,12 +851,17 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         pendingAttempt = null
         val rejectedPayload = runCatching { ApiClient.json.decodeFromString(com.zylod.wholesale.data.api.CheckoutCreatePayload.serializer(), intent.body) }.getOrNull()
         selectedIds = intent.cartItemIds
+        if(rejection?.code=="shipping_address_changed"){
+            addressNeedsReview=true;initialAddressPending=false;shippingReview=null;attemptedRateRestore.clear()
+            _state.update{it.copy(selectedAddressId="",addresses=emptyList(),addressesError="ঠিকানা বদলেছে। আবার বেছে নিন।",
+                shippingChoices=emptyMap(),quotes=emptyMap(),separateShippingAccepted=false,shippingChoiceChanged=true)}
+        }
         val basisChange = if (rejection?.code == "PURCHASE_BASIS_CHANGED")
             checkoutBasisReviewMessage(rejection.expectedPurchaseBasis, rejection.currentPurchaseBasis) else null
         val optionChange = if (rejection?.code == "VARIANT_IDENTITY_CHANGED")
             checkoutVariantReviewMessage(rejection.expectedVariantIdentity, rejection.currentVariantIdentity) else null
         _state.update { st -> st.copy(pendingRecovery = false, pendingItemCount = 0, pendingPaymentMethod = "",
-            selectedAddressId = rejectedPayload?.shippingAddressId ?: st.selectedAddressId,
+            selectedAddressId = if(rejection?.code=="shipping_address_changed")"" else rejectedPayload?.shippingAddressId ?: st.selectedAddressId,
             paymentMethod = if (status == 402) "" else (rejectedPayload?.paymentMethod ?: st.paymentMethod),
             shippingChoices = emptyMap(), separateShippingAccepted = false,
             purchaseBasisReview = basisChange ?: st.purchaseBasisReview,

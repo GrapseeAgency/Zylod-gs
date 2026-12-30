@@ -224,6 +224,7 @@ fun ZylodRoot() {
     }
     val showBottomBar = route !in FULLSCREEN_ROUTES && !(route?.startsWith("native/")==true && webPageId in setOf(
         "onboarding-guide", "product-quick-view",
+        "shipping-address", "delivery-method",
         // 027, 029 and 030 have their own fixed, product-scoped action instead of the Home tabs.
         "all-reviews", "product-reviews-list", "write-review", "rate-products", "upload-review-photos",
         // These registered reads own the document footer CTA. The parent

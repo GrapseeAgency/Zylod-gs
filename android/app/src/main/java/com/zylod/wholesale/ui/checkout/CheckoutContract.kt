@@ -218,7 +218,7 @@ internal data class NativeCheckoutAttempt(val key: String, val body: String, val
  * method are the canonical server-owned checkout intent. */
 internal fun buildCheckoutAttempt(json: Json, rows: List<CartItemData>, addressId: String, paymentMethod: String,
     coupon: String?, choices: List<CheckoutShippingChoice>, acceptedSeparateShipping: Boolean,
-    key: String = UUID.randomUUID().toString()): NativeCheckoutAttempt {
+    key: String = UUID.randomUUID().toString(), expectedAddressRevision:String?=null): NativeCheckoutAttempt {
     require(rows.size in 1..50 && rows.map { it.id }.distinct().size == rows.size && rows.all(::checkoutRowEligible))
     require(addressId.isNotBlank() && paymentMethod in setOf("wallet", "bank_transfer", "mobile_banking", "cod"))
     val suppliers = rows.map { it.supplierId }.toSet()
@@ -226,7 +226,7 @@ internal fun buildCheckoutAttempt(json: Json, rows: List<CartItemData>, addressI
         choices.all { it.supplierId in suppliers && it.methodId.isNotBlank() && validCheckoutQuotePrice(it.expectedPrice) })
     require(acceptedSeparateShipping || suppliers.all { id -> choices.any { it.supplierId == id } })
     val ids = rows.map { it.id }
-    val payload = CheckoutCreatePayload(shippingAddressId = addressId, paymentMethod = paymentMethod,
+    val payload = CheckoutCreatePayload(shippingAddressId = addressId, paymentMethod = paymentMethod, expectedShippingAddressRevision=expectedAddressRevision?.takeIf(String::isNotBlank),
         couponCode = coupon, shippingChoices = choices.ifEmpty { null }, acceptSeparateShipping = acceptedSeparateShipping,
         cartItemIds = ids, items = rows.map { CheckoutCreateItem(productId = it.productId, variantId = it.variantId,
             quantity = it.quantity, expectedUnitPrice = it.unitPrice, expectedPurchaseBasis = requireNotNull(checkoutPurchaseBasis(it)),

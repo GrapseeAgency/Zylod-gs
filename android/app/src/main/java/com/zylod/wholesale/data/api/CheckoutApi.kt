@@ -45,6 +45,10 @@ interface CheckoutApi {
     @POST("api/orders")
     suspend fun createOrder(@Header("Idempotency-Key") key: String, @Body payload: okhttp3.RequestBody): Response<CheckoutCreateEnvelope>
 
+    /** An older deployment cannot silently ignore a reviewed destination revision at this route. */
+    @POST("api/orders/reviewed-address")
+    suspend fun createOrderAtReviewedAddress(@Header("Idempotency-Key") key:String,@Body payload:okhttp3.RequestBody):Response<CheckoutCreateEnvelope>
+
     @GET("api/shipping/quote")
     suspend fun quote(
         @Query("district") district: String,
@@ -108,6 +112,7 @@ data class CheckoutCreatePayload(
     val acceptSeparateShipping: Boolean,
     val cartItemIds: List<String>,
     val items: List<CheckoutCreateItem>,
+    val expectedShippingAddressRevision:String?=null,
 )
 
 /** couponApplied of the 201 body — the code the order actually kept. */
@@ -160,6 +165,7 @@ data class CheckoutQuoteOption(
     val price: Double,
     val freeShipping: Boolean = false,
     val freeAbove: Double? = null,
+    val rateId: String? = null,
 )
 
 /** GET api/shipping/quote envelope — data is the courier-option list. */

@@ -1,5 +1,7 @@
 package com.zylod.wholesale.ui.checkout
 
+import com.zylod.wholesale.ui.shipping.ShippingRoute
+import com.zylod.wholesale.ui.theme.zText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -108,7 +110,7 @@ fun CheckoutScreen(
     val context = LocalContext.current
     val selection = remember(query) { parseCheckoutSelection(query) }
     val vm: CheckoutViewModel = viewModel(key = "checkout-$pageId-$query") {
-        CheckoutViewModel(context.applicationContext, selection)
+        CheckoutViewModel(context.applicationContext,selection,if(query.removePrefix("?").split('&').any{it.substringBefore('=') in setOf("addressId","shippingReview")})ShippingRoute.parse(query) else ShippingRoute())
     }
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -485,7 +487,14 @@ private fun CheckoutFormBody(
         val error = state.error.ifBlank { state.cartError }
         if (error.isNotBlank()) item(key = "error-banner") { CheckoutErrorBanner(message = error) }
         item(key = "address") {
-            CheckoutAddressCard(state = state, openPage = openPage, onSelectAddress = { vm.selectAddress(it) })
+            Column {
+                CheckoutAddressCard(state=state,openPage=openPage,onSelectAddress={vm.selectAddress(it)})
+                if(state.shippingChoiceChanged)Text(zText("আগের ঠিকানা বা ভাড়া বদলেছে। নতুন তথ্য দেখে আবার বেছে নিন।","The previously reviewed address or rate changed. Select the current terms again."),color=MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick={openPage("shipping-address",ShippingRoute(state.items.map{it.id},state.selectedAddressId.takeIf(String::isNotBlank)).query())},
+                    modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
+                    Text(zText("ঠিকানা ও চালান বেছে নিন","Choose delivery address and shipments"))
+                }
+            }
         }
         item(key = "items") {
             CheckoutItemsCard(items = state.items)

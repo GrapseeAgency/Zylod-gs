@@ -84,6 +84,8 @@ data class AddressDto(
     val postalCode: String? = null,
     val country: String? = null,
     val isDefault: Boolean = false,
+    val revision: String? = null,
+    val upazila: String? = null,
 ) {
     /** Stable identity for keyed collections (address id, hash fallback). */
     val stableKey: String

@@ -68,6 +68,10 @@ fun DeliveryMethodsScreen(
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
+    if(pageId=="delivery-method"){
+        com.zylod.wholesale.ui.shipping.ShippingJourneyScreen(methods=true,onBack=onBack,open=openPage,query=query)
+        return
+    }
     val context = LocalContext.current
     val vm: DeliveryMethodsViewModel = viewModel(key = "native-delivery-methods-$pageId") {
         DeliveryMethodsViewModel(context.applicationContext, pageId)
