@@ -1852,10 +1852,47 @@ cap screenshots/02-home.png
 if [ "${ZYLOD_QA_DISPOSABLE_DB:-}" != "1" ] || [ -z "${ZYLOD_DEMO_PASSWORD:-}" ]; then
   echo "::error::Disposable marketplace configuration required"; exit 1
 fi
-if ! adb shell run-as com.zylod.wholesale.debug cat shared_prefs/zylod_config.xml 2>/dev/null | python3 -c 'import sys,xml.etree.ElementTree as E; r=E.fromstring(sys.stdin.read()); x=r.find("./string[@name=\x27native_base_url\x27]"); sys.exit(0 if x is not None and (x.text or "").rstrip("/")=="http://10.0.2.2:3000" else 1)'; then
-  echo "::error::Debug APK is not bound to runner-local backend; aborting auth captures"; exit 1
-fi
+# Do not print preferences, candidate URLs, or ADB output: only the outcome
+# belongs in CI evidence. Wait briefly for the async preference write, never
+# for a known non-local origin. An unreadable binding is not a valid binding.
+python3 - <<'LOCAL_BINDING' || exit 1
+import pathlib, subprocess, sys, time, xml.etree.ElementTree as ET
 
+def classify(rc, stdout, stderr):
+    if rc:
+        if b"No such file or directory" in (stderr + stdout):
+            return "preference-not-written"
+        return "adb-read-failed"
+    if not stdout.strip():
+        return "empty-preference"
+    try:
+        root = ET.fromstring(stdout)
+    except ET.ParseError:
+        return "malformed-preference"
+    if root.tag != "map":
+        return "malformed-preference"
+    values = [n.text or "" for n in root if n.tag == "string" and n.get("name") == "native_base_url"]
+    if not values or values == [""]:
+        return "binding-not-written"
+    return "local-verified" if len(values) == 1 and values[0].rstrip("/") == "http://10.0.2.2:3000" else "non-local-or-ambiguous"
+
+for attempt in range(1, 9):
+    try:
+        p = subprocess.run(["adb", "shell", "run-as", "com.zylod.wholesale.debug", "cat",
+                            "shared_prefs/zylod_config.xml"], capture_output=True, timeout=6)
+        state = classify(p.returncode, p.stdout, p.stderr)
+    except (OSError, subprocess.TimeoutExpired):
+        state = "adb-read-failed"
+    evidence = f"local-binding={state}; attempt={attempt}"
+    print(evidence, flush=True)
+    pathlib.Path("screenshots/local-binding-check.txt").write_text(evidence + "\n")
+    if state == "local-verified":
+        sys.exit(0)
+    if state not in {"preference-not-written", "empty-preference", "binding-not-written"} or attempt == 8:
+        break
+    time.sleep(2)
+sys.exit("::error::Local backend binding not verified; aborting authenticated captures")
+LOCAL_BINDING
 log "t229g: owner-named native return flows — bottom-bar Home from web tabs + system Back"
 # These capture the EXACT flows the owner reported broken ("from search or
 # hot deals I cannot come back to the home page", "system back button doesn't

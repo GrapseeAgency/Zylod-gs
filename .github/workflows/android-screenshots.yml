@@ -202,15 +202,33 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Job summary
+      - name: Preserve guest evidence if capture fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zylod-android-partial-guest-${{ github.sha }}
+          # Never publish raw preferences, logs, or authenticated forms here.
+          path: |
+            screenshots/01-welcome.png
+            screenshots/01b-welcome-last-slide.png
+            screenshots/02-home.png
+            screenshots/local-binding-check.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Report actual capture files
         if: always()
+        shell: bash
         run: |
           {
-            echo "## Zylod Android screenshots"
-            echo ""
+            echo "## Android emulator capture evidence"
             echo "Commit: ${GITHUB_SHA}"
-            echo "Screens captured: 01-welcome, 02-login, 03-email-signin-dialog, 04-register-buyer, 05-product-detail, 06-cart, Deals, Search, Seller Dashboard, Wallet, Notifications, Admin Dashboard, App-Link Wallet, Profile, Orders-authed, Admin Users, Admin Orders, Admin Dashboard (authed), Admin Users (authed), Admin Orders (authed), Admin RFQ (authed), RFQ List (authed)"
-            echo "Auth evidence: login-typed-check.txt, admin-login-check.txt (seeded-admin sign-in verdict), login-prefs.txt, admin-prefs.txt, login-logcat.txt, admin-logcat.txt"
-            echo "Backend: locally-seeded Next.js server on the runner (real API, real products)"
-            echo "Download from the run's Artifacts section."
-          } >> $GITHUB_STEP_SUMMARY
+            shopt -s nullglob
+            files=(screenshots/*.png)
+            echo "PNG files written: ${#files[@]} (filenames are not acceptance results)."
+            for file in "${files[@]}"; do printf -- '- `%s`\n' "${file##*/}"; done
+            if [[ -f screenshots/local-binding-check.txt ]]; then
+              cat screenshots/local-binding-check.txt
+            fi
+            echo "On failure, only allowlisted guest captures and the binding result are uploaded."
+          } >> "$GITHUB_STEP_SUMMARY"
