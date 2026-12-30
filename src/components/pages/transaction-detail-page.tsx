@@ -1,177 +1,50 @@
 'use client'
-
-import React, { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import { Button } from '@/components/ui/button'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { AccountGate } from '@/components/shared/account-gate'
-import { useCurrencyStore } from '@/store/currency-store'
-import {
-  ArrowLeft, Receipt, CheckCircle2, ShieldCheck,
-  Download, Share2, ArrowDownLeft, ArrowUpRight,
-  Clock, Hash, Building2, CreditCard } from 'lucide-react'
-import { PageLoader } from '@/components/ui/page-loader'
-
-export function TransactionDetailPage() {
-  const { goBack, pageParams, navigate } = useNavigationStore()
-  const { token, isAuthenticated } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
-
-  const txId = pageParams?.id || ''
-  const [data, setData] = useState<{
-    id: string
-    type: string
-    amount: number
-    balanceAfter: number
-    description: string
-    createdAt: string
-    status: string
-    fee: number
-    currency: string
-    referenceNumber: string
-    paymentMethod: string
-  } | null>(null)
-
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [sessionExpired, setSessionExpired] = useState(false)
-
-  useEffect(() => {
-    async function loadDetail() {
-      if (!token || !txId) {
-        setLoading(false)
-        return
-      }
-      try {
-        const res = await fetch(`/api/wallet/transactions/${txId}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (res.status === 401 || res.status === 403) {
-          setSessionExpired(true)
-          return
-        }
-        if (!res.ok) {
-          setLoadError('Could not load this transaction. Please try again later.')
-          return
-        }
-        const json = await res.json()
-        if (json.data) setData(json.data)
-        else setLoadError('This transaction could not be found.')
-      } catch {
-        setLoadError('Could not load this transaction. Please try again later.')
-      } finally {
-        setLoading(false)
-      }
-    }
-    loadDetail()
-  }, [token, txId])
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <PageLoader className="min-h-0" />
-      </div>
-    )
-  }
-
-  if (sessionExpired) return <AccountGate title="Session expired" message="Your session has expired. Sign in again to view this transaction." />
-  if (!isAuthenticated) return <AccountGate title="Sign in to view this transaction" message="Transaction receipts show real movements from your Zylod wallet. Sign in to continue." />
-  if (!data && !loadError) return <AccountGate title="Transaction not found" message="This transaction could not be found in your wallet history." />
-  if (loadError && !data) {
-    return (
-      <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-3 px-4 text-center">
-        <Receipt className="h-10 w-10 text-muted-foreground" />
-        <p className="text-sm font-semibold text-foreground">{loadError}</p>
-        <Button variant="outline" onClick={goBack} className="text-xs">Go back</Button>
-      </div>
-    )
-  }
-
-  const isCredit = (data?.amount ?? 0) >= 0
-
-  return (
-    <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-10">
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 md:px-6 py-3 shadow-xs flex items-center justify-between">
-        <button onClick={goBack} className="md:hidden p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <span className="text-base md:text-xl font-black tracking-tight text-primary">Transaction Receipt</span>
-        <button
-          onClick={() => window.print()}
-          className="w-8 h-8 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center text-slate-700 dark:text-neutral-300 hover:bg-slate-200"
-          title="Print"
-        >
-          <Download className="h-4 w-4" />
-        </button>
-      </header>
-
-      <main className="max-w-lg mx-auto px-4 py-5 space-y-4 md:max-w-2xl md:px-6 md:py-6">
-        {/* Receipt Card */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-slate-200 dark:border-neutral-800 shadow-xl space-y-5 text-center relative overflow-hidden">
-          <div className={`w-16 h-16 rounded-3xl mx-auto flex items-center justify-center ${
-            isCredit ? 'bg-emerald-50 text-emerald-600 border-2 border-emerald-100' : 'bg-rose-50 text-rose-600 border-2 border-rose-100'
-          }`}>
-            {isCredit ? <ArrowDownLeft className="h-8 w-8" /> : <ArrowUpRight className="h-8 w-8" />}
-          </div>
-
-          <div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-100">
-              {data?.status || 'SETTLED'}
-            </span>
-            <div className="text-3xl font-black font-mono text-slate-900 dark:text-neutral-100 mt-2">
-              {isCredit ? '+' : ''}{formatPrice(Math.abs(data?.amount || 0))}
-            </div>
-            <p className="text-xs font-bold text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-1">{data?.description}</p>
-          </div>
-
-          <div className="border-t border-dashed border-slate-200 dark:border-neutral-800 pt-4 text-left divide-y divide-slate-100 dark:divide-neutral-800 text-xs">
-            <div className="py-2.5 flex justify-between">
-              <span className="text-slate-400 dark:text-neutral-500 font-medium">Reference Number</span>
-              <span className="font-mono font-bold text-slate-900 dark:text-neutral-100">{data?.referenceNumber || txId}</span>
-            </div>
-            <div className="py-2.5 flex justify-between">
-              <span className="text-slate-400 dark:text-neutral-500 font-medium">Payment Gateway</span>
-              <span className="font-bold text-slate-900 dark:text-neutral-100">{data?.paymentMethod || 'Zylod Wallet'}</span>
-            </div>
-            <div className="py-2.5 flex justify-between">
-              <span className="text-slate-400 dark:text-neutral-500 font-medium">Transaction Date</span>
-              <span className="font-bold text-slate-900 dark:text-neutral-100">
-                {data?.createdAt ? new Date(data.createdAt).toLocaleString() : 'N/A'}
-              </span>
-            </div>
-            {/* t187-d: the wallet ledger carries no real fee data — the API
-                returns fee: 0 for every transaction. Show the row only when a
-                non-zero fee actually exists instead of asserting "Free". */}
-            {(data?.fee ?? 0) > 0 && (
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-400 dark:text-neutral-500 font-medium">Transaction Fee</span>
-                <span className="font-bold text-slate-900 dark:text-neutral-100">{formatPrice(data?.fee ?? 0)}</span>
-              </div>
-            )}
-            <div className="py-2.5 flex justify-between">
-              <span className="text-slate-400 dark:text-neutral-500 font-medium">Updated Wallet Balance</span>
-              <span className="font-mono font-bold text-slate-900 dark:text-neutral-100">{formatPrice(data?.balanceAfter || 0)}</span>
-            </div>
-          </div>
-
-          <div className="p-3 bg-slate-50 dark:bg-background rounded-2xl border border-slate-100 dark:border-neutral-800 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 font-medium">
-            <ShieldCheck className="h-4 w-4 text-emerald-600" />
-            <span>Recorded in your Zylod transaction history</span>
-          </div>
-        </div>
-
-        {/* Back CTA */}
-        <Button
-          onClick={() => navigate('transaction-history')}
-          className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md"
-        >
-          Back to Transaction Ledger
-        </Button>
-      </main>
-    </div>
-  )
+import {useEffect,useMemo,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {ledgerMoney,ledgerTime,ledgerType,type WalletRecord} from '@/components/wallet/ledger-display'
+export function TransactionDetailPage(){
+ const {language}=useWebLocale(),l=(b:string,e:string)=>language==='bn'?b:e
+ const {goBack,navigate,pageParams}=useNavigationStore(),{user,token,isAuthenticated}=useAuthStore()
+ const id=String(pageParams?.id||pageParams?.transactionId||'')
+ const key=useMemo(()=>({id,owner:user?.id,token,isAuthenticated}),[id,user?.id,token,isAuthenticated])
+ const [read,setRead]=useState<{key:object;data:WalletRecord|null;code:number}|null>(null),[attempt,setAttempt]=useState(0)
+ useEffect(()=>{
+  const signal=new AbortController()
+  if(key.id&&key.isAuthenticated)(async()=>{
+   try{
+    const r=await fetch('/api/wallet/transactions/'+encodeURIComponent(key.id),{signal:signal.signal,credentials:'include',headers:key.token?{Authorization:'Bearer '+key.token}:{}})
+    const json=await r.json(),d=json.data
+    if(!signal.signal.aborted)setRead({key,code:r.ok&&(!json.success||d?.id!==key.id)?502:r.status,data:r.ok&&json.success&&d?.id===key.id?d:null})
+   }catch{if(!signal.signal.aborted)setRead({key,code:0,data:null})}
+  })()
+  return()=>signal.abort()
+ },[key,attempt])
+ const hit=read?.key===key?read:null,d=hit?.data
+ const facts: Array<[string,string]>=d?[
+  [l('স্থায়ী রেফারেন্স','Permanent reference'),d.id],
+  [l('ওয়ালেটের অবস্থা','Wallet record'),l('নথিভুক্ত','Recorded')],
+  [l('ধরন','Type'),ledgerType(d.type,language)],
+  [l('সময় (ঢাকা)','Time (Dhaka)'),ledgerTime(d.createdAt,language)],
+  [l('লেনদেনের পর ব্যালান্স','Balance after entry'),ledgerMoney(d.balanceAfter,d.currency,language)],
+  [l('পদ্ধতি','Method'),d.paymentMethod??l('নথিভুক্ত নেই','Not recorded')],
+  [l('ফি','Fee'),ledgerMoney(d.fee,d.currency,language)],
+  [l('বাহ্যিক নিষ্পত্তি','External settlement'),d.evidence?.basis==='operator_attested_payout'?l('অপারেটরের নথিতে নিশ্চিত','Operator-attested payout'):l('এই নথি থেকে নিশ্চিত নয়','Not established by this entry')],
+ ]:[]
+ if(d?.evidence?.maskedBeneficiary)facts.push([l('প্রাপক (আংশিক গোপন)','Beneficiary (masked)'),d.evidence.maskedBeneficiary])
+ if(d?.evidence?.settledAt)facts.push([l('নথিভুক্ত নিষ্পত্তির সময়','Recorded settlement time'),ledgerTime(d.evidence.settledAt,language)])
+ return <main lang={language} className="mx-auto min-h-screen max-w-xl space-y-4 px-4 py-5 pb-24">
+  <header className="flex items-center justify-between gap-2"><Button className="print:hidden" variant="ghost" onClick={goBack}>{l('ফিরুন','Back')}</Button><h1 className="text-xl font-bold">{l('লেনদেনের বিস্তারিত','Transaction details')}</h1>{d&&<Button className="print:hidden" variant="outline" onClick={()=>window.print()}>{l('প্রিন্ট','Print')}</Button>}</header>
+  {!key.isAuthenticated||hit?.code===401?<Button onClick={()=>navigate('login')}>{l('প্রবেশ করুন','Sign in')}</Button>:!id?<p>{l('নির্দিষ্ট লেনদেন বেছে নিন।','Select a specific entry.')}</p>:!hit?<p role="status">{l('নথি পড়া হচ্ছে…','Reading record…')}</p>:!d?<div role="alert">{hit.code===404?l('লেনদেনটি পাওয়া যায়নি।','Entry not found.'):l('এই নথি পড়া যায়নি।','Could not read this entry.')} {hit.code!==404&&<Button onClick={()=>{setRead(null);setAttempt(n=>n+1)}}>{l('আবার চেষ্টা করুন','Retry')}</Button>}</div>:<>
+   <p data-wallet-record={d.id} className="rounded-xl border p-4 text-2xl font-bold">{ledgerMoney(d.amount,d.currency,language,true)}</p>
+   <dl className="divide-y rounded-xl border px-3">{facts.map(([k,v])=><div key={k} className="grid grid-cols-2 gap-3 py-3"><dt>{k}</dt><dd className="break-all text-right font-medium">{v}</dd></div>)}</dl>
+   {d.description&&<p className="break-words text-sm">{l('নথিভুক্ত বিবরণ','Recorded description')}: {d.description}</p>}
+   <p className="text-sm">{l('নথিভুক্ত ব্যালান্স পরিবর্তন নিজে থেকে ব্যাংকে টাকা পৌঁছানোর প্রমাণ নয়।','A wallet posting is not, on its own, proof that a bank transfer arrived.')}</p>
+  </>}
+  <Button className="print:hidden" variant="outline" onClick={()=>navigate('transaction-history')}>{l('লেনদেনের ইতিহাস','Transaction history')}</Button>
+ </main>
 }
 
 export default TransactionDetailPage
