@@ -23,6 +23,7 @@ export function buildAddressSnapshot(a: addresses): string {
     addressLine2: a.addressLine2,
     city: a.city,
     district: a.district,
+    ...(a.upazila?{upazila:a.upazila}:{}),
     postalCode: a.postalCode,
     country: a.country,
     ...(validDeliveryCoordinates(a.lat,a.lng)?{mapCoordinates:{lat:a.lat,lng:a.lng}}:{}),

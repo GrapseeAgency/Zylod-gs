@@ -131,6 +131,7 @@ export async function GET(
             addressLine2: order.shippingAddress.addressLine2,
             city: order.shippingAddress.city,
             district: order.shippingAddress.district,
+            upazila:order.shippingAddress.upazila,
             postalCode: order.shippingAddress.postalCode,
           }
         : (() => {
@@ -143,6 +144,7 @@ export async function GET(
               addressLine2: typeof snap.addressLine2 === 'string' ? snap.addressLine2 : null,
               city: typeof snap.city === 'string' ? snap.city : null,
               district: typeof snap.district === 'string' ? snap.district : null,
+              upazila:typeof snap.upazila==='string'?snap.upazila:null,
               postalCode: typeof snap.postalCode === 'string' ? snap.postalCode : null,
               fromSnapshot: true,
             }

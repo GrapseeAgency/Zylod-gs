@@ -222,11 +222,13 @@ model addresses {
   addressLine1 String
   addressLine2 String?
   city         String
+  upazila      String? // optional supplied locality; never inferred from district or city
   district     String
   postalCode   String
   country      String  @default("Bangladesh")
   lat          Float?
   lng          Float?
+  addressRevision Int @default(1) // increment for persisted address-book edits, including default changes
   isDefault    Boolean @default(false)
 
   user                users             @relation(fields: [userId], references: [id], onDelete: Cascade)

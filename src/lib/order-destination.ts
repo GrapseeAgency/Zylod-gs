@@ -12,6 +12,6 @@ export function recordedOrderDestination(raw:string|null|undefined,addressId:str
   const pin=coords && typeof coords==='object' && 'lat' in coords && 'lng' in coords && validDeliveryCoordinates(coords.lat,coords.lng)
     ? {lat:coords.lat as number,lng:coords.lng as number} : null
   return {id:addressId,label:text('label'),companyName:text('companyName'),contactName:text('contactName'),contactPhone:text('contactPhone'),
-    addressLine1:text('addressLine1'),addressLine2:text('addressLine2'),city:text('city'),district:text('district'),postalCode:text('postalCode'),country:text('country'),
+    addressLine1:text('addressLine1'),addressLine2:text('addressLine2'),city:text('city'),district:text('district'),upazila:text('upazila'),postalCode:text('postalCode'),country:text('country'),
     lat:pin?.lat??null,lng:pin?.lng??null,fromSnapshot:true}
 }
