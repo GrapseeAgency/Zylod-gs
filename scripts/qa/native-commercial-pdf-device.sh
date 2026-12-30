@@ -24,8 +24,10 @@ grep -Eq 'OK \(1 test\)' "$out/statement-pdf-verdict.txt"
 labels=(118-archive 118-01-filter 118-02-record 069-receipt 069-01-payment 069-02-privacy
         056-invoice 056-01-details 056-02-share-review 056-reconciliation
         070-download 070-01-preview 070-02-failure 070-saved 118-wholesaler-purchases 118-wholesaler-sale 118-refresh-interrupted)
-for h in 1920 2400; do
-  adb shell wm size "1080x$h"
+h=${QA_STATEMENT_HEIGHT:?Expected physical framebuffer height}
+case "$h" in 1920|2400) ;; *) exit 2 ;; esac
+  adb shell wm size reset
+  adb shell wm size | tr -d '\r' | grep -F "Physical size: 1080x$h"
   adb shell wm density 420
   adb shell input keyevent KEYCODE_WAKEUP
   adb shell wm dismiss-keyguard
@@ -43,4 +45,12 @@ for h in 1920 2400; do
   done
   grep -Eq 'OK \(1 test\)' "$out/statement-flow-verdict-$h.txt"
   test "$(find "$target" -name '*.png' -size +0c | wc -l)" -eq "${#labels[@]}"
-done
+  python3 - "$target" "$h" <<'PYVERIFY'
+import pathlib, struct, sys
+wanted=(1080,int(sys.argv[2]))
+for f in sorted(pathlib.Path(sys.argv[1]).glob('*.png')):
+    with f.open('rb') as handle: head=handle.read(24)
+    assert head[:8] == b'\x89PNG\r\n\x1a\n' and head[12:16]==b'IHDR', f.name
+    assert struct.unpack('>II',head[16:24])==wanted, (f.name,struct.unpack('>II',head[16:24]),wanted)
+print(f'Confirmed exact {wanted[0]}x{wanted[1]} PNGs for every required state.')
+PYVERIFY

@@ -222,7 +222,12 @@ fun ZylodRoot() {
         in FULLSCREEN_ROUTES, PDP_ROUTE -> ""
         else -> RouteOwnership.activeTabFor(webPageId)
     }
-    val showBottomBar = route !in FULLSCREEN_ROUTES && !(route?.startsWith("native/")==true && webPageId in setOf("onboarding-guide","product-quick-view"))
+    val showBottomBar = route !in FULLSCREEN_ROUTES && !(route?.startsWith("native/")==true && webPageId in setOf(
+        "onboarding-guide", "product-quick-view",
+        // These registered reads own the document footer CTA. The parent
+        // scaffold still supplies the system navigation inset and normal Back.
+        "invoice-management", "seller-tax-invoices", "order-invoice", "invoice", "order-receipt", "order-invoice-download",
+    ))
 
     // ── Navigation contract (round-4: ONE navigation authority) ────────────
     //

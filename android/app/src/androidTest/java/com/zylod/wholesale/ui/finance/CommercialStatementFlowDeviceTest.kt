@@ -73,6 +73,13 @@ class CommercialStatementFlowDeviceTest{
         inst.waitForIdleSync()
         val bitmap=ui.takeScreenshot()?:error("No emulator screenshot")
         val dir=File(ctx.cacheDir,"qa-statement-images").apply{mkdirs()}
+        if(name!="failure"){
+            val wrongTab=tree().firstOrNull{
+                it.isVisibleToUser && (it.viewIdResourceName?.substringAfterLast('/') in setOf("tab-home","tab-cart","tab-profile") ||
+                    it.isClickable && it.contentDescription?.toString() in setOf("Home","হোম","Cart","কার্ট"))
+            }
+            assertNull("Document footer is not a global Home/Cart tab surface",wrongTab)
+        }
         try{File(dir,"$name.png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}}finally{bitmap.recycle()}
     }
     private fun scrollTo(text:String){
