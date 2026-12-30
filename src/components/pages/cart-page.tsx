@@ -1,5 +1,6 @@
 'use client'
 
+import {CartToShelfControl} from '@/components/saved/cart-to-shelf-control'
 import { useWebLocale } from '@/lib/web-locale'
 import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
 import { purchaseDraftIssue,formatPurchaseDisplay,stepPurchaseQuantity } from '@/lib/purchase-display'
@@ -57,6 +58,8 @@ export function CartPage() {
 
   /* ─── Selection state: everything selected by default ─── */
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null)
+  const [savingIds,setSavingIds]=useState<Record<string,boolean>>({})
+  const [savedNotice,setSavedNotice]=useState(false)
   const [drafts,setDrafts]=useState<Record<string,string>>({})
 
   const isSelected = (id: string) =>
@@ -90,7 +93,7 @@ export function CartPage() {
   const clearDraft=(id:string)=>setDrafts(prev=>{const next={...prev};delete next[id];return next})
   const hasUnreviewed=(item:CartItemData)=>drafts[item.id]!==undefined&&exactPurchaseQuantity(drafts[item.id])!==item.quantity
   const basisUnavailable=(item:CartItemData)=>!isUsableReviewedPurchaseBasis({unit:item.unit,bundleSize:item.bundleSize})
-  const blockedLine=(item:CartItemData)=>basisUnavailable(item)||!!item.pricingIssue||hasUnreviewed(item)
+  const blockedLine=(item:CartItemData)=>!!savingIds[item.id]||basisUnavailable(item)||!!item.pricingIssue||hasUnreviewed(item)
   const selectedBlocked=selectedItems.some(blockedLine)
   const inputName=(item:CartItemData)=>[item.productName,item.variantName,item.variantValue].filter(Boolean).join(' · ')
   const handleQtyChange = async (item: CartItemData, delta: number) => {
@@ -170,6 +173,9 @@ export function CartPage() {
     </div>
   }
 
+  const openSaved=<Button type="button" variant="outline" onClick={()=>navigate('save-for-later')}>{language==='bn'?'সংরক্ষিত পণ্য দেখুন':'Open saved items'}</Button>
+  const savedFeedback=savedNotice?<p role="status" className="text-sm">{language==='bn'?'নির্বাচিত কার্ট লাইনটি সংরক্ষিত হয়েছে।':'The selected cart line was saved.'}</p>:null
+
   /* ─── Empty state ─── */
   if (items.length === 0) {
     return (
@@ -192,6 +198,7 @@ export function CartPage() {
           >
             {t("Start Shopping")}
           </Button>
+          <div className="mt-3 space-y-2">{savedFeedback}{openSaved}</div>
         </div>
       </div>
     )
@@ -221,6 +228,7 @@ export function CartPage() {
       <div className="px-4 py-4 md:px-6 md:py-6 space-y-3 max-w-lg mx-auto lg:max-w-5xl lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0 lg:items-start">
         <div className="space-y-3 lg:col-span-2">
         <h1 className="text-lg font-bold">{t("Your Cart")}</h1>
+        {savedFeedback}{openSaved}
         {/* Title row */}
         <div className="flex items-baseline justify-between">
           <p className="text-xs md:text-sm text-muted-foreground">
@@ -305,7 +313,7 @@ export function CartPage() {
                         {/* Stepper */}
                         <div className="flex items-center border border-border rounded-xl bg-background p-1">
                           <button
-                            disabled={invalidBasis || syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,-stepSize),item.moq,item.maxOrderQty)}
+                            disabled={savingIds[item.id] || invalidBasis || syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,-stepSize),item.moq,item.maxOrderQty)}
                             onClick={() => handleQtyChange(item, -1)}
                             className="w-11 h-11 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
                             aria-label={t("Decrease quantity")+": "+inputName(item)}
@@ -314,7 +322,7 @@ export function CartPage() {
                           </button>
                           <input
                             value={draft}
-                            disabled={invalidBasis||syncing}
+                            disabled={savingIds[item.id]||invalidBasis||syncing}
                             onChange={e=>setDrafts(prev=>({...prev,[item.id]:e.target.value}))}
                             onBlur={e=>void handleQtyInput(item,e.target.value)}
                             onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.currentTarget.blur()}}}
@@ -325,7 +333,7 @@ export function CartPage() {
                             aria-describedby={issue?"cart-qty-"+item.id:undefined}
                           />
                           <button
-                            disabled={invalidBasis || syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,stepSize),item.moq,item.maxOrderQty)}
+                            disabled={savingIds[item.id] || invalidBasis || syncing || unresolved || !!purchaseDraftIssue(stepPurchaseQuantity(item.quantity,stepSize),item.moq,item.maxOrderQty)}
                             onClick={() => handleQtyChange(item, 1)}
                             className="w-11 h-11 rounded-lg bg-card flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
                             aria-label={t("Increase quantity")+": "+inputName(item)}
@@ -345,9 +353,12 @@ export function CartPage() {
                       {unresolved&&<button type="button" className="min-h-11 text-xs underline text-primary" onClick={()=>clearDraft(item.id)}>{t("Use recorded cart quantity")}</button>}
                       {item.pricingIssue&&<p role="alert" className="text-xs text-destructive">{item.pricingIssue}</p>}
 
+                      <CartToShelfControl key={item.id+':'+(useAuthStore.getState().user?.id??'')} item={item} disabled={syncing||unresolved} locked={!!savingIds[item.id]}
+                        onLock={v=>setSavingIds(old=>({...old,[item.id]:v}))} onSaved={()=>setSavedNotice(true)} />
                       {/* Actions: remove + buy this only */}
                       <div className="flex items-center gap-2 pt-1">
                         <button
+                          disabled={savingIds[item.id]||syncing}
                           onClick={() => handleRemove(item)}
                           className="flex items-center gap-1 min-h-11 px-3 rounded-lg border border-destructive/30 text-destructive text-[11px] font-bold hover:bg-destructive/10 transition-colors active:scale-95"
                         >
