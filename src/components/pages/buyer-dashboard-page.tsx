@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Separator } from '@/components/ui/separator'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { DashboardSavedListings,type SavedListingPreview } from './buyer-dashboard-saved-listings'
 import { useAuthStore } from '@/store/auth-store'
 import { AccountGate } from '@/components/shared/account-gate'
 import {
@@ -27,7 +27,7 @@ interface DashboardData {
   money: BuyerMoney
   spendingData: BuyerMonth[]
   favoriteSuppliers: { id: string; name: string; location: string; rating: number; orderCount: number; available?:boolean }[]
-  wishlistItems: { id: string; productId: string; name: string; price: number; moq: number; supplier: string; thumbnailUrl: string | null }[]
+  savedListingPreviews: SavedListingPreview[]
   recentSearches: { id: string; query: string; date: string }[]
   couponSavings: number
   recentActivity: { type: string; text: string; time: string }[]
@@ -58,7 +58,6 @@ export default function BuyerDashboardPage() {
   const { t }=useWebLocale()
   const {word,amount,number}=useMoneyWords()
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
   const { token, isAuthenticated, user } = useAuthStore()
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -255,31 +254,10 @@ export default function BuyerDashboardPage() {
           <CardContent className="space-y-3 max-h-[400px] overflow-y-auto">
             {loading ? (
               <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-14 rounded-lg" />)}</div>
-            ) : data?.wishlistItems.length === 0 ? (
+            ) : data?.savedListingPreviews.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-8">{t("Your wishlist is empty")}</p>
             ) : (
-              data?.wishlistItems.map((item) => (
-                <motion.button
-                  type="button"
-                  key={item.id}
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className="w-full text-left flex items-center gap-3 p-3 rounded-lg border hover:border-primary/30 hover:bg-red-50/20 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                  onClick={() => navigate('product-detail', { productId: item.productId })}
-                >
-                  {item.thumbnailUrl ? (
-                     
-                    <img src={item.thumbnailUrl} alt={item.name} className="h-10 w-10 rounded-lg object-cover shrink-0" />
-                  ) : (
-                    <div className="h-10 w-10 rounded-lg bg-red-50 flex items-center justify-center shrink-0"><Heart className="h-5 w-5 text-primary" /></div>
-                  )}
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-sm truncate">{item.name}</p>
-                    <p className="text-xs text-muted-foreground">{item.supplier}{" "}{t("• MOQ:")}{" "}{item.moq}</p>
-                  </div>
-                  <span className="text-sm font-semibold shrink-0">{formatPrice(item.price)}</span>
-                </motion.button>
-              ))
+              <DashboardSavedListings items={data?.savedListingPreviews??[]} open={productId=>navigate('product-detail',{productId})} shortlist={()=>navigate('wishlist')} />
             )}
           </CardContent>
         </Card>

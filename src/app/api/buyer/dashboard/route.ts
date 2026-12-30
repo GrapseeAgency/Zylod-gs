@@ -1,3 +1,4 @@
+import { buyerDashboardSavedListings } from '@/lib/buyer-dashboard-saved-listings'
 import { recentBuyerDashboardOrders } from '@/lib/buyer-dashboard-orders'
 import { buyerDashboardFinances } from '@/lib/buyer-dashboard-finances'
 import { followedSupplierWindow } from '@/lib/followed-supplier-window'
@@ -30,24 +31,7 @@ export async function GET(request: NextRequest) {
       buyerDashboardFinances(userId),
       recentBuyerDashboardOrders(userId),
       db.wishlists.count({ where: { buyerId: userId } }),
-      db.wishlists.findMany({
-        where: { buyerId: userId },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-        include: {
-          product: {
-            select: {
-              id: true,
-              name: true,
-              basePrice: true,
-              moq: true,
-              slug: true,
-              supplier: { select: { companyName: true } },
-              images: { take: 1, orderBy: { sortOrder: 'asc' }, select: { imageUrl: true } },
-            },
-          },
-        },
-      }),
+      buyerDashboardSavedListings(userId),
       followedSupplierWindow(userId,'','recent',null,5),
       db.searchHistory.findMany({
         where: { userId },
@@ -68,7 +52,7 @@ export async function GET(request: NextRequest) {
       recentActivity.push({ type: 'order', text: `Order ${o.orderNumber} placed`, time: o.date })
     }
     for (const w of wishlistItems.slice(0, 3)) {
-      recentActivity.push({ type: 'wishlist', text: `Added ${w.product?.name || 'item'} to wishlist`, time: w.createdAt.toISOString() })
+      recentActivity.push({ type: 'wishlist', text: w.name?`Added ${w.name} to wishlist`:'Saved a listing', time: w.createdAt })
     }
     recentActivity.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
 
@@ -79,15 +63,10 @@ export async function GET(request: NextRequest) {
         stats: { ...finances.stats, wishlistCount },
         recentOrders,
         favoriteSuppliers,
-        wishlistItems: wishlistItems.map((w) => ({
-          id: w.id,
-          productId: w.productId,
-          name: w.product?.name || 'Product',
-          price: w.product?.basePrice || 0,
-          moq: w.product?.moq || 1,
-          supplier: w.product?.supplier?.companyName || 'Supplier',
-          thumbnailUrl: w.product?.images[0]?.imageUrl || null,
-        })),
+        savedListingPreviews:wishlistItems,
+        // The older tile accepts one non-null price. Never turn a range, no stock or an unavailable currency into a scalar.
+        wishlistItems:wishlistItems.flatMap(w=>w.published&&w.purchaseTerms?.available&&w.purchaseTerms.min!=null&&w.purchaseTerms.min===w.purchaseTerms.max?
+          [{id:w.id,productId:w.productId,name:w.name,price:w.purchaseTerms.min,moq:w.moq,supplier:w.supplier,thumbnailUrl:w.thumbnailUrl,unit:w.unit,bundleSize:w.bundleSize}]:[]),
         recentSearches: recentSearches.map((s) => ({
           id: s.id,
           query: s.query,
