@@ -5,11 +5,12 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PageLoader } from '@/components/ui/page-loader'
 import { useNavigationStore } from '@/store/navigation-store'
+import {StoreInquiryAction} from '@/components/supplier/store-inquiry-action'
 import {useWebLocale} from '@/lib/web-locale'
 import {PublicListingCard,supplierCardData,type SupplierCardData} from '@/components/supplier/public-listing-card'
 import { useInfiniteScrollSentinel } from '@/hooks/use-infinite-products'
 import {
-  QrCode, Bell, Mail, Star, Store,
+  QrCode, Bell, Star, Store,
   CheckCircle2, Package, MapPin, AlertCircle, RefreshCw, ChevronDown
 } from 'lucide-react'
 
@@ -290,14 +291,9 @@ function SupplierCatalogBody({supplierId}:{supplierId:string}){
               </div>
             </div>
 
-            {/* Contact Supplier Button */}
-            <Button
-              onClick={() => navigate('live-chat')}
-              className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-11 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-md"
-            >
-              <Mail className="h-4 w-4" />
-              Contact Supplier
-            </Button>
+            {profile.id===supplierId&&profile.companyName&&(
+              <StoreInquiryAction key={profile.id} supplierId={profile.id} supplierName={profile.companyName} wide/>
+            )}
           </div>
         )}
 

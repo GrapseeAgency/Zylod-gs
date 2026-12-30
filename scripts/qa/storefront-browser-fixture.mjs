@@ -20,6 +20,14 @@ try{
  await db.productVariants.createMany({data:['Red','Blue'].map((v,i)=>({productId:rows[1].id,variantName:'Finish',variantValue:v,sku:'TRIM-'+i,stockQuantity:4}))})
  await db.productPriceTiers.createMany({data:[{productId:rows[0].id,minQty:2,maxQty:4,pricePerUnit:70.25},{productId:rows[3].id,minQty:8.25,maxQty:9,pricePerUnit:4.5}]})
  const dir=mkdtempSync('/tmp/zylod-storefront-browser-')
- writeFileSync(dir+'/fixture.json',JSON.stringify({supplierId:sp.id,first:rows[0].id,last:rows[29].id}),{mode:0o600})
+ const fixture={supplierId:sp.id,first:rows[0].id,last:rows[29].id}
+ if(process.env.ZYLOD_STOREFRONT_INQUIRY==='1'){
+  const {createSession}=await import('../../src/lib/auth.ts')
+  const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email'}})
+  const second=await db.users.create({data:{userType:'supplier',authProvider:'email'}})
+  const secondProfile=await db.supplierProfiles.create({data:{userId:second.id,companyName:'Synthetic Sylhet Jute',nidNumber:'fixture',nidFrontImageUrl:'fixture',nidBackImageUrl:'fixture',tradeLicenseNumber:'fixture',tradeLicenseImageUrl:'fixture',tinNumber:'fixture',bankAccountName:'fixture',bankAccountNumber:'fixture',bankName:'fixture',branch:'fixture'}})
+  Object.assign(fixture,{buyer:{id:buyer.id,token:await createSession(buyer.id)},sellers:[{id:sp.id,name:sp.companyName,token:await createSession(seller.id)},{id:secondProfile.id,name:secondProfile.companyName,token:await createSession(second.id)}]})
+ }
+ writeFileSync(dir+'/fixture.json',JSON.stringify(fixture),{mode:0o600})
  console.log('Synthetic storefront fixture: '+dir)
 }finally{await db.$disconnect()}

@@ -1,11 +1,11 @@
 'use client';
 import {PublicListingCard,supplierCardData} from '@/components/supplier/public-listing-card'
 import {useWebLocale} from '@/lib/web-locale'
-import {InquiryRequestDialog} from '@/components/inquiry/inquiry-request-dialog';
+import {StoreInquiryAction} from '@/components/supplier/store-inquiry-action'
 
 import React, { useEffect, useState } from 'react';
 import { useNavigationStore } from '@/store/navigation-store';
-import { ArrowLeft, Edit, Package, Share2, Star, ImageOff, Store, AlertCircle, ShieldCheck, BadgePercent, MessageCircleQuestion } from 'lucide-react';
+import { ArrowLeft, Edit, Package, Share2, Star, ImageOff, Store, AlertCircle, ShieldCheck, BadgePercent } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -53,18 +53,14 @@ function StoreInitials({ name, className }: { name: string; className: string })
 }
 
 export const SellerStorefrontPage = () => {
-  const { goBack, navigate, pageParams } = useNavigationStore();
+  const viewedSupplierId=useNavigationStore(s=>s.pageParams.supplierId||s.pageParams.id||'')
+  return <StorefrontBody key={viewedSupplierId} viewedSupplierId={viewedSupplierId}/>
+}
+function StorefrontBody({viewedSupplierId}:{viewedSupplierId:string}){
+  const {goBack,navigate}=useNavigationStore();
   const [data, setData] = useState<StorefrontData | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-
-  // Task 146: the buyer→seller query circuit — a visitor asks THIS store a
-  // structured pre-order / custom-request / complaint question.
-  const [askOpen, setAskOpen] = useState(false);
-
-  // Viewing a specific supplier's storefront (e.g. via "Visit store" on a
-  // product page) vs. the signed-in supplier's own storefront.
-  const viewedSupplierId = pageParams.supplierId || pageParams.id || '';
 
   // Task 105: extracted so the Reviews tab can trigger a refresh after a
   // write — the header aggregates and the list re-render from the same
@@ -77,6 +73,7 @@ export const SellerStorefrontPage = () => {
       const res = await fetch(url, { credentials: 'include' });
       const json = await res.json();
       if (res.ok && json.success && json.data) {
+        setError('');
         setData(json.data);
       } else {
         // Real API error surfaced — no demo content is substituted.
@@ -195,7 +192,7 @@ export const SellerStorefrontPage = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-4 mt-4 py-3 border-t border-gray-100 dark:border-gray-800 dark:border-gray-700">
+            <div className="flex flex-wrap items-center gap-3 mt-4 py-3 border-t border-gray-100 dark:border-gray-800 dark:border-gray-700">
               {/* Only real, sourced metrics are displayed */}
               <div className="text-center">
                 <div className="text-sm font-bold dark:text-white flex items-center gap-1">
@@ -213,21 +210,8 @@ export const SellerStorefrontPage = () => {
                 <div className="text-sm font-bold dark:text-white">{loading ? '-' : data?.ratingCount ?? 0}</div>
                 <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase">Reviews</div>
               </div>
-              {/* Task 146: the buyer→seller query rail — visitor view only */}
-              {viewedSupplierId && (
-                <>
-                  <div className="w-px h-8 bg-gray-200 dark:bg-gray-700" />
-                  <button
-                    onClick={() => setAskOpen(true)}
-                    className="text-center group"
-                    aria-label="Ask this seller a question"
-                  >
-                    <div className="text-sm font-bold text-gray-700 dark:text-gray-300 dark:text-gray-200 flex items-center gap-1 group-hover:text-primary transition">
-                      <MessageCircleQuestion className="w-4 h-4" /> Ask
-                    </div>
-                    <div className="text-[10px] text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase">the seller</div>
-                  </button>
-                </>
+              {viewedSupplierId && !loading && data?.id && companyName && (
+                <StoreInquiryAction key={data.id} supplierId={data.id} supplierName={companyName}/>
               )}
             </div>
           </div>
@@ -335,7 +319,6 @@ export const SellerStorefrontPage = () => {
         </>
       )}
 
-      <InquiryRequestDialog open={askOpen} onOpenChange={setAskOpen} supplierId={campaignSupplierId} supplierName={companyName}/>
     </div>
   );
 };
