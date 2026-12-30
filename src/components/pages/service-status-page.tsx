@@ -11,7 +11,7 @@ import { useAuthStore } from '@/store/auth-store'
 type Observation = { serviceName: string; status: string; responseTimeMs: number | null; checkedAt: string; source: string; freshness: 'recent' | 'stale' | 'legacy_unattributed' }
 type Health = {
   success: boolean; status: string; timestamp?: string; latencyMs?: number
-  technicalReadiness?: { status: 'ready' | 'not_ready'; checkedAt: string; privateKycStorage: string
+  technicalReadiness?: { status: 'ready' | 'not_ready'; checkedAt: string; privateKycStorage: string; publicCatalogStorage?: string
     database: { status: string; latencyMs: number | null; schema: string; fileAccess: string }
     release: { status: string; bundle: { commit: string; shortCommit: string; version: string; builtAt: string } }
   }
@@ -102,6 +102,7 @@ export function ServiceStatusPage({ backPage = 'maintenance-mode', backLabel = '
           {check && <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             <div><dt className="text-muted-foreground">Database schema</dt><dd className="font-medium">{readable(check.database.schema)}</dd></div>
             <div><dt className="text-muted-foreground">Database file process access</dt><dd className="font-medium">{readable(check.database.fileAccess)} (not a write test)</dd></div>
+            <div><dt className="text-muted-foreground">Catalog photo and video storage access</dt><dd className="font-medium">{readable(check.publicCatalogStorage)}</dd></div>
             <div><dt className="text-muted-foreground">Private document directory access</dt><dd className="font-medium">{readable(check.privateKycStorage)}</dd></div>
             <div><dt className="text-muted-foreground">Release identity</dt><dd className="font-mono font-medium break-all">{check.release.bundle.shortCommit} · {readable(check.release.status)}</dd></div>
           </dl>}

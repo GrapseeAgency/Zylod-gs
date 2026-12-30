@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { writeFile, mkdir } from 'fs/promises'
+import { writeFile } from 'fs/promises'
 import path from 'path'
 import crypto from 'crypto'
 import { PRODUCT_IMAGE_TYPES, PRODUCT_VIDEO_TYPES, PRODUCT_IMAGE_MAX_MB, PRODUCT_VIDEO_MAX_MB } from '@/lib/product-media-contract'
-import { productMediaDirectory } from '@/lib/product-media-storage'
+import { writableProductMediaDirectory } from '@/lib/product-media-storage'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
@@ -141,9 +141,8 @@ export async function POST(request: NextRequest) {
     // (POST /api/supplier/products/[id]/videos) validates that space and its
     // delete unlinks from it, so a video written to /uploads/products/ could
     // never be attached (the drill caught the seam). Images stay in products/.
-    const uploadDir =
-      productMediaDirectory(isVideo ? 'videos' : 'products')
-    await mkdir(uploadDir, { recursive: true })
+    const uploadDir = await writableProductMediaDirectory(isVideo ? 'videos' : 'products')
+    if (!uploadDir) return NextResponse.json({error:'Catalog file storage is unavailable. No upload was confirmed. Try again later.'},{status:503})
     await writeFile(path.join(uploadDir, filename), Buffer.from(await file.arrayBuffer()))
 
     return NextResponse.json({
@@ -153,6 +152,9 @@ export async function POST(request: NextRequest) {
       sizeBytes,
     })
   } catch (error) {
+    if (process.env.PRODUCT_MEDIA_UPLOAD_DIR && ['ENOENT','ENOTDIR','EROFS','ENOSPC','EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+      return NextResponse.json({error:'Catalog file storage is unavailable. No upload was confirmed. Try again later.'},{status:503})
+    }
     console.error('Product media upload error:', error)
     return NextResponse.json({ error: 'Upload failed — please retry' }, { status: 500 })
   }

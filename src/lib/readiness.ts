@@ -3,6 +3,7 @@ import { access, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import path from 'node:path'
 import { db } from '@/lib/db'
+import { checkPublicCatalogStorage } from '@/lib/product-media-storage'
 import { checkPrivateKycStorage } from '@/lib/kyc-private'
 import { BUNDLE_IDENTITY } from '@/generated/bundle-identity'
 
@@ -79,17 +80,18 @@ function bounded<T>(work: Promise<T>, fallback: T): Promise<T> {
 }
 async function probe() {
   const checkedAt = new Date().toISOString()
-  const [database, privateKycStorage] = await Promise.all([
+  const [database, privateKycStorage, publicCatalogStorage] = await Promise.all([
     bounded(databaseCheck(), unknownDatabase('timed_out')),
     bounded(checkPrivateKycStorage(), 'unsafe_or_unavailable' as const),
+    bounded(checkPublicCatalogStorage(), 'configured_unavailable' as const),
   ])
   const release = releaseIdentity()
   const status = database.status === 'reachable' && database.schema === 'compatible' &&
     database.fileAccess === 'reported' && privateKycStorage === 'accessible' &&
-    release.status !== 'unknown' && release.status !== 'expected_mismatch' && release.status !== 'source_tree_unverified'
+    publicCatalogStorage !== 'configured_unavailable' && release.status !== 'unknown' && release.status !== 'expected_mismatch' && release.status !== 'source_tree_unverified'
     ? 'ready' as const : 'not_ready' as const
   return {
-    status, checkedAt, database, privateKycStorage, release,
+    status, checkedAt, database, privateKycStorage, publicCatalogStorage, release,
     // This endpoint is safe for a load balancer but intentionally not the
     // business/launch gate. No provider contact, live payment, dispatch,
     // production migration, disk durability, backup or legal SLA is tested.

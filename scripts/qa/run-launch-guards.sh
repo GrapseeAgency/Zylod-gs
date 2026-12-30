@@ -79,6 +79,12 @@ mkdir -m 755 "$KYC_PRIVATE_DIR"
 start_server negative-storage '/api/health/live'
 node scripts/qa/readiness-negative-smoke.mjs storage
 stop_server
+# Product uploads must not manufacture a replacement for an absent operator volume.
+export KYC_PRIVATE_DIR="$root/launch-health-media" PRODUCT_MEDIA_UPLOAD_DIR="$root/intentionally-absent-product-volume"
+start_server 'negative-catalog-storage' '/api/health/live'
+node scripts/qa/readiness-negative-smoke.mjs catalog_storage
+stop_server
+
 
 # Use the SAME fixture's database and associated private media. Boot the
 # actual built application on each independent restored copy and verify the

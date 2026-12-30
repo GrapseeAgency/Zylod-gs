@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { constants } from 'node:fs'
-import { open, realpath } from 'node:fs/promises'
+import { access, mkdir, open, realpath, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 
 export type MediaFamily = 'products' | 'videos'
@@ -9,6 +9,36 @@ export type MediaFamily = 'products' | 'videos'
 // historically flat mounted directory for both photo and clip uploads.
 export function productMediaDirectory(family: MediaFamily) {
   return path.resolve(process.env.PRODUCT_MEDIA_UPLOAD_DIR || path.join(process.cwd(), 'public', 'uploads', family))
+}
+
+type CatalogStorageStatus = 'configured_access_reported' | 'configured_unavailable' | 'default_paths_unverified'
+
+async function separateFromPrivateStore(dir:string) {
+  const privateDir=process.env.KYC_PRIVATE_DIR || path.join(process.cwd(), '.private', 'verification')
+  const privateRoot=await realpath(privateDir).catch(()=>path.resolve(privateDir))
+  return dir!==privateRoot && !dir.startsWith(privateRoot+path.sep) && !privateRoot.startsWith(dir+path.sep)
+}
+
+/** Non-mutating access observation. A directory is not proof of a mounted/durable disk. */
+export async function checkPublicCatalogStorage():Promise<CatalogStorageStatus> {
+  if (!process.env.PRODUCT_MEDIA_UPLOAD_DIR) return 'default_paths_unverified'
+  try {
+    const dir=await realpath(productMediaDirectory('products'))
+    if (!(await stat(dir)).isDirectory() || !await separateFromPrivateStore(dir)) return 'configured_unavailable'
+    await access(dir,constants.R_OK|constants.W_OK|constants.X_OK)
+    return 'configured_access_reported'
+  } catch { return 'configured_unavailable' }
+}
+
+export async function writableProductMediaDirectory(family: MediaFamily) {
+  const dir=productMediaDirectory(family)
+  if (process.env.PRODUCT_MEDIA_UPLOAD_DIR) {
+    // An explicitly configured volume belongs to the operator. Do not create
+    // a replacement container directory when the intended mount point is gone.
+    return await checkPublicCatalogStorage()==='configured_access_reported' ? dir : null
+  }
+  await mkdir(dir,{recursive:true})
+  return dir
 }
 
 const filenamePattern = /^([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\.(png|jpg|webp|mp4|webm)$/
@@ -20,11 +50,12 @@ export async function serveProductMedia(request: Request, family: MediaFamily, f
   if (!ext || (family === 'videos') !== (ext === 'mp4' || ext === 'webm')) return unavailable()
   let file
   try {
-    const dir = await realpath(productMediaDirectory(family))
-    // Private verification storage must never double as public product media.
-    const privateDir = process.env.KYC_PRIVATE_DIR || path.join(process.cwd(), '.private', 'verification')
-    const privateRoot = await realpath(privateDir).catch(() => path.resolve(privateDir))
-    if (dir === privateRoot || dir.startsWith(privateRoot + path.sep) || privateRoot.startsWith(dir + path.sep)) return unavailable()
+    const dir = await realpath(productMediaDirectory(family)).catch(error=>{
+      if(process.env.PRODUCT_MEDIA_UPLOAD_DIR) return null
+      throw error
+    })
+    if(!dir) return new Response(null,{status:503})
+    if(!await separateFromPrivateStore(dir)) return unavailable()
     file = await open(path.join(dir, filename), constants.O_RDONLY | constants.O_NOFOLLOW)
     const stat = await file.stat()
     if (!stat.isFile()) return unavailable()
@@ -49,6 +80,7 @@ export async function serveProductMedia(request: Request, family: MediaFamily, f
     return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status, headers })
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOTDIR' && process.env.PRODUCT_MEDIA_UPLOAD_DIR) return new Response(null,{status:503})
     if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return unavailable()
     return new Response(null, { status: 503 })
   } finally {
