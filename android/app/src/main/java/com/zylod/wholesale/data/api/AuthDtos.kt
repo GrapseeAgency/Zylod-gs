@@ -48,6 +48,7 @@ data class RegisterRequest(
     val isPhoneVerified: Boolean? = null,
     val isEmailVerified: Boolean? = null,
     val registrationProof: String? = null,
+    val registrationConsent: RegistrationConsentRequest? = null,
 )
 
 @Serializable
@@ -128,6 +129,7 @@ data class RegisterResponse(
     val success: Boolean = false,
     val token: String? = null,
     val user: AuthUserDto? = null,
+    val registrationConsent: RegistrationConsentReceipt? = null,
 )
 
 @Serializable
