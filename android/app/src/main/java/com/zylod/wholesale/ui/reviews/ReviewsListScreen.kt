@@ -44,7 +44,14 @@ import java.util.Locale
     }
     Scaffold(topBar={TopAppBar(title={Text(t("পণ্যের পর্যালোচনা","Product reviews"))},navigationIcon={
         if(onBack!=null)IconButton(onClick=onBack){Icon(Icons.AutoMirrored.Outlined.ArrowBack,t("ফিরে যান","Back"))}
-    })}){pad->
+    })},bottomBar={
+        s.product?.id?.takeIf{!s.loading && s.summary!=null}?.let{id->
+            Surface(tonalElevation=1.dp){Button(onClick={openPage("write-review","productId="+Uri.encode(id))},
+                modifier=Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=16.dp,vertical=8.dp).heightIn(min=48.dp).testTag("review-archive-write")){
+                Text(t("পর্যালোচনা লিখুন","Write a review"))
+            }}
+        }
+    }){pad->
         LazyColumn(Modifier.fillMaxSize().padding(pad).testTag("review-archive"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             s.product?.let{p->item(key="product"){
                 Text(p.name.orEmpty(),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
@@ -106,9 +113,7 @@ import java.util.Locale
                         modifier=Modifier.heightIn(min=48.dp)){Text(if(s.moreFailure==ArchiveFailure.Changed)t("তালিকা আবার শুরু করুন","Restart archive") else t("পরের পৃষ্ঠা আবার দেখুন","Retry next page"))}
                 }
                 else if(s.next!=null)item("more"){OutlinedButton(onClick=vm::next,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("review-next-page")){Text(t("পরের পর্যালোচনাগুলো","More reviews"))}}
-                s.product?.id?.let{id->item("write"){
-                    Button(onClick={openPage("write-review","productId="+Uri.encode(id))},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(t("পর্যালোচনা লিখুন","Write a review"))}
-                }}
+
             }
         }
     }

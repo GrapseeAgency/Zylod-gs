@@ -224,6 +224,8 @@ fun ZylodRoot() {
     }
     val showBottomBar = route !in FULLSCREEN_ROUTES && !(route?.startsWith("native/")==true && webPageId in setOf(
         "onboarding-guide", "product-quick-view",
+        // 027, 029 and 030 have their own fixed, product-scoped action instead of the Home tabs.
+        "all-reviews", "product-reviews-list", "write-review", "rate-products", "upload-review-photos",
         // These registered reads own the document footer CTA. The parent
         // scaffold still supplies the system navigation inset and normal Back.
         "invoice-management", "seller-tax-invoices", "order-invoice", "invoice", "order-receipt", "order-invoice-download",
