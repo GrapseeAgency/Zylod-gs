@@ -6,6 +6,10 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactPurchaseQuantity, purchaseQuantityMessage } from '@/lib/purchase-quantity'
+import {parseReviewedSampleItem,sameSampleItem,sampleItem,type SampleItem} from '@/lib/sample-request-terms'
+import {rfqSku} from '@/lib/rfq-offer'
+import {isUsableReviewedPurchaseBasis,validReviewedPurchaseBasisDigits} from '@/lib/purchase-basis-precondition'
+import {matchesRecordedDecimalDigits} from '@/lib/ordinary-price-precondition'
 import { roundQty } from '@/lib/product-contract'
 
 /**
@@ -66,6 +70,7 @@ const bulkBodySchema = z.object({
           // the real caller works unchanged; never trusted — cart lines are
           // keyed by (productId, variantId), never by client-said wishlist ids.
           wishlistItemId: z.string().min(1).optional(),
+          expectedItem:z.unknown().optional(),expectedUnitPrice:z.number().finite().positive().optional(),expectedCurrency:z.literal('BDT').optional(),
         })
         .strict()
     )
@@ -115,11 +120,17 @@ export async function POST(request: NextRequest) {
     )
   }
   const items: BulkItem[] = parsed.data.items
+  const reviews:(SampleItem|null)[]=[]
   // Unit-bearing decimals (kg: 2.5 kg line is valid) — 2 dp normalization.
   for (const [index, item] of items.entries()) {
     const exact = exactPurchaseQuantity(submitted.itemQuantities[index])
     if (exact === null) return NextResponse.json({ error: `Line ${index + 1}: ${purchaseQuantityMessage}` }, { status: 400 })
     item.quantity = exact
+    const opted=item.expectedItem!==undefined||item.expectedUnitPrice!==undefined||item.expectedCurrency!==undefined
+    const review=opted?parseReviewedSampleItem(item.expectedItem):null
+    if(opted&&(!review||review.productId!==item.productId||review.variantId!==(item.variantId??null)||!validReviewedPurchaseBasisDigits(submitted.cartReviewedPackSizes[index],{unit:review.baseUnit,bundleSize:review.bundleSize})||item.expectedCurrency!=='BDT'||item.expectedUnitPrice===undefined||!matchesRecordedDecimalDigits(submitted.itemExpectedUnitPrices[index],item.expectedUnitPrice)))
+      return NextResponse.json({error:'Line '+(index+1)+': review the exact product, option, purchasing unit and stand-alone BDT price before adding it.'},{status:400})
+    reviews.push(review)
   }
 
   try {
@@ -133,7 +144,8 @@ export async function POST(request: NextRequest) {
 
       const results: BulkItemResult[] = []
 
-      for (const item of items) {
+      for (const [index,item] of items.entries()) {
+        const review=reviews[index]
         const variantId = item.variantId ?? null
         const reject = (reason: string, details?: Record<string, unknown>): void => {
           results.push({
@@ -150,7 +162,7 @@ export async function POST(request: NextRequest) {
           where: { id: item.productId },
           select: {
             id: true,
-            name: true,
+            name:true, sku:true, unit:true, bundleSize:true, currency:true,
             isActive: true,
             isApproved: true,
             stockQuantity: true,
@@ -161,25 +173,33 @@ export async function POST(request: NextRequest) {
         })
 
         if (!product || !product.isActive || !product.isApproved) {
-          reject('Product not found or no longer available')
+          reject('Product not found or no longer available',review?{code:'cart_review_changed'}:undefined)
           continue
         }
 
         if (!variantId && await tx.productVariants.count({where:{productId:item.productId}})) {
-          reject('Choose a specific product variant before adding to cart')
+          reject('Choose a specific product variant before adding to cart',review?{code:'cart_review_changed'}:undefined)
           continue
         }
         // Variant must exist and belong to this product (same rule as /api/cart).
-        let variant: { id: string; productId: string; stockQuantity: number } | null = null
+        let variant: {id:string;productId:string;stockQuantity:number;variantName:string;variantValue:string;sku:string|null;priceOverride:number|null} | null = null
         if (variantId) {
           const row = await tx.productVariants.findUnique({ where: { id: variantId } })
           if (!row || row.productId !== item.productId) {
-            reject('Invalid variant for this product')
+            reject('Invalid variant for this product',review?{code:'cart_review_changed'}:undefined)
             continue
           }
-          variant = { id: row.id, productId: row.productId, stockQuantity: row.stockQuantity }
+          variant = row
         }
 
+        // The original stand-alone preview refers to the incoming quantity,
+        // not to a volume price after merging pre-existing cart quantities.
+        if(review){
+          const sku=rfqSku(product,variant),current=sku?sampleItem(sku,!!variant):null
+          if(!isUsableReviewedPurchaseBasis({unit:product.unit,bundleSize:product.bundleSize})||!current||!sameSampleItem(review,current)||product.currency!==item.expectedCurrency){
+            reject('The reviewed item, seller, currency or pack changed. Review the current SKU before adding it.',{code:'cart_review_changed',field:'item'});continue
+          }
+        }
         // MOQ on the incoming quantity — same check the single-add path makes.
         if (item.quantity < product.moq) {
           reject(`Minimum order quantity is ${product.moq}`, { moq: product.moq })
@@ -217,6 +237,13 @@ export async function POST(request: NextRequest) {
           continue
         }
 
+        if(review){
+          let currentPrice:number|null=null
+          try{currentPrice=(await resolveUnitPrice(tx,product.id,item.quantity,variant)).unitPrice}catch(error){if(!(error instanceof PricingError))throw error}
+          if(currentPrice===null||currentPrice!==item.expectedUnitPrice){
+            reject('The stand-alone catalog price changed. Review this quantity again before adding it.',{code:'cart_review_changed',field:'price'});continue
+          }
+        }
         if (existing) {
           // MERGE — never replace.
           await tx.cartItems.update({

@@ -1,4 +1,6 @@
 export const bnPurchaseMessages:Record<string,string>={
+ "The catalog purchasing unit is not verified. Ask the seller to clarify it.":"ক্যাটালগের ক্রয় একক যাচাই করা যায়নি। বিক্রেতার কাছে সঠিক একক জেনে নিন।",
+ "The reviewed SKU, pack or stand-alone price changed. Review the current line before adding it.":"যাচাই করা এসকেইউ, প্যাক বা এই পরিমাণের আলাদা দাম বদলেছে। কার্টে যোগ করার আগে বর্তমান পণ্যটি আবার দেখুন।",
   "Enter a positive quantity in hundredths of the purchasing unit (up to two decimal places).":"ক্রয়ের এককে শূন্যের চেয়ে বেশি পরিমাণ দিন (সর্বোচ্চ দুই দশমিক পর্যন্ত)।",
   "Quantity is below the minimum order.":"পরিমাণ ন্যূনতম অর্ডারের চেয়ে কম।",
   "Quantity exceeds the maximum order.":"পরিমাণ সর্বোচ্চ অর্ডারের সীমা ছাড়িয়েছে।",

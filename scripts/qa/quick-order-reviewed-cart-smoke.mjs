@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict'
+import {realpathSync} from 'node:fs'
+if(process.env.ZYLOD_QA_DISPOSABLE_DB!=='1'||!process.env.DATABASE_URL?.startsWith('file:/tmp/zylod-cart-review-')||realpathSync(process.env.DATABASE_URL.slice(5))!==process.env.DATABASE_URL.slice(5))throw Error('Use explicit disposable tmp fixture')
+const {NextRequest}=await import('next/server'),{db}=await import('../../src/lib/db.ts'),{createSession}=await import('../../src/lib/auth.ts'),{lookupQuickOrderSku}=await import('../../src/lib/quick-order-sku.ts'),{POST}=await import('../../src/app/api/cart/bulk/route.ts')
+try{
+ const buyer=await db.users.create({data:{authProvider:'email',userType:'buyer'}}),seller=await db.users.create({data:{authProvider:'email',userType:'supplier'}}),sp=await db.supplierProfiles.create({data:{userId:seller.id,companyName:'Disposable mill',nidNumber:'fixture',nidFrontImageUrl:'fixture',nidBackImageUrl:'fixture',tradeLicenseNumber:'fixture',tradeLicenseImageUrl:'fixture',tinNumber:'fixture',bankAccountName:'fixture',bankAccountNumber:'fixture',bankName:'fixture',branch:'fixture'}}),cat=await db.categories.create({data:{slug:'local-'+buyer.id,name:'Disposable materials'}})
+ const p=await db.products.create({data:{supplierId:sp.id,categoryId:cat.id,sku:'PAPER-SET',slug:'paper-set',name:'Paper rolls',description:'Fixture only',unit:'pcs',bundleSize:12,moq:2,basePrice:9.75,stockQuantity:50,isActive:true,isApproved:true,variants:{create:{variantName:'Finish',variantValue:'Matte',sku:'MATTE-SKU',stockQuantity:50}}},include:{variants:true}})
+ const v=p.variants[0],lookup=async(q=2.25)=>(await lookupQuickOrderSku({sku:v.sku,quantity:q,productId:p.id,variantId:v.id,supplierId:sp.id,page:1})).line
+ const token=await createSession(buyer.id),add=async(items,raw=null)=>{const response=await POST(new NextRequest('http://127.0.0.1/api/cart/bulk',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:raw??JSON.stringify({items})}));return {s:response.status,j:await response.json()}}
+ const lines=()=>db.cartItems.findMany({where:{cart:{buyerId:buyer.id}}})
+ const item=x=>({productId:x.productId,variantId:x.variantId,quantity:x.quantity,expectedCurrency:x.currency,expectedUnitPrice:x.unitPrice,expectedItem:{productId:x.productId,productName:x.productName,productSku:x.productSku,supplierId:x.supplierId,variantId:x.variantId,variantName:x.variantName,variantValue:x.variantValue,variantSku:x.variantSku,unit:x.unit,baseUnit:x.baseUnit,bundleSize:x.bundleSize,selection:x.variantId?'variant':'listing'}})
+ const original=item(await lookup());assert.equal(original.expectedItem.bundleSize,12)
+ await db.products.update({where:{id:p.id},data:{bundleSize:20}})
+ const stale=await add([original]);assert.equal(stale.s,200);assert.equal(stale.j.results[0].status,'rejected');assert.equal(stale.j.results[0].details.code,'cart_review_changed');assert.equal((await lines()).length,0)
+ const current=item(await lookup());const hidden=JSON.stringify({items:[current]}).replace('"expectedUnitPrice":9.75','"expectedUnitPrice":9.75000000000000001');assert.equal((await add([],hidden)).s,400);assert.equal((await lines()).length,0)
+ const hiddenPack=JSON.stringify({items:[current]}).replace('"bundleSize":20','"bundleSize":20.000000000000000001');assert.equal((await add([],hiddenPack)).s,400);assert.equal((await lines()).length,0)
+ await db.productVariants.update({where:{id:v.id},data:{priceOverride:11.25}})
+ const price=await add([current]);assert.equal(price.j.results[0].details.field,'price');assert.equal((await lines()).length,0)
+ const renamed=item(await lookup());await db.productVariants.update({where:{id:v.id},data:{variantValue:'Current matte'}})
+ const rejected=await add([renamed]);assert.equal(rejected.j.results[0].details.field,'item');assert.equal((await lines()).length,0)
+ await db.productVariants.update({where:{id:v.id},data:{priceOverride:null}})
+ const exact=item(await lookup()),fresh=await add([exact]);assert.equal(fresh.j.results[0].status,'added');assert.equal((await lines())[0].quantity,2.25)
+ await db.productPriceTiers.create({data:{productId:p.id,minQty:4,maxQty:null,pricePerUnit:8.5}})
+ const merge=await add([exact]);assert.equal(merge.j.results[0].status,'merged');assert.equal((await lines())[0].quantity,4.5);assert.equal(merge.j.data.suppliers[0].items[0].unitPrice,8.5)
+ const simple=await db.products.create({data:{supplierId:sp.id,categoryId:cat.id,sku:'SPARE',slug:'spare',name:'Spare paper',description:'Fixture',unit:'kg',moq:1,basePrice:3.5,stockQuantity:10,isActive:true,isApproved:true}})
+ const maybe=await lookupQuickOrderSku({sku:'SPARE',quantity:1.5,productId:simple.id,variantId:null,supplierId:sp.id,page:1});const good=item(maybe.line)
+ await db.products.update({where:{id:p.id},data:{bundleSize:50}})
+ const mixed=await add([exact,good]);assert.deepEqual(mixed.j.results.map(x=>x.status),['rejected','added']);assert.equal((await lines()).length,2)
+ await db.products.update({where:{id:simple.id},data:{bundleSize:0.5}})
+ const legacy=await lookupQuickOrderSku({sku:'SPARE',quantity:1.5,productId:simple.id,variantId:null,supplierId:sp.id,page:1});assert.equal(legacy.line.issue,'unverified_purchase_basis');assert.equal(legacy.line.unitPrice,null)
+ assert.equal((await add([{...good,expectedItem:undefined}])).s,400)
+ assert.equal((await db.products.findUniqueOrThrow({where:{id:p.id}})).stockQuantity,50)
+ assert.equal(await db.orders.count(),0)
+ console.log('PASS guarded bulk cart: changed pack, price and option; exact raw guard digits; separate incoming/merged tier; partial batch; unsupported basis; no inventory reservation or order')
+}finally{await db.$disconnect()}

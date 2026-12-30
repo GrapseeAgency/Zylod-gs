@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
+import {isUsableReviewedPurchaseBasis} from '@/lib/purchase-basis-precondition'
 import { catalogQuantityTerms } from '@/lib/catalog-quantity-terms'
 
 const pageSize=25
@@ -17,7 +18,7 @@ function option(r:Row){
   return {productId:r.productId,variantId:r.variantId,supplierId:r.supplierId,supplierName:r.supplierName,
     productName:r.productName,slug:r.slug,thumbnailUrl:r.thumbnailUrl,productSku:r.productSku,variantSku:r.variantSku,
     variantName:r.variantName,variantValue:r.variantValue,matchedBy:r.matchedBy,unit:bundleSize?'bundle':r.baseUnit,baseUnit:r.baseUnit,
-    bundleSize,currency:r.currency,moq:r.moq,maxOrderQty:r.maxOrderQty,availableStock:Math.min(r.stockQuantity,r.variantStock??r.stockQuantity)}
+    bundleSize,purchaseBasisKnown:isUsableReviewedPurchaseBasis({unit:r.baseUnit,bundleSize:r.bundleSize}),currency:r.currency,moq:r.moq,maxOrderQty:r.maxOrderQty,availableStock:Math.min(r.stockQuantity,r.variantStock??r.stockQuantity)}
 }
 
 /** Public catalog lookup, not another order or a stock reservation. One read
@@ -51,6 +52,7 @@ export async function lookupQuickOrderSku(params:Params){
     const common={querySku:sku,page,pageSize,hasMore:rows.length>pageSize,pricingBasis:'catalog_quantity_before_cart_merges_discounts_or_shipping' as const}
     if(needsChoice)return {...common,state:'choose' as const,options,line:null}
     const current=options[0],qty=quantity??current.moq
+    if(!current.purchaseBasisKnown)return {...common,state:'resolved' as const,options:[],line:{...current,quantity:qty,unitPrice:null,priceSource:null,appliedTierId:null,lineTotal:null,issue:'unverified_purchase_basis'}}
     const terms=await catalogQuantityTerms(tx,current,qty,first.variantId?{id:first.variantId,productId:first.productId,priceOverride:first.priceOverride}:null)
     return {...common,state:'resolved' as const,options:[],line:{...current,...terms}}
   },{maxWait:5000,timeout:10000})
