@@ -322,6 +322,14 @@ fun ProductDetailScreen(
                             openVariantReview={panel=PdpReferencePanel.Variants},
                         )
                     }
+                    item(key = "variant-route") {
+                        if(product.variants.isNotEmpty()) OutlinedButton(
+                            onClick={openPage("product-variants","productId="+android.net.Uri.encode(product.id)+
+                                state.selectedVariantId?.let{"&variantId="+android.net.Uri.encode(it)}.orEmpty())},
+                            modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).heightIn(min=48.dp).testTag("pdp-all-variants")){
+                            Text(zText("পণ্যের ধরন ও পরিমাণ","Product variants and quantity"))
+                        }
+                    }
                     item(key = "sample") {
                         OutlinedButton(enabled=state.purchaseReady,onClick={
                             if(!state.authed) openPage("login","") else openPage("my-samples","requestProductId="+android.net.Uri.encode(product.id)+

@@ -66,7 +66,7 @@ internal fun pdpUnit(unit: String): String = zText(
 @Composable
 internal fun PdpPanelFrame(
     tag: String, heading: String, action: String, onBack: () -> Unit,
-    onAction: () -> Unit = onBack, enabled: Boolean = true,
+    onAction: () -> Unit = onBack, enabled: Boolean = true, headerTitle: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -81,7 +81,7 @@ internal fun PdpPanelFrame(
                     IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("pdp-panel-back")) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, zText("ফিরে যান", "Go back"))
                     }
-                    Text(zText("পণ্যের বিস্তারিত", "Product details"),
+                    Text(headerTitle ?: zText("পণ্যের বিস্তারিত", "Product details"),
                         modifier = Modifier.weight(1f).padding(vertical = 8.dp),
                         fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
