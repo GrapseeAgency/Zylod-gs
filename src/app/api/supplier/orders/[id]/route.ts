@@ -1,3 +1,4 @@
+import {recordedOrderDestination} from '@/lib/order-destination'
 import { originalPickingIdentity, recordedOrderPickingIndex } from '@/lib/order-picking-identity'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { readNegotiatedOrderSource } from '@/lib/rfq-order-provenance'
@@ -111,7 +112,6 @@ export async function GET(
     const order = await db.orders.findUnique({
       where: { id },
       include: {
-        shippingAddress: true,
         buyer: {
           select: {
             id: true,
@@ -164,11 +164,12 @@ export async function GET(
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     }
 
+    const shippingAddress=recordedOrderDestination(order.shippingAddressSnapshot,order.shippingAddressId)
     const picking=recordedOrderPickingIndex(order.financialSnapshot)
     const bases = recordedOrderPurchaseBases(order.financialSnapshot)
     return NextResponse.json({
       success: true,
-      data: { ...order, subOrders: subOrders.map(so => ({ ...so, items: so.items.map(item => ({
+      data: { ...order, shippingAddress,shippingAddressEvidence:shippingAddress?'order_snapshot':'not_recorded', subOrders: subOrders.map(so => ({ ...so, items: so.items.map(item => ({
         ...item, pickingIdentity:originalPickingIdentity(picking,so,item), purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
       })) })), procurement:await readNegotiatedOrderSource(order,subOrders) }
     })

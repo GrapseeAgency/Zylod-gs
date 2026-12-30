@@ -1,3 +1,4 @@
+import {recordedOrderDestination} from '@/lib/order-destination'
 import { ORDINARY_CHECKOUT_METHODS } from '@/lib/ordinary-checkout-methods'
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
@@ -62,7 +63,6 @@ export async function GET(request: NextRequest) {
     const orders = await db.orders.findMany({
       where,
       include: {
-        shippingAddress: true,
         subOrders: {
           include: {
             items: {
@@ -84,7 +84,8 @@ export async function GET(request: NextRequest) {
       success: true,
       data: orders.map(order => {
         const bases = recordedOrderPurchaseBases(order.financialSnapshot)
-        return { ...order, subOrders: order.subOrders.map(so => ({ ...so, items: so.items.map(item => ({
+        const shippingAddress=recordedOrderDestination(order.shippingAddressSnapshot,order.shippingAddressId)
+        return { ...order, shippingAddress,shippingAddressEvidence:shippingAddress?'order_snapshot':'not_recorded', subOrders: order.subOrders.map(so => ({ ...so, items: so.items.map(item => ({
           ...item, purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
         })) })) }
       }),
