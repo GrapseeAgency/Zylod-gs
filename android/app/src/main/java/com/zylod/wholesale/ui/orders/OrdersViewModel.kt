@@ -4,114 +4,81 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zylod.wholesale.data.api.ApiClient
-import com.zylod.wholesale.data.api.OrderDto
 import com.zylod.wholesale.data.api.ServerConfig
-import com.zylod.wholesale.data.api.parseErrorBody
 import com.zylod.wholesale.data.session.SessionManager
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
+import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
+import retrofit2.Response
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.*
 
-/**
- * Buyer orders VM — GET /api/orders/my-orders (orders/my-orders/route.ts),
- * the exact endpoint the web buyer orders list fetches (orders-page.tsx:75).
- *
- *  - Unauthenticated: no call at all — the screen shows its soft sign-in CTA
- *    (RouteOwnership guest policy, CartScreen precedent: orders are never a
- *    hard redirect to login).
- *  - 401: the shared OkHttp authenticator has already attempted one token
- *    refresh by the time a 401 reaches this layer, so it means a real end of
- *    session (or a non-buyer account) → needsAuth state, honest message.
- *  - Pagination: the server has NO pagination params — it returns the
- *    account's full list and the web page renders it whole. Phase 2 scope is
- *    one full pull per refresh; a cursor page is a later, server-side change.
- *
- * All network calls are best-effort: failures degrade to the error state with
- * retry, never a crash and never fake rows.
- */
-data class OrdersUiState(
-    val loading: Boolean = true,
-    val orders: List<OrderDto> = emptyList(),
-    val needsAuth: Boolean = false,
-    val error: String? = null,
+@Serializable internal data class BuyerOrderSupplier(@SerialName("company_name") val name:String?=null)
+@Serializable internal data class BuyerOrderShipment(val id:String,val status:String?=null,val supplier:BuyerOrderSupplier?=null)
+@Serializable internal data class BuyerOrderRecord(val id:String,@SerialName("order_number") val number:String?=null,
+    @SerialName("total_amount") val total:Double?=null,@SerialName("payment_status") val payment:String?=null,val status:String?=null,
+    @SerialName("placed_at") val placedAt:String?=null,@SerialName("sub_orders") val shipments:List<BuyerOrderShipment>)
+@Serializable internal data class BuyerOrderPosition(val page:Int,val limit:Int,val total:Int,val totalPages:Int,val hasMore:Boolean,val nextCursor:String?=null)
+@Serializable internal data class BuyerOrderWindow(val success:Boolean,val data:List<BuyerOrderRecord>,val total:Int,val pagination:BuyerOrderPosition?)
+internal interface BuyerOrderHistoryApi{
+    @GET("api/orders/my-orders") suspend fun orders(@Query("status") status:String?,@Query("search") search:String?,@Query("limit") limit:Int=20,@Query("cursor") cursor:String?=null):Response<BuyerOrderWindow>
+}
+internal val buyerOrderStatuses=setOf("all","processing","shipped","partial","delivered","cancelled","returned")
+internal fun validBuyerOrderWindow(body:BuyerOrderWindow?,cursor:String?):BuyerOrderWindow?=body?.takeIf{
+    val p=it.pagination
+    it.success&&p!=null&&p.limit in 1..100&&p.page>0&&p.total==it.total&&p.total>=it.data.size&&
+        it.data.size<=p.limit&&it.data.all{row->row.id.isNotBlank()&&row.shipments.all{s->s.id.isNotBlank()}}&&
+        it.data.distinctBy{row->row.id}.size==it.data.size&&
+        (!p.hasMore&&p.nextCursor==null||p.hasMore&&!p.nextCursor.isNullOrBlank()&&p.nextCursor!=cursor)
+}
+internal data class OrdersUiState(
+    val loading:Boolean=true,val orders:List<BuyerOrderRecord> = emptyList(),val needsAuth:Boolean=false,val error:Boolean=false,
+    val staleCursor:Boolean=false,val status:String="all",val search:String="",val total:Int=0,val nextCursor:String?=null,val initialized:Boolean=false,
 )
-
-class OrdersViewModel(private val appContext: Context) : ViewModel() {
-
-    private val _state = MutableStateFlow(OrdersUiState())
-    val state: StateFlow<OrdersUiState> = _state.asStateFlow()
-
-    private var baseUrl: String? = null
-
-    init {
-        // t208: NO init-time pull — OrdersScreen's LaunchedEffect(Unit) pulls
-        // on EVERY composition (same saved-back-stack staleness as
-        // CartViewModel: an order placed through the WebView checkout never
-        // appeared in this list until the process restarted).
-        // 401→refresh→logout chain: a dropped session moves the screen to the
-        // sign-in state (CartViewModel convention) instead of a stale list.
-        viewModelScope.launch {
-            SessionManager.expiredTick.collect {
-                if (SessionManager.token() == null) {
-                    _state.value = OrdersUiState(loading = false, needsAuth = true)
-                }
-            }
+internal class OrdersViewModel(private val context:Context):ViewModel(){
+    private val _state=MutableStateFlow(OrdersUiState());val state=_state.asStateFlow()
+    private var owner:String?=null;private var origin:String?=null;private var job:Job?=null;private var generation=0
+    fun enter(){
+        val token=SessionManager.token()
+        if(token==null){clearGuest();return}
+        if(token!=owner){owner=token;origin=null;_state.value=OrdersUiState();load(false);return}
+        if(!_state.value.initialized&&!_state.value.loading)load(false)
+    }
+    fun checkOwner(){if(SessionManager.token()!=owner)enter()}
+    private fun clearGuest(){job?.cancel();++generation;owner=null;origin=null;_state.value=OrdersUiState(loading=false,needsAuth=true,initialized=true)}
+    fun filter(status:String,search:String){
+        if(status !in buyerOrderStatuses)return
+        _state.update{it.copy(status=status,search=search.trim().take(160))}
+        load(false)
+    }
+    fun refresh(){if(SessionManager.token()==null){clearGuest();return};if(owner!=SessionManager.token()){enter();return};load(false)}
+    fun more(){val s=_state.value;if(!s.loading&&s.nextCursor!=null&&!s.staleCursor)load(true)}
+    fun retry(){if(_state.value.staleCursor||_state.value.orders.isEmpty())refresh()else more()}
+    private fun load(append:Boolean){
+        val token=SessionManager.token()?:run{clearGuest();return}
+        if(token!=owner){enter();return}
+        val old=_state.value;val cursor=if(append)old.nextCursor?:return else null
+        job?.cancel();val attempt=++generation
+        _state.update{it.copy(loading=true,error=false,staleCursor=false,needsAuth=false,orders=if(append)it.orders else emptyList(),nextCursor=if(append)it.nextCursor else null,total=if(append)it.total else 0)}
+        job=viewModelScope.launch{
+            try{
+                val base=ServerConfig.resolve(context).trimEnd('/')
+                if(append&&origin!=base){if(attempt==generation)_state.update{it.copy(orders=emptyList(),loading=false,error=true,staleCursor=true,initialized=true)};return@launch}
+                val client=OkHttpClient.Builder().addInterceptor{chain->chain.proceed(chain.request().newBuilder().header("Authorization","Bearer "+token).build())}.build()
+                val api=Retrofit.Builder().baseUrl(base+"/").client(client).addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType())).build().create(BuyerOrderHistoryApi::class.java)
+                val response=api.orders(old.status.takeIf{it!="all"},old.search.takeIf(String::isNotBlank),cursor=cursor)
+                if(attempt!=generation||token!=SessionManager.token())return@launch
+                if(response.code()==401||response.code()==403){_state.value=OrdersUiState(loading=false,needsAuth=true,initialized=true);return@launch}
+                if(response.code()==400&&append){_state.update{it.copy(loading=false,error=true,staleCursor=true,initialized=true)};return@launch}
+                val body=validBuyerOrderWindow(response.body()?.takeIf{response.isSuccessful},cursor)?:error("invalid history")
+                if(ServerConfig.resolve(context).trimEnd('/')!=base){_state.update{it.copy(orders=emptyList(),loading=false,error=true,initialized=true)};return@launch}
+                origin=base
+                _state.update{it.copy(orders=((if(append)it.orders else emptyList())+body.data).distinctBy{row->row.id},total=body.total,nextCursor=body.pagination?.nextCursor,loading=false,initialized=true)}
+            }catch(e:CancellationException){throw e}catch(_:Exception){if(attempt==generation&&token==SessionManager.token())_state.update{it.copy(loading=false,error=true,initialized=true)}}
         }
     }
-
-    /** Pulls the buyer's orders from the server. Safe to call again. */
-    fun refresh() {
-        if (SessionManager.token() == null) {
-            _state.value = OrdersUiState(loading = false, needsAuth = true)
-            return
-        }
-        viewModelScope.launch {
-            // t216: SILENT refresh when the saved-back-stack VM already holds
-            // data — the unconditional loading=true blanked the whole list
-            // behind a full-screen spinner on EVERY tab visit even when
-            // nothing changed. First load (no cache) keeps the honest spinner;
-            // failures with cached data keep the list visible (cart parity).
-            val hasCached = _state.value.orders.isNotEmpty()
-            _state.value = _state.value.copy(loading = !hasCached, error = null, needsAuth = false)
-            try {
-                val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-                val response = ApiClient.ordersApi(base).myOrders()
-                if (response.code() == 401) {
-                    _state.value = _state.value.copy(loading = false, needsAuth = true, orders = emptyList())
-                    return@launch
-                }
-                if (!response.isSuccessful) {
-                    val err = parseErrorBody(response.errorBody())
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        orders = if (hasCached) _state.value.orders else emptyList(),
-                        error = if (hasCached) null else (err.error ?: "Could not load orders (HTTP ${response.code()})"),
-                    )
-                    return@launch
-                }
-                val list = response.body()?.takeIf { it.success }?.data
-                if (list == null) {
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        orders = if (hasCached) _state.value.orders else emptyList(),
-                        error = if (hasCached) null else "Could not load orders",
-                    )
-                    return@launch
-                }
-                _state.value = OrdersUiState(loading = false, orders = list)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                _state.value = _state.value.copy(
-                    loading = false,
-                    orders = if (hasCached) _state.value.orders else emptyList(),
-                    error = if (hasCached) null else "Network error while loading your orders. Check your connection and retry.",
-                )
-            }
-        }
-    }
-
-    fun retry() = refresh()
 }
