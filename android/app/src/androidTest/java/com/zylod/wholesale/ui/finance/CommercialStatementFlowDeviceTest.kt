@@ -29,11 +29,32 @@ class CommercialStatementFlowDeviceTest{
     private val inst=InstrumentationRegistry.getInstrumentation()
     private val ctx get()=inst.targetContext
     private val ui get()=inst.uiAutomation
-    private fun nodes(text:String)=ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.filter{it.isVisibleToUser}.orEmpty()
+    // Compose supplies virtual descendants. Provider-level findByText is
+    // optional; traverse the actual active window, as UI Automator does.
+    private fun tree():List<AccessibilityNodeInfo>{
+        val out=ArrayList<AccessibilityNodeInfo>()
+        fun visit(n:AccessibilityNodeInfo?,depth:Int){
+            if(n==null || depth>50 || out.size>=1000)return
+            out.add(n)
+            for(i in 0 until n.childCount)visit(n.getChild(i),depth+1)
+        }
+        visit(ui.rootInActiveWindow,0)
+        return out
+    }
+    private fun normalized(s:CharSequence?)=java.text.Normalizer.normalize(s?.toString().orEmpty(),java.text.Normalizer.Form.NFC)
+    private fun nodes(text:String):List<AccessibilityNodeInfo>{
+        val needle=normalized(text)
+        return tree().filter { n->n.isVisibleToUser && (normalized(n.text).contains(needle,true) || normalized(n.contentDescription).contains(needle,true)) }
+    }
     private fun waitFor(description:String,timeout:Int=24_000,test:()->Boolean){
         val end=SystemClock.elapsedRealtime()+timeout
         do{if(test())return;SystemClock.sleep(180)}while(SystemClock.elapsedRealtime()<end)
-        fail("Timed out: $description")
+        // Only the QA localhost build can reach here, with a synthetic account
+        // and a new disposable emulator. No raw logcat, token or live user data.
+        runCatching{capture("failure")}
+        val active=ui.rootInActiveWindow?.packageName?.toString().orEmpty()
+        val labels=listOf("Welcome","স্বাগতম","Home","হোম","Invoice management","ইনভয়েস পরিচালনা","প্রবেশ","Sign in","Allow","Continue","অর্ডার রসিদ","Order receipt").filter{nodes(it).isNotEmpty()}
+        fail("Timed out: $description (window=$active, reachableNodes=${tree().size}, known labels=$labels)")
     }
     private fun shows(text:String)=waitFor("visible $text"){nodes(text).isNotEmpty()}
     private fun click(text:String){
@@ -82,9 +103,9 @@ class CommercialStatementFlowDeviceTest{
             .setData(Uri.parse("https://zylod.com/?page=invoice-management")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ActivityScenario.launch<NativeMainActivity>(intent).use{
             shows("ইনভয়েস পরিচালনা");shows("INV-QA-045");capture("118-archive")
-            click("অন্যান্য");shows("ইনভয়েস ফিল্টার");click("আংশিক পরিশোধিত");capture("118-01-filter")
+            click("ফিল্টার");shows("ইনভয়েস ফিল্টার");click("আংশিক পরিশোধিত");capture("118-01-filter")
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("INV-QA-045")
-            click("অন্যান্য");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
+            click("ফিল্টার");click("আংশিক পরিশোধিত");click("নির্বাচন করুন");shows("INV-QA-003")
             click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");capture("118-02-record")
             scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ");shows("অর্ডারের পেমেন্ট ও পণ্য বিবরণ");capture("069-receipt")
             scrollTo("রসিদের পেমেন্ট অবস্থা");click("রসিদের পেমেন্ট অবস্থা")

@@ -27,14 +27,16 @@ labels=(118-archive 118-01-filter 118-02-record 069-receipt 069-01-payment 069-0
 for h in 1920 2400; do
   adb shell wm size "1080x$h"
   adb shell wm density 420
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard
   target="$out/statement-device-evidence/1080x$h"
   mkdir -p "$target"
   adb shell run-as com.zylod.wholesale.debug mkdir -p cache/qa-statement-images
-  for n in "${labels[@]}"; do
+  for n in failure "${labels[@]}"; do
     adb shell run-as com.zylod.wholesale.debug rm -f "cache/qa-statement-images/$n.png"
   done
   adb shell am instrument -w -r -e class com.zylod.wholesale.ui.finance.CommercialStatementFlowDeviceTest "$runner" | tee "$out/statement-flow-verdict-$h.txt"
-  for label in "${labels[@]}"; do
+  for label in failure "${labels[@]}"; do
     if adb shell run-as com.zylod.wholesale.debug test -f "cache/qa-statement-images/$label.png"; then
       adb exec-out run-as com.zylod.wholesale.debug cat "cache/qa-statement-images/$label.png" > "$target/$label.png"
     fi
