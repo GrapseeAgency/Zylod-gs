@@ -39,6 +39,7 @@ interface ApiVariant {
 }
 
 interface CatalogProduct {
+  sourceReason:string|null
   baseUnit:string;bundleSize:number|null;sku:string|null;currency:string;terms:CatalogCardTerms|null
   id: string
   name: string
@@ -62,6 +63,7 @@ function normalizeProduct(raw: Record<string, unknown>): CatalogProduct {
   const tiers = raw.priceTiers as ClientPriceTier[] | undefined
   const variants = raw.variants as ApiVariant[] | undefined
   return {
+    sourceReason:typeof raw.reason==='string'?raw.reason:null,
     id: (raw.id as string) ?? '',
     name: (raw.name as string) ?? '',
     slug: (raw.slug as string) ?? '',
@@ -121,7 +123,8 @@ function reviewedItem(row:BuildRow){
   const sku=rfqSku({...p,unit:p.baseUnit},v);return sku?sampleItem(sku,p.variants.length>0):null
 }
 
-export function BulkOrderFormPage() {
+export function BulkOrderFormPage({relatedProductId}:{relatedProductId?:string}={}) {
+  const filingScope=useMemo(()=>relatedProductId?{relatedProductId}:undefined,[relatedProductId])
   const { navigate } = useNavigationStore()
   const { syncWithApi } = useCartStore()
   const { user } = useAuthStore()
@@ -145,8 +148,8 @@ export function BulkOrderFormPage() {
   const [filing,setFiling]=useState<CatalogBulkFiling|null>(null),[missing,setMissing]=useState(false),[locked,setLocked]=useState(false),[replayed,setReplayed]=useState(false)
   useEffect(()=>{
     setRows([]);setFiling(null);setMissing(false);setLocked(false);setOutcomes(null);setReplayed(false);setSubmitError(null);setAuthGate(null)
-    if(user?.id){try{setFiling(storedCatalogFiling(user.id))}catch{setLocked(true)}}
-  },[user?.id])
+    if(user?.id){try{setFiling(storedCatalogFiling(user.id,filingScope))}catch{setLocked(true)}}
+  },[user?.id,filingScope])
   const [authGate, setAuthGate] = useState<{ message: string } | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [outcomes, setOutcomes] = useState<OutcomeView[] | null>(null)
@@ -178,10 +181,13 @@ export function BulkOrderFormPage() {
       const params = new URLSearchParams({ page: String(page), limit: '20' })
       if (activeSearch.trim()) params.set('search', activeSearch.trim())
       if (categorySlug) params.set('category', categorySlug)
-      const res = await fetch(`/api/products?${params.toString()}`)
+      const url=relatedProductId?`/api/products/${encodeURIComponent(relatedProductId)}/frequently-bought?view=worksheet&limit=4`:`/api/products?${params.toString()}`
+      const res = await fetch(url,{cache:'no-store'})
       if (res.ok) {
         const data = await res.json()
-        const items = Array.isArray(data?.data) ? data.data.map(normalizeProduct) : []
+        const items = relatedProductId
+          ? data?.data?.anchor?.id===relatedProductId&&Array.isArray(data.data.related)?[data.data.anchor,...data.data.related].map(normalizeProduct):[]
+          : Array.isArray(data?.data) ? data.data.map(normalizeProduct) : []
         setCatalog((prev) => (page > 1 ? [...prev, ...items] : items))
         setTotalPages(
           data?.pagination?.totalPages && Number(data.pagination.totalPages) > 0
@@ -189,7 +195,7 @@ export function BulkOrderFormPage() {
             : 1
         )
       } else {
-        setCatalogError(`Product catalog failed (HTTP ${res.status}). Try again.`)
+        setCatalogError(relatedProductId && res.status===404 ? "The source listing is no longer available. An earlier cart receipt can still be checked." : `Product catalog failed (HTTP ${res.status}). Try again.`)
         setCatalogStatus(res.status)
         setCatalog([])
       }
@@ -199,11 +205,11 @@ export function BulkOrderFormPage() {
     } finally {
       setCatalogLoading(false)
     }
-  }, [activeSearch, categorySlug, page])
+  }, [activeSearch, categorySlug, page, relatedProductId])
 
   useEffect(() => {
-    fetchCategories()
-  }, [fetchCategories])
+    if(!relatedProductId)void fetchCategories()
+  }, [fetchCategories,relatedProductId])
 
   useEffect(() => {
     fetchCatalog()
@@ -330,7 +336,7 @@ export function BulkOrderFormPage() {
       if(useAuthStore.getState().user?.id!==f.buyerId)return
       if(!res.ok){
         if(mode==='lookup'&&res.status===409&&body?.code==='bulk_cart_filing_not_found'){setMissing(true);setSubmitError('No receipt is recorded yet. This check did not add anything. You can explicitly retry the original lines with the same key.');return}
-        if(mode==='create'&&res.status===400){clearCatalogFiling(f);setFiling(null);setSubmitError(body?.error||'This cart request was not accepted.');return}
+        if(mode==='create'&&res.status===400){clearCatalogFiling(f,filingScope);setFiling(null);setSubmitError(body?.error||'This cart request was not accepted.');return}
         if(res.status===401)setAuthGate({message:'Sign in to your original buyer account to recover this receipt.'})
         throw Error()
       }
@@ -343,7 +349,7 @@ export function BulkOrderFormPage() {
       setOutcomes(views);setReplayed(body.replayed===true)
       const byProduct=new Map(checked.results.map(r=>[r.productId,r]))
       setRows(prev=>prev.flatMap(r=>{const result=byProduct.get(r.product.id);if(!result||result.variantId!==r.variantId)return [r];return result.status==='rejected'?[{...r,stale:!!result.reviewChanged}]:[]}))
-      clearCatalogFiling(f);setFiling(null);setMissing(false)
+      clearCatalogFiling(f,filingScope);setFiling(null);setMissing(false)
       const accepted=views.filter(v=>v.status!=='rejected');if(accepted.length)await syncWithApi(f.buyerId)
       if(views.every(v=>v.status!=='rejected')&&mode==='create'&&body.replayed!==true){toast.success('Selected lines added to cart');navigate('cart')}
     }catch{setSubmitError('The original cart action was not confirmed. Check its receipt before adding more goods.')}
@@ -353,9 +359,9 @@ export function BulkOrderFormPage() {
     if(working.current||filing||locked||!allValid||!rows.length)return
     if(!user?.id||user.userType!=='buyer'){setAuthGate({message:'Sign in as a buyer to add these lines to your cart.'});return}
     try{
-      const prior=storedCatalogFiling(user.id);if(prior){setFiling(prior);return}
+      const prior=storedCatalogFiling(user.id,filingScope);if(prior){setFiling(prior);return}
       const f:CatalogBulkFiling={buyerId:user.id,key:crypto.randomUUID(),items:rows.map(row=>({productId:row.product.id,variantId:row.variantId,quantity:rowQuantity(row),expectedItem:reviewedItem(row)!,expectedCurrency:'BDT',expectedUnitPrice:rowPrice(row).unitPrice}))}
-      saveCatalogFiling(f);setMissing(false);setFiling(f);void send(f,'create')
+      saveCatalogFiling(f,filingScope);setMissing(false);setFiling(f);void send(f,'create')
     }catch{setLocked(true);setSubmitError('This tab cannot safely retain the original receipt key. No new request was sent.')}
   }
 
@@ -366,10 +372,10 @@ export function BulkOrderFormPage() {
         <div className="md:max-w-6xl md:mx-auto">
           <h1 className="text-base md:text-xl font-black tracking-tight text-slate-900 dark:text-neutral-100 flex items-center gap-2">
             <LayoutGrid className="h-5 w-5 text-primary" />
-            Bulk Order Builder
+            {relatedProductId?'Related wholesale products':'Bulk Order Builder'}
           </h1>
           <p className="text-[11px] md:text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-            Build a cart using exact quantities, options and prices in BDT. Nothing is ordered, paid or reserved here.
+            {relatedProductId ? 'Choose individual listings from the same supplier or category. Review each exact pack, option and quantity. No bundle discount, freight or order is implied.' : 'Build a cart using exact quantities, options and prices in BDT. Nothing is ordered, paid or reserved here.'}
           </p>
         </div>
       </header>
@@ -377,7 +383,7 @@ export function BulkOrderFormPage() {
       <main className="px-4 py-4 space-y-5 max-w-lg mx-auto md:max-w-6xl md:px-6 md:py-6 lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0 lg:items-start">
         {/* ─── Product finder ─── */}
         <section className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 shadow-2xs p-4 lg:col-span-2 order-2 lg:order-1">
-          <form
+          {!relatedProductId && <form
             onSubmit={(e) => {
               e.preventDefault()
               setPage(1)
@@ -393,7 +399,7 @@ export function BulkOrderFormPage() {
               aria-label="Search catalog products"
               className="pl-10 pr-4 h-11 bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 rounded-xl text-sm font-medium focus-visible:ring-primary"
             />
-          </form>
+          </form>}
 
           {/* Category filter — real slugs from GET /api/categories */}
           {categories.length > 0 && (
@@ -424,6 +430,7 @@ export function BulkOrderFormPage() {
             </div>
           )}
 
+          {relatedProductId && !catalogLoading && !catalogError && catalog.length===1 && <p role="status" className="text-sm text-muted-foreground">No other current listings were found from this supplier or category.</p>}
           {/* Catalog results */}
           <div className="mt-4">
             {catalogLoading ? (
@@ -480,6 +487,7 @@ export function BulkOrderFormPage() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-xs font-bold text-slate-800 dark:text-neutral-200 line-clamp-1">{p.name}</p>
+                          {relatedProductId&&p.sourceReason&&<p className="text-xs text-muted-foreground">{p.sourceReason}</p>}
                           <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
                             {p.terms?.available&&p.terms.min!==null?formatPrice(p.terms.min)+(p.terms.max!==null&&p.terms.max!==p.terms.min?'–'+formatPrice(p.terms.max):'')+'/'+p.unit:'Minimum unavailable'} · MOQ {p.moq.toLocaleString()} {p.unit}
                             {p.variants.length > 0 ? ` · ${p.variants.length} variant${p.variants.length === 1 ? '' : 's'}` : ''}

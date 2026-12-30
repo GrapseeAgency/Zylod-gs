@@ -13,7 +13,8 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
-import {purchasableUnitLabel} from '@/lib/settlement-display'
+import {reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
+import type {CatalogCardTerms} from '@/lib/search-listing-terms'
 import {formatPurchaseDisplay} from '@/lib/purchase-display'
 import { Loader2, Store } from 'lucide-react'
 
@@ -21,6 +22,7 @@ interface RelatedProduct {
   id: string
   name: string
   slug: string
+  purchaseTerms?: CatalogCardTerms | null
   basePrice: number
   currency: string
   unit: string | null
@@ -75,13 +77,13 @@ export function RelatedProductsRail({ productId }: { productId: string }) {
   if (related.length === 0) return null
 
   return (
-    <section className="space-y-3" data-testid="related-products-rail" aria-label="Related products">
+    <section className="min-w-0 max-w-full space-y-3" data-testid="related-products-rail" aria-label="Related products">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-black tracking-tight">Related products</h2>
         <span className="text-[10px] font-bold text-slate-700 dark:text-neutral-300 uppercase tracking-wider">live wholesale listings</span>
       </div>
       {note && <p className="text-[11px] text-slate-700 dark:text-neutral-300 font-bold">{note}</p>}
-      <div className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1 [scrollbar-width:thin]">
+      <div className="flex gap-3 min-w-0 max-w-full overflow-x-auto pb-2 px-1 [scrollbar-width:thin]">
         {related.map((p) => (
           <a
             key={p.id}
@@ -105,8 +107,8 @@ export function RelatedProductsRail({ productId }: { productId: string }) {
                 <Store className="h-3 w-3 shrink-0" /> {p.supplier.companyName}
               </p>
               <div className="flex flex-wrap items-baseline justify-between gap-1 pt-0.5">
-                <span className="text-xs font-black text-primary">{formatPrice(p.basePrice)}</span>
-                <span className="text-[11px] text-slate-700 dark:text-neutral-300 font-bold uppercase">{purchasableUnitLabel(p.unit,p.bundleSize)}</span>
+                <span className="text-xs font-black text-primary">{p.purchaseTerms?.available && p.purchaseTerms.min!==null ? formatPrice(p.purchaseTerms.min)+(p.purchaseTerms.max!==null && p.purchaseTerms.max!==p.purchaseTerms.min?'–'+formatPrice(p.purchaseTerms.max):'') : 'Minimum unavailable'}</span>
+                <span className="text-[11px] text-slate-700 dark:text-neutral-300 font-bold uppercase">{reviewedPurchaseUnitLabel(p)}</span>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
@@ -114,7 +116,7 @@ export function RelatedProductsRail({ productId }: { productId: string }) {
                     ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400'
                     : 'bg-slate-100 text-slate-600 dark:bg-card dark:text-neutral-400'
                 }`}>{p.reason}</span>
-                {(p.moq ?? 0) > 1 && <span className="text-[11px] text-slate-700 dark:text-neutral-300 font-bold">MOQ {p.moq} {purchasableUnitLabel(p.unit,p.bundleSize)}</span>}
+                {p.moq !== null && p.moq > 0 && <span className="text-[11px] text-slate-700 dark:text-neutral-300 font-bold">MOQ {p.moq} {reviewedPurchaseUnitLabel(p)}</span>}
               </div>
             </div>
           </a>

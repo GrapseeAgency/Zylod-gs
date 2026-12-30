@@ -1,0 +1,9 @@
+# Exact quantities for related products
+
+A styled mobile browser on the previous source selected the existing related-products offer. The source listing's real minimum was 0.25 kg; the actual cart contained **1 kg**. The worksheet truncated other fractional minimums, used base rather than current MOQ prices, and could not choose companion options. Repeated one-line add requests also lacked a single reviewed receipt.
+
+The public related-products route retains supplier/category reasons and legacy catalog fields. It now returns an active approved source listing in `data.anchor` and current `purchaseTerms` for every row. A price is unavailable when the basis, currency or MOQ cannot be supported by a single purchasable SKU. Only `?view=worksheet` also returns option identities and full tier schedules for at most four companions; it does not claim co-purchase history or a deal.
+
+The related-products page now uses the existing wholesale cart builder, limited to those exact listings. Buyers choose their own rows, quantities and options. It sends a single reviewed, recoverable bulk request rather than a sequence of unreviewed adds. A committed receipt can be read after its source listing is withdrawn. The PDP rail also shows genuine minimum-order terms rather than the nominal listing base.
+
+The guarded loopback browser check is `scripts/qa/related-wholesale-worksheet-smoke.ts` (Bun, local Chromium). On a 360px viewport the actual cart stored 0.25 kg, 1.5 twelve-piece bundles and one explicitly chosen blue SKU line. A lost acknowledgment was recovered after source withdrawal without a second addition. At 1280px a changed 12→24 pack was rejected while unchanged siblings succeeded. Both real PDP rails showed the reachable option price and no BDT quote for a foreign-currency or unsupported pack. No order, payment, FX call, live data or native-device certification.
