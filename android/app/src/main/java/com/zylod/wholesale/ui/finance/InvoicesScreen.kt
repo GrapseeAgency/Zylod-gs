@@ -20,6 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,7 +54,12 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
     }
 }
 @Composable internal fun StatementButton(text:String,enabled:Boolean=true,action:()->Unit){
-    Button(onClick=action,enabled=enabled,shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(text)}
+    // Put the accessible name on the actionable Button itself. A tall
+    // virtualized register can expose the child Text without its actionable
+    // parent. Avoid duplicate TalkBack text and keep Material's enabled/role.
+    Button(onClick=action,enabled=enabled,shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription=text}){
+        Text(text,Modifier.clearAndSetSemantics{})
+    }
 }
 @Composable internal fun StatementFact(key:String,value:String){
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){

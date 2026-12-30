@@ -57,7 +57,12 @@ class CommercialStatementFlowDeviceTest{
         runCatching{capture("failure")}
         val active=ui.rootInActiveWindow?.packageName?.toString().orEmpty()
         val labels=listOf("Welcome","স্বাগতম","Home","হোম","Invoice management","ইনভয়েস পরিচালনা","প্রবেশ","Sign in","Allow","Continue","অর্ডার রসিদ","Order receipt").filter{nodes(it).isNotEmpty()}
-        fail("Timed out: $description (window=$active, reachableNodes=${tree().size}, known labels=$labels)")
+        // No tree dump or record content: only the expected action and
+        // actionable state/bounds for that exact hard-coded test label.
+        val action=description.removePrefix("clickable ")
+        val candidates=tree().filter { n-> normalized(n.text).contains(normalized(action),true) || normalized(n.contentDescription).contains(normalized(action),true) }.take(5)
+        val signals=candidates.map { n->var a:AccessibilityNodeInfo?=n;(0..3).mapNotNull { val node=a?:return@mapNotNull null;val rect=Rect();node.getBoundsInScreen(rect);a=node.parent;listOf(node.className.toString(),node.isEnabled,node.isVisibleToUser,node.isClickable,rect.flattenToShortString()) }}
+        fail("Timed out: $description (window=$active, reachableNodes=${tree().size}, known labels=$labels, exactActionSignals=$signals)")
     }
     private fun shows(text:String)=waitFor("visible $text"){nodes(text).isNotEmpty()}
     private fun click(text:String){
