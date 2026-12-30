@@ -8,4 +8,8 @@ The native registration client can submit an explicit acknowledgment of the two 
 * Malformed/declined acknowledgment: 400 `REGISTRATION_CONSENT_INVALID`. Changed reviewed document: 409 `REGISTRATION_POLICIES_CHANGED`. Missing/unpublished document: 503 `REGISTRATION_POLICIES_UNAVAILABLE`. Fetch and show published documents again; never auto-accept a new revision.
 * Existing clients without the property remain compatible. They create no acknowledgment. No existing person is backfilled and no document is published by this change.
 
+After an interrupted response, sign in normally, then GET `/api/profile/registration-consent` with the current session. The result is `data.registrationConsent` in the original shape or null for an unrecorded legacy account. Adding `?document=terms` or `?document=privacy` returns `data.document` for the exact acknowledged revision rather than the current publication; unrecorded accounts receive 404 for this request. It never creates an additional account or receipt.
+
+The schema upgrade was rehearsed against a disposable fixture built from the pre-change Prisma schema: 142 historical tables and all 44 synthetic rows remained unchanged, with no acknowledgment backfill.
+
 Apply the two additive Prisma tables using the normal schema rollout before enabling this client. Immutable revision snapshots are deduplicated; historical accepted text survives edits/deletion of the current public document. No production rollout or external delivery was tested. The guarded loopback check is `scripts/qa/registration-policy-receipt-smoke.mjs`.

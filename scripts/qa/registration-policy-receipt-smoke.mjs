@@ -12,8 +12,8 @@ if (process.env.ZYLOD_QA_DISPOSABLE_DB !== '1' || base.protocol !== 'http:' || !
 const db = new PrismaClient()
 const tag = randomUUID()
 let adminToken
-async function http(path, body, method = body === undefined ? 'GET' : 'POST', admin = false) {
-  const r = await fetch(new URL(path, base), { method, headers: { ...(body === undefined ? {} : {'Content-Type':'application/json'}), ...(admin ? {Authorization:'Bearer ' + adminToken} : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
+async function http(path, body, method = body === undefined ? 'GET' : 'POST', token) {
+  const r = await fetch(new URL(path, base), { method, headers: { ...(body === undefined ? {} : {'Content-Type':'application/json'}), ...(token ? {Authorization:'Bearer ' + token} : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
   const j = await r.json()
   return { status: r.status, j }
 }
@@ -22,7 +22,7 @@ function account(userType, extras = {}) {
 }
 const register = body => http('/api/auth/register', body)
 const ref = ({id,version,revisionId}) => ({id,version,revisionId})
-const publish = (type, payload) => http('/api/admin/legal/' + type, payload, 'PUT', true)
+const publish = (type, payload) => http('/api/admin/legal/' + type, payload, 'PUT', adminToken)
 async function read(type) { const r = await http('/api/legal/' + type); assert.equal(r.status, 200); return r.j.data.document }
 const staleOrInvalidLeavesNoUser = async (body, status, code) => {
   const r = await register(body)
@@ -55,7 +55,8 @@ try {
   await staleOrInvalidLeavesNoUser(account('buyer',{registrationConsent:consent}),409,'REGISTRATION_POLICIES_CHANGED')
   console.log('PASS: a changed Bengali text alone with the original ID and version requires new review.')
   const reviewed = {...consent,terms:ref(changed),privacy:ref(await read('privacy_policy'))}
-  const buyer = await register(account('buyer',{registrationConsent:reviewed})), supplier = await register(account('supplier',{registrationConsent:{...reviewed,uiLanguage:'en'}}))
+  const buyerRequest = account('buyer',{registrationConsent:reviewed})
+  const buyer = await register(buyerRequest), supplier = await register(account('supplier',{registrationConsent:{...reviewed,uiLanguage:'en'}}))
   for (const [r, language] of [[buyer,'bn-BD'],[supplier,'en']]) {
     assert.equal(r.status,201)
     const received = r.j.registrationConsent, saved = await db.registrationPolicyReceipts.findUniqueOrThrow({where:{userId:r.j.user.id},include:{terms:true,privacy:true}})
@@ -65,10 +66,26 @@ try {
   assert.equal(await db.acknowledgedPolicyRevisions.count(),2)
   assert.equal(await db.buyerProfiles.count(),1); assert.equal(await db.supplierProfiles.count(),1)
   console.log('PASS: ordinary buyer and supplier got separate, stored receipts for the same two revisions; interface language did not invent a translation.')
-  assert.equal((await http('/api/admin/legal/terms_of_service',undefined,'DELETE',true)).status,200)
+  assert.equal((await http('/api/admin/legal/terms_of_service',undefined,'DELETE',adminToken)).status,200)
   assert.equal((await publish('privacy_policy',{...privacy,contentEn:'Later privacy fixture'})).status,200)
   const historic = await db.registrationPolicyReceipts.findUniqueOrThrow({where:{id:buyer.j.registrationConsent.id},include:{terms:true,privacy:true}})
   assert.equal(JSON.parse(historic.terms.snapshot).contentBn,'নমুনা খ')
   assert.equal(JSON.parse(historic.privacy.snapshot).contentEn,privacy.contentEn)
   console.log('PASS: editing/deleting live documents leaves both accepted texts and the original receipt intact.')
+  // Discard the original session/receipt just as a client with an interrupted
+  // POST would, then sign in normally; never resubmit the mutation.
+  const signedIn = await http('/api/auth/login',{email:buyerRequest.email,password:buyerRequest.password})
+  assert.equal(signedIn.status,200)
+  const mine = async (token, part='') => http('/api/profile/registration-consent'+part,undefined,'GET',token)
+  const recovered = await mine(signedIn.j.token)
+  assert.equal(recovered.status,200); assert.deepEqual(recovered.j.data,{registrationConsent:buyer.j.registrationConsent})
+  const source = await mine(signedIn.j.token,'?document=terms'), originalPrivacy = await mine(signedIn.j.token,'?document=privacy')
+  assert.equal(source.status,200); assert.equal(source.j.data.document.contentBn,'নমুনা খ'); assert.equal(source.j.data.document.revisionId,reviewed.terms.revisionId)
+  assert.equal(originalPrivacy.status,200); assert.equal(originalPrivacy.j.data.document.contentEn,privacy.contentEn); assert.equal(originalPrivacy.j.data.document.contentBn,null)
+  const sellerCopy = await mine(supplier.j.token), legacyCopy = await mine(adminToken)
+  assert.equal(sellerCopy.status,200); assert.deepEqual(sellerCopy.j.data.registrationConsent,supplier.j.registrationConsent)
+  assert.equal(legacyCopy.status,200); assert.deepEqual(legacyCopy.j.data,{registrationConsent:null})
+  assert.equal((await mine(adminToken,'?document=terms')).status,404)
+  assert.equal(await db.registrationPolicyReceipts.count(),2)
+  console.log('PASS: fresh login recovers the buyer’s original receipt and both accepted texts without a second registration; supplier gets its own receipt, legacy stays unrecorded.')
 } finally { await db.$disconnect() }
