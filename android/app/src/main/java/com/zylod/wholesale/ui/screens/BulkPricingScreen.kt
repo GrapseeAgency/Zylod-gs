@@ -190,7 +190,7 @@ internal class QuantityPricingViewModel(private val context:Context):ViewModel()
                                         Text(zText("পণ্যের মোট","Merchandise total")+" · "+amount(q.lineTotal!!),fontSize=20.sp,fontWeight=FontWeight.Bold)
                                         Text(when(q.priceSource){"variant_override"->zText("ভ্যারিয়েন্টের নিজস্ব মূল্য","Variant-specific price");"tier"->zText("প্রযোজ্য পরিমাণ স্তর","Applicable quantity tier");else->zText("তালিকাভুক্ত মূল মূল্য","Base listing price")})
                                         Text(zText("কার্টে মেশানো, ছাড় ও পরিবহন খরচের আগে। স্টক সংরক্ষিত নয়।","Before cart merges, discounts and freight. Stock is not reserved."))
-                                        OutlinedButton({openPage("product-detail","productId="+Uri.encode(id)+(q.variantId?.let{"&variantId="+Uri.encode(it)}?:""))},Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(zText("পণ্যে যান ও পরিমাণ আবার নিশ্চিত করুন","Open product and confirm quantity again"))}
+                                        OutlinedButton({openPage("bulk-order-form","productId="+Uri.encode(id)+(q.variantId?.let{"&variantId="+Uri.encode(it)}?:"")+"&quantity="+Uri.encode(exactQuantityText(q.quantity)))},Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(zText("বাল্ক অর্ডারে পরিমাণ পুনরায় যাচাই","Review quantity in bulk order"))}
                                     }else Text(when(q.issue){
                                         "variant_required"->zText("ভ্যারিয়েন্ট বাছুন","Choose variant")
                                         "below_current_moq"->zText("ন্যূনতম অর্ডারের চেয়ে কম","Below current minimum")

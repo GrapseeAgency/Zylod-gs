@@ -5,6 +5,13 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zylod.wholesale.data.api.ApiClient
+import com.zylod.wholesale.data.api.OrderDetailApi
+import com.zylod.wholesale.data.api.ProfileApi
+import com.zylod.wholesale.data.api.ProfileMeDto
+import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.zylod.wholesale.data.api.OrderDetailOrder
 import com.zylod.wholesale.data.api.OrderDetailPaymentSubmitPayload
 import com.zylod.wholesale.data.api.OrderDetailReceipt
@@ -50,6 +57,21 @@ import java.util.Locale
  *    exact entered amount and reconcile the recorded row on the owned order.
  *    Never initiate a payment merely because the buyer opened a form.
  */
+internal fun exactBuyerOrderRead(profile:ProfileMeDto?,requestedId:String,order:OrderDetailOrder?):OrderDetailOrder? =
+    order?.takeIf{profile!=null&&profile.userType=="buyer"&&profile.accountStatus=="active"&&profile.id.isNotBlank()&&
+        requestedId.isNotBlank()&&it.id==requestedId&&it.buyerId==profile.id}
+
+internal fun canonicalOrderDetailStatus(input:List<String?>):String {
+    val states=input.map{it?.lowercase(Locale.ROOT) ?: "pending"}
+    if(states.isEmpty())return "pending"
+    for(final in listOf("delivered","cancelled","returned")) if(states.all{it==final})return final
+    if(states.any{it in listOf("cancelled","returned","delivered")})return "partial"
+    if(states.any{it=="shipped"})return "shipped"
+    if(states.all{it=="packed"})return "packed"
+    if(states.any{it in listOf("confirmed","packed")})return "confirmed"
+    return "pending"
+}
+
 data class OrderDetailUiState(
     /** Resolving / fetching the order (skeleton while empty). */
     val loading: Boolean = true,
@@ -107,6 +129,34 @@ class OrderDetailViewModel(
     private var baseUrl: String? = null
     private var loadJob: Job? = null
     private var lastQuery: String = ""
+    private var readToken: String? = null
+    private var readBuyer: String? = null
+    private var readOrigin: String? = null
+    private var readGeneration = 0
+    private var receiptJob: Job? = null
+
+    private fun scopedApi(base:String,token:String):Retrofit {
+        val client=OkHttpClient.Builder().addInterceptor{chain->chain.proceed(chain.request().newBuilder().header("Authorization","Bearer "+token).build())}.build()
+        return Retrofit.Builder().baseUrl(base.trimEnd('/')+"/").client(client).addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType())).build()
+    }
+    fun readOwnerCurrent():Boolean {
+        val order=_state.value.order?:return false
+        val token=readToken?:return false
+        val buyer=readBuyer?:return false
+        val base=readOrigin?:return false
+        val cachedBuyer=parseBuyerId(SessionManager.userJson())
+        return SessionManager.token()==token && (cachedBuyer==null||cachedBuyer==buyer) &&
+            ServerConfig.cached(appContext)?.trimEnd('/')==base && order.id==_state.value.orderId && order.buyerId==buyer
+    }
+    private fun clearRead(keepId:Boolean=true) {
+        readGeneration++;loadJob?.cancel();receiptJob?.cancel();readToken=null;readBuyer=null;readOrigin=null;baseUrl=null
+        val id=_state.value.orderId.takeIf{keepId}.orEmpty()
+        _state.value=OrderDetailUiState(loading=false,hasOrderId=id.isNotBlank(),orderId=id,needsAuth=id.isNotBlank())
+    }
+    fun checkReadOwner() {
+        if(_state.value.order!=null&&!readOwnerCurrent()){clearRead();return}
+        if(readToken!=null&&SessionManager.token()!=readToken)clearRead()
+    }
 
     init {
         // 401→refresh→logout chain: a dropped session moves the screen to
@@ -114,7 +164,7 @@ class OrderDetailViewModel(
         viewModelScope.launch {
             SessionManager.expiredTick.collect {
                 if (SessionManager.token() == null) {
-                    _state.value = _state.value.copy(loading = false, needsAuth = true)
+                    clearRead()
                 }
             }
         }
@@ -124,7 +174,8 @@ class OrderDetailViewModel(
 
     /** Called by the screen on first composition AND on every new query. */
     fun start(query: String?) {
-        if (lastQuery == query && _state.value.order != null) return
+        if (lastQuery == query && _state.value.order != null && readOwnerCurrent()) return
+        clearRead(false)
         lastQuery = query ?: ""
         val orderId = orderIdFromQuery(query)
         if (orderId == null) {
@@ -143,50 +194,38 @@ class OrderDetailViewModel(
     }
 
     private fun fetchOrder() {
-        loadJob?.cancel()
-        loadJob = viewModelScope.launch {
+        loadJob?.cancel();receiptJob?.cancel()
+        val id=_state.value.orderId
+        val token=SessionManager.token()
+        val attempt=++readGeneration
+        readToken=token;readBuyer=null;readOrigin=null
+        _state.update{it.copy(order=null,receipt=null,receiptOpen=false,receiptLoading=false,receiptError="")}
+        if(token==null){_state.update{it.copy(loading=false,needsAuth=true)};return}
+        loadJob=viewModelScope.launch {
             try {
-                if (SessionManager.token() == null) {
-                    _state.update { it.copy(loading = false, needsAuth = true) }
-                    return@launch
+                val base=ServerConfig.resolve(appContext).trimEnd('/')
+                val api=scopedApi(base,token)
+                val meResponse=api.create(ProfileApi::class.java).me()
+                val profile=meResponse.body()?.takeIf{meResponse.isSuccessful&&it.success}?.data
+                if(attempt!=readGeneration||SessionManager.token()!=token)return@launch
+                if(profile==null||profile.userType!="buyer"||profile.accountStatus!="active"||profile.id.isBlank()){
+                    _state.update{it.copy(loading=false,needsAuth=true,order=null)};return@launch
                 }
-                val base = resolveBase()
-                val response = ApiClient.orderDetailApi(base).order(_state.value.orderId)
-                val code = response.code()
-                if (code == 401) {
-                    val message = parseOrderDetailError(response.errorBody()?.string())
-                        ?: "Authentication required"
-                    Log.w(TAG, "order 401: $message")
-                    _state.update { it.copy(loading = false, needsAuth = true) }
-                    return@launch
+                val response=api.create(OrderDetailApi::class.java).order(id)
+                if(attempt!=readGeneration||SessionManager.token()!=token)return@launch
+                val code=response.code()
+                if(code==401){_state.update{it.copy(loading=false,needsAuth=true,order=null)};return@launch}
+                if(code==404||code==403){_state.update{it.copy(loading=false,notFound=true,order=null)};return@launch}
+                val body=response.body()?.takeIf{response.isSuccessful&&it.success}?.data
+                val exact=exactBuyerOrderRead(profile,id,body)
+                val cachedBuyer=parseBuyerId(SessionManager.userJson())
+                if(exact==null||(cachedBuyer!=null&&cachedBuyer!=profile.id)||ServerConfig.cached(appContext)?.trimEnd('/')!=base){
+                    _state.update{it.copy(loading=false,error="Could not verify this order for the current buyer. Refresh and try again.",order=null)};return@launch
                 }
-                if (code == 404) {
-                    Log.i(TAG, "order 404 — not-found state")
-                    _state.update { it.copy(loading = false, notFound = true) }
-                    return@launch
-                }
-                val body = response.body()
-                if (!response.isSuccessful || body?.success != true || body.data == null) {
-                    val message = parseOrderDetailError(response.errorBody()?.string())
-                        ?: "Could not load this order (HTTP ${code})."
-                    Log.w(TAG, "order fetch failed http=$code: $message")
-                    _state.update { it.copy(loading = false, error = message) }
-                    return@launch
-                }
-                Log.i(TAG, "order loaded id=${body.data.id} subOrders=${body.data.subOrders.size}")
-                _state.update {
-                    it.copy(loading = false, error = "", notFound = false, order = body.data)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "order fetch network error", e)
-                _state.update {
-                    it.copy(
-                        loading = false,
-                        error = "Network error while loading this order. Check your connection and retry.",
-                    )
-                }
+                readBuyer=profile.id;readOrigin=base;baseUrl=base
+                _state.update{it.copy(loading=false,error="",notFound=false,needsAuth=false,order=exact)}
+            }catch(e:CancellationException){throw e}catch(_:Exception){
+                if(attempt==readGeneration&&SessionManager.token()==token)_state.update{it.copy(loading=false,error="Could not load this order. Check your connection and retry.",order=null)}
             }
         }
     }
@@ -197,14 +236,7 @@ class OrderDetailViewModel(
     /* ─── derived money/status mirrors (web verbatim) ─── */
 
     /** Pure deriveStatus mirror — real sub-order statuses only. */
-    fun deriveStatus(order: OrderDetailOrder): String {
-        val statuses = order.subOrders.map { (it.status ?: "pending").lowercase(Locale.US) }
-        if (statuses.isEmpty()) return "processing"
-        if (statuses.all { it == "delivered" }) return "delivered"
-        if (statuses.any { it == "cancelled" }) return "cancelled"
-        if (statuses.any { it == "shipped" }) return "shipped"
-        return "processing"
-    }
+    fun deriveStatus(order: OrderDetailOrder): String = canonicalOrderDetailStatus(order.subOrders.map { it.status })
 
     fun verifiedPaid(order: OrderDetailOrder): Double =
         order.payments.filter { it.status == "success" }.sumOf { it.amount }
@@ -382,39 +414,29 @@ class OrderDetailViewModel(
     /* ─── receipt (Task 128-c) ─── */
 
     fun openReceipt() {
-        val snapshot = _state.value
-        val order = snapshot.order ?: return
-        if (snapshot.receiptOpen) return
-        _state.update { it.copy(receiptOpen = true, receiptError = "", receipt = null, receiptLoading = true) }
-        viewModelScope.launch {
-            try {
-                val base = resolveBase()
-                val response = ApiClient.orderDetailApi(base).receipt(order.id)
-                if (!response.isSuccessful) {
-                    val message = parseOrderDetailError(response.errorBody()?.string())
-                        ?: "Could not load the receipt (HTTP ${response.code()})."
-                    Log.w(TAG, "receipt failed http=${response.code()}: $message")
-                    _state.update { it.copy(receiptLoading = false, receiptError = message) }
-                    return@launch
+        val snapshot=_state.value
+        val order=snapshot.order?:return
+        val token=readToken?:return
+        val origin=readOrigin?:return
+        if(snapshot.receiptOpen||!readOwnerCurrent())return
+        val attempt=readGeneration
+        _state.update{it.copy(receiptOpen=true,receiptError="",receipt=null,receiptLoading=true)}
+        receiptJob?.cancel()
+        receiptJob=viewModelScope.launch{
+            try{
+                val response=scopedApi(origin,token).create(OrderDetailApi::class.java).receipt(order.id)
+                if(attempt!=readGeneration||!readOwnerCurrent()||!_state.value.receiptOpen)return@launch
+                val receipt=response.body()?.takeIf{response.isSuccessful&&it.success}?.data?.takeIf{
+                    it.id==order.id&&(order.orderNumber.isNullOrBlank()||it.orderNumber==order.orderNumber)
                 }
-                val data = response.body()?.data
-                if (data == null) {
-                    _state.update { it.copy(receiptLoading = false, receiptError = "Receipt response was malformed — try again.") }
-                    return@launch
-                }
-                _state.update { it.copy(receiptLoading = false, receipt = data, receiptError = "") }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "receipt network error", e)
-                _state.update {
-                    it.copy(receiptLoading = false, receiptError = "Network error while loading the receipt. Check your connection and retry.")
-                }
-            }
+                if(receipt==null){_state.update{it.copy(receiptLoading=false,receiptError="Could not verify the exact order receipt. Try again.",receipt=null)};return@launch}
+                _state.update{it.copy(receiptLoading=false,receipt=receipt,receiptError="")}
+            }catch(e:CancellationException){throw e}catch(_:Exception){if(attempt==readGeneration&&readOwnerCurrent()&&_state.value.receiptOpen)_state.update{it.copy(receiptLoading=false,receiptError="Could not load the receipt. Try again.",receipt=null)}}
         }
     }
 
     fun dismissReceipt() {
+        receiptJob?.cancel()
         _state.update { it.copy(receiptOpen = false, receipt = null, receiptError = "") }
     }
 

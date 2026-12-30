@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actual Android navigation and public disposable catalog; no account or money operations."""
-import importlib.util, os, pathlib, re, subprocess, time, struct, json
+import importlib.util, os, pathlib, re, subprocess, time, struct, json, shlex
 from urllib.request import urlopen
 spec=importlib.util.spec_from_file_location("native_helpers", pathlib.Path(__file__).with_name("design-auth-native.py"))
 h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
@@ -16,7 +16,26 @@ def screenshot(name):
     assert data[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",data[16:24])==(W,H), "wrong physical viewport"
     (OUT/(V+"-"+name+".png")).write_bytes(data)
 def route(name):
-    result=h.adb("shell","am","start","-W","-n",h.ACTIVITY,"-a","android.intent.action.VIEW","-d","zylod://"+name).decode()
+    # The application intentionally drains ordinary links only on ready Home
+    # or Cart. Begin each independent route from actual Home, rather than
+    # issuing links while the prior screen or onboarding is still visible.
+    nodes=h.tree()
+    if not any(h.rid(n)=="zylod-home" for n in nodes):
+        home=next((n for n in nodes if h.rid(n)=="tab-home"),None)
+        if home is not None: h.tap(home)
+        else:
+            for _ in range(4):
+                h.adb("shell","input","keyevent",4)
+                nodes=h.tree()
+                if any(h.rid(n)=="zylod-home" for n in nodes):break
+                home=next((n for n in nodes if h.rid(n)=="tab-home"),None)
+                if home is not None:h.tap(home);break
+    h.by_id("zylod-home")
+    # Quote the complete URI for the Android shell; query separators remain
+    # parameters, not shell command operators.
+    command="am start -W -n "+shlex.quote(h.ACTIVITY)+" -a android.intent.action.VIEW -d "+shlex.quote("zylod://"+name)
+    result=h.adb("shell",command).decode()
+    print("Route "+name+": "+result.strip(),flush=True)
     assert "Error:" not in result
 def reveal(pred,label): return h.reveal(pred,label,W,H)
 def revealid(name):return reveal(lambda n:h.rid(n)==name,name)
@@ -64,6 +83,7 @@ def main():
     h.adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk")
     h.adb("shell","am","start","-W","-n",h.ACTIVITY)
     consume_welcome()
+    h.by_id("zylod-home")
     route("explore")
     h.by_id("discovery-explore")
     revealtext("নতুন সরবরাহকারী")
@@ -210,5 +230,10 @@ if __name__=="__main__":
         try:
             h.tree()
             (OUT/(V+"-failure.xml")).write_bytes(h.adb("exec-out","cat","/sdcard/zylod-design-ui.xml"))
+        except Exception:pass
+        try:
+            # Only the fixture app’s routing messages, no raw global log.
+            log=h.adb("logcat","-d","-s","ZylodDeepLink:I","*:S").decode(errors="replace")
+            (OUT/(V+"-route.log")).write_text("\n".join(line for line in log.splitlines() if "link HELD" in line or "drained pageId" in line or "navigate WEB" in line))
         except Exception:pass
         raise

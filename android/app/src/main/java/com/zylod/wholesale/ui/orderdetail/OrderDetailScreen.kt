@@ -123,9 +123,13 @@ fun OrderDetailScreen(
     val vm: OrderDetailViewModel = viewModel(key = "order-detail") {
         OrderDetailViewModel(context.applicationContext)
     }
-    val state by vm.state.collectAsStateWithLifecycle()
+    val rawState by vm.state.collectAsStateWithLifecycle()
+    val state=if(rawState.order!=null&&!vm.readOwnerCurrent())rawState.copy(order=null,receipt=null,receiptOpen=false,payDialogOpen=false,cancelDialogOpen=false,needsAuth=true)else rawState
 
-    LaunchedEffect(query) { vm.start(query) }
+    LaunchedEffect(query) {
+        vm.start(query)
+        while(true){vm.checkReadOwner();kotlinx.coroutines.delay(250)}
+    }
     // Success banners self-clear like the web toasts they mirror.
     LaunchedEffect(state.payNotice, state.cancelNotice) {
         if (state.payNotice.isNotEmpty() || state.cancelNotice.isNotEmpty()) {
@@ -373,7 +377,7 @@ private fun OrderDetailStatusCard(
         .filter { it.isNotBlank() }
         .minOrNull()
     val hasPendingVerification = order.payments.any { it.isSubmittedProof() }
-    val paymentStatusLabel = (order.paymentStatus ?: "unpaid").uppercase(Locale.US)
+    val paymentStatusLabel = order.paymentStatus?.takeIf(String::isNotBlank)?.uppercase(Locale.US) ?: zText("পেমেন্টের অবস্থা অজানা","Payment status unknown")
 
     OrderDetailCard {
         Row(verticalAlignment = Alignment.Top) {
@@ -1192,6 +1196,9 @@ private fun OrderDetailShippingCard(order: OrderDetailOrder) {
         val addr = order.shippingAddress
         if (addr != null) {
             Column(Modifier.padding(start = 20.dp)) {
+                Text(if(addr.fromSnapshot)zText("অর্ডারের সময় নথিভুক্ত ঠিকানা","Order-time recorded address")
+                    else zText("বর্তমান ঠিকানার রেফারেন্স; অর্ডারের সময়কার ঠিকানা নিশ্চিত নয়","Current address-book reference; original order address not confirmed"),
+                    fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!addr.label.isNullOrBlank()) {
                     Text(addr.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 }
@@ -1222,7 +1229,7 @@ private fun OrderDetailShippingCard(order: OrderDetailOrder) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.CreditCard, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Billed To", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text(zText("বর্তমান ক্রেতার অ্যাকাউন্ট","Current buyer account"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         }
         Spacer(Modifier.height(6.dp))
         Column(Modifier.padding(start = 20.dp)) {
@@ -1232,9 +1239,9 @@ private fun OrderDetailShippingCard(order: OrderDetailOrder) {
             if (email != null) {
                 Text(email, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val statusLabel = (order.paymentStatus ?: "unpaid").lowercase(Locale.US)
+            val statusLabel = order.paymentStatus?.lowercase(Locale.US) ?: zText("অজানা","unknown")
             Text(
-                "Payment status: $statusLabel" + if (order.paymentStatus != "paid") " — verified payment required before shipment" else "",
+                zText("নথিভুক্ত পেমেন্ট অবস্থা: ","Recorded payment status: ") + statusLabel,
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
