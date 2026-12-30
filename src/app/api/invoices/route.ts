@@ -12,9 +12,14 @@ export async function GET(request: NextRequest) {
   try {
     const user = auth.user
     const params = request.nextUrl.searchParams
-    const sellerOnly = params.get('scope') === 'supplier'
+    const scope = params.get('scope')
+    const sellerOnly = scope === 'supplier'
+    // The general management page is the user's procurement book. A
+    // wholesaler can buy as well as sell; do not substitute its sales there.
+    // Keep the established operator view and the unscoped legacy API.
+    const management = scope === 'management'
     if (sellerOnly && user.userType !== 'supplier') return NextResponse.json({error:'Supplier account required'}, {status:403})
-    const seller = user.userType === 'supplier' ? await db.supplierProfiles.findUnique({where:{userId:user.id},select:{id:true}}) : null
+    const seller = !management && user.userType === 'supplier' ? await db.supplierProfiles.findUnique({where:{userId:user.id},select:{id:true}}) : null
     if (sellerOnly && !seller) return NextResponse.json({error:'Supplier profile required'}, {status:403})
     const where: Prisma.ordersWhereInput = seller ? {subOrders:{some:{supplierId:seller.id}}} : user.userType === 'admin' ? {} : {buyerId:user.id}
     const period = params.get('period')

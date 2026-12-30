@@ -45,7 +45,7 @@ interface MushakDoc extends StatementFunds {
 
 export function InvoiceManagementPage() {
   const { goBack, navigate } = useNavigationStore()
-  const { token, isAuthenticated } = useAuthStore()
+  const { token, isAuthenticated, user } = useAuthStore()
 
   const [filter, setFilter] = useState('all')
   const archive=useStatementArchive(filter)
@@ -119,7 +119,7 @@ export function InvoiceManagementPage() {
             <div>
               <h1 className="text-base md:text-lg font-black">Order Statements</h1>
               <p className="text-xs text-slate-600 dark:text-neutral-300">
-                Actual order charges; statutory VAT documents are not issued here.
+                {user?.userType==='supplier'?'Your purchases, not your seller shipments. ':''}Actual order charges; statutory VAT documents are not issued here.
               </p>
             </div>
           </div>
@@ -167,7 +167,7 @@ export function InvoiceManagementPage() {
               <div className="space-y-3 md:hidden">
                 {invoices.map((inv) => (
                   <div
-                    key={inv.id}
+                    key={inv.id} data-statement-order={inv.id}
                     className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3 relative"
                   >
                     <div className="flex items-start justify-between">
@@ -229,7 +229,7 @@ export function InvoiceManagementPage() {
                   </thead>
                   <tbody>
                     {invoices.map((inv) => (
-                      <tr key={inv.id} className="hover:bg-red-50/30">
+                      <tr key={inv.id} data-statement-order={inv.id} className="hover:bg-red-50/30">
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-black text-slate-900 dark:text-neutral-100">{inv.invoiceNumber}</span>

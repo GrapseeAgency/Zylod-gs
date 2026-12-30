@@ -86,19 +86,25 @@ class CommercialStatementFlowDeviceTest{
     }
     private fun chooser()=ui.rootInActiveWindow?.packageName?.toString().orEmpty()
     private fun filePicker()=chooser().let{it=="com.android.documentsui" || it=="com.google.android.documentsui"}
-    @Test fun archiveFilterRecordReceiptsAndActualChosenPdf(){
+    private fun signInFixture(address:String){
         assertEquals(listOf("http://127.0.0.1:3000"),BuildConfig.SERVER_ENDPOINTS.toList())
         val con=URL("http://127.0.0.1:3000/api/auth/login").openConnection() as HttpURLConnection
         try{
             con.requestMethod="POST";con.doOutput=true;con.connectTimeout=5000;con.readTimeout=5000
             con.setRequestProperty("Content-Type","application/json")
-            val payload=JSONObject().put("email","statement-buyer@example.invalid").put("password","DisposableStatementOnly-9!")
+            val payload=JSONObject().put("email",address).put("password","DisposableStatementOnly-9!")
             con.outputStream.use{it.write(payload.toString().toByteArray(Charsets.UTF_8))}
             assertEquals(200,con.responseCode)
             val login=JSONObject(con.inputStream.bufferedReader().use{it.readText()})
             assertTrue(login.getBoolean("success"));SessionManager.setSession(login.getString("token"),login.getJSONObject("user").toString())
         }finally{con.disconnect()}
         markOnboardingSeen(ctx)
+    }
+    private fun pageIntent(id:String)=Intent(ctx,NativeMainActivity::class.java).setAction(Intent.ACTION_VIEW)
+        .setData(Uri.parse("https://zylod.com/?page="+id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    @Test fun archiveFilterRecordReceiptsAndActualChosenPdf(){
+        signInFixture("statement-buyer@example.invalid")
         val intent=Intent(ctx,NativeMainActivity::class.java).setAction(Intent.ACTION_VIEW)
             .setData(Uri.parse("https://zylod.com/?page=invoice-management")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ActivityScenario.launch<NativeMainActivity>(intent).use{
@@ -149,6 +155,21 @@ class CommercialStatementFlowDeviceTest{
         ActivityScenario.launch<NativeMainActivity>(missing).use{
             shows("ডাউনলোড ব্যর্থ");shows("অর্ডারটি পাওয়া যায়নি।");capture("070-02-failure")
             assertTrue(nodes("পিডিএফ সংরক্ষণ").isEmpty())
+        }
+        signInFixture("statement-supplier@example.invalid")
+        ActivityScenario.launch<NativeMainActivity>(pageIntent("invoice-management")).use{
+            shows("INV-QA-046");shows("INV-BUY-OTHER");assertTrue(nodes("INV-QA-045").isEmpty())
+            capture("118-wholesaler-purchases")
+            click("INV-BUY-OTHER");click("ইনভয়েস দেখুন")
+            shows("৳২৫.০০");scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ")
+            shows("goods-B");shows("BUY-OTHER")
+        }
+        ActivityScenario.launch<NativeMainActivity>(pageIntent("seller-tax-invoices")).use{
+            shows("INV-QA-045-SUP");click("INV-QA-046-SUP");click("ইনভয়েস দেখুন")
+            shows("৳১২.২৫");scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ")
+            shows("goods-A");scrollTo("রসিদের পেমেন্ট অবস্থা");click("রসিদের পেমেন্ট অবস্থা")
+            scrollTo("আপনার এসক্রো থেকে ছাড়া");assertTrue(nodes("সফল প্রাপ্তি").isEmpty())
+            capture("118-wholesaler-sale")
         }
     }
 }

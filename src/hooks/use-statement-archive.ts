@@ -24,7 +24,7 @@ export function useStatementArchive(filter:string,sellerOnly=false) {
     const seq=++sequence.current
     setResult(old=>({key,rows:position && old?.key===key?old.rows:[],next:position,loading:true,failed:false,status:0}))
     const params=new URLSearchParams({status:filter,limit:'20'})
-    if (sellerOnly) params.set('scope','supplier')
+    params.set('scope',sellerOnly?'supplier':'management')
     if (position) {params.set('cursor',position.id);params.set('before',position.before)}
     try {
       const r=await fetch('/api/invoices?'+params.toString(),{credentials:'include',headers:token?{Authorization:'Bearer '+token}:{},signal:abort.signal})

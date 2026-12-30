@@ -23,7 +23,7 @@ adb shell am instrument -w -r -e class com.zylod.wholesale.ui.finance.Commercial
 grep -Eq 'OK \(1 test\)' "$out/statement-pdf-verdict.txt"
 labels=(118-archive 118-01-filter 118-02-record 069-receipt 069-01-payment 069-02-privacy
         056-invoice 056-01-details 056-02-share-review 056-reconciliation
-        070-download 070-01-preview 070-02-failure 070-saved)
+        070-download 070-01-preview 070-02-failure 070-saved 118-wholesaler-purchases 118-wholesaler-sale)
 for h in 1920 2400; do
   adb shell wm size "1080x$h"
   adb shell wm density 420

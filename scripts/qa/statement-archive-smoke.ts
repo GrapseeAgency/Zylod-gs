@@ -46,6 +46,13 @@ try{
     ]}}})
     await db.$transaction(tx=>snapshotOrderFinancials(tx,order.id))
   }
+  // This wholesaler procures another supplier’s 1.25 kg as a buyer; its
+  // existing 46 seller shipments and one self-purchase cannot stand in for it.
+  const ownPurchase=await db.orders.create({data:{id:'QA-BUY-OTHER',orderNumber:'BUY-OTHER',buyerId:s.user.id,
+    totalAmount:25,paymentStatus:'unpaid',createdAt:date,placedAt:date,subOrders:{create:{
+      supplierId:t.profile.id,subtotal:25,items:{create:{productId:b.id,quantity:1.25,unitPrice:20,totalPrice:25}}
+    }}}})
+  await db.$transaction(tx=>snapshotOrderFinancials(tx,ownPurchase.id))
   // Rename and repack the actual synthetic catalog after snapshots exist.
   await db.products.update({where:{id:a.id},data:{name:'Current renamed goods',sku:'CAT-TODAY',bundleSize:24}})
   await db.productVariants.update({where:{id:option.id},data:{variantValue:'Current blue',sku:'OPT-TODAY'}})
@@ -66,6 +73,15 @@ try{
   assert.equal((await read(src+'&period=last30&status=partial')).data.length,0)
   assert.equal((await read(src+'&period=unknown')).status,400)
   console.log('PASS: 30 Dhaka calendar days include exact midnight, exclude its preceding millisecond, combine with payment filter.')
+  const purchases=await read('/api/invoices?scope=management&limit=20')
+  assert.deepEqual(purchases.data.map((x:any)=>x.id),[label(46),'QA-BUY-OTHER'])
+  assert(purchases.data.every((x:any)=>x.documentType==='order_statement'))
+  assert.equal(purchases.data[1].grandTotal,25);assert.equal(purchases.data[1].items.length,1)
+  assert.equal((await read(src+'&limit=40')).data.some((x:any)=>x.id==='QA-BUY-OTHER'),false)
+  const admin=await db.users.create({data:{id:'statement-admin',userType:'admin',authProvider:'email'}})
+  const operator=await read('/api/invoices?scope=management&limit=40',await createSession(admin.id))
+  assert.equal(operator.data.length,40);assert(operator.data.every((x:any)=>x.documentType==='order_statement'))
+  console.log('PASS: same wholesale account has only its two purchases in the management book, separate supplier shipments, and the authorized operator keeps its previous function.')
   const legacyList=await read('/api/invoices',buyerToken)
   assert.equal(legacyList.data.length,40)
   const page1=await read(src+'&limit=20')

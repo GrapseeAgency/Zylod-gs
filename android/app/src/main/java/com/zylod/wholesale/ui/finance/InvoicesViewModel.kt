@@ -50,7 +50,7 @@ internal class InvoicesViewModel(private val context:Context,val supplier:Boolea
                 val append=requestedAppend && same
                 val cursor=s.next.takeIf{append}
                 mutable.value=s.copy(loading=true,error=null)
-                val res=ApiClient.financeApi(base).statementArchive(s.status,if(supplier)"supplier" else null,20,cursor?.nextCursor,cursor?.nextBefore,if(s.recent)"last30" else null)
+                val res=ApiClient.financeApi(base).statementArchive(s.status,if(supplier)"supplier" else "management",20,cursor?.nextCursor,cursor?.nextBefore,if(s.recent)"last30" else null)
                 if(SessionManager.token()!=token || ServerConfig.cached(context)?.let{it!=base}==true){enter();return@launch}
                 val page=if(res.isSuccessful)res.body()?.let{archivePage(if(append)s.rows else emptyList(),it,supplier)} else null
                 mutable.value=when{
