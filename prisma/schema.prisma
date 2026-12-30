@@ -12,6 +12,7 @@ datasource db {
 // ============================================================
 
 model users {
+  dmcaFilingReceipts dmcaFilingReceipts[]
   id                 String    @id @default(cuid())
   // userType: buyer | supplier | admin | driver
   userType           String
@@ -2704,6 +2705,8 @@ model legalDocuments {
 // Deduplicated, immutable copies of the revisions actually acknowledged.
 // No FK to the mutable publication: subsequent edits/deletions do not rewrite a receipt.
 model acknowledgedPolicyRevisions {
+  dmcaPolicyReceipts dmcaFilingReceipts[] @relation("DmcaPolicy")
+  dmcaDeclarationReceipts dmcaFilingReceipts[] @relation("DmcaDeclaration")
   revisionId String @id
   snapshot   String
   termsReceipts registrationPolicyReceipts[] @relation("RegistrationTerms")
@@ -2758,6 +2761,7 @@ model cookieConsents {
 }
 
 model dmcaReports {
+  filingReceipt dmcaFilingReceipts?
   id                String    @id @default(cuid())
   // status: pending | under_review | resolved | dismissed
   status            String    @default("pending")
@@ -3270,4 +3274,22 @@ model refundFundingAllocations {
   @@unique([refundId, supplierId])
   @@index([orderId, supplierId])
   @@index([returnRequestId])
+}
+
+// Only newly signed, revision-bound filings have a receipt. Older guest
+// reports remain unchanged. Evidence is never written to public storage.
+model dmcaFilingReceipts {
+  id                    String @id
+  userId                String
+  reportId              String @unique
+  fingerprint           String
+  receiptJson           String
+  policyRevisionId      String
+  declarationRevisionId String
+  evidenceData          Bytes?
+  user                  users @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report                dmcaReports @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  policy                acknowledgedPolicyRevisions @relation("DmcaPolicy", fields: [policyRevisionId], references: [revisionId], onDelete: Restrict)
+  declaration           acknowledgedPolicyRevisions @relation("DmcaDeclaration", fields: [declarationRevisionId], references: [revisionId], onDelete: Restrict)
+  @@index([userId])
 }

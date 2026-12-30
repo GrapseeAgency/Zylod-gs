@@ -8,7 +8,7 @@ import { z } from 'zod'
  * holds the single source of truth for validation and shaping.
  */
 
-/** The nine legal slots the public pages fetch by docType slug. */
+/** Each slot corresponds to a published document or an explicitly reviewed declaration; no default text. */
 export const LEGAL_DOC_TYPES = [
   'terms_of_service',
   'privacy_policy',
@@ -18,6 +18,7 @@ export const LEGAL_DOC_TYPES = [
   'wholesale_terms',
   'cookie_policy',
   'dmca_policy',
+  'dmca_declaration',
   'refund_policy',
 ] as const
 
@@ -32,6 +33,7 @@ export const LEGAL_DOC_LABELS: Record<LegalDocType, string> = {
   wholesale_terms: 'Wholesale Terms',
   cookie_policy: 'Cookie Policy',
   dmca_policy: 'DMCA Policy',
+  dmca_declaration: 'Copyright report declaration',
   refund_policy: 'Refund Policy',
 }
 

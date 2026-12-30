@@ -27,6 +27,7 @@ export async function GET(
       select: {
         id: true,
         status: true,
+        filingReceipt: { select: { reportId:true } },
         complainantName: true,
         complainantEmail: true,
         infringingUrl: true,
@@ -41,10 +42,12 @@ export async function GET(
       return NextResponse.json({ error: 'DMCA report not found' }, { status: 404 })
     }
 
+    const { filingReceipt, ...details } = report
     return NextResponse.json({
       success: true,
       data: {
-        ...report,
+        ...details,
+        filingUrl: filingReceipt ? `/api/legal/dmca/${report.id}/filing` : null,
         ticketRef: dmcaReference(report.id),
         estimatedResponseDays: null,
       },

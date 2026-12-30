@@ -10,7 +10,7 @@ import { LEGAL_DOC_LABELS, LEGAL_DOC_TYPES, shapeAdminLegal } from '@/lib/compan
  * one; nothing could write a row, so every page showed its honest
  * "finalizing" state forever. This is the writer.
  *
- * GET serves ALL nine slots with presence status — the console must be able
+ * GET serves all supported slots with presence status — the console must be able
  * to show which documents are published, which are parked (inactive), and
  * which were never written. House contract: requireUserType 401-first,
  * rate limit, no PII in the payload, audits + admin-room taps on writes.

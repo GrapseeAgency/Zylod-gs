@@ -12,7 +12,7 @@ import { LEGAL_DOC_LABELS, LEGAL_DOC_TYPES, legalDocSchema, shapeAdminLegal } fr
  * docType is @unique, so the write path is an honest UPSERT keyed by the
  * slug: re-editing Terms must keep the SAME row id (no create+delete churn,
  * no audit-history laundering). The docType itself is never a free-text
- * field — only the nine slots the public pages actually fetch exist here;
+ * field — only the supported public document and declaration slots exist here;
  * any other slug is a 400 naming the allowed set (the console cannot mint
  * documents no page will ever serve).
  *
