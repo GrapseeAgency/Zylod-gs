@@ -1,4 +1,15 @@
 export const bnSupplierCatalogMessages:Record<string,string>={
+ "Search inventory by name or SKU":"নাম বা SKU দিয়ে পণ্য খুঁজুন",
+ "Recorded stock":"রেকর্ডকৃত মজুত",
+ "No listings match your search.":"আপনার অনুসন্ধানের সঙ্গে কোনো পণ্য মেলেনি।",
+ "No listings in this state yet.":"এই অবস্থায় কোনো পণ্য তালিকাভুক্ত নেই।",
+ "Matching option codes":"মিলে যাওয়া বিকল্পের কয়েকটি কোড",
+ "Inventory pages":"পণ্য তালিকার পৃষ্ঠাগুলো",
+ "New listings await review before buyers can see them.":"ক্রেতারা দেখার আগে নতুন পণ্যের তালিকা পর্যালোচনা করা হয়।",
+ "Listed base rate":"তালিকায় মূল দর",
+ "Purchasing unit not confirmed":"ক্রয়ের একক নিশ্চিত নয়",
+ "New group pools are paused; existing commitments are unchanged.":"নতুন যৌথ ক্রয় বন্ধ আছে; আগের প্রতিশ্রুতি অপরিবর্তিত।",
+
  "Update Catalog":"ক্যাটালগ হালনাগাদ",
  "Edit product listings":"পণ্যের তালিকা সম্পাদনা করুন",
  "Go to my products":"আমার পণ্য দেখুন",

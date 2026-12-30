@@ -25,7 +25,8 @@ with sync_playwright() as pw:
    c.close();continue
   btn=p.get_by_role('link',name=re.compile('Update Catalog|ক্যাটালগ হালনাগাদ'));btn.focus();p.keyboard.press('Enter')
   expect(p.get_by_role('heading',name='Cotton pack',exact=True)).to_be_visible()
-  expect(p.get_by_role('heading',name='Local cloth 31',exact=True)).to_be_visible()
+  search=p.get_by_role('textbox',name=re.compile('Search inventory by name or SKU|নাম বা SKU দিয়ে পণ্য খুঁজুন'))
+  search.fill('Local cloth 31');expect(p.get_by_role('heading',name='Local cloth 31',exact=True)).to_be_visible()
   assert 'product-listings-manager' in p.url
   cat=c.request.get(base+'/api/products/'+f['first']).json()['data']['categoryId']
   draft='Supplier QA trim '+uuid.uuid4().hex[:8];csv='name,categoryId,unit,moq,basePrice,stockQuantity\n'+draft+','+cat+',kg,2.25,23.75,50'
@@ -37,7 +38,7 @@ with sync_playwright() as pw:
   expect(p.get_by_text('1 of 1 rows created',exact=True)).to_be_visible()
   goto=p.get_by_role('button',name=re.compile('Go to my products|আমার পণ্য'));goto.focus();p.keyboard.press('Enter')
   row=p.get_by_role('heading',name=draft,exact=True);expect(row).to_be_visible()
-  expect(row.locator('..')).to_contain_text('Pending review')
+  expect(row.locator('..')).to_contain_text('যাচাইয়ের অপেক্ষায়' if bn else 'Pending review')
   result=c.request.get(base+'/api/products?supplierId='+s['id']+'&search='+draft).json()
   assert result['pagination']['total']==0
   print('PASS supplier center and confirmed CSV receipt → actual owner inventory and pending listing, not in public catalog',w,'BN' if bn else 'EN',flush=True)
