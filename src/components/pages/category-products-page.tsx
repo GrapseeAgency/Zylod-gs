@@ -304,8 +304,9 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
   const [addingId, setAddingId] = useState<string | null>(null)
 
   const pageParams = _pageParams || storeParams || {}
+  const selectedBrand=pageParams.brand||''
   const categorySlug = pageParams.category === 'all' ? '' : (pageParams.category || '')
-  const saved = typeof window !== 'undefined' && history.state?.catalogFilter?.slug===categorySlug ? history.state.catalogFilter : null
+  const saved = typeof window !== 'undefined' && history.state?.catalogFilter?.slug===categorySlug && (history.state.catalogFilter.brand||'')===selectedBrand ? history.state.catalogFilter : null
   const categoryName = useCategoryName(
     categorySlug,
     CATEGORY_NAME_MAP[categorySlug] ||
@@ -329,6 +330,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
     }).catch(()=>{})
     return ()=>c.abort()
   }, [categorySlug])
+  const catalogTitle=selectedBrand ? (categorySlug?selectedBrand+' · '+categoryName:selectedBrand) : categoryName
   const categoryDescription = t('Explore wholesale products and compare supplier offers.')
 
   const [searchQuery, setSearchQuery] = useState<string>(saved?.search || '')
@@ -361,8 +363,8 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
     // into a shared URL. New history entries start with the default filters.
     if (useNavigationStore.getState().currentPage !== 'category-products') return
     if (new URLSearchParams(location.search).get('page') !== 'category-products') return
-    history.replaceState({...history.state,catalogFilter:{slug:categorySlug,search:searchQuery,sort:sortBy,sub:activeSubFilter,filters}},'',location.href)
-  },[categorySlug,searchQuery,sortBy,activeSubFilter,filters])
+    history.replaceState({...history.state,catalogFilter:{slug:categorySlug,brand:selectedBrand,search:searchQuery,sort:sortBy,sub:activeSubFilter,filters}},'',location.href)
+  },[categorySlug,selectedBrand,searchQuery,sortBy,activeSubFilter,filters])
 
   // All sorting and filtering is applied to the complete catalog by the
   // server before pagination. A filter/sort change aborts its previous run.
@@ -372,6 +374,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
     const q = new URLSearchParams({limit:'24'})
     const selected = children[activeSubFilter-1]?.slug || categorySlug
     if (selected) q.set('category',selected)
+    if(selectedBrand)q.set('brand',selectedBrand)
     if (query.trim()) q.set('search',query.trim())
     if (filters.priceMin > 0) q.set('minPrice',String(filters.priceMin))
     if (filters.priceMax < 9999999) q.set('maxPrice',String(filters.priceMax))
@@ -380,7 +383,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
     q.set('sortBy', ['price_low','price_high'].includes(sortBy) ? 'basePrice' : sortBy === 'rating' ? 'ratingAvg' : sortBy === 'newest' ? 'createdAt' : 'soldCount')
     q.set('sortOrder',sortBy === 'price_low' ? 'asc' : 'desc')
     return q.toString()
-  }, [children,activeSubFilter,categorySlug,query,filters,sortBy])
+  }, [children,activeSubFilter,categorySlug,selectedBrand,query,filters,sortBy])
   const currentFilter = useRef(filterKey)
   currentFilter.current = filterKey
   const paging = useRef(false)
@@ -516,7 +519,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
               <ChevronRight className="h-3 w-3" />
               <button onClick={()=>navigate("category-browser")} className="min-h-11 px-1">{t("Categories")}</button>
               <ChevronRight className="h-3 w-3" />
-              <span className="text-foreground font-medium truncate">{categoryName}</span>
+              <span className="text-foreground font-medium truncate">{catalogTitle}</span>
             </div>
           </div>
         </div>
@@ -539,7 +542,7 @@ export function CategoryProductsPage({ pageParams: _pageParams }: { pageParams?:
       <div className="px-4 md:px-6 pt-4 md:pt-6 max-w-7xl mx-auto">
         {/* Category title + description */}
         <div className="mb-4">
-          <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-gray-100">{categoryName}</h1>
+          <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-gray-100">{catalogTitle}</h1>
           <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{categoryDescription}</p>
         </div>
 
