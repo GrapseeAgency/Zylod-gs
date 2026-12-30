@@ -166,12 +166,22 @@ enum class QaFilter { ALL, ANSWERED, UNANSWERED }
     val hasMore: Boolean, val nextCursor: String? = null,
 )
 internal interface QaArchiveApi {
+    @POST("api/products/{id}/qa")
+    suspend fun answer(@Path("id") id: String,@Body body: QaAnswerBody):Response<QaAnswerReceipt>
     @POST("api/products/{id}/qa/filings")
     suspend fun file(@Path("id") id: String, @Header("Idempotency-Key") key: String, @Body body: QaFilingBody): Response<QaFilingReceipt>
     @GET("api/products/{id}/qa")
     suspend fun archive(@Path("id") id: String, @Query("view") view: String = "archive",
                         @Query("limit") limit: Int = 20, @Query("cursor") cursor: String? = null): Response<QaArchive>
 }
+@Serializable internal data class QaAnswerBody(val qaId:String,val answer:String)
+@Serializable internal data class QaAnswerData(val id:String,val answeredAt:String)
+@Serializable internal data class QaAnswerReceipt(val success:Boolean,val data:QaAnswerData)
+internal fun exactQaAnswer(id:String,code:Int,receipt:QaAnswerReceipt?):QaAnswerData? =
+    receipt?.takeIf{code==200&&it.success}?.data?.takeIf{it.id==id&&it.answeredAt.isNotBlank()}
+enum class QaAnswerStatus { EDIT, SENDING, RECORDED, UNCERTAIN, NOT_ALLOWED, REJECTED }
+data class QaAnswerUi(val id:String="",val draft:String="",val status:QaAnswerStatus=QaAnswerStatus.EDIT,val refreshed:Boolean=false)
+
 @Serializable internal data class QaFilingBody(val question: String, val recoverOnly: Boolean = false)
 @Serializable data class QaFilingData(val id: String, val productId: String, val question: String, val askedAt: String)
 @Serializable internal data class QaFilingReceipt(val success: Boolean, val replayed: Boolean, val data: QaFilingData)
@@ -210,6 +220,7 @@ data class ProductQaUiState(
     val questionDraft: String = "",
     val writeState: QaWriteState = QaWriteState.EDIT,
     val recorded: QaFilingData? = null,
+    val answer: QaAnswerUi = QaAnswerUi(),
 )
 
 internal fun qaPublicProduct(product: ProductDetailDto?, id: String): Boolean =
@@ -227,6 +238,7 @@ class ProductQaViewModel(private val appContext: Context) : ViewModel() {
     private var pageJob: Job? = null
     private var pending: PendingQaFiling? = null
     private var writeJob: Job? = null
+    private var answerJob: Job? = null
 
     private suspend fun client(token: String?, boundBase: String? = null): retrofit2.Retrofit {
         val base = boundBase ?: ServerConfig.resolve(appContext).trimEnd('/')
@@ -264,7 +276,7 @@ class ProductQaViewModel(private val appContext: Context) : ViewModel() {
     }
     fun pick(id: String) {
         if (id.isBlank()) return
-        if (_state.value.writeState == QaWriteState.SENDING && _state.value.productId == id) return
+        if ((_state.value.writeState == QaWriteState.SENDING || _state.value.answer.status == QaAnswerStatus.SENDING) && _state.value.productId == id) return
         loadJob?.cancel(); pageJob?.cancel(); val request = ++generation
         val owner = SessionManager.token()
         val old = _state.value
@@ -272,7 +284,7 @@ class ProductQaViewModel(private val appContext: Context) : ViewModel() {
         if (!keep) {
             // Do not transfer any draft to another owner/product; an outstanding filing is not automatically retried.
             pending = null
-            writeJob?.cancel()
+            writeJob?.cancel(); answerJob?.cancel()
         }
         loadedOwner = owner
         _state.update {
@@ -282,7 +294,7 @@ class ProductQaViewModel(private val appContext: Context) : ViewModel() {
                 searchText = if (it.productId == id) it.searchText else "",
                 questionDraft = if (keep) it.questionDraft else "",
                 writeState = if (keep) it.writeState else QaWriteState.EDIT,
-                recorded = if (keep) it.recorded else null)
+                recorded = if (keep) it.recorded else null, answer=if(keep)it.answer.copy(refreshed=it.answer.status==QaAnswerStatus.UNCERTAIN) else QaAnswerUi())
         }
         loadJob = viewModelScope.launch {
             try {
@@ -330,6 +342,53 @@ class ProductQaViewModel(private val appContext: Context) : ViewModel() {
             } catch (e: CancellationException) { throw e } catch (_: Exception) {
                 if (request == generation) _state.update { it.copy(paging = false, pageError = true) }
             }
+        }
+    }
+
+    fun prepareAnswer(id:String){
+        val s=_state.value
+        if(!s.canAnswer||s.qas.singleOrNull{it.id==id}?.answer?.isNotBlank()==true||s.qas.none{it.id==id})return
+        if(s.answer.status==QaAnswerStatus.SENDING||s.answer.status==QaAnswerStatus.UNCERTAIN&&s.answer.id!=id)return
+        if(s.answer.id!=id||s.answer.status==QaAnswerStatus.RECORDED)_state.update{it.copy(answer=QaAnswerUi(id))}
+    }
+    fun editAnswer(value:String){
+        _state.update{if(it.answer.status in setOf(QaAnswerStatus.EDIT,QaAnswerStatus.REJECTED))it.copy(answer=it.answer.copy(draft=value,status=QaAnswerStatus.EDIT))else it}
+    }
+    fun clearAnswer(){
+        if(_state.value.answer.status !in setOf(QaAnswerStatus.SENDING,QaAnswerStatus.UNCERTAIN))_state.update{it.copy(answer=QaAnswerUi())}
+    }
+    fun acknowledgeRefreshedAnswer(){
+        val a=_state.value.answer
+        val row=_state.value.qas.singleOrNull{it.id==a.id}?:return
+        if(a.status==QaAnswerStatus.UNCERTAIN&&a.refreshed&&!_state.value.loading){
+            // A fresh row can establish its current answer, not who filed it.
+            _state.update{it.copy(answer=if(row.answer.isNullOrBlank())a.copy(status=QaAnswerStatus.EDIT)else QaAnswerUi())}
+        }
+    }
+    fun sendAnswer(){
+        val s=_state.value;val a=s.answer
+        val owner=SessionManager.token();val base=loadedOrigin
+        val row=s.qas.singleOrNull{it.id==a.id}
+        if(!s.canAnswer||owner==null||owner!=loadedOwner||base==null||s.loading||row==null||!row.answer.isNullOrBlank()||
+            a.status !in setOf(QaAnswerStatus.EDIT,QaAnswerStatus.REJECTED)||a.draft.trim().length !in 2..2000)return
+        val attempt=generation;val answer=a.draft.trim()
+        _state.update{it.copy(answer=a.copy(status=QaAnswerStatus.SENDING))}
+        answerJob=viewModelScope.launch{
+            try{
+                if(ServerConfig.resolve(appContext).trimEnd('/')!=base||SessionManager.token()!=owner)error("scope changed")
+                val response=client(owner,base).create(QaArchiveApi::class.java).answer(s.productId,QaAnswerBody(a.id,answer))
+                if(attempt!=generation||SessionManager.token()!=owner)return@launch
+                val receipt=exactQaAnswer(a.id,response.code(),response.body())
+                if(receipt!=null){
+                    _state.update{it.copy(qas=it.qas.map{q->if(q.id==a.id)q.copy(answer=answer,answeredAt=receipt.answeredAt)else q},answer=a.copy(draft=answer,status=QaAnswerStatus.RECORDED))}
+                    return@launch
+                }
+                _state.update{it.copy(answer=a.copy(status=when(response.code()){
+                    401,403->QaAnswerStatus.NOT_ALLOWED
+                    400,422,429->QaAnswerStatus.REJECTED
+                    else->QaAnswerStatus.UNCERTAIN
+                }))}
+            }catch(e:CancellationException){throw e}catch(_:Exception){if(attempt==generation)_state.update{it.copy(answer=a.copy(status=QaAnswerStatus.UNCERTAIN))}}
         }
     }
 
@@ -609,6 +668,35 @@ private fun QaContent(
     var selectedId by remember(state.productId) { mutableStateOf<String?>(null) }
     var composing by remember(state.productId) { mutableStateOf(false) }
     var review by remember(state.productId) { mutableStateOf(false) }
+    var answering by remember(state.productId){mutableStateOf(false)}
+    var answerReview by remember(state.productId){mutableStateOf(false)}
+    if(answering){
+        val a=state.answer
+        val row=state.qas.singleOrNull{it.id==a.id}
+        AlertDialog(onDismissRequest={if(a.status!=QaAnswerStatus.SENDING){answering=false;answerReview=false}},title={Text(if(answerReview)zText("উত্তর নিশ্চিত করুন","Review answer")else zText("প্রশ্নের উত্তর দিন","Answer question"))},
+            text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                row?.let{Text(it.question,fontWeight=FontWeight.Bold)}
+                Text(zText("উত্তর প্রকাশ্যে দেখা যায়। ব্যক্তিগত তথ্য লিখবেন না।","Answers are public. Do not include private information."))
+                if(!answerReview&&a.status in setOf(QaAnswerStatus.EDIT,QaAnswerStatus.REJECTED))OutlinedTextField(a.draft,vm::editAnswer,modifier=Modifier.fillMaxWidth(),label={Text(zText("উত্তর","Answer"))},minLines=3,maxLines=6)
+                else Text(a.draft)
+                when(a.status){
+                    QaAnswerStatus.SENDING->CircularProgressIndicator()
+                    QaAnswerStatus.RECORDED->Text(zText("উত্তর নথিভুক্ত হয়েছে।","Answer recorded."))
+                    QaAnswerStatus.UNCERTAIN->Text(zText("উত্তরের ফল নিশ্চিত নয়। প্রশ্নের বর্তমান তথ্য দেখুন; নতুন করে পাঠাবেন না।","Answer result is uncertain. Refresh the current question; do not resend automatically."))
+                    QaAnswerStatus.NOT_ALLOWED->Text(zText("উত্তর দেওয়ার অনুমতি নেই।","Not allowed to answer."))
+                    QaAnswerStatus.REJECTED->Text(zText("উত্তর গ্রহণ করা হয়নি।","Answer was not accepted."))
+                    else->Unit
+                }
+                if(a.status==QaAnswerStatus.UNCERTAIN&&a.refreshed&&row!=null)Text(row.answer?.takeIf(String::isNotBlank)?:zText("বর্তমান রেকর্ডে উত্তর নেই।","Current record has no answer."))
+            }},confirmButton={
+                when(a.status){
+                    QaAnswerStatus.EDIT,QaAnswerStatus.REJECTED->TextButton({if(answerReview)vm.sendAnswer()else answerReview=true},enabled=a.draft.trim().length in 2..2000){Text(if(answerReview)zText("উত্তর পাঠান","Send answer")else zText("পরবর্তী ধাপ","Review"))}
+                    QaAnswerStatus.UNCERTAIN->TextButton({if(a.refreshed&&row!=null){vm.acknowledgeRefreshedAnswer();answerReview=false;answering=false}else{vm.pick(state.productId);answering=false;answerReview=false}}){Text(if(a.refreshed&&row!=null)zText("বর্তমান রেকর্ড দেখেছি","Acknowledge current record")else zText("প্রশ্ন আবার লোড করুন","Refresh questions"))}
+                    QaAnswerStatus.RECORDED->TextButton({vm.clearAnswer();answering=false;answerReview=false}){Text(zText("ফিরে যান","Back"))}
+                    else->Unit
+                }
+            },dismissButton={TextButton({answering=false;answerReview=false},enabled=a.status!=QaAnswerStatus.SENDING){Text(zText("বন্ধ করুন","Close"))}})
+    }
     if (composing) {
         AlertDialog(onDismissRequest = { if (state.writeState != QaWriteState.SENDING) { composing = false; review = false } },
             title = { Text(if(review)zText("প্রশ্ন নিশ্চিত করুন","Review question") else zText("প্রশ্ন লিখুন","Write a question")) },
@@ -783,10 +871,13 @@ private fun QaContent(
             }
         } else {
             items(visible, key = { "qa-${it.stableKey}" }, contentType = { "qa-row" }) { qa ->
-                QaRow(qa = qa, openPage = openPage, productId = state.productId, canAnswer = state.canAnswer, onDetails = { selectedId = qa.id })
+                QaRow(qa = qa, openPage = openPage, productId = state.productId, canAnswer = state.canAnswer, onDetails = { selectedId = qa.id }, onAnswer={vm.prepareAnswer(qa.id);if(state.answer.id==qa.id||state.answer.status!=QaAnswerStatus.UNCERTAIN){answering=true;answerReview=false}})
             }
         }
 
+        if(state.answer.status==QaAnswerStatus.UNCERTAIN)item(key="qa-answer-recovery"){
+            OutlinedButton(onClick={answering=true;answerReview=false},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(zText("আগের উত্তরের রেকর্ড যাচাই","Check previous answer"))}
+        }
         if (state.nextCursor != null) item(key = "qa-next") {
             if (state.pageError) Text(zText("পরের প্রশ্নগুলো লোড হয়নি।","Could not load the next questions."))
             OutlinedButton(onClick = vm::loadNext, enabled = !state.paging, modifier = Modifier.fillMaxWidth().heightIn(min=48.dp)) {
@@ -822,6 +913,7 @@ private fun QaRow(
     productId: String,
     canAnswer: Boolean,
     onDetails: () -> Unit,
+    onAnswer: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -863,13 +955,7 @@ private fun QaRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.weight(1f))
-                    if (canAnswer) Text(
-                        zText("পণ্যের পৃষ্ঠায় উত্তর দিন", "Answer on product page"),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { openPage("product-detail", "productId=$productId") },
-                    )
+                    if (canAnswer) TextButton(onClick=onAnswer,modifier=Modifier.heightIn(min=48.dp)){Text(zText("উত্তর দিন","Answer"))}
                 }
             } else {
                 Surface(

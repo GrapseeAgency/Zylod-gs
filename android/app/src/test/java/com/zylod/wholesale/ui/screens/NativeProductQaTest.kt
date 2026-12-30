@@ -26,4 +26,11 @@ class NativeProductQaTest {
         assertFalse(validQaDraft("   "))
         assertTrue(validQaDraft("প্রশ্নটি কী?"))
     }
+
+    @Test fun supplierAnswerReceiptIsBoundToTheExactQuestion() {
+        val ack=QaAnswerReceipt(true,QaAnswerData("q1","2026-01-01"))
+        assertEquals("q1",exactQaAnswer("q1",200,ack)?.id)
+        assertNull(exactQaAnswer("q2",200,ack))
+        assertNull(exactQaAnswer("q1",409,ack))
+    }
 }
