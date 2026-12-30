@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {randomUUID,randomBytes,createHash} from 'node:crypto'
 import {realpath,writeFile} from 'node:fs/promises'
 import path from 'node:path'
+import { verifyListingVideoLimit } from './listing-video-limit.mjs'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const mime = {photo:'image/png',clip:'video/webm'}
@@ -40,6 +41,7 @@ export async function prepareCatalogMedia({origin,seller,admin,categoryId}) {
   const p=await send('/api/supplier/products',seller,filter)
   proof.id=p.id
   await send('/api/admin/products',admin,{productId:p.id,action:'approve',reason:'Disposable media recovery fixture'},'PATCH')
+  await verifyListingVideoLimit({origin,seller,categoryId})
   await verifyCatalogMedia(origin,proof)
   await writeFile(db+'.catalog-proof.json',JSON.stringify(proof),{flag:'wx',mode:0o600})
 }

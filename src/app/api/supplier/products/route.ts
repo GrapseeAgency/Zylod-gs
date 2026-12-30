@@ -1,3 +1,4 @@
+import { listingVideoCountAllowed, PRODUCT_VIDEO_LIMIT_MESSAGE } from '@/lib/product-media-contract'
 import { roundQty } from '@/lib/product-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -207,6 +208,10 @@ export async function POST(request: NextRequest) {
     }
 
     if(!payload)return exactError()
+    // Receipt recovery above retains the exact original response, including older catalog data.
+    if (!listingVideoCountAllowed(payload.videos)) {
+      return NextResponse.json({error:PRODUCT_VIDEO_LIMIT_MESSAGE,issues:{videos:[PRODUCT_VIDEO_LIMIT_MESSAGE]},code:'PRODUCT_VIDEO_LIMIT'}, {status:400})
+    }
     const thumbnailUrl =
       payload.thumbnailUrl?.trim() || (payload.images.length > 0 ? payload.images[0].imageUrl : null)
 

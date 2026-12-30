@@ -3,7 +3,8 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { z } from 'zod'
-import { PRODUCT_VIDEO_LIMIT } from '@/lib/product-media-contract'
+import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
+import { PRODUCT_VIDEO_LIMIT, PRODUCT_VIDEO_LIMIT_MESSAGE } from '@/lib/product-media-contract'
 
 /**
  * POST /api/supplier/products/[id]/videos — attach a video row to a product
@@ -24,6 +25,9 @@ import { PRODUCT_VIDEO_LIMIT } from '@/lib/product-media-contract'
  *
  * 201 → { success: true, data: video }
  */
+
+class ListingVideoLimitError extends Error {}
+class ListingChangedError extends Error {}
 
 const attachVideoSchema = z
   .object({
@@ -93,43 +97,31 @@ export async function POST(
     }
     const payload = parsed.data
 
-    const existingCount = await db.productVideos.count({ where: { productId: id } })
-    if (existingCount >= PRODUCT_VIDEO_LIMIT) {
-      return NextResponse.json(
-        {
-          error: `This product already has ${PRODUCT_VIDEO_LIMIT} videos — the maximum allowed. Delete one before adding another.`,
-        },
-        { status: 409 }
-      )
-    }
-
-    const video = await db.productVideos.create({
-      data: {
-        productId: id,
-        videoUrl: payload.videoUrl,
-        title: payload.title ?? null,
-        thumbnailUrl: payload.thumbnailUrl ?? null,
-        sortOrder: payload.sortOrder ?? existingCount,
-      },
-    })
-
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: 'product_video_attached',
-        entityType: 'products',
-        entityId: id,
-        metadata: JSON.stringify({
-          supplierId: profile.id,
-          videoId: video.id,
-          videoUrl: video.videoUrl,
-          videoCount: existingCount + 1,
-        }),
-      },
+    const actorId = auth.user.id
+    const video = await checkoutTransaction(false, async tx => {
+      // Serialize the final slot and its audit. Bump the parent edit version so
+      // a previously opened full listing edit cannot silently drop the new clip.
+      const parent = await tx.products.findUnique({where:{id, supplierId:profile.id},select:{updatedAt:true}})
+      if (!parent) throw new ListingChangedError()
+      await tx.products.update({where:{id, updatedAt:parent.updatedAt},data:{updatedAt:new Date(Math.max(Date.now(),parent.updatedAt.getTime()+1))}})
+      const existingCount = await tx.productVideos.count({ where: { productId: id } })
+      if (existingCount >= PRODUCT_VIDEO_LIMIT) throw new ListingVideoLimitError()
+      const row = await tx.productVideos.create({data:{
+        productId:id, videoUrl:payload.videoUrl, title:payload.title ?? null,
+        thumbnailUrl:payload.thumbnailUrl ?? null, sortOrder:payload.sortOrder ?? existingCount,
+      }})
+      await tx.auditLogs.create({data:{
+        actorId, action:'product_video_attached', entityType:'products', entityId:id,
+        metadata:JSON.stringify({supplierId:profile.id,videoId:row.id,videoUrl:row.videoUrl,videoCount:existingCount+1}),
+      }})
+      return row
     })
 
     return NextResponse.json({ success: true, data: video }, { status: 201 })
   } catch (error) {
+    if (error instanceof ListingChangedError) return NextResponse.json({error:'Listing changed. Reload it before attaching a video.'},{status:409})
+    if (error instanceof ListingVideoLimitError) return NextResponse.json({error:PRODUCT_VIDEO_LIMIT_MESSAGE,code:'PRODUCT_VIDEO_LIMIT'},{status:409})
+    if (isCheckoutBusy(error)) return NextResponse.json({error:'Video attachment is busy. Reload the listing to check its videos before trying again.'},{status:503})
     console.error('Supplier product video attach error:', error)
     return NextResponse.json({ error: 'Failed to attach the video' }, { status: 500 })
   }

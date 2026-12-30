@@ -1,3 +1,4 @@
+import { listingVideoCountAllowed, PRODUCT_VIDEO_LIMIT_MESSAGE } from '@/lib/product-media-contract'
 import { applySellerVariantEdit, planSellerProductEdit, SellerProductEditError } from '@/lib/seller-product-edit'
 import { InventoryGridError } from '@/lib/inventory-quantity-grid'
 import { NextRequest, NextResponse } from 'next/server'
@@ -191,6 +192,9 @@ export async function PATCH(
       const transaction = await db.$transaction(async (tx) => {
         const current=await tx.products.findUnique({where:{id},include:productInclude})
         if(!current||current.supplierId!==existing.supplierId)throw new SellerProductEditError('This listing changed. Reload before saving.','PRODUCT_EDIT_STALE')
+        if (!listingVideoCountAllowed(payload.videos,current.videos)) {
+          throw new SellerProductEditError(PRODUCT_VIDEO_LIMIT_MESSAGE,'PRODUCT_VIDEO_LIMIT')
+        }
         const plan=await planSellerProductEdit(tx,current,payload)
         await tx.productPriceTiers.deleteMany({where:{productId:id}})
         await tx.productImages.deleteMany({where:{productId:id}})
