@@ -12,8 +12,10 @@ on:
       - '.github/workflows/android-home-visual.yml'
   workflow_dispatch:
 
+# Let the active emulator finish. Superseded pending main-push snapshots coalesce;
+# a deliberately dispatched candidate has its own exact-commit lane.
 concurrency:
-  group: android-home-visual-${{ github.sha }}
+  group: android-home-visual-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
   cancel-in-progress: false
 
 jobs:
