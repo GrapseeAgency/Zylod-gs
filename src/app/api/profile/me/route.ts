@@ -112,7 +112,7 @@ async function handleProfileUpdate(request: NextRequest) {
       }else if(fullName||companyName||businessName||businessType||tradeLicenseNumber){
         throw new ProfileIntegrityError('Business profile changes are only available to buyers and suppliers',403)
       }
-      const updated=await tx.users.findUnique({where:{id:actor.id},include:{buyerProfile:true,supplierProfile:true}})
+      const updated=await tx.users.findUnique({where:{id:actor.id},include:{buyerProfile:true,supplierProfile:{omit:{tinNumber:true}}}})
       return {updated,kycChanged}
     })
     if(result.kycChanged)invalidateKycCaches()

@@ -1,58 +1,46 @@
 'use client'
-import React,{useEffect,useState} from 'react'
-import {ArrowLeft,Landmark,Loader2} from 'lucide-react'
-import {Button} from '@/components/ui/button'
-import {Input} from '@/components/ui/input'
-import {AccountGate} from '@/components/shared/account-gate'
-import {useNavigationStore} from '@/store/navigation-store'
+import {useEffect,useRef,useState} from 'react'
+import {ArrowLeft,FileText} from 'lucide-react'
 import {useAuthStore} from '@/store/auth-store'
+import {useNavigationStore} from '@/store/navigation-store'
 import {useWebLocale} from '@/lib/web-locale'
-
-type TaxData={taxId:string|null;taxIdStatus?:string;vatNumber?:string|null;vatNumberSupported?:boolean;taxJurisdiction?:string|null;filingStatus?:string;exemptionStatus?:string}
-export function TaxInformationPage(){
- const {t}=useWebLocale(),{goBack,navigate}=useNavigationStore(),{user,isAuthenticated}=useAuthStore()
- const [data,setData]=useState<TaxData|null>(null),[tin,setTin]=useState(''),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState(false),[expired,setExpired]=useState(false),[retry,setRetry]=useState(0)
- const supplier=user?.userType==='supplier'
- useEffect(()=>{
-  if(!isAuthenticated)return
-  const c=new AbortController()
-  setLoading(true);setError('');setSaved(false);setData(null)
-  fetch('/api/profile/tax',{credentials:'include',signal:c.signal}).then(async res=>{
-   if(res.status===401||res.status===403){if(!c.signal.aborted)setExpired(true);return}
-   const j=await res.json().catch(()=>null)
-   if(!res.ok||!j?.success||!j.data)throw new Error(j?.error||'Could not load tax information.')
-   if(!c.signal.aborted){setData(j.data);setTin(j.data.taxId||'')}
-  }).catch(e=>{if(!c.signal.aborted)setError(e.message)}).finally(()=>{if(!c.signal.aborted)setLoading(false)})
-  return ()=>c.abort()
- },[isAuthenticated,user?.id,retry])
- const submit=async(e:React.FormEvent)=>{
-  e.preventDefault();if(!supplier||!data||saving||!tin.trim())return
-  setSaving(true);setError('');setSaved(false)
-  try{
-   const res=await fetch('/api/profile/tax',{method:'PATCH',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({taxId:tin.trim()})})
-   const j=await res.json().catch(()=>null)
-   if(res.status===401){setExpired(true);return}
-   if(!res.ok||!j?.success)throw new Error(j?.error||'Could not save tax identification.')
-   setData(prev=>prev?{...prev,...j.data}:null);setTin(j.data?.taxId??tin.trim());setSaved(true)
-  }catch(e){setError(e instanceof Error?e.message:'Could not save tax identification.')}
-  finally{setSaving(false)}
- }
- if(!isAuthenticated||expired)return <AccountGate title={t('Sign in to manage your tax information')} message={t('Sign in to view your recorded tax identification.')} />
- return <div className="min-h-screen bg-background pb-24"><main className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
-  <header className="flex items-center gap-3"><Button variant="outline" size="icon" className="size-11 shrink-0" aria-label={t('Back')} onClick={goBack}><ArrowLeft className="size-5"/></Button><div><h1 className="text-xl font-bold">{t('Tax identification')}</h1><p className="text-sm text-muted-foreground">{t('Recorded tax identification is not proof of tax filing or exemption.')}</p></div></header>
-  {loading&&<p role="status" className="p-4 flex gap-2 items-center"><Loader2 className="size-4 animate-spin"/>{t('Loading your account…')}</p>}
-  {error&&<div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 text-destructive text-sm p-4">{t(error)}{!data&&<Button variant="outline" className="block mt-3 min-h-11" onClick={()=>setRetry(v=>v+1)}>{t('Retry')}</Button>}</div>}
-  {data&&<form onSubmit={submit} className="rounded-2xl border border-border bg-card p-4 sm:p-6 space-y-5">
-    <h2 className="flex gap-2 items-center font-semibold"><Landmark className="size-5 text-primary"/>{t('Tax Registration Credentials')}</h2>
-    <div><label htmlFor="tax-tin" className="block text-sm font-medium mb-2">{t('Tax identification number (TIN)')}</label><Input id="tax-tin" className="min-h-11" value={tin} readOnly={!supplier} onChange={e=>{setTin(e.target.value);setSaved(false)}} placeholder={t('Not recorded')} maxLength={60} required={supplier}/>
-     <p className="text-sm text-muted-foreground mt-2">{t(data.taxIdStatus==='recorded_requires_review_if_legacy'?'Recorded identifier; legacy values require review.':'No identifier recorded.')}</p>
-    </div>
-    {!supplier&&<p className="text-sm text-muted-foreground">{t('Saving buyer tax identifiers is not supported.')}</p>}
-    <dl className="space-y-3 text-sm border-t border-border pt-4"><div className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{t('VAT registration (BIN)')}</dt><dd className="font-medium">{t('Not supported')}</dd></div><div className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{t('Tax jurisdiction')}</dt><dd>{data.taxJurisdiction||t('Not recorded')}</dd></div><div className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{t('Tax filing')}</dt><dd>{t('Not independently verified')}</dd></div><div className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{t('Tax exemption')}</dt><dd>{t('Not recorded')}</dd></div></dl>
-    {supplier&&<p className="text-sm text-muted-foreground">{t('Changes to verified legal details require review.')}</p>}
-    {saved&&<p role="status" className="text-sm text-emerald-700">{t('Tax identification saved.')}</p>}
-    <div className="flex flex-wrap gap-2 justify-end"><Button type="button" variant="outline" className="min-h-11" onClick={()=>navigate('orders')}>{t('Order statements & receipts')}</Button>{supplier&&<Button type="submit" className="min-h-11" disabled={saving||!tin.trim()||tin.trim()===(data.taxId||'')}>{saving&&<Loader2 className="size-4 animate-spin mr-2"/>}{t('Save changes')}</Button>}</div>
-  </form>}
- </main></div>
-}
+import {AccountGate} from '@/components/shared/account-gate'
+import {type TaxBasis,taxRef,clearTaxRef,sameTaxRef,putTaxRef} from '@/lib/private-tax-draft'
+type D={id:string;type:string;status:string;uploadedAt:string;reviewedAt:string|null;isLatest:boolean}
+type Effects={ownerReportedOnly:boolean;issuerVerified:boolean;vatBinSupported:boolean;filingVerified:boolean;exemptionVerified:boolean;documentDownloadAvailable:boolean}
+type V={ownerId:string;role:string;supplierProfileId:string|null;canAmend:boolean;format:string|null;basis:TaxBasis|null;maskedTaxId:string|null;documentCount:number;documents:D[];nextCursor:string|null;effects:Effects}
+type R={id:string;ownerId:string;supplierProfileId:string;source:string;previous:{revision:number;masked:string|null};result:{revision:number;masked:string};verificationBefore:string;verificationAfter:string;documentsRequiringReview:number;filedAt:string;effects:Effects}
+type Ref=NonNullable<Awaited<ReturnType<typeof taxRef>>>
+const api='/api/profile/tax',btn='min-h-12 rounded-xl border px-4 py-2 font-semibold text-sm disabled:opacity-50',card='space-y-3 rounded-2xl border bg-card p-4'
+const truth=(e:Effects)=>e?.ownerReportedOnly===true&&e.issuerVerified===false&&e.vatBinSupported===false&&e.filingVerified===false&&e.exemptionVerified===false&&e.documentDownloadAvailable===false
+const normal=(s:string)=>s.trim().replace(/[০-৯]/g,c=>String(c.charCodeAt(0)-0x9e6)),validDoc=(d:D)=>d?.id&&d.type==='tin_certificate'&&typeof d.status==='string'&&Number.isFinite(Date.parse(d.uploadedAt))&&(d.reviewedAt===null||Number.isFinite(Date.parse(d.reviewedAt)))&&typeof d.isLatest==='boolean'
+export function TaxInformationPage(){const {user,isAuthenticated,token}=useAuthStore(),{language}=useWebLocale();if(!user||!isAuthenticated)return <AccountGate title={language==='bn'?'কর সংক্রান্ত রেকর্ড দেখতে সাইন ইন করুন':'Sign in to see your tax records'} message={language==='bn'?'শুধু নিজের অ্যাকাউন্টের রেকর্ড দেখা যায়।':'These records are available to their owner.'}/>;return <Desk key={user.id+':'+(token??'cookie')} owner={user.id} token={token}/>}
+function Desk({owner,token}:{owner:string;token:string|null}){const {language}=useWebLocale(),{goBack,navigate}=useNavigationStore(),bn=language==='bn',l=(e:string,b:string)=>bn?b:e
+ const [v,setV]=useState<V|null>(null),[docs,setDocs]=useState<D[]>([]),[cursor,setCursor]=useState<string|null>(null),[detail,setDetail]=useState<D|null>(null),[pending,setPending]=useState<Ref|null>(null),[missing,setMissing]=useState(false),[original,setOriginal]=useState<R|null>(null),[edit,setEdit]=useState(false),[review,setReview]=useState(false),[ack,setAck]=useState(false),[input,setInput]=useState(''),[basis,setBasis]=useState<TaxBasis|null>(null),[busy,setBusy]=useState(true),[err,setErr]=useState(''),[seq,reload]=useState(0)
+ const alive=useRef(false),guard=useRef(false),active=()=>alive.current&&useAuthStore.getState().user?.id===owner
+ const req=(path:string,opts:RequestInit={})=>fetch(path,{...opts,credentials:'include',cache:'no-store',headers:{...token&&{Authorization:'Bearer '+token},...opts.headers}})
+ async function refresh(){const r=await req(api),j=await r.json(),d:V=j.data;if(!r.ok||d?.ownerId!==owner||!truth(d.effects)||!Array.isArray(d.documents)||!d.documents.every(validDoc)||!Number.isSafeInteger(d.documentCount)||d.canAmend&&(d.role!=='supplier'||!d.basis||d.format!=='bd_tin_12_digits'))throw Error();if(active()){setV(d);setDocs(d.documents);setCursor(d.nextCursor);setDetail(null)}}
+ async function finish(p:Ref,x:R){if(x?.ownerId!==owner||x.supplierProfileId!==p.supplierProfileId||x.source!=='owner_reported_tax_reference_change'||!x.id||x.previous.revision!==p.expected.revision||x.previous.masked!==p.expected.masked||x.result.revision!==x.previous.revision+1||!/^••••\d{4}$/.test(x.result.masked)||!Number.isSafeInteger(x.documentsRequiringReview)||!truth(x.effects))throw Error();if(!active())return;await clearTaxRef(owner,p.key);if(!active())return;setPending(null);setMissing(false);setInput('');setReview(false);setEdit(false);setOriginal(x);await refresh()}
+ async function recover(p:Ref){const r=await req(api,{headers:{'Idempotency-Key':p.key}}),j=await r.json();if(!active())return;if(r.status===404&&j.code==='TAX_ORIGINAL_NOT_FOUND'){setMissing(true);return}if(!r.ok)throw Error();await finish(p,j.data)}
+ useEffect(()=>{alive.current=true;let stop=false;setErr('');setBusy(true);(async()=>{try{await refresh();if(!active()||stop)return;const p=await taxRef(owner);if(!active()||stop)return;setPending(p);if(p)await recover(p)}catch{if(!stop&&active())setErr('read')}finally{if(!stop&&active())setBusy(false)}})();return()=>{stop=true;alive.current=false}},[owner,token,seq]) // eslint-disable-line react-hooks/exhaustive-deps
+ async function more(){if(!cursor||busy)return;setBusy(true);setErr('');try{const r=await req(api+'/documents?cursor='+encodeURIComponent(cursor)),j=await r.json(),d=j.data;if(!r.ok||d?.ownerId!==owner||d.supplierProfileId!==v?.supplierProfileId||!truth(d.effects)||!Array.isArray(d.documents)||!d.documents.every(validDoc))throw Error();if(active()){setDocs(x=>[...x,...d.documents.filter((a:D)=>!x.some(b=>b.id===a.id))]);setCursor(d.nextCursor)}}catch{if(active())setErr('read')}finally{if(active())setBusy(false)}}
+ async function open(id:string){if(busy)return;setBusy(true);setDetail(null);setErr('');try{const r=await req(api+'/documents/'+encodeURIComponent(id)),j=await r.json(),d=j.data;if(!r.ok||d?.ownerId!==owner||d.supplierProfileId!==v?.supplierProfileId||d.document?.id!==id||!validDoc(d.document)||!truth(d.effects))throw Error();if(active())setDetail(d.document)}catch{if(active())setErr('document')}finally{if(active())setBusy(false)}}
+ async function file(){if(busy||guard.current||!review||!basis||!ack||!v?.supplierProfileId)return;const tin=normal(input);if(!/^[0-9]{12}$/.test(tin))return;const identity={ownerId:owner,supplierProfileId:v.supplierProfileId,expected:basis};guard.current=true;setBusy(true);setErr('');let stored=false
+  try{const {created,ref:p}=await putTaxRef(identity,tin);if(!active())return;if(!created&&(p.key!==pending?.key||!missing)){setPending(p);setReview(false);setEdit(false);setInput('');await recover(p);return}if(!await sameTaxRef(p,identity,tin)){setErr('different');setReview(false);return}
+   stored=true;setPending(p);setMissing(false);const r=await req(api,{method:'PATCH',headers:{'Content-Type':'application/json','Idempotency-Key':p.key},body:JSON.stringify({...identity,taxId:tin,acceptVerificationReview:true})}),j=await r.json();if(!active())return
+   if(r.status===409&&j.code==='TAX_READ_ORIGINAL'){setInput('');setReview(false);setEdit(false);await recover(p);return}
+   if((r.status===409&&['REVIEWED_TAX_CONTEXT_CHANGED','TAX_PROFILE_CHANGED'].includes(j.code))||(r.status===422&&j.code==='TAX_VALUE_UNCHANGED')){await clearTaxRef(owner,p.key);setPending(null);setEdit(false);setReview(false);setInput('');setErr('stale');await refresh();return}if(!r.ok)throw Error();await finish(p,j.data)
+  }catch{if(active()){setReview(false);setEdit(false);setInput('');setErr(stored?'uncertain':'read')}}finally{guard.current=false;if(active())setBusy(false)}}
+ const date=(s:string)=>new Intl.DateTimeFormat(bn?'bn-BD':'en-GB',{dateStyle:'medium',timeZone:'Asia/Dhaka'}).format(new Date(s)),n=(i:number)=>i.toLocaleString(bn?'bn-BD':'en-GB'),status=(s:string)=>({approved:l('Approved','অনুমোদিত'),verified:l('Verified','যাচাইকৃত'),pending:l('Pending','অপেক্ষমাণ'),under_review:l('Under review','পর্যালোচনাধীন'),rejected:l('Rejected','প্রত্যাখ্যাত')}[s]??l('Other recorded status','অন্য নথিভুক্ত অবস্থা'))
+ const scope=l('This is a marketplace record, not a tax authority check, return, VAT registration (BIN) or exemption.','এটি মার্কেটপ্লেসের রেকর্ড। কর কর্তৃপক্ষের যাচাই, রিটার্ন, ভ্যাট নিবন্ধন (বিআইএন) বা অব্যাহতির প্রমাণ নয়।')
+ return <main data-testid="tax-register" className="mx-auto min-h-screen max-w-2xl p-4 pb-28 space-y-4"><button className={btn} onClick={goBack}><ArrowLeft className="inline size-4" aria-hidden/> {l('Back','ফিরুন')}</button><header><h1 className="text-2xl font-bold">{l('Tax information','কর সংক্রান্ত তথ্য')}</h1><p>{scope}</p></header>
+ {err&&<p data-testid="tax-error" role="alert">{err==='different'?l('Not the originally reviewed change. Nothing was sent.','মূল পর্যালোচনার সঙ্গে মেলেনি। কিছু পাঠানো হয়নি।'):err==='uncertain'?l('Amendment unconfirmed. Read its original before retrying.','পরিবর্তন নিশ্চিত নয়। আবার চেষ্টার আগে মূল রেকর্ড দেখুন।'):err==='stale'?l('The reviewed register changed or this value is unchanged. Review again.','মূল পর্যালোচনার তথ্য বদলেছে অথবা নম্বরটি অপরিবর্তিত। আবার পর্যালোচনা করুন।'):err==='document'?l('This document record could not be confirmed.','এই নথির রেকর্ড নিশ্চিত করা যায়নি।'):l('Records or private recovery storage unavailable.','রেকর্ড অথবা ব্যক্তিগত পুনরুদ্ধার ব্যবস্থা পাওয়া যাচ্ছে না।')}</p>}
+ {v&&<section className={card} data-testid="tax-status"><h2 className="font-bold">{l('Recorded TIN','নথিভুক্ত টিআইএন')}</h2><strong>{v.maskedTaxId??l('Not recorded','নথিভুক্ত নেই')}</strong>{v.basis&&<p>{l('Marketplace supplier review','মার্কেটপ্লেসে সরবরাহকারীর পর্যালোচনা')}: {status(v.basis.verificationStatus)}</p>}{!v.canAmend&&<p>{l('Editing is only available to a supplier with its own recorded profile.','নিজস্ব নথিভুক্ত প্রোফাইলসহ কেবল সরবরাহকারী সম্পাদনা করতে পারেন।')}</p>}</section>}
+ {pending&&!edit&&<section className={card} data-testid="tax-pending"><p>{missing?l('No original found. Re-enter the same reviewed number under the original reference; no filing has been inferred.','মূল রেকর্ড পাওয়া যায়নি। একই রেফারেন্সে আগে পর্যালোচিত নম্বর আবার লিখুন। আবেদন জমা হয়েছে ধরে নেওয়া হয়নি।'):l('Read the original without sending the number again.','আবার নম্বর না পাঠিয়ে মূল রেকর্ড দেখুন।')}</p><button className={btn} disabled={busy} onClick={()=>reload(i=>i+1)}>{l('Check original','মূল রেকর্ড দেখুন')}</button></section>}
+ {v?.canAmend&&!edit&&(!pending||missing)&&<button data-testid="tax-edit" className={btn} disabled={busy} onClick={()=>{setBasis(pending?.expected??v.basis);setInput('');setOriginal(null);setReview(false);setEdit(true);setAck(false);setErr('')}}>{l('Amend recorded TIN','নথিভুক্ত টিআইএন সংশোধন')}</button>}
+ {edit&&<section className={card} data-testid="tax-draft">{!review?<><label>{l('New 12-digit reference','নতুন ১২ অঙ্কের নম্বর')}<input data-testid="tax-input" autoComplete="off" inputMode="numeric" type="password" className="block w-full min-h-12 rounded-xl border px-3" maxLength={12} value={input} onChange={e=>setInput(e.target.value)}/></label><button data-testid="tax-review" className={btn} disabled={!/^[0-9]{12}$/.test(normal(input))} onClick={()=>{setReview(true);setAck(false)}}>{l('Review change','পরিবর্তন পর্যালোচনা')}</button></>:<><p>{basis?.masked??l('Not recorded','নথিভুক্ত নেই')} → {'••••'+normal(input).slice(-4)}</p><p>{l('An approved supplier returns to marketplace review. Its latest verified TIN certificates return to pending. Earlier and unrelated evidence is not approved by this edit.','অনুমোদিত সরবরাহকারী আবার মার্কেটপ্লেসের পর্যালোচনায় যাবেন। সর্বশেষ যাচাইকৃত টিআইএন সনদ অপেক্ষমাণ হবে। পুরোনো বা অন্য নথি এই পরিবর্তনে অনুমোদিত হয় না।')}</p><label className="flex min-h-12 gap-2 items-center"><input data-testid="tax-ack" type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>{l('I accept marketplace re-review.','মার্কেটপ্লেসে পুনঃপর্যালোচনায় সম্মত।')}</label><button data-testid="tax-file" className={btn} disabled={!ack||busy} onClick={()=>void file()}>{l('File amendment','সংশোধন জমা দিন')}</button></>}<button data-testid="tax-cancel" className={btn} disabled={busy} onClick={()=>{setInput('');setEdit(false);setReview(false)}}>{l('Cancel','বাতিল')}</button></section>}
+ {original&&<section data-testid="tax-original" className={card}><h2 className="font-bold">{l('Original amendment','সংশোধনের মূল রেকর্ড')}</h2><p>{original.result.masked} · {l('Revision','সংস্করণ')} {n(original.result.revision)} · {date(original.filedAt)}</p><p>{l('Documents returned to review','পুনঃপর্যালোচনায় যাওয়া নথি')}: {n(original.documentsRequiringReview)}</p></section>}
+ {v&&<section className={card}><h2 className="font-bold"><FileText className="inline size-4" aria-hidden/> {l('TIN certificate register','টিআইএন সনদের রেজিস্টার')}</h2><p>{n(docs.length)} / {n(v.documentCount)} · {l('Review metadata, not a file download','পর্যালোচনার তথ্য, ফাইল ডাউনলোড নয়')}</p><ul className="divide-y">{docs.map(d=><li key={d.id} data-testid="tax-doc" className="py-2 text-sm"><p>{date(d.uploadedAt)} · {status(d.status)} · {d.isLatest?l('Latest filed time','সর্বশেষ জমার সময়'):l('Earlier record','আগের রেকর্ড')}</p><button className={btn} disabled={busy} onClick={()=>void open(d.id)}>{l('View review record','পর্যালোচনার রেকর্ড দেখুন')}</button></li>)}</ul>{cursor&&<button data-testid="tax-more" className={btn} disabled={busy} onClick={()=>void more()}>{l('Show older records','আগের নথি দেখুন')}</button>}
+ {detail&&<aside data-testid="tax-document-detail" className="border-l-4 p-3"><p className="break-all">{detail.id} · {status(detail.status)}</p><p>{detail.reviewedAt?l('Marketplace review recorded','মার্কেটপ্লেসের পর্যালোচনা নথিভুক্ত')+' · '+date(detail.reviewedAt):l('No review date recorded','পর্যালোচনার তারিখ নেই')}</p><p>{scope}</p></aside>}</section>}
+ <div className="flex flex-wrap gap-2"><button className={btn} disabled={busy||edit} onClick={()=>reload(i=>i+1)}>{l('Refresh records','রেকর্ড হালনাগাদ')}</button><button className={btn} data-testid="tax-guide" onClick={()=>navigate('tax-compliance-guide')}>{l('What these records mean','রেকর্ডগুলোর অর্থ')}</button></div></main>}
 export default TaxInformationPage

@@ -12,6 +12,7 @@ datasource db {
 // ============================================================
 
 model users {
+  taxReferenceFilings taxReferenceFilings[]
   contactHandleFilings contactHandleFilings[]
   dmcaFilingReceipts dmcaFilingReceipts[]
   id                 String    @id @default(cuid())
@@ -268,6 +269,7 @@ model supplierProfiles {
   tradeLicenseNumber   String
   tradeLicenseRevision Int @default(0)
   tradeLicenseImageUrl String
+  taxReferenceRevision Int @default(0)
   tinNumber            String
   bankAccountName      String
   bankAccountNumber    String
@@ -3738,4 +3740,23 @@ model contactHandleFilings {
   user users @relation(fields:[userId],references:[id],onDelete:Cascade)
   @@unique([userId,requestKey])
   @@unique([userId,revision])
+}
+
+// Private owner-only amendment evidence. Neither raw TIN nor a reusable hash of it is retained.
+model taxReferenceFilings {
+ id String @id @default(cuid())
+ userId String
+ supplierProfileId String
+ requestKey String
+ previousRevision Int
+ revision Int
+ previousMasked String?
+ masked String
+ verificationBefore String
+ verificationAfter String
+ documentsRequiringReview Int
+ filedAt DateTime @default(now())
+ owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
+ @@unique([userId,requestKey])
+ @@unique([supplierProfileId,revision])
 }

@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
       where: { id: userId },
       include: {
         buyerProfile: true,
-        supplierProfile: true,
+        supplierProfile: {omit:{tinNumber:true}},
         addresses: true,
       },
     })
@@ -79,7 +79,7 @@ export async function PUT(request: NextRequest) {
         const changed=await updateSupplierIdentity(tx,userId,body.supplierProfile)
         kycChanged=changed.changed
       }
-      return {updatedUser:await tx.users.findUnique({where:{id:userId},include:{buyerProfile:true,supplierProfile:true,addresses:true}}),kycChanged}
+      return {updatedUser:await tx.users.findUnique({where:{id:userId},include:{buyerProfile:true,supplierProfile:{omit:{tinNumber:true}},addresses:true}}),kycChanged}
     })
     if(result.kycChanged)invalidateKycCaches()
     const updatedUser=result.updatedUser

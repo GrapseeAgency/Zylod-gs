@@ -85,15 +85,17 @@ try{
  await call(admin,'/api/admin/suppliers',{supplierId:seller.sid,action:'approve'},'PATCH',[409])
  for(const type of ['trade_license','tin_certificate','bank_statement'])await call(admin,'/api/supplier/verification/'+seller.docs[type].id,{status:'verified'},'PATCH')
  await call(admin,'/api/admin/suppliers',{supplierId:seller.sid,action:'approve'},'PATCH')
- const tax=(await call(seller.token,'/api/profile/tax',{taxId:'LOCAL-TIN-ID'},'PATCH')).data
- assert.equal(tax.taxId,'LOCAL-TIN-ID');assert.equal(tax.vatNumber,null)
+ const taxView=(await call(seller.token,'/api/profile/tax')).data
+ const amend={ownerId:seller.id,supplierProfileId:seller.sid,expected:taxView.basis,taxId:'১২৩৪৫৬৭৮৯০১২',acceptVerificationReview:true},taxKey=randomUUID()
+ const tax=(await call(seller.token,'/api/profile/tax',amend,'PATCH',[201],{'Idempotency-Key':taxKey})).data
+ assert.equal(tax.result.masked,'••••9012');assert.equal(tax.effects.issuerVerified,false)
  const ids=sql('SELECT tradeLicenseNumber,tinNumber,verificationStatus FROM supplierProfiles WHERE id=?',seller.sid)
- assert.equal(ids.tradeLicenseNumber,'LOCAL-TRADE-ID');assert.equal(ids.tinNumber,'LOCAL-TIN-ID');assert.equal(ids.verificationStatus,'under_review')
- await call(seller.token,'/api/profile/tax',{taxId:'Must not persist',vatNumber:'Unsupported VAT'},'PATCH',[501])
+ assert.equal(ids.tradeLicenseNumber,'LOCAL-TRADE-ID');assert.equal(ids.tinNumber,'123456789012');assert.equal(ids.verificationStatus,'under_review')
+ await call(seller.token,'/api/profile/tax',{...amend,vatNumber:'Unsupported VAT'},'PATCH',[422],{'Idempotency-Key':randomUUID()})
  assert.deepEqual(sql('SELECT tradeLicenseNumber,tinNumber,verificationStatus FROM supplierProfiles WHERE id=?',seller.sid),ids)
  await call(seller.token,'/api/profile',{supplierProfile:{bankAccountNumber:'LOCAL-FIXTURE-0001',bankName:'Synthetic bank',bankAccountName:'Synthetic holder'}},'PUT')
  assert.equal(sql('SELECT status FROM sellerVerificationDocuments WHERE id=?',seller.docs.bank_statement.id).status,'pending')
- await call(buyer.token,'/api/profile/tax',{taxId:'LOCAL-NON-SUPPLIER'},'PATCH',[501])
+ await call(buyer.token,'/api/profile/tax',{taxId:'LOCAL-NON-SUPPLIER'},'PATCH',[403])
  await call(null,'/api/supplier/customization',undefined,'GET',[401])
  await call(buyer.token,'/api/supplier/customization',{},'PATCH',[401])
  await call(seller.token,'/api/supplier/customization',{},'PATCH',[410])

@@ -35,8 +35,8 @@ export async function updateSupplierIdentity(tx:Prisma.TransactionClient,userId:
   const profile=await tx.supplierProfiles.findUnique({where:{userId}})
   if(!profile)throw new ProfileIntegrityError('Supplier profile is required',403)
   const changed=identityFields.filter(key=>changes[key]!==undefined&&changes[key]!==profile[key])
-  if(!changed.length)return {profile,changed:false}
-  const data={...Object.fromEntries(changed.map(key=>[key,changes[key]])),...(changed.includes('tradeLicenseNumber')?{tradeLicenseRevision:{increment:1}}:{})}
+  if(!changed.length)return {profile,changed:false,documentsRequiringReview:0}
+  const data={...Object.fromEntries(changed.map(key=>[key,changes[key]])),...(changed.includes('tinNumber')?{taxReferenceRevision:{increment:1}}:{}),...(changed.includes('tradeLicenseNumber')?{tradeLicenseRevision:{increment:1}}:{})}
   await tx.supplierProfiles.update({where:{id:profile.id},data})
   await revokeApproval(tx,profile.id)
   const affected=[...new Set(changed.flatMap(key=>documentsFor[key]))]
@@ -53,7 +53,7 @@ export async function updateSupplierIdentity(tx:Prisma.TransactionClient,userId:
   const updated=await tx.supplierProfiles.findUniqueOrThrow({where:{id:profile.id}})
   await tx.auditLogs.create({data:{actorId:userId,action:'supplier_identity_updated',entityType:'supplierProfiles',entityId:profile.id,
     metadata:JSON.stringify({changedFields:changed,verificationBefore:profile.verificationStatus,verificationAfter:updated.verificationStatus,affectedDocumentTypes:affected,documentsRequiringReview:pendingDocuments})}})
-  return {profile:updated,changed:true}
+  return {profile:updated,changed:true,documentsRequiringReview:pendingDocuments}
 }
 
 export async function updateBuyerIdentity(tx:Prisma.TransactionClient,userId:string,changes:{fullName?:string;businessName?:string;businessType?:string},fallbackName:string){
