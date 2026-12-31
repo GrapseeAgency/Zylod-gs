@@ -8,8 +8,8 @@ class ProfileDisplayEvidenceTest {
     val seed=me.toUserProfileSeed();assertNull(seed.profileCompletionPct);assertNull(seed.isProfileComplete);assertNull(seed.fullName);assertEquals("Store",seed.companyName)
  }
  @Test fun buyerCompletionOnlyWhenStoredAndNoFallbackIdentity(){
-   val me=ProfileMeDto("b","buyer",email="infer@example.invalid",fullName="infer",buyerProfile=BuyerProfileBrief(fullName="নাম"),profileCompletionPct=60,isProfileComplete=false)
-   assertEquals(60,me.toUserProfileSeed().profileCompletionPct);assertEquals("নাম",me.toUserProfileSeed().fullName)
+   val me=ProfileMeDto("b","buyer",email="infer@example.invalid",fullName="infer",buyerProfile=BuyerProfileBrief(fullName="নাম",businessName="দোকান"),profileCompletionPct=60,isProfileComplete=false)
+   assertEquals(60,me.toUserProfileSeed().profileCompletionPct);assertEquals("নাম",me.toUserProfileSeed().fullName);assertEquals("দোকান",me.toUserProfileSeed().businessName)
    val cleared=me.copy(buyerProfile=null,avatarUrl=null,profileCompletionPct=null,isProfileComplete=null).toUserProfileSeed()
    assertNull(cleared.fullName);assertNull(cleared.avatarUrl);assertNull(cleared.profileCompletionPct)
  }

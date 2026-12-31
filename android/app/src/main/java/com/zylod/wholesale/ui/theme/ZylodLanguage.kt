@@ -10,6 +10,7 @@ private fun prefs(context: Context) = context.getSharedPreferences("zylod_config
 internal fun storeConfirmedLanguage(context: Context, code: String?) {
     if (code == "bn" || code == "en") prefs(context).edit().putString(KEY, code).apply()
 }
+internal fun persistReviewedLanguage(context:Context,v:String):Boolean = v in setOf("bn","en")&&runCatching{prefs(context).edit().putString(KEY,v).commit()}.getOrDefault(false)
 val LocalZylodLanguage = staticCompositionLocalOf { ZylodLanguage.Bengali }
 @Composable fun zText(bn: String, en: String) = LocalZylodLanguage.current.choose(bn, en)
 @Composable internal fun rememberZylodLanguage(): ZylodLanguage {

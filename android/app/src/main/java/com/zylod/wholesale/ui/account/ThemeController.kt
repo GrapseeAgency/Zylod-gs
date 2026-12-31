@@ -31,23 +31,21 @@ object ThemeController {
     private const val PREFS = "zylod_config"
     private const val KEY = "theme_mode"
 
-    private val _mode = MutableStateFlow(Mode.SYSTEM)
+    private val _mode = MutableStateFlow(Mode.LIGHT)
     val mode: StateFlow<Mode> = _mode.asStateFlow()
 
-    /** True when the persisted override differs from SYSTEM. */
-    val isCustomized: Boolean get() = _mode.value != Mode.SYSTEM
+    /** True when the active choice differs from fresh-install light. */
+    val isCustomized: Boolean get() = _mode.value != Mode.LIGHT
 
     /** Call once at process start (Activity onCreate, before setContent). */
     fun hydrate() {
         val raw = runCatching {
             ZylodApp.instance.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
         }.getOrNull()
-        _mode.value = when (raw?.trim()?.lowercase()) {
-            "light" -> Mode.LIGHT
-            "dark" -> Mode.DARK
-            else -> Mode.SYSTEM
-        }
+        _mode.value = forStorage(raw)
     }
+
+    internal fun forStorage(raw:String?):Mode=when(AppearanceKind.THEME.deviceValue(raw)){"dark"->Mode.DARK;"system"->Mode.SYSTEM;else->Mode.LIGHT}
 
     /** The darkTheme argument for ZylodTheme (mode from the collected flow). */
     fun resolveDarkTheme(mode: Mode, systemInDark: Boolean): Boolean = when (mode) {
@@ -64,6 +62,13 @@ object ThemeController {
                 .edit().putString(KEY, mode.name.lowercase()).apply()
         }
     }
+
+    /** Apply only after a durable explicit user confirmation in the native preview. */
+    internal fun applyReviewed(mode:Mode):Boolean=runCatching{
+        val ok=ZylodApp.instance.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putString(KEY,toWire(mode)).commit()
+        if(ok)_mode.value=mode
+        ok
+    }.getOrDefault(false)
 
     /** Wire value → Mode ("system" | "light" | "dark", unknown → SYSTEM). */
     fun fromWire(value: String?): Mode = when (value?.trim()?.lowercase()) {

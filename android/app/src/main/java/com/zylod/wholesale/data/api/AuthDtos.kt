@@ -317,7 +317,7 @@ fun ProfileMeDto.toUserProfileSeed(): UserProfileSeed = UserProfileSeed(
     email = email,
     phone = phone,
     fullName = if (userType == "buyer") buyerProfile?.fullName else null,
-    businessName = supplierProfile?.companyName,
+    businessName = when(userType){"buyer" -> buyerProfile?.businessName; "supplier" -> supplierProfile?.companyName; else -> null},
     avatarUrl = avatarUrl,
     isProfileComplete = isProfileComplete,
     profileCompletionPct = profileCompletionPct,

@@ -75,9 +75,11 @@ private val DarkScheme = darkColorScheme(
     outlineVariant = DarkBorder,
 )
 
+internal fun zylodPreviewScheme(dark:Boolean)=if(dark)DarkScheme else LightScheme
+
 @Composable
 fun ZylodTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val scheme = if (darkTheme) DarkScheme else LightScheme
