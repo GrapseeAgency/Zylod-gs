@@ -37,7 +37,7 @@ internal class AssignedChatViewModel(private val ctx:Context):ViewModel(){
      val saved=withContext(Dispatchers.IO){synchronized(lock){prefs.getString(scope,null)?.let{Json.decodeFromString<ChatPending>(it)}}}
      if(n!=g||!active(r))return@launch
      if(saved!=null)require(UUID.fromString(saved.key).toString()==saved.key&&saved.command.subOrderId==s&&saved.command.expectedAssignmentId.isNotBlank()&&saved.command.text.length in 1..1600)
-     role=u.userType;who=u.id;mine=scope;api=w.create(AssignedChatApi::class.java);if(saved!=null){m.value=ChatState(false,pending=saved);return@launch}
+     role=u.userType.orEmpty();who=u.id;mine=scope;api=w.create(AssignedChatApi::class.java);if(saved!=null){m.value=ChatState(false,pending=saved);return@launch}
      val v=api!!.room(r.order,s);if(n!=g||!active(r))return@launch;val data=v.body()?.takeIf{v.isSuccessful&&it.success}?.data?.takeIf{it.checked(r,role)}
      m.value=if(data!=null)ChatState(false,room=data)else ChatState(false,if(v.isSuccessful)502 else v.code())
   }catch(e:CancellationException){throw e}catch(_:Exception){if(n==g)m.value=ChatState(false,503)}}

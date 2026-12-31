@@ -11,6 +11,7 @@ def main():
     em="shipproof-"+secrets.token_hex(6)+"@example.invalid";pw="Local72"+secrets.token_hex(7)
     assert r.post("/api/auth/register",dict(email=em,password=pw,fullName="Synthetic buyer",userType="buyer",authProvider="email"))["success"]
     x=json.loads(subprocess.check_output(["node","scripts/qa/native-shipment-emulator-seed.mjs",em]))
+    photo=json.loads(subprocess.check_output(["bun","scripts/qa/native-private-photo-emulator-seed.mjs",em,x["order"],x["active"],x["assignment"]])) if os.environ.get("ZYLOD_DRIVER_PHOTOS_ENABLED")=="1" else None
     def snap(name):r.shot(name)
     def route(page,leg=None):
         if not any(h.rid(n)=="zylod-home" for n in h.tree()):
@@ -23,8 +24,12 @@ def main():
     d.revealid("shipment-position-fresh");h.tap(d.revealid("shipment-map"));d.revealtext("২৩.৮১২৩");snap("075-01-real-selected-position")
     h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-timeline"));d.revealtext("QA packed cartons");snap("075-selected-recorded-event")
     route("shipping-tracker",x["delivered"]);d.revealid("shipment-position-inactive");snap("075-02-no-carrier-map")
-    route("delivery-proof",x["delivered"]);h.tap(d.revealid("shipment-view-proof"));d.revealtext("প্রাপকের স্বাক্ষর");snap("078-01-buyer-record-not-signature")
+    route("delivery-proof",x["delivered"]);h.tap(d.revealid("shipment-view-proof"));d.revealtext("প্রাপকের স্বাক্ষর");snap("078-01-no-image-not-signature")
     h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-proof-upload"));d.revealtext("কোনো ছবি");snap("078-02-no-unapproved-image")
+    if photo:
+        route("delivery-proof",x["active"]);h.tap(d.revealid("shipment-view-proof"));d.revealtext("QA private cartons")
+        h.tap(d.revealid("photo-open-"+photo["id"]));d.revealid("photo-private-pixels");snap("078-01-private-registered-image")
+        assert not any(n.get("text","").startswith("http") or "grant=" in n.get("text","") for n in h.tree())
     route("missed-delivery",x["active"]);h.tap(d.revealid("shipment-attempt"));d.revealtext("মিসের কারণ");snap("079-01-no-invented-attempt")
     h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-redelivery"));d.revealtext("সম্পূর্ণ অর্ডার");snap("079-02-no-fake-slot")
     route("delivery-chat",x["active"]);d.revealtext("এখনও কোনো বার্তা নেই")
@@ -45,7 +50,7 @@ def main():
         assert db.execute("select count(*) from payments where orderId=?",(x["order"],)).fetchone()==(0,)
         assert db.execute("select count(*) from orderTracking where subOrderId=?",(x["active"],)).fetchone()==(2,)
         assert db.execute("select count(*) from orderReschedules where orderId=?",(x["order"],)).fetchone()==(0,)
-    (r.OUT/(r.V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"steps":["same three identifiers throughout","fresh/absent selected position","actual event","receipt distinct from signature/photo","no fake missed reason or slot","private buyer message reviewed without write, filed once and read from assignment conversation","actual protected history"]}))
+    (r.OUT/(r.V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"steps":["same three identifiers throughout","fresh/absent selected position","actual event","receipt distinct from signature/photo","no fake missed reason or slot","private buyer message reviewed without write, filed once and read from assignment conversation","actual protected history","private signed-in photograph rendered, no grant displayed"]}))
 if __name__=="__main__":
     try:main()
     except Exception:

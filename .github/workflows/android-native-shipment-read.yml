@@ -6,6 +6,7 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/delivery/**'
       - 'scripts/qa/native-shipment-evidence-device.py'
       - 'scripts/qa/native-shipment-emulator-seed.mjs'
+      - 'scripts/qa/native-private-photo-emulator-seed.mjs'
       - '.github/workflows/android-native-shipment-read.yml'
   workflow_dispatch:
 permissions:
@@ -29,6 +30,7 @@ jobs:
             density: '420'
     env:
       ZYLOD_QA_DISPOSABLE_DB: '1'
+      ZYLOD_DRIVER_PHOTOS_ENABLED: '1'
       DATABASE_URL: 'file:../db/native-discovery.db'
       ZYLOD_QA_VIEWPORT: ${{ matrix.viewport }}
     steps:
@@ -47,6 +49,8 @@ jobs:
       - name: Compile exact candidate and native contracts
         working-directory: android
         run: bash gradlew :app:testDebugUnitTest :app:assembleDebug "-PcommitSuffix=${GITHUB_SHA::7}" -PdesignQaLoopbackOnly=true --stacktrace
+      - name: Mint a per-job disposable photo grant secret
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV,'ZYLOD_DRIVER_PHOTO_SECRET='+require('node:crypto').randomBytes(48).toString('hex')+'\n')"
       - name: Build and seed only the fresh disposable catalog
         run: |
           bun install --frozen-lockfile --ignore-scripts

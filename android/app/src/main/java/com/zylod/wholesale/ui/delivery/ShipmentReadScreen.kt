@@ -29,6 +29,7 @@ import kotlin.math.*
 @Composable fun ShipmentReadScreen(pageId:String,query:String,onBack:(()->Unit)?,openPage:(String,String)->Unit){
  val ctx=LocalContext.current.applicationContext;val l=statementLabels();val t=l::t
  val route=ShipmentRoute.parse(query);val tracking=pageId=="shipping-tracker";val chat=pageId=="delivery-chat";val proof=pageId=="delivery-proof"
+ if(proof&&route?.shipment!=null){DriverPhotoScreen(route,onBack,openPage);return}
  if(chat&&route?.shipment!=null){AssignedChatScreen(route,onBack,openPage);return}
  val vm:ShipmentReadViewModel=viewModel(key="native-shipment-archive:"+pageId){ShipmentReadViewModel(ctx)}
  val state by vm.state.collectAsStateWithLifecycle()
@@ -43,6 +44,7 @@ import kotlin.math.*
  val order=state.order?.takeIf{vm.current(it,route)}
  // For multi-supplier orders a missing shipment is a choice, never "the first".
  val leg=order?.subOrders?.let{rows->if(chosen==null)rows.singleOrNull() else rows.singleOrNull{it.id==chosen}}
+ if(proof&&order!=null&&leg!=null){DriverPhotoScreen(ShipmentRoute(order.id,leg.id),{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
  if(chat&&order!=null&&leg!=null){AssignedChatScreen(ShipmentRoute(order.id,leg.id),{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
  val e=if(tracking&&order!=null&&leg!=null)order.position(leg,state.live,max(0,now-state.readAt))else null
  fun next(page:String){if(order!=null&&leg!=null&&vm.current(order,route))openPage(page,ShipmentRoute(order.id,leg.id).query())}
