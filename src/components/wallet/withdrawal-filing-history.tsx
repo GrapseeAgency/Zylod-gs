@@ -8,7 +8,7 @@ type Row={id:string;amount:number;currency:string;method:string;status:string;re
 type Window={rail:Rail;availableRails:Rail[];items:Row[];matching:number;counts:{all:number};nextCursor:string|null}
 type Detail={rail:Rail;filing:{id:string;currency:string;amount:number;fee:number;method:string;destination:string|null;reference:string|null;status:string;createdAt:string;processedAt:string|null};transferEvidence:{amount:number;currency:string;method:string;reference:string;settledAt:string;basis:'operator_attested'}|null}
 
-export function WithdrawalFilingHistory({token,initialRail,refresh}:{token:string;initialRail:Rail;refresh:number}){
+export function WithdrawalFilingHistory({token,initialRail,refresh}:{token:string|null;initialRail:Rail;refresh:number}){
  const {language}=useWebLocale(),bn=language==='bn'
  const [rail,setRail]=useState<Rail>(initialRail),[status,setStatus]=useState('all'),[rows,setRows]=useState<Window|null>(null)
  const [busy,setBusy]=useState(false),[error,setError]=useState(false),[retryCursor,setRetryCursor]=useState<string|null>(null)
@@ -23,7 +23,7 @@ export function WithdrawalFilingHistory({token,initialRail,refresh}:{token:strin
   const id=++op.current;setBusy(true);setError(false);setRetryCursor(cursor)
   if(!cursor)setRows(null)
   try{
-   const q=new URLSearchParams({rail,status,limit:'20',...(cursor?{cursor}:{})}),r=await fetch('/api/wallet/withdrawal-filings?'+q,{cache:'no-store',headers:{Authorization:'Bearer '+token}}),j=await r.json()
+   const q=new URLSearchParams({rail,status,limit:'20',...(cursor?{cursor}:{})}),r=await fetch('/api/wallet/withdrawal-filings?'+q,{cache:'no-store',credentials:'include',headers:token?{Authorization:'Bearer '+token}:{}}),j=await r.json()
    if(id!==op.current)return
    const w:Window=j?.data
    if(!r.ok||!j.success||w?.rail!==rail||!Array.isArray(w.items)||!Array.isArray(w.availableRails)||!w.availableRails.includes(rail))throw Error()
@@ -34,7 +34,7 @@ export function WithdrawalFilingHistory({token,initialRail,refresh}:{token:strin
  useEffect(()=>{clearDetail();void load(null);return ()=>{++op.current;++detailOp.current}},[load,refresh])
  async function open(id:string){
   const seq=++detailOp.current;setSelected(id);setDetail(null);setDetailError(false)
-  try{const r=await fetch('/api/wallet/withdrawal-filings/'+encodeURIComponent(id)+'?rail='+rail,{cache:'no-store',headers:{Authorization:'Bearer '+token}}),j=await r.json()
+  try{const r=await fetch('/api/wallet/withdrawal-filings/'+encodeURIComponent(id)+'?rail='+rail,{cache:'no-store',credentials:'include',headers:token?{Authorization:'Bearer '+token}:{}}),j=await r.json()
    if(seq!==detailOp.current)return
    if(!r.ok||!j.success||j.data?.rail!==rail||j.data?.filing?.id!==id)throw Error()
    setDetail(j.data)

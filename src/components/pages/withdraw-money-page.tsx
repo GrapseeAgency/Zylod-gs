@@ -1,356 +1,64 @@
 'use client'
-
-import React, { useCallback, useState, useEffect, useRef } from 'react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { useWebLocale } from '@/lib/web-locale'
-import { WithdrawalFilingHistory } from '@/components/wallet/withdrawal-filing-history'
-import { walletAmount } from '@/lib/wallet-display'
-import { exactPurchaseQuantity } from '@/lib/purchase-quantity'
-import { AccountGate } from '@/components/shared/account-gate'
-import {
-  ArrowLeft, ArrowUpRight,
-  CheckCircle2, AlertCircle, Loader2,
-  Lock,
-} from 'lucide-react'
-
-type ReviewedWithdrawal={amount:number;method:string;accountNumber:string;holderName:string;bankName?:string}
-type OriginalFiling={payoutId:string;amount:number;status:'pending';onHoldAfter:number;availableAfter:number}
-function isOriginal(v:unknown):v is OriginalFiling{
- if(!v||typeof v!=='object')return false
- const x=v as Record<string,unknown>
- return typeof x.payoutId==='string'&&!!x.payoutId&&x.status==='pending'&&['amount','onHoldAfter','availableAfter'].every(k=>typeof x[k]==='number'&&Number.isFinite(x[k]))
+import {useEffect,useRef,useState} from 'react'
+import {ArrowLeft,Landmark,Lock} from 'lucide-react'
+import {AccountGate} from '@/components/shared/account-gate'
+import {WithdrawalFilingHistory} from '@/components/wallet/withdrawal-filing-history'
+import {useWebLocale} from '@/lib/web-locale'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {walletAmount} from '@/lib/wallet-display'
+import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
+type Rail='buyer'|'supplier'
+type Funds={ownerId:string;rail:Rail;source:string;snapshot:string|null;state:string;currency:string|null;recordedBalance:number|null;balance:number|null;onHold:number|null;buyerHeld:number|null;supplierHeld:number|null;available:number|null;minimumBdt:number;holdCreated:boolean;transferInitiated:boolean;destinationVerified:boolean}
+type Terms={amount:number;method:string;accountNumber:string;holderName:string;bankName?:string}
+type Review={terms:Terms;snapshot:string;funds:Funds}
+type Receipt={payoutId:string;amount:number;status:'pending';onHoldAfter:number;availableAfter:number}
+type Pointer={key:string;snapshot:string|null;digest:string|null}
+const amountOk=(x:unknown)=>typeof x==='number'&&Number.isSafeInteger(Math.round(x*100))&&x>=0&&Math.abs(x-Math.round(x*100)/100)<=1e-8
+const receiptOk=(r:Receipt)=>r?.payoutId&&r.status==='pending'&&amountOk(r.amount)&&r.amount>=50&&amountOk(r.availableAfter)&&amountOk(r.onHoldAfter)
+const hex=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
+const fingerprint=async(owner:string,rail:Rail,snapshot:string,t:Terms)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([owner,rail,snapshot,t.amount,t.method,t.bankName??null,t.accountNumber,t.holderName])))),n=>n.toString(16).padStart(2,'0')).join('')
+const btn='min-h-12 rounded-xl border px-4 py-2 font-semibold text-sm disabled:opacity-50',card='space-y-3 rounded-2xl border bg-card p-4',field='mt-1 block w-full min-h-12 rounded-xl border bg-background px-3 text-base'
+export function WithdrawMoneyPage({railOverride}:{railOverride?:Rail}={}){const {user,isAuthenticated,token}=useAuthStore(),{language}=useWebLocale();if(!isAuthenticated||!user)return <AccountGate title={language==='bn'?'উত্তোলনের তথ্য দেখতে সাইন ইন করুন':'Sign in to view withdrawals'} message={language==='bn'?'কেবল নিজের ওয়ালেট ও আবেদনের তথ্য দেখা যায়।':'Only your own wallet and filing records are available.'}/>
+ const rail=railOverride??(user.userType==='buyer'?'buyer':'supplier');return <Desk key={user.id+':'+rail+':'+(token??'cookie')} owner={user.id} rail={rail} token={token}/>}
+function Desk({owner,rail,token}:{owner:string;rail:Rail;token:string|null}){const {language}=useWebLocale(),{goBack}=useNavigationStore(),bn=language==='bn',l=(e:string,b:string)=>bn?b:e,money=(v:number|null,c:string|null='BDT')=>walletAmount(v,c,language),isBuyer=rail==='buyer'
+ const root=isBuyer?'/api/buyer/withdrawals':'/api/wallet/withdraw',slot='zylod:reviewed-withdrawal:2:'+owner+':'+rail,legacy='zylod-withdrawal-filing:'+owner+':'+rail
+ const [funds,setFunds]=useState<Funds|null>(null),[review,setReview]=useState<Review|null>(null),[pending,setPending]=useState<Pointer|null>(null),[missing,setMissing]=useState(false),[editing,setEditing]=useState(false),[original,setOriginal]=useState<Receipt|null>(null),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[seq,reload]=useState(0),[archive,setArchive]=useState(0)
+ const [amount,setAmount]=useState(''),[method,setMethod]=useState('bank'),[bank,setBank]=useState(''),[number,setNumber]=useState(''),[name,setName]=useState(''),[reveal,setReveal]=useState(false)
+ const ref=useRef(false),lock=useRef(false),active=()=>ref.current&&useAuthStore.getState().user?.id===owner
+ function pointer():Pointer|null{const raw=localStorage.getItem(slot);if(raw){const p=JSON.parse(raw);if(!/^[\w-]{16,100}$/.test(p.key)||!(hex(p.snapshot)&&hex(p.digest)||p.snapshot===null&&p.digest===null)||Object.keys(p).length!==3)throw Error();return p}const key=sessionStorage.getItem(legacy);if(!key)return null;if(!/^[\w-]{16,100}$/.test(key))throw Error();const p={key,snapshot:null,digest:null};localStorage.setItem(slot,JSON.stringify(p));sessionStorage.removeItem(legacy);return p}
+ function clear(p:Pointer){if(pointer()?.key===p.key){localStorage.removeItem(slot);sessionStorage.removeItem(legacy)}setPending(null);setMissing(false);setEditing(false)}
+ const request=(tail:string,r:RequestInit={})=>fetch(root+tail,{...r,cache:'no-store',credentials:'include',headers:{...token&&{Authorization:'Bearer '+token},...r.headers}})
+ async function current(){const r=await request('/preflight'),j=await r.json(),x:Funds=j.data;if(!r.ok||x?.ownerId!==owner||x.rail!==rail||x.source!=='current_withdrawal_review'||x.minimumBdt!==50||x.holdCreated!==false||x.transferInitiated!==false||x.destinationVerified!==false)throw Error(r.status===403?'role':'funds')
+  if(!['recorded','not_opened','incompatible','unavailable'].includes(x.state)||x.state==='recorded'&&(!hex(x.snapshot)||x.currency!=='BDT'||![x.balance,x.buyerHeld,x.supplierHeld,x.onHold,x.available].every(amountOk))||x.state!=='recorded'&&x.snapshot!==null)throw Error('funds')
+  if(active())setFunds(x);return x}
+ useEffect(()=>{ref.current=true;let stop=false;setBusy(true);setErr('');(async()=>{try{const p=pointer();if(!stop&&active()){setPending(p);setReady(true)}await current()}catch(e){if(!stop&&active()){setFunds(null);setErr(e instanceof Error&&e.message==='role'?'role':'read')}}finally{if(!stop&&active())setBusy(false)}})();return()=>{stop=true;ref.current=false}},[owner,token,rail,seq]) // eslint-disable-line react-hooks/exhaustive-deps
+ async function accept(p:Pointer,x:Receipt,t?:Terms){if(!receiptOk(x)||t&&x.amount!==t.amount)throw Error();if(!active())return;clear(p);setOriginal(x);setReview(null);setAmount('');setNumber('');setName('');setBank('');setReveal(false);setArchive(i=>i+1);try{await current()}catch{if(active())setFunds(null)}}
+ async function lookup(){if(!pending||lock.current)return;lock.current=true;setBusy(true);setErr('');try{const r=await request('/receipt',{headers:{'Idempotency-Key':pending.key}}),j=await r.json();if(!active())return;if(r.status===404&&j.code==='withdrawal_filing_not_found'){setMissing(true);return}if(!r.ok)throw Error();await accept(pending,j.data)}catch{if(active())setErr('open')}finally{lock.current=false;if(active())setBusy(false)}}
+ const parsed=exactPurchaseQuantity(amount)
+ async function prepare(e:React.FormEvent){e.preventDefault();if(!ready||lock.current||busy||parsed===null||parsed<50)return;const accountNumber=number.trim(),holderName=name.trim(),bankName=bank.trim();if(accountNumber.length<6||accountNumber.length>40||holderName.length<2||holderName.length>80||bankName.length>80){setErr('destination');return}
+  lock.current=true;setBusy(true);setErr('');try{const x=await current();if(!active())return;const snapshot=pending?.snapshot??x.snapshot;if(!snapshot||!pending&&(x.available===null||parsed>x.available)){setErr('insufficient');return}const terms={amount:parsed,method,accountNumber,holderName,...method==='bank'&&bankName&&{bankName}};if(pending&&(!missing||!pending.digest||pending.digest!==await fingerprint(owner,rail,snapshot,terms))){setErr('different');return}setReview({terms,snapshot,funds:x});setReveal(false)}catch{if(active())setErr('read')}finally{lock.current=false;if(active())setBusy(false)}}
+ async function file(){if(!review||lock.current||busy)return;lock.current=true;setBusy(true);setErr('');let stored=false
+  try{const prior=pointer();if(prior&&prior.key!==pending?.key){setPending(prior);setEditing(false);setReview(null);setMissing(false);setErr('open');return}const h=await fingerprint(owner,rail,review.snapshot,review.terms);if(prior&&(!missing||h!==prior.digest||review.snapshot!==prior.snapshot)){setErr('different');return}const p=prior??{key:crypto.randomUUID(),snapshot:review.snapshot,digest:h};if(!prior)localStorage.setItem(slot,JSON.stringify(p));stored=true;setPending(p);setMissing(false);setEditing(false)
+   const r=await request('/reviewed-file',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':p.key,'X-Zylod-Reviewed-Owner':owner,'X-Zylod-Reviewed-Funds':review.snapshot},body:JSON.stringify(review.terms)}),j=await r.json();if(!active())return;if(r.ok&&j.success){await accept(p,j.data,review.terms);return}
+   if(r.status===409&&j.code==='withdrawal_review_changed'){clear(p);setReview(null);setErr('stale');await current();return}if(!prior&&[400,403,404].includes(r.status)&&j.error){clear(p);setReview(null);setErr('rejected');await current();return}throw Error()
+  }catch{if(active()){setReview(null);setErr(stored?'uncertain':'read')}}finally{lock.current=false;if(active())setBusy(false)}}
+ const title=isBuyer?l('Withdraw buyer funds','ক্রেতার তহবিল উত্তোলন'):l('Request supplier payout','সরবরাহকারীর উত্তোলন আবেদন'),messages:Record<string,string>={role:l('This account has no supplier profile for this payout rail.','এই অ্যাকাউন্টে এই আবেদনের জন্য সরবরাহকারী প্রোফাইল নেই।'),read:l('The wallet review or private recovery reference could not be read. Do not submit until it is available.','ওয়ালেট পর্যালোচনা বা ব্যক্তিগত পুনরুদ্ধার রেফারেন্স পড়া যায়নি। তথ্য না পাওয়া পর্যন্ত জমা দেবেন না।'),open:l('Read the existing filing reference before trying another request.','আরেকটি চেষ্টার আগে আগের আবেদনের রেকর্ড দেখুন।'),destination:l('Enter a destination reference (6–40 characters) and beneficiary (2–80 characters). No provider verified these details.','গন্তব্য রেফারেন্স (৬–৪০ অক্ষর) ও প্রাপকের নাম (২–৮০ অক্ষর) লিখুন। কোনো প্রদানকারী এই তথ্য যাচাই করেনি।'),insufficient:l('The current recorded available balance does not cover this request.','বর্তমান ব্যবহারযোগ্য স্থিতি এই আবেদনের জন্য যথেষ্ট নয়।'),different:l('These are not the same reviewed terms. Nothing was sent.','এই তথ্য মূল পর্যালোচনার সঙ্গে মেলেনি। কিছু পাঠানো হয়নি।'),stale:l('Your wallet or holds changed. This attempt filed nothing. Review the new figures.','ওয়ালেট বা আটকে থাকা টাকার পরিমাণ বদলেছে। এই চেষ্টায় কোনো আবেদন হয়নি। নতুন অঙ্ক দেখুন।'),rejected:l('The request was refused. Review current funds and destination details.','আবেদন গ্রহণ হয়নি। বর্তমান তহবিল ও গন্তব্যের তথ্য দেখুন।'),uncertain:l('Filing unconfirmed. Check the original before retrying.','আবেদন নিশ্চিত নয়। আবার চেষ্টার আগে মূল রেকর্ড দেখুন।')}
+ const label=(x:string)=>({bank:l('Bank','ব্যাংক'),bKash:'bKash',Nagad:'Nagad',Rocket:'Rocket',Upay:'Upay'}[x]??x)
+ return <main className="mx-auto max-w-2xl min-h-screen space-y-4 p-4 pb-28" data-testid="withdrawal-desk"><button className={btn} onClick={goBack}><ArrowLeft className="inline size-4" aria-hidden/> {l('Back','ফিরুন')}</button><header><Landmark className="text-primary" aria-hidden/><h1 className="text-2xl font-bold">{title}</h1></header>
+ <section className={card} data-testid="withdrawal-funds"><h2 className="font-semibold">{l('Available for withdrawal','উত্তোলনের জন্য ব্যবহারযোগ্য')}</h2><strong className="text-2xl">{funds?.state==='recorded'?money(funds.available):'—'}</strong>{funds&&<><dl className="grid grid-cols-[1fr_auto] gap-1 text-sm"><dt>{l('Recorded wallet','নথিভুক্ত ওয়ালেট')}</dt><dd>{money(funds.recordedBalance,funds.currency)}</dd><dt>{l('Buyer requests on hold','ক্রেতার আবেদনে আটকে আছে')}</dt><dd>{money(funds.buyerHeld)}</dd><dt>{l('Supplier requests on hold','সরবরাহকারীর আবেদনে আটকে আছে')}</dt><dd>{money(funds.supplierHeld)}</dd></dl>{funds.state!=='recorded'&&<p>{funds.state==='not_opened'?l('No wallet is open.','ওয়ালেট খোলা নেই।'):funds.state==='incompatible'?l('This wallet is not in BDT. No conversion is offered.','এই ওয়ালেট টাকায় নয়। মুদ্রা রূপান্তর করা হয় না।'):l('The records need reconciliation.','রেকর্ড মিলিয়ে দেখা প্রয়োজন।')}</p>}</>}<p className="text-sm"><Lock className="inline size-4" aria-hidden/> {l('Reviewing funds does not reserve, debit or transfer money.','পর্যালোচনায় টাকা আটকায় না, কাটা বা পাঠানো হয় না।')}</p></section>
+ {err&&<p role="alert" data-testid="withdrawal-error">{messages[err]}</p>}
+ {original?<section className={card} data-testid="withdrawal-original"><h2 className="font-bold">{l('Original withdrawal filing','মূল উত্তোলন আবেদনের স্বীকারপত্র')}</h2><p>{l('Recorded as pending at filing, not a completed transfer. Check the archive for its current status.','জমার সময় অপেক্ষমাণ হিসেবে নথিভুক্ত হয়েছিল; এটি টাকা পাঠানোর রসিদ নয়। বর্তমান অবস্থা ইতিহাসে দেখুন।')}</p><p className="break-all">{original.payoutId}</p><strong>{money(original.amount)}</strong><p>{l('Available just after filing','জমার ঠিক পরে ব্যবহারযোগ্য')}: {money(original.availableAfter)}</p><button className={btn} onClick={()=>setOriginal(null)}>{l('Prepare another request','অন্য একটি আবেদন প্রস্তুত করুন')}</button></section>
+ :pending&&!editing&&!review?<section className={card} data-testid="withdrawal-pending"><h2 className="font-bold">{l('Check the original withdrawal filing','আগের উত্তোলন আবেদনের খোঁজ নিন')}</h2><p>{l('This lookup does not create a hold.','এই খোঁজে নতুন করে টাকা আটকে রাখা হয় না।')}</p><button className={btn} disabled={busy} onClick={()=>void lookup()}>{l('Check original filing','আগের আবেদন খুঁজুন')}</button>{missing&&<><p>{l('No filing found yet. A previous request may still be processing.','এখনো আবেদন পাওয়া যায়নি। আগের চেষ্টা প্রক্রিয়াধীন থাকতে পারে।')}</p>{pending.digest?<button className={btn} disabled={busy} onClick={()=>{setEditing(true);setErr('')}}>{l('Review details using the same reference','একই রেফারেন্সে তথ্য পর্যালোচনা করুন')}</button>:<p>{l('This earlier reference has no saved review. Only lookup is available; check your filing history before doing anything else.','আগের রেফারেন্সে পর্যালোচনার তথ্য নেই। কেবল রেকর্ড দেখা যাবে। আগে আবেদনের ইতিহাস দেখুন।')}</p>}</>}</section>
+ :review?<section className={card} data-testid="withdrawal-review"><h2 className="font-bold">{l('Review withdrawal request','উত্তোলনের আবেদন পর্যালোচনা করুন')}</h2><p>{l('This asks an operator to review a hold. It does not pay the beneficiary.','এটি টাকা আটকে রেখে পরিচালকের পর্যালোচনার আবেদন। প্রাপককে টাকা পাঠানো হয় না।')}</p><dl className="space-y-1 break-words"><dt>{l('Amount','পরিমাণ')}</dt><dd>{money(review.terms.amount)}</dd><dt>{l('Destination','গন্তব্য')}</dt><dd>{label(review.terms.method)} {review.terms.bankName} · {reveal?review.terms.accountNumber:'•••• '+review.terms.accountNumber.slice(-4)}</dd><dt>{l('Beneficiary','প্রাপক')}</dt><dd>{review.terms.holderName}</dd></dl><button className={btn} type="button" onClick={()=>setReveal(v=>!v)}>{reveal?l('Hide full destination','পূর্ণ গন্তব্য লুকান'):l('Show destination you entered','আপনার লেখা পূর্ণ গন্তব্য দেখুন')}</button>
+ {review.snapshot===review.funds.snapshot&&review.funds.available!==null&&review.funds.onHold!==null?<p data-testid="withdrawal-projection">{l('If the request is accepted against these same figures:','একই হিসাব অনুযায়ী আবেদন গৃহীত হলে:')} {l('total held','মোট আটকে থাকবে')} {money((Math.round(review.funds.onHold*100)+Math.round(review.terms.amount*100))/100)} · {l('available','ব্যবহারযোগ্য')} {money((Math.round(review.funds.available*100)-Math.round(review.terms.amount*100))/100)}</p>:<p>{l('The current figures differ from the original review. Only the original reference and terms can be checked on confirmation.','বর্তমান হিসাব মূল পর্যালোচনা থেকে ভিন্ন। নিশ্চিতকরণ শুধু মূল রেফারেন্স ও শর্তে প্রযোজ্য।')}</p>}
+ <div className="flex flex-wrap gap-2"><button className={btn} disabled={busy} onClick={()=>{setReview(null);setReveal(false)}}>{l('Edit details','তথ্য সম্পাদনা করুন')}</button><button className={btn+' bg-primary text-white'} disabled={busy} onClick={()=>void file()}>{l('File withdrawal request','উত্তোলনের আবেদন জমা দিন')}</button></div></section>
+ :ready&&(funds?.state==='recorded'||pending&&editing)?<form className={card} onSubmit={prepare}><label className="block">{l('Payout amount in BDT','উত্তোলনের পরিমাণ (টাকা)')}<input data-testid="withdrawal-amount" autoComplete="off" inputMode="decimal" className={field} value={amount} onChange={e=>setAmount(e.target.value)}/></label>{funds?.available!==null&&funds?.available!==undefined&&<button type="button" className={btn} onClick={()=>setAmount(String(funds.available))}>{l('Use available balance','ব্যবহারযোগ্য স্থিতি ব্যবহার করুন')}</button>}
+ <label className="block">{l('Destination method','গন্তব্যের ধরন')} <select className={field} value={method} onChange={e=>setMethod(e.target.value)}>{['bank','bKash','Nagad','Rocket','Upay'].map(k=><option key={k} value={k}>{label(k)}</option>)}</select></label>
+ {method==='bank'&&<label className="block">{l('Destination bank (optional)','গন্তব্য ব্যাংক (ঐচ্ছিক)')}<input data-testid="withdrawal-bank" className={field} autoComplete="off" maxLength={80} value={bank} onChange={e=>setBank(e.target.value)}/></label>}
+ <label className="block">{l('Destination account or mobile number','গন্তব্য হিসাব বা মোবাইল নম্বর')}<input data-testid="withdrawal-number" className={field} autoComplete="off" maxLength={40} value={number} onChange={e=>setNumber(e.target.value)}/></label>
+ <label className="block">{l('Beneficiary name','প্রাপকের নাম')}<input data-testid="withdrawal-holder" className={field} autoComplete="off" maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></label><p>{l('Minimum ৳50. Enter the destination for this request; a saved reference is not verified payout authorization.','সর্বনিম্ন ৳৫০। এই আবেদনের গন্তব্য লিখুন। আগের রেফারেন্স যাচাইকৃত উত্তোলনের অনুমোদন নয়।')}</p>
+ <button className={btn} disabled={busy||parsed===null||parsed<50} type="submit">{l('Review withdrawal request','উত্তোলনের আবেদন পর্যালোচনা করুন')}</button>{pending&&<button className={btn} type="button" onClick={()=>setEditing(false)}>{l('Back to original filing','আগের আবেদনে ফিরুন')}</button>}</form>:null}
+ {!review&&<button className={btn} disabled={busy} onClick={()=>reload(n=>n+1)}>{l('Refresh wallet review','ওয়ালেটের হিসাব হালনাগাদ')}</button>}<WithdrawalFilingHistory token={token} initialRail={rail} refresh={archive}/></main>
 }
-interface PayoutRow {
-  id: string
-  amount: number
-  method: string
-  status: string
-  destination: string | null
-  reference: string | null
-  processedAt: string | null
-  createdAt: string
-}
-
-interface WithdrawData {
-  balance: number | null
-  onHold: number | null
-  available: number | null
-  state: string
-  currency: string | null
-  recordedBalance: number | null
-  buyerHeld: number | null
-  supplierHeld: number | null
-  payouts: PayoutRow[]
-}
-
-export function WithdrawMoneyPage() {
-  const user=useAuthStore(s=>s.user),token=useAuthStore(s=>s.token)
-  if(!user?.id||!token)return <AccountGate title="Sign in to view withdrawals" message="Your withdrawal history and available wallet funds belong to your account." />
-  return <OwnedWithdrawals key={user.id+':'+user.userType} />
-}
-
-function OwnedWithdrawals() {
-  const { goBack } = useNavigationStore()
-  const { token } = useAuthStore()
-  const sessionUser = useAuthStore((s) => s.user)
-  const {language}=useWebLocale()
-  const formatPrice=(value:number|null|undefined,currency:string|null='BDT')=>walletAmount(value,currency,language)
-
-  // Task 119: the rail is USER-TYPE AWARE — buyers withdraw from their
-  // sourcing fund (/api/buyer/withdrawals, the Task 119 buyer rail with the
-  // same hold/verify doctrine), sellers settle earnings (/api/wallet/withdraw,
-  // Task 107). One honest page, two real rails — no dead ends.
-  const isBuyer = sessionUser?.userType === 'buyer'
-  const railPath = isBuyer ? '/api/buyer/withdrawals' : '/api/wallet/withdraw'
-
-  const [data, setData] = useState<WithdrawData | null>(null)
-  const [amount, setAmount] = useState('')
-  const [method, setMethod] = useState<'bank' | 'bKash' | 'Nagad' | 'Rocket' | 'Upay'>('bank')
-  const [accountNumber, setAccountNumber] = useState('')
-  const [holderName, setHolderName] = useState('')
-  const [bankName, setBankName] = useState('')
-
-  const [loading, setLoading] = useState(false)
-  const [historyRefresh,setHistoryRefresh]=useState(0)
-  const [initialLoading, setInitialLoading] = useState(true)
-  const [errorMsg, setErrorMsg] = useState('')
-  const s=(en:string,bn:string)=>language==='bn'?bn:en
-  const storage='zylod-withdrawal-filing:'+sessionUser?.id+':'+(isBuyer?'buyer':'supplier')
-  const [restored,setRestored]=useState(false),[key,setKey]=useState<string|null>(null)
-  const [editing,setEditing]=useState(false),[missing,setMissing]=useState(false)
-  const [review,setReview]=useState<ReviewedWithdrawal|null>(null),[original,setOriginal]=useState<OriginalFiling|null>(null)
-  const busy=useRef(false)
-  useEffect(()=>{
-    try{setKey(sessionStorage.getItem(storage))}catch{setErrorMsg(s('Tab storage is not available. No request can be filed here.','ট্যাবের সংরক্ষণ ব্যবস্থা চালু নেই। এখান থেকে অনুরোধ জমা দেওয়া যাবে না।'))}
-    setRestored(true)
-  },[storage])
-  const showOriginal=(r:OriginalFiling)=>{
-    setOriginal(r);setReview(null);setKey(null);setMissing(false);setEditing(false);setErrorMsg('')
-    setAccountNumber('');setHolderName('');setBankName('');setAmount('')
-    try{sessionStorage.removeItem(storage)}catch{}
-    setHistoryRefresh(v=>v+1);void load()
-  }
-  const checkOriginal=async()=>{
-    if(!key||busy.current)return
-    busy.current=true;setLoading(true);setMissing(false);setErrorMsg('')
-    try{
-      const r=await fetch(railPath+'/receipt',{credentials:'include',cache:'no-store',headers:{Authorization:'Bearer '+token,'Idempotency-Key':key}})
-      const j=await r.json().catch(()=>null)
-      if(r.ok&&j?.success&&isOriginal(j.data)){showOriginal(j.data);return}
-      if(r.status===404&&j?.code==='withdrawal_filing_not_found'){setMissing(true);return}
-      setErrorMsg(r.status===401?s('Sign in again to check your original filing.','আগের আবেদনটি দেখতে আবার সাইন ইন করুন।'):s('The filing could not be checked. No new request was made.','আবেদনটির খোঁজ নেওয়া যায়নি। নতুন কোনো আবেদন তৈরি হয়নি।'))
-    }catch{setErrorMsg(s('Connection interrupted. No new request was made by this check.','সংযোগ বিচ্ছিন্ন। এই খোঁজের ফলে নতুন কোনো আবেদন তৈরি হয়নি।'))}
-    finally{busy.current=false;setLoading(false)}
-  }
-
-  const load = useCallback(async () => {
-    if (!token) return
-    try {
-      const res = await fetch(railPath, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      const json = await res.json().catch(() => null)
-      if (res.ok && json?.success) { setData(json.data); return }
-      setData(null)
-      setErrorMsg(res.status===401?'Sign in again to view your withdrawal records.':json?.error||'Withdrawal records could not be loaded.')
-    } catch {
-      setData(null);setErrorMsg('Withdrawal records could not be loaded.')
-    } finally {
-      setInitialLoading(false)
-    }
-  }, [token, railPath])
-
-  useEffect(() => { load() }, [load])
-
-  const availableBalance = data?.state==='recorded' && typeof data.available==='number' ? data.available : null
-  const parsedAmount=exactPurchaseQuantity(amount)
-  const fundsReason=data?.state==='incompatible'?'This wallet is not in BDT. Its balance cannot be withdrawn in taka here.':data?.state==='not_opened'?'No wallet is open for this account.':data?.state==='unavailable'?'These wallet records need reconciliation before withdrawal.':null
-
-  const handleWithdraw = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const numeric = parsedAmount
-    if(availableBalance===null){setErrorMsg(fundsReason||'Load available funds before submitting a request.');return}
-
-    if (numeric===null || numeric < 50) {
-      setErrorMsg('Enter at least ৳50 in whole poisha (at most two decimal places).')
-      return
-    }
-    if (numeric > availableBalance) {
-      setErrorMsg('Withdrawal amount exceeds the available balance (balance minus requests already pending verification)')
-      return
-    }
-    if (!accountNumber || !holderName) {
-      setErrorMsg('Please enter account number and beneficiary name')
-      return
-    }
-
-    if(!restored||busy.current)return
-    setReview({amount:numeric,method,accountNumber:accountNumber.trim(),holderName:holderName.trim(),...(method==='bank'&&bankName.trim()?{bankName:bankName.trim()}:{})});setErrorMsg('')
-  }
-
-  const fileReviewed=async()=>{
-    if(!review||busy.current||!sessionUser?.id)return
-    const effective=key||crypto.randomUUID()
-    // Persist only an opaque lookup key, never the bank/mobile number or holder.
-    try{sessionStorage.setItem(storage,effective)}catch{setErrorMsg(s('Keep tab storage enabled so this request can be recovered before filing.','জমা দেওয়ার আগে এই আবেদনটি খুঁজে পাওয়ার জন্য ট্যাবের সংরক্ষণ ব্যবস্থা চালু করুন।'));return}
-    busy.current=true;setKey(effective);setEditing(false);setMissing(false);setOriginal(null);setLoading(true);setErrorMsg('')
-    try{
-      const r=await fetch(railPath+'/file',{method:'POST',credentials:'include',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Idempotency-Key':effective},body:JSON.stringify(review)})
-      const j=await r.json().catch(()=>null)
-      if(r.ok&&j?.success&&isOriginal(j.data)){showOriginal(j.data);return}
-      setReview(null)
-      if(!key&&[400,403,404].includes(r.status)&&j?.error){
-        // First submission definitively rejected. An interrupted previous
-        // attempt, by contrast, retains its lookup key on every error.
-        try{sessionStorage.removeItem(storage)}catch{};setKey(null);setEditing(false);void load()
-      }
-      setErrorMsg(j?.code==='withdrawal_intent_changed'?s('These details differ from the original filing. Check that filing instead of making another request.','এই তথ্য আগের আবেদনের সঙ্গে মিলছে না। আরেকটি আবেদন না করে আগেরটি দেখুন।'):j?.error||s('No filing acknowledgement arrived. Check the original filing; do not assume the request failed.','আবেদনের স্বীকারপত্র আসেনি। আগের আবেদনটি দেখুন; ব্যর্থ ধরে নেবেন না।'))
-    }catch{setReview(null);setErrorMsg(s('No filing acknowledgement arrived. Its outcome is unknown.','আবেদনের স্বীকারপত্র আসেনি। ফলাফল এখনো জানা যায়নি।'))}
-    finally{busy.current=false;setLoading(false)}
-  }
-
-  return (
-    <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-10">
-      {/* Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <span className="text-base font-black tracking-tight text-primary">{isBuyer ? 'Withdraw Funds' : 'Request Payout'}</span>
-        <div className="w-8" />
-      </header>
-      <h1 className="hidden md:block text-2xl font-bold text-slate-900 dark:text-neutral-100">{isBuyer ? 'Withdraw Funds' : 'Request Payout'}</h1>
-
-      <main className="max-w-lg mx-auto px-4 py-5 space-y-4 md:max-w-2xl md:px-6 md:py-6">
-        {/* Balance box — honest three-way split under the payout doctrine */}
-        <div className="bg-gradient-to-br from-slate-100 to-rose-100 dark:from-neutral-900 dark:to-rose-950 rounded-3xl p-5 text-gray-900 dark:text-white shadow-xl space-y-2">
-          <span className="text-xs text-slate-600 dark:text-neutral-300">Available for withdrawal</span>
-          <div className="text-2xl font-black font-mono">
-            {initialLoading ? '…' : formatPrice(availableBalance)}
-          </div>
-          <div className="flex gap-4 pt-1 text-[11px] text-slate-600 dark:text-neutral-300 font-mono">
-            <span>Recorded wallet {formatPrice(data?.recordedBalance,data?.currency)}</span>
-            <span>· BDT held across withdrawal requests {formatPrice(data?.onHold)}</span>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-neutral-400 pt-1 flex items-start gap-1.5">
-            <Lock className="h-3 w-3 shrink-0 mt-0.5" />
-            <span>Pending and processing requests from either role reduce this wallet’s available BDT. A request is not a completed transfer.</span>
-          </p>
-        </div>
-
-        {fundsReason && <p role="status" className="text-sm">{fundsReason}</p>}
-        {!restored?<p role="status">{s('Reading this tab’s filing reference…','এই ট্যাবের আবেদনের রেফারেন্স পড়া হচ্ছে…')}</p>:original?
-          <section className="space-y-3 rounded-xl border p-4" aria-live="polite" lang={language}>
-            <h2 className="font-bold">{s('Original withdrawal filing','মূল উত্তোলন আবেদনের স্বীকারপত্র')}</h2>
-            <p>{s('This request was recorded as pending. This is not a transfer receipt. Use the filing history for its current status.','আবেদনটি জমা দেওয়ার সময় অপেক্ষমাণ ছিল। এটি টাকা পাঠানোর রসিদ নয়। বর্তমান অবস্থার জন্য আবেদনের ইতিহাস দেখুন।')}</p>
-            <dl><dt>{s('Filing reference','আবেদনের রেফারেন্স')}</dt><dd className="break-all font-medium">{original.payoutId}</dd><dt>{s('Amount requested','আবেদনের পরিমাণ')}</dt><dd>{formatPrice(original.amount)}</dd></dl>
-            <Button variant="outline" onClick={()=>setOriginal(null)}>{s('Prepare another request','অন্য একটি আবেদন প্রস্তুত করুন')}</Button>
-          </section>
-        :key&&!editing?<section className="space-y-3 rounded-xl border p-4" aria-live="polite" lang={language}>
-          <h2 className="font-bold">{s('Check the original withdrawal filing','আগের উত্তোলন আবেদনের খোঁজ নিন')}</h2>
-          <p>{s('Checking only reads your filing. It will not create a new hold or send money.','এতে কেবল আবেদনের খোঁজ নেওয়া হবে। নতুন করে টাকা আটকে রাখা বা পাঠানো হবে না।')}</p>
-          {errorMsg&&<p role="alert">{errorMsg}</p>}
-          <Button disabled={loading} onClick={checkOriginal}>{s('Check original filing','আগের আবেদন খুঁজুন')}</Button>
-          {missing&&<><p>{s('No filing is recorded under this reference yet. It may still be processing. You can wait and check again.','এই রেফারেন্সে এখনো কোনো আবেদন নথিভুক্ত নেই। প্রক্রিয়া চলতে পারে। অপেক্ষা করে আবার দেখতে পারেন।')}</p>
-            <Button variant="outline" className="h-auto min-h-11 whitespace-normal" disabled={loading} onClick={()=>{setEditing(true);setErrorMsg('');setMissing(false);void load()}}>{s('Review details using the same reference','একই রেফারেন্সে তথ্য পর্যালোচনা করুন')}</Button></>}
-        </section>
-        :review?<section className="space-y-3 rounded-xl border p-4" lang={language}>
-          <h2 className="font-bold">{s('Review withdrawal request','উত্তোলনের আবেদন পর্যালোচনা করুন')}</h2>
-          <p>{s('Review the destination before filing. This requests a hold for operator review; it does not send funds.','জমা দেওয়ার আগে গন্তব্য যাচাই করুন। পরিচালকের পর্যালোচনার জন্য এই পরিমাণ টাকা আটকে রাখা হবে; এখন টাকা পাঠানো হবে না।')}</p>
-          <dl className="space-y-1 break-words"><dt>{s('Amount','পরিমাণ')}</dt><dd className="font-bold">{formatPrice(review.amount)}</dd><dt>{s('Destination','গন্তব্য')}</dt><dd>{review.method==='bank'?s('Bank','ব্যাংক'):review.method} {review.bankName||''} · •••• {review.accountNumber.slice(-4)}</dd><dt>{s('Beneficiary','প্রাপক')}</dt><dd>{review.holderName}</dd></dl>
-          {errorMsg&&<p role="alert">{errorMsg}</p>}
-          <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={loading} onClick={()=>setReview(null)}>{s('Edit details','তথ্য সম্পাদনা করুন')}</Button>
-          <Button disabled={loading} onClick={fileReviewed}>{s('File withdrawal request','উত্তোলনের আবেদন জমা দিন')}</Button></div>
-        </section>:
-        <form onSubmit={handleWithdraw} className="space-y-4">
-          {/* Amount */}
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-2">
-            <div className="flex justify-between items-center">
-              <label className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                Payout Amount
-              </label>
-              <button
-                type="button"
-                disabled={availableBalance===null}
-                onClick={() => availableBalance!==null&&setAmount(availableBalance.toString())}
-                className="text-xs font-bold text-primary hover:underline"
-              >
-                Withdraw Max
-              </button>
-            </div>
-            <div className="relative">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-black text-slate-400 dark:text-neutral-500 dark:text-neutral-400 font-mono">
-                ৳
-              </span>
-              <Input
-                aria-label="Payout amount in BDT" type="text" inputMode="decimal"
-                value={amount}
-                onChange={(e) => {
-                  setAmount(e.target.value)
-                  setErrorMsg('')
-                }}
-                placeholder="0"
-                className="h-14 pl-10 pr-4 text-2xl font-black rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 font-mono text-slate-900 dark:text-neutral-100 focus:border-primary"
-              />
-            </div>
-          </div>
-
-          {/* Method Select */}
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
-            <label className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">
-              Payout Destination
-            </label>
-            <div className="grid grid-cols-2 gap-2.5">
-              {[
-                { id: 'bank', label: 'Commercial Bank', desc: 'Bank transfer request' },
-                { id: 'bKash', label: 'bKash', desc: 'Mobile account' },
-                { id: 'Nagad', label: 'Nagad Wallet', desc: 'Mobile account' },
-                { id: 'Rocket', label: 'DBBL Rocket', desc: 'Mobile account' },
-                { id: 'Upay', label: 'Upay', desc: 'Mobile account' },
-              ].map(({ id, label, desc }) => {
-                const isSelected = method === id
-                return (
-                  <button
-                    type="button"
-                    aria-pressed={isSelected}
-                    key={id}
-                    onClick={() => setMethod(id as 'bank' | 'bKash' | 'Nagad' | 'Rocket' | 'Upay')}
-                    className={`p-3.5 rounded-2xl border text-left space-y-1 transition-all ${
-                      isSelected
-                        ? 'border-primary bg-rose-50/60 dark:bg-rose-950/40 ring-2 ring-primary/20 shadow-xs'
-                        : 'border-slate-200 dark:border-neutral-800 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:hover:bg-card'
-                    }`}
-                  >
-                    <span className={`text-xs font-bold block ${isSelected ? 'text-primary' : 'text-slate-900 dark:text-neutral-100'}`}>{label}</span>
-                    <span className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">{desc}</span>
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Account Details */}
-            <div className="space-y-3 pt-2">
-              {method === 'bank' && (
-                <div>
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">Bank Name</label>
-                  <Input aria-label="Destination bank" value={bankName} onChange={e=>setBankName(e.target.value)}
-                    autoComplete="off" maxLength={80} placeholder="Enter the bank for this destination"
-                    className="w-full h-11 rounded-2xl bg-slate-50 dark:bg-background text-xs" />
-                </div>
-              )}
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                  {method === 'bank' ? 'Account Number' : `${method} Wallet Number`}
-                </label>
-                <Input
-                  value={accountNumber}
-                  onChange={(e) => setAccountNumber(e.target.value)}
-                  placeholder={method === 'bank' ? '13-16 digit account number' : '01XXXXXXXXX'}
-                  className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-mono font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                  Beneficiary / Corporate Account Title
-                </label>
-                <Input
-                  value={holderName}
-                  onChange={(e) => setHolderName(e.target.value)}
-                  placeholder="Exact legal name on account"
-                  className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                />
-              </div>
-            </div>
-          </div>
-
-          {errorMsg && (
-            <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-2xl text-xs font-bold text-rose-600 dark:text-rose-300 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              {errorMsg}
-            </div>
-          )}
-
-          {/* Submit */}
-          <Button
-            type="submit"
-            disabled={loading||availableBalance===null||parsedAmount===null||parsedAmount<50||parsedAmount>availableBalance}
-            className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUpRight className="h-4 w-4" />}
-            {s('Review withdrawal request','উত্তোলনের আবেদন পর্যালোচনা করুন')}
-          </Button>
-          {key&&<Button type="button" variant="outline" onClick={()=>setEditing(false)}>{s('Back to original filing','আগের আবেদনে ফিরুন')}</Button>}
-        </form>}
-
-        {token&&<WithdrawalFilingHistory token={token} initialRail={isBuyer?'buyer':'supplier'} refresh={historyRefresh}/>}
-      </main>
-    </div>
-  )
-}
-
 export default WithdrawMoneyPage

@@ -9,7 +9,7 @@
 import { WithdrawMoneyPage } from '@/components/pages/withdraw-money-page';
 
 export function SellerPayoutRequestPagePage() {
-  return <WithdrawMoneyPage />;
+  return <WithdrawMoneyPage railOverride="supplier" />;
 }
 
 export default SellerPayoutRequestPagePage;
