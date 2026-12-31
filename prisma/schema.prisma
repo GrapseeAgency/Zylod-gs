@@ -607,6 +607,7 @@ model orderReschedules {
 
   @@index([orderId])
   @@index([buyerId])
+  @@index([orderId, buyerId, createdAt, id])
 }
 
 model subOrders {

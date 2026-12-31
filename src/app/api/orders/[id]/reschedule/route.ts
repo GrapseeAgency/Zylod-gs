@@ -183,10 +183,23 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!order || (auth.user.userType !== 'admin' && order.buyerId !== auth.user.id)) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     }
-    const rows = await db.orderReschedules.findMany({
-      where: { orderId: order.id },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20,
+    const q=request.nextUrl.searchParams,raw=q.get('cursor'),size=q.get('limit')??'20'
+    const bad=()=>NextResponse.json({code:'INVALID_RESCHEDULE_PAGE',error:'Invalid delivery preference history page.'},{status:400,headers:{'Cache-Control':'private, no-store'}})
+    if(q.getAll('limit').length>1||q.getAll('cursor').length>1||!/^\d{1,2}$/.test(size)||+size<1||+size>50)return bad()
+    const scope=JSON.stringify([auth.user.id,auth.user.userType,order.buyerId,order.id])
+    let anchor:{at:Date;id:string}|null=null
+    if(raw!==null)try{
+      if(raw.length>1800)throw Error()
+      const c=JSON.parse(Buffer.from(raw,'base64url').toString()),at=new Date(c.at)
+      if(c.v!==1||c.scope!==scope||at.toISOString()!==c.at||typeof c.id!=='string'||!c.id||c.id.length>160)throw Error()
+      anchor={at,id:c.id}
+    }catch{return bad()}
+    const selected=await db.orderReschedules.findMany({
+      where:{orderId:order.id,buyerId:order.buyerId,...(anchor?{OR:[{createdAt:{lt:anchor.at}},{createdAt:anchor.at,id:{lt:anchor.id}}]}:{})},
+      orderBy:[{createdAt:'desc'},{id:'desc'}],take:+size+1,
     })
+    const rows=selected.slice(0,+size),last=rows.at(-1)
+    const nextCursor=selected.length>+size&&last?Buffer.from(JSON.stringify({v:1,scope,at:last.createdAt.toISOString(),id:last.id})).toString('base64url'):null
     const logs = rows.length ? await db.auditLogs.findMany({
       where: { entityType: 'orderReschedules', action: 'delivery_reschedule_requested',
         entityId: { in: rows.map(r => r.id) }, actorId: order.buyerId },
@@ -199,7 +212,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
     return NextResponse.json({ success: true,
       data: rows.map(r => requestView(r, rescheduleCalendarEvidence(byRequest.get(r.id) ?? []))),
-    })
+      nextCursor,hasMore:nextCursor!==null,
+    },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Order reschedule GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
