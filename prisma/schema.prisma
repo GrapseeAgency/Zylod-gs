@@ -3345,3 +3345,22 @@ model orderServiceFeedback {
   @@index([orderId, buyerId])
   @@index([moderationStatus, submittedAt, id])
 }
+
+// A buyer's cumulative physical count, distinct from the older escrow/settlement confirmation.
+// Source terms and original measured quantities remain immutable on this filing.
+model buyerGoodsReceipts {
+  id String @id @default(cuid())
+  orderId String
+  subOrderId String
+  buyerId String
+  supplierId String
+  requestKey String
+  reviewedRevision String
+  sequence Int
+  terms String
+  measurementJson String
+  filedAt DateTime @default(now())
+  @@unique([buyerId, requestKey])
+  @@unique([subOrderId, sequence])
+  @@index([buyerId, orderId, subOrderId])
+}
