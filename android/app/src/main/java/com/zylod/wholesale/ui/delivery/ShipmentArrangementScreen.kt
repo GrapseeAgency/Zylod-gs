@@ -36,6 +36,7 @@ import kotlinx.serialization.json.*
  val receipt=st.receipt?.takeIf{current};val window=st.window?.takeIf{current};val pending=st.pending?.takeIf{current}
  val back:()->Unit={if(review!=null){review=null;invalid=false}else if(panel.isNotBlank()){reset()}else if(hist!=null||receipt!=null||window!=null){reset();vm.browse(r)}else onBack?.invoke()}
  BackHandler(review!=null||panel.isNotBlank()||hist!=null||receipt!=null||window!=null){back()}
+ if(panel=="preference"&&b?.viewerRole=="buyer"){DatePreferenceScreen(r.order,{panel=""},openPage);return}
  val title=if(slots)t("ডেলিভারির সময় পরিবর্তন","Change delivery time")else t("মিস হওয়া ডেলিভারি","Missed delivery")
  Scaffold(containerColor=Color(0xfffbfaf9),topBar={StatementHeader(title,l,back)}){pad->key(panel,review!=null,receipt?.id,window?.id,hist!=null){
   LazyColumn(Modifier.fillMaxSize().padding(pad).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
@@ -103,6 +104,7 @@ import kotlinx.serialization.json.*
         item{if(b.capabilities.canOffer)DAction(t("সময়ের প্রস্তাব দিন","Offer a window"),"window-new"){panel="offer"}
            DAction(t("গ্রহণের ইতিহাস","Booking history"),"window-history"){vm.browse(r,true)}
            DAction(t("বর্তমান তালিকা আবার পড়ুন","Refresh availability"),"window-refresh"){vm.browse(r)}
+           if(b.viewerRole=="buyer")DAction(t("পুরো অর্ডারের পছন্দের তারিখ জানান","Request an order-wide preferred date"),"window-preference"){panel="preference"}
            if(b.viewerRole=="buyer")DAction(t("ডেলিভারি চেষ্টা দেখুন","Read shipment attempts"),"window-attempts"){openPage("missed-delivery",r.query())}}
       }
    }

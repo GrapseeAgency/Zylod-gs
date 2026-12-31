@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Selected real native 075/076/078/079, fresh isolated fixture only."""
-import importlib.util,json,os,pathlib,secrets,sqlite3,subprocess
+import importlib.util,json,os,pathlib,secrets,sqlite3,subprocess,datetime
 sp=importlib.util.spec_from_file_location("review",pathlib.Path(__file__).with_name("native-review-filing-device.py"))
 r=importlib.util.module_from_spec(sp);sp.loader.exec_module(r);h,d=r.h,r.d
 r.OUT=pathlib.Path("shipment-read-evidence")
@@ -55,11 +55,21 @@ def main():
     h.adb("shell","input","keyevent",4);h.tap(d.revealid("chat-history"));d.revealid("chat-thread-"+x["assignment"]);snap("076-reopenable-assigned-history")
     assert stored()==[("Synthetic loading dock","buyer")]
     path=pathlib.Path("db/native-discovery.db").resolve(strict=True)
+    if os.environ.get("ZYLOD_DRIVER_WINDOWS_ENABLED")=="1":
+        route("reschedule-delivery",x["active"]);h.tap(d.revealid("window-preference"))
+        day=(datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=6))).date()+datetime.timedelta(days=4)).isoformat()
+        r.textin("preference-date",day);h.tap(d.revealid("preference-morning"));r.textin("preference-note","Synthetic%sgate%srequest")
+        h.tap(d.revealid("preference-review"));d.revealtext("পছন্দের তারিখ পর্যালোচনা")
+        with sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True) as check:
+            assert check.execute("select count(*) from orderReschedules where orderId=?",(x["order"],)).fetchone()==(0,)
+        snap("080-orderwide-independent-review");h.tap(d.revealid("preference-send"));d.revealid("preference-filed");d.revealtext("অপেক্ষমাণ · নিশ্চিত নয়");snap("080-orderwide-not-an-appointment")
     with sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)as db:
         assert db.execute("select count(*) from orders where buyerId=?",(x["buyer"],)).fetchone()==(1,)
         assert db.execute("select count(*) from payments where orderId=?",(x["order"],)).fetchone()==(0,)
         assert db.execute("select count(*) from orderTracking where subOrderId=?",(x["active"],)).fetchone()==(2,)
-        assert db.execute("select count(*) from orderReschedules where orderId=?",(x["order"],)).fetchone()==(0,)
+        assert db.execute("select count(*) from orderReschedules where orderId=?",(x["order"],)).fetchone()==(1 if os.environ.get("ZYLOD_DRIVER_WINDOWS_ENABLED")=="1" else 0,)
+        if os.environ.get("ZYLOD_DRIVER_WINDOWS_ENABLED")=="1":
+            assert db.execute("select count(*) from buyerWindowBookings where orderId=?",(x["order"],)).fetchone()==(1,)
     (r.OUT/(r.V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"steps":["same three identifiers throughout","fresh/absent selected position","actual event","receipt distinct from signature/photo","no fake missed reason or slot","private buyer message reviewed without write, filed once and read from assignment conversation","actual protected history","private signed-in photograph rendered, no grant displayed"]}))
 if __name__=="__main__":
     try:main()

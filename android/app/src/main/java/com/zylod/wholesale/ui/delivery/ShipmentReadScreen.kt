@@ -46,6 +46,7 @@ import kotlin.math.*
  val order=state.order?.takeIf{vm.current(it,route)}
  // For multi-supplier orders a missing shipment is a choice, never "the first".
  val leg=order?.subOrders?.let{rows->if(chosen==null)rows.singleOrNull() else rows.singleOrNull{it.id==chosen}}
+ if(slots&&panel=="orderpref"&&order!=null){DatePreferenceScreen(order.id,{panel=""},openPage);return}
  if(arrangement&&order!=null&&leg!=null){ArrangementScreen(ShipmentRoute(order.id,leg.id),slots,{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
  if(proof&&order!=null&&leg!=null){DriverPhotoScreen(ShipmentRoute(order.id,leg.id),{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
  if(chat&&order!=null&&leg!=null){AssignedChatScreen(ShipmentRoute(order.id,leg.id),{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
@@ -70,6 +71,7 @@ import kotlin.math.*
    leg==null->{Text(t("চালান বেছে নিন","Choose a shipment"),fontSize=19.sp,fontWeight=FontWeight.Bold)
       StatementFact(t("অর্ডার","Order"),order.orderNumber)
       if(order.subOrders.isEmpty())StatementNotice(t("এই অর্ডারে কোনো চালান নথিভুক্ত নেই।","This order has no recorded shipments."))
+      if(slots)DeliveryAction(t("পুরো অর্ডারের পছন্দের তারিখ জানান","Request an order-wide preferred date"),"window-preference"){panel="orderpref"}
       order.subOrders.forEach{s->DeliveryAction((s.supplier?.companyName?:unknown)+" · "+s.id,"shipment-choose-"+s.id){chosen=s.id;panel=""}}
    }
    else->{
