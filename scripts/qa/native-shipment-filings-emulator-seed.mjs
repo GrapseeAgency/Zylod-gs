@@ -11,7 +11,7 @@ try{
  const sibling=await db.subOrders.create({data:{orderId:order.id,supplierId,status:'shipped',subtotal:3}})
  const lines=[]
  for(const [kind,unit,pack,qty] of [['cloth','kg',1.125,2.25],['trim','pcs',12,1.50]]){
-    const product=await db.products.create({data:{supplierId,categoryId,name:'Measured '+kind,slug:prefix+'-'+kind,description:'Isolated physical-count test',unit,bundleSize:pack,basePrice:12,stockQuantity:39.75,moq:0.25,isApproved:true,isActive:true}})
+    const product=await db.products.create({data:{supplierId,categoryId,name:'Measured '+kind,thumbnailUrl:kind==='cloth'?'/images/products/cotton-fabric.png':null,slug:prefix+'-'+kind,description:'Isolated physical-count test',unit,bundleSize:pack,basePrice:12,stockQuantity:39.75,moq:0.25,isApproved:true,isActive:true}})
     const row=await db.orderItems.create({data:{subOrderId:leg.id,productId:product.id,quantity:qty,unitPrice:12,totalPrice:qty*12}});lines.push(row.id)
     if(kind==='trim')await db.orderItems.create({data:{subOrderId:sibling.id,productId:product.id,quantity:.25,unitPrice:12,totalPrice:3}})
  }

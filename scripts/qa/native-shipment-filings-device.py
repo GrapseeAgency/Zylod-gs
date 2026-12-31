@@ -28,10 +28,12 @@ def main():
     r.route("login");h.by_id("login-identity");h.tap(h.by_text("অন্য বিকল্প ও সহায়তা"));h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"))
     r.textin("login-identity",em);r.textin("login-password",pw);h.tap(h.by_id("auth-primary-action"));h.by_id("zylod-home")
     go("order-feedback",x["leg"]);d.revealtext("আপনার কেনাকাটার অভিজ্ঞতা জানান")
-    assert not any(h.rid(n)=="tab-home" for n in h.tree());r.shot("074-main-driver-supplier-ratings")
+    assert not any(h.rid(n)=="tab-home" for n in h.tree());d.revealid("shipment-catalog-thumbnail");r.shot("074-main-driver-supplier-ratings")
     h.tap(h.by_id("decision-primary"));d.revealtext("ডেলিভারি ও সরবরাহকারীর রেটিং");assert counts()==[0]*5
     h.tap(d.revealid("rating-delivery-4"));h.tap(d.revealid("rating-supplier-3"));r.textin("feedback-comment","Synthetic%sprivate%sreview")
-    h.tap(d.revealid("feedback-all-ratings"));d.revealid("feedback-rating-detail");r.textin("feedback-number-quality","5");r.shot("074-01-private-ratings-form")
+    h.tap(d.revealid("feedback-all-ratings"));d.revealid("feedback-rating-detail");r.textin("feedback-number-quality","5");
+    if "mInputShown=true" in h.adb("shell","dumpsys","input_method").decode(errors="ignore"):h.adb("shell","input","keyevent",4)
+    h.by_id("decision-primary");r.shot("074-01-private-ratings-form")
     h.tap(h.by_id("decision-primary"));h.tap(h.by_id("decision-primary"));d.revealid("feedback-review-summary");assert counts()==[0]*5;r.shot("074-02-reviewed-terms-no-write")
     h.tap(h.by_id("decision-primary"));d.revealid("feedback-filed");r.shot("074-original-private-filed");assert counts()==[1,0,0,0,0]
     go("delivery-confirmation",x["leg"]);d.revealtext("পণ্য হাতে পেয়েছেন কি");r.shot("077-main-physical-goods")

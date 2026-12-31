@@ -31,4 +31,10 @@ class ShipmentReadTest{
     val events=listOf(ShipmentScan("b","packed",trackedAt=start),ShipmentScan("a","packed",trackedAt=at));assertEquals(listOf("a","b"),a.copy(tracking=events).scans().map{it.id})
     assertFalse(o.copy(subOrders=listOf(a.copy(tracking=listOf(ShipmentScan("a","gps_ping",trackedAt=at))))).belongs("o1","buyer"))
  }
+ @org.junit.Test fun catalogueImageIsBoundToActualProductAndPublicHost(){
+ val a=ShipmentArticle("line","p",1.0,product=ShipmentCatalogArticle("p","/images/products/cotton.png"))
+ org.junit.Assert.assertEquals("https://fixture.invalid/images/products/cotton.png",a.catalogImage("https://fixture.invalid"))
+ org.junit.Assert.assertNull(a.copy(product=a.product!!.copy(id="sibling")).catalogImage("https://fixture.invalid"))
+ listOf("https://elsewhere.invalid/a","//other.invalid/x","https://x@fixture.invalid/a","/api/private/x","file:///tmp/a").forEach{raw->org.junit.Assert.assertNull(a.copy(product=ShipmentCatalogArticle("p",raw)).catalogImage("https://fixture.invalid"))}
+ }
 }

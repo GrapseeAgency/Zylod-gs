@@ -25,7 +25,20 @@ internal data class ShipmentRoute(val order:String,val shipment:String?=null){
 @Serializable internal data class ShipmentReadLeg(val id:String,val orderId:String,val status:String?,val supplier:ShipmentReadSeller?=null,
  val trackingNumber:String?=null,val estimatedDelivery:String?=null,val receiptConfirmed:Boolean?=null,val receiptConfirmedAt:String?=null,
  val tracking:List<ShipmentScan>,val items:List<ShipmentArticle> = emptyList())
-@Serializable internal data class ShipmentArticle(val id:String,val productId:String,val quantity:Double,val pickingIdentity:ShipmentArticleIdentity?=null)
+@Serializable internal data class ShipmentArticle(val id:String,val productId:String,val quantity:Double,val pickingIdentity:ShipmentArticleIdentity?=null,val product:ShipmentCatalogArticle?=null)
+@Serializable internal data class ShipmentCatalogArticle(val id:String,val thumbnailUrl:String?=null)
+/** Current public catalogue artwork is illustrative, not a photo of the received goods.
+ * Do not contact a different host, use an embedded credential or substitute a sibling. */
+internal fun ShipmentArticle.catalogImage(origin:String?):String?=runCatching{
+ val p=product?.takeIf{it.id==productId}?:return null
+ val raw=p.thumbnailUrl?.trim()?.takeIf{it.isNotEmpty()&&it.none(Char::isISOControl)}?:return null
+ val base=java.net.URI(origin?.trimEnd('/')?.plus("/")?:return null)
+ val resolved=base.resolve(raw).normalize()
+ fun port(u:java.net.URI)=if(u.port>=0)u.port else if(u.scheme.equals("https",true))443 else 80
+ if(base.host==null||resolved.host==null||!base.scheme.equals(resolved.scheme,true)||!base.host.equals(resolved.host,true)||port(base)!=port(resolved)||
+    resolved.scheme !in setOf("http","https")||resolved.rawUserInfo!=null||resolved.rawFragment!=null||resolved.rawPath?.startsWith("/api/")==true)return null
+ resolved.toASCIIString()
+}.getOrNull()
 @Serializable internal data class ShipmentArticleIdentity(val productName:String?=null,val recordedSku:String?=null,val evidence:String?=null)
 internal fun ShipmentArticle.archiveName()=pickingIdentity?.takeIf{it.evidence=="order_time"}?.productName?.takeIf{it.isNotBlank()}?:productId
 @Serializable internal data class ShipmentReadSeller(val companyName:String?=null)

@@ -9,6 +9,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
+import com.zylod.wholesale.ui.icons.ZylodIcons
+import com.zylod.wholesale.data.api.ServerConfig
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Info
@@ -202,19 +207,23 @@ import java.math.BigDecimal
  val l=statementLabels();Text(title,fontSize=15.sp,fontWeight=FontWeight.Bold)
  Row{for(n in 1..5){val name=title+" "+l.qty(n.toDouble())+" / "+l.qty(5.0)
   Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).testTag("rating-"+tag+"-"+n).clickable(role=Role.RadioButton){onSelect(n)}.semantics{contentDescription=name;selected=n==value},
-   contentAlignment=androidx.compose.ui.Alignment.Center){Text(if(n<=value)"★"else"☆",color=Color(0xffbd8700),fontSize=25.sp)}}}
+   contentAlignment=androidx.compose.ui.Alignment.Center){Icon(ZylodIcons.glyph("Star",filled=n<=value),null,tint=Color(0xffc28a00),modifier=Modifier.size(26.dp))}}}
 }
 
 
 @Composable private fun DecisionMark(received:Boolean){val t=statementLabels()::t
  Box(Modifier.fillMaxWidth().padding(top=8.dp),contentAlignment=Alignment.Center){
   Surface(shape=CircleShape,color=if(received)Color(0xffdbf4e5)else Color(0xffffe6e4)){
-   Box(Modifier.size(62.dp),contentAlignment=Alignment.Center){Icon(if(received)Icons.Outlined.Inventory2 else Icons.Outlined.Info,
+   Box(Modifier.size(62.dp),contentAlignment=Alignment.Center){Icon(if(received)ZylodIcons.glyph("Package") else Icons.Outlined.Info,
      t("চালানের অবস্থা","Shipment status"),tint=if(received)Color(0xff237b55)else Color(0xffc90019),modifier=Modifier.size(28.dp))}}}}
 @Composable private fun CommercialLineCard(items:List<ShipmentArticle>,order:String){val l=statementLabels();val t=l::t
  Surface(color=Color.White,shape=RoundedCornerShape(11.dp),border=BorderStroke(1.dp,Color(0xffece9e5))){
   Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-    Surface(shape=RoundedCornerShape(8.dp),color=Color(0xfff3f0ed)){Box(Modifier.size(42.dp),contentAlignment=Alignment.Center){Icon(Icons.Outlined.Inventory2,null,tint=Color(0xff785b46))}}
+    val ctx=LocalContext.current;val article=items.firstOrNull();val url=article?.catalogImage(ServerConfig.cached(ctx));var failed by remember(url){mutableStateOf(false)};var loaded by remember(url){mutableStateOf(false)}
+    Surface(shape=RoundedCornerShape(8.dp),color=Color(0xfff3f0ed)){Box(Modifier.size(46.dp),contentAlignment=Alignment.Center){
+       if(url!=null&&!failed)AsyncImage(model=url,contentDescription=t("বর্তমান ক্যাটালগের পণ্যের ছবি","Current catalogue product photo"),contentScale=ContentScale.Crop,
+           modifier=Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).testTag(if(loaded)"shipment-catalog-thumbnail" else "shipment-catalog-thumbnail-loading"),onSuccess={loaded=true},onError={failed=true})
+       else Icon(ZylodIcons.glyph("Package"),null,tint=Color(0xff785b46),modifier=Modifier.size(26.dp))}}
     Column{Text(items.firstOrNull()?.archiveName()?:order,fontWeight=FontWeight.Bold);Text(if(items.size<=1)t("আপনার অর্ডারের পণ্য","Your ordered goods")else t("এই চালানের পণ্য: ","Shipment lines: ")+l.qty(items.size.toDouble()),fontSize=12.sp,color=Color.DarkGray)}
   }}}
 @Composable private fun FeedbackText(note:String,change:(String)->Unit){val t=statementLabels()::t
