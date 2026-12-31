@@ -42,12 +42,12 @@ try{
    await page.goto(site.url.origin);const max=page.getByRole('button',{name:'Withdraw Max'});await max.waitFor()
    await page.waitForFunction(()=>document.body.innerText.includes('৳81.01'))
    await max.focus();await max.press('Enter');const amt=page.getByRole('textbox',{name:'Payout amount in BDT'});assert.equal(await amt.inputValue(),'81.01')
-   await amt.fill('৮১.০২');assert(await page.getByRole('button',{name:/Request.*payout/}).isDisabled())
-   await amt.fill('৮১.০১');assert(!(await page.getByRole('button',{name:/Request.*payout/}).isDisabled()))
+   await amt.fill('৮১.০২');assert(await page.getByRole('button',{name:'Review withdrawal request'}).isDisabled())
+   await amt.fill('৮১.০১');assert(!(await page.getByRole('button',{name:'Review withdrawal request'}).isDisabled()))
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    for(const view of ['balance','credit']){await page.goto(site.url.origin+'?view='+view);await page.waitForFunction(()=>document.body.innerText.includes('৳81.01'))}
    await db.wallets.update({where:{id:wallet.id},data:{currency:'USD'}})
-   await page.goto(site.url.origin);await page.getByText(/This wallet is not in BDT/).waitFor();assert((await page.locator('body').innerText()).includes('USD 201.03'));assert((await page.locator('body').innerText()).includes('৳120.02'));assert(await page.getByRole('button',{name:'Withdraw Max'}).isDisabled());assert(await page.getByRole('button',{name:'Submit withdrawal request'}).isDisabled())
+   await page.goto(site.url.origin);await page.getByText(/This wallet is not in BDT/).waitFor();assert((await page.locator('body').innerText()).includes('USD 201.03'));assert((await page.locator('body').innerText()).includes('৳120.02'));assert(await page.getByRole('button',{name:'Withdraw Max'}).isDisabled());assert(await page.getByRole('button',{name:'Review withdrawal request'}).isDisabled())
    for(const view of ['balance','credit']){await page.goto(site.url.origin+'?view='+view);await page.getByText(view==='balance'?/No BDT amount is available/:/No verified BDT amount is available/).waitFor();assert(!(await page.locator('body').innerText()).includes('৳201.03'))}
    await ctx.close()
  }

@@ -3293,3 +3293,18 @@ model dmcaFilingReceipts {
   declaration           acknowledgedPolicyRevisions @relation("DmcaDeclaration", fields: [declarationRevisionId], references: [revisionId], onDelete: Restrict)
   @@index([userId])
 }
+
+// Immutable private acknowledgement of an explicit withdrawal filing, not a
+// settlement. Existing historical requests deliberately receive no invented key.
+model withdrawalRequestReceipts {
+  id          String   @id @default(cuid())
+  actorId     String
+  rail        String
+  requestKey  String
+  fingerprint String
+  payoutId    String
+  receipt     String
+  createdAt   DateTime @default(now())
+  @@unique([actorId, rail, requestKey])
+  @@unique([rail, payoutId])
+}
