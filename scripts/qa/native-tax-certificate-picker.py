@@ -26,7 +26,12 @@ def exercise(d,h,shot):
             ns=external_nodes()
             if not ns: time.sleep(.3);continue
             for n in ns:
-                if n.get("text","").strip() in (alias,alias[:-4]):h.tap(n);return
+                # DocumentsUI list rows expose a name as text, while grid tiles expose
+                # "filename, byte size, modified time" as the selectable content description.
+                # Never tap the separate preview eye or a same-prefix sibling document.
+                title=n.get("text","").strip();description=n.get("content-desc","").strip()
+                if title in (alias,alias[:-4]) or description==alias or description.split(",",1)[0]==alias:
+                    h.tap(n);return
             if not opened_menu:
                 n=next((x for x in ns if x.get("content-desc","").casefold() in ("show roots","show navigation drawer","open navigation drawer","navigate up")),None)
                 if n is not None:h.tap(n);opened_menu=True;continue
