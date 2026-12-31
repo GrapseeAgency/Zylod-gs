@@ -1,4 +1,5 @@
 'use client'
+import {SupplierRescheduleNotes} from '@/components/shared/supplier-reschedule-notes'
 import {SellerPickingLabel} from '@/components/shared/seller-picking-label'
 import type {OrderPickingIdentity} from '@/lib/order-picking-identity'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
@@ -82,6 +83,7 @@ export function SellerOrderDetailPage() {
     <main className="max-w-4xl mx-auto p-4 md:p-6 space-y-4">
       {error&&<div role="alert" className="rounded-xl border p-4 text-sm text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-900"><p className="flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0"/>{error}</p><button type="button" onClick={()=>void load()} className="min-h-11 inline-flex items-center gap-2 mt-2 border px-3 rounded-lg"><RefreshCw size={15}/> Retry</button></div>}
       {order&&<>
+        <SupplierRescheduleNotes key={JSON.stringify([order.id,token])} order={order.id} token={token}/>
         <div className="rounded-xl border p-4 bg-white dark:bg-gray-900 space-y-1">
           <p className="text-sm font-medium">Marketplace payment record: <span className="font-semibold capitalize">{order.paymentStatus??'Unknown'}</span></p>
           <p className="text-xs text-muted-foreground">This status is not a supplier payout or a separate delivery payment confirmation. Fulfillment transitions remain subject to the server's payment and shipment rules.</p>

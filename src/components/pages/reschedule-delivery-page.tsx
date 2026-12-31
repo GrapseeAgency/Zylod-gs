@@ -80,8 +80,8 @@ function OrderWidePreference({pageParams:props,missed}:{pageParams:Record<string
 
   const pending=rows.filter(r=>r.status==='pending')
   const shipments=order?.subOrders??[]
-  const allFinal=shipments.length>0&&shipments.every(s=>final.includes(s.status))
-  const blocked=pending.length>0||allFinal||submitting||loading||!!loadError||!order
+  const allFinal=shipments.length>0&&shipments.every(s=>final.includes(s.status)),hasEligible=shipments.some(s=>['pending','confirmed','packed','shipped'].includes(s.status))
+  const blocked=pending.length>0||!hasEligible||submitting||loading||!!loadError||!order
 
   async function submit(e:React.FormEvent){
     e.preventDefault()
@@ -188,7 +188,8 @@ function OrderWidePreference({pageParams:props,missed}:{pageParams:Record<string
       {pending.length>1&&<p className="text-sm font-medium">{t('More than one earlier pending request exists. Review the history and contact support.')}</p>}
     </section>}
     {allFinal&&<div className="rounded-2xl bg-muted p-4 text-sm" role="status">{t('Every shipment is already delivered or closed. There is no delivery left to reschedule.')}</div>}
-    {!pending.length&&!allFinal&&<form className={cardClass} onSubmit={submit}>
+    {!hasEligible&&!allFinal&&<p role="status">{language==='bn'?'নতুন অনুরোধ নেওয়ার মতো খোলা চালান নেই।':'No eligible open shipment can receive a new preference.'}</p>}
+    {!pending.length&&hasEligible&&<form className={cardClass} onSubmit={submit}>
       <h2 className="font-bold flex items-center gap-2"><Calendar aria-hidden="true" className="w-5 h-5 text-primary"/>{t('Request a new delivery preference')}</h2>
       <div className="space-y-1.5">
         <label htmlFor="reschedule-date" className="text-sm font-semibold">{t('Preferred date')}</label>
@@ -206,6 +207,7 @@ function OrderWidePreference({pageParams:props,missed}:{pageParams:Record<string
       <div className="space-y-1.5">
         <label htmlFor="reschedule-instructions" className="text-sm font-semibold">{t('Note for the supplier (optional)')}</label>
         <Textarea id="reschedule-instructions" rows={3} maxLength={500} value={instructions} onChange={e=>setInstructions(e.target.value)} disabled={blocked} className="text-base rounded-xl"/>
+        <p className="text-xs text-muted-foreground">{language==='bn'?'খোলা চালানের সরবরাহকারীরা একই নোটটি তাঁদের অর্ডারের ভিতরে পড়তে পারবেন। বিজ্ঞপ্তিতে নোটের লেখা দেখানো হয় না।':'Suppliers with open shipments can read the same note inside their order. It is not copied into notification previews.'}</p>
         <p className="text-xs text-muted-foreground text-right">{instructions.length}/500</p>
       </div>
       <Button type="submit" disabled={blocked||!date} className={'w-full '+buttonClass}>{t(submitting?'Submitting…':'Record reschedule request')}</Button>

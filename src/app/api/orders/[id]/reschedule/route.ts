@@ -5,7 +5,8 @@ import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { realRescheduleCalendarDate, rescheduleCalendarEvidence } from '@/lib/order-reschedule-date'
-import type { orderReschedules } from '@prisma/client'
+import {Prisma,type orderReschedules} from '@prisma/client'
+import {originalPreference,preferenceKey,PreferenceProblem,priorPreference,reschedulableStatuses} from '@/lib/buyer-reschedule-filing'
 
 /**
  * The delivery-reschedule circuit (audit unit 20).
@@ -72,15 +73,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const { requestedDate, window } = parsed.data
     const instructions = parsed.data.instructions?.trim() || null
-    const result = await checkoutTransaction(true, async tx => {
+    const key=preferenceKey(request.headers.get('Idempotency-Key'),false),terms={requestedDate,window,instructions}
+    const file=()=>checkoutTransaction(true, async tx => {
+      if(key){const original=await priorPreference(tx,userId,id,key,terms);if(original)return {keyed:true as const,created:false,data:original}}
       const order = await tx.orders.findUnique({
         where: { id },
         select: { id: true, orderNumber: true, buyerId: true, subOrders: { select: { supplierId: true, status: true } } },
       })
       if (!order || order.buyerId !== userId) throw new RescheduleProblem('Order not found', 404)
-      const FINAL = ['delivered', 'cancelled', 'returned']
-      if (order.subOrders.length > 0 && order.subOrders.every(s => FINAL.includes(s.status))) {
-        throw new RescheduleProblem('Every shipment on this order is already delivered/closed — there is no delivery left to reschedule.', 409)
+      const eligible=order.subOrders.filter(s=>reschedulableStatuses.has(s.status))
+      if (!eligible.length) {
+        throw new RescheduleProblem(order.subOrders.length&&order.subOrders.every(s=>['delivered','cancelled','returned'].includes(s.status))?'Every shipment on this order is already delivered/closed — there is no delivery left to reschedule.':'This order has no known open shipment to reschedule.', 409)
       }
 
       // A date-only request is not permission to silently roll February 30
@@ -104,7 +107,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         const evidence = rescheduleCalendarEvidence(logs.map(l => l.metadata))
         const sameIntent = pending.length === 1 && evidence.requestedCalendarDate === requestedDate
           && row.window === window && row.instructions === instructions
-        return { order, row, evidence, existing: true as const, sameIntent, multiplePending: pending.length > 1 }
+        if(key)throw new PreferenceProblem(409,'OTHER_PENDING_RESCHEDULE_EXISTS')
+        return { keyed:false as const,order, row, evidence, existing: true as const, sameIntent, multiplePending: pending.length > 1 }
       }
 
       const row = await tx.orderReschedules.create({
@@ -114,10 +118,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       await tx.auditLogs.create({ data: { actorId: userId, action: 'delivery_reschedule_requested',
         entityType: 'orderReschedules', entityId: row.id, metadata } })
 
-      // Same existing supplier feed audience, one durable notice per actual
+      // Only suppliers with a presently open shipment, one durable notice per actual
       // supplier user. A committed pending request cannot lose this record
       // due to a separate post-commit notification creation failure.
-      const supplierIds = [...new Set(order.subOrders.map(s => s.supplierId))]
+      const supplierIds = [...new Set(eligible.map(s => s.supplierId))]
       const sellerUsers = supplierIds.length ? await tx.supplierProfiles.findMany({
         where: { id: { in: supplierIds } }, select: { userId: true },
       }) : []
@@ -125,12 +129,22 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const noticeCount = userIds.length ? (await tx.notifications.createMany({
         data: userIds.map(userId => ({
           userId, type: 'order', title: `Reschedule request — ${order.orderNumber}`,
-          body: `The buyer requested ${requestedDate} (${window === 'morning' ? '8:00 AM–12:00 PM' : '12:00 PM–4:00 PM'}). This is a pending request, not a confirmed delivery date.${instructions ? ` Note: ${instructions.slice(0, 140)}` : ''}`,
+          body: `The buyer requested ${requestedDate} (${window === 'morning' ? '8:00 AM–12:00 PM' : '12:00 PM–4:00 PM'}). This is a pending request, not a confirmed delivery date. Open the seller order details for the buyer’s note.`,
           relatedEntityId: order.id,
         })),
       })).count : 0
-      return { order, row, evidence: rescheduleCalendarEvidence([metadata]), existing: false as const, noticeCount }
+      const filing=await tx.buyerRescheduleFilings.create({data:{requestId:row.id,orderId:order.id,buyerId:userId,requestKey:key,orderNumber:order.orderNumber,requestedDate:row.requestedDate,requestedCalendarDate:requestedDate,window,instructions,noticeCount,filedAt:row.createdAt}})
+      if(userIds.length)await tx.rescheduleSupplierRecipients.createMany({data:userIds.map(supplierUserId=>({requestId:row.id,supplierUserId,filedAt:row.createdAt}))})
+      if(key)return {keyed:true as const,created:true,data:originalPreference(filing)}
+      return { keyed:false as const,order, row, evidence: rescheduleCalendarEvidence([metadata]), existing: false as const, noticeCount }
     })
+    let result
+    try{result=await file()}catch(e){
+      if(!key||!(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002')&&!isCheckoutBusy(e))throw e
+      const original=await db.$transaction(tx=>priorPreference(tx,userId,id,key,terms));if(!original)throw e
+      result={keyed:true as const,created:false,data:original}
+    }
+    if(result.keyed)return NextResponse.json({success:true,created:result.created,data:result.data,noticeCount:result.data.noticeCount},{status:result.created?201:200,headers:{'Cache-Control':'private, no-store'}})
 
     const data = { ...requestView(result.row, result.evidence), orderId: result.order.id, orderNumber: result.order.orderNumber }
     if (result.existing) {
@@ -144,6 +158,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ success: true, data, noticeCount: result.noticeCount,
       message: 'Reschedule request recorded and pending. The delivery date has not been changed or confirmed.' }, { status: 201 })
   } catch (error) {
+    if(error instanceof PreferenceProblem)return NextResponse.json({error:error.code,code:error.code},{status:error.status,headers:{'Cache-Control':'private, no-store'}})
     if (error instanceof RescheduleProblem) return NextResponse.json({ error: error.message }, { status: error.status })
     if (isCheckoutBusy(error)) return NextResponse.json({ error: 'The request is temporarily busy. Reload the existing request history before retrying.' }, { status: 503, headers: { 'Retry-After': '2' } })
     console.error('Order reschedule POST error:', error)

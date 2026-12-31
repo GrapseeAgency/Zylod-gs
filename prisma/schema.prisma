@@ -3478,3 +3478,30 @@ model driverWindowSchedule {
   endsAt DateTime
   @@index([driverId, startsAt, endsAt])
 }
+
+// Exact original buyer filing. Legacy requests do not acquire an invented originating key.
+model buyerRescheduleFilings {
+  requestId String @id
+  orderId String
+  buyerId String
+  requestKey String?
+  orderNumber String
+  requestedCalendarDate String
+  requestedDate DateTime
+  window String
+  instructions String?
+  noticeCount Int
+  filedAt DateTime
+  recipients rescheduleSupplierRecipients[]
+  @@unique([buyerId, requestKey])
+  @@index([buyerId, orderId, filedAt])
+}
+// A supplier user receives only notes for new requests actually addressed to their open shipments.
+model rescheduleSupplierRecipients {
+  requestId String
+  supplierUserId String
+  filedAt DateTime
+  filing buyerRescheduleFilings @relation(fields:[requestId],references:[requestId],onDelete:Cascade)
+  @@id([requestId, supplierUserId])
+  @@index([supplierUserId, filedAt])
+}
