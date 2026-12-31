@@ -6,6 +6,7 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/Tax*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/TaxComplianceGuideScreen.kt'
       - 'scripts/qa/native-tax-reference-*'
+      - 'scripts/qa/native-tax-certificate-picker.py'
       - '.github/workflows/android-native-tax-reference.yml'
   workflow_dispatch:
 permissions:
@@ -29,6 +30,7 @@ jobs:
             density: '420'
     env:
       ZYLOD_QA_DISPOSABLE_DB: '1'
+      KYC_PRIVATE_DIR: '/tmp/zylod-native-tax-proof-ci'
       DATABASE_URL: 'file:../db/native-tax-reference.db'
       ZYLOD_QA_VIEWPORT: ${{ matrix.viewport }}
     steps:
@@ -49,6 +51,7 @@ jobs:
         run: bash gradlew :app:testDebugUnitTest :app:assembleDebug "-PcommitSuffix=${GITHUB_SHA::7}" -PdesignQaLoopbackOnly=true --stacktrace
       - name: Build the fresh disposable account backend
         run: |
+          install -d -m 700 "$KYC_PRIVATE_DIR"
           bun install --frozen-lockfile --ignore-scripts
           echo 'DATABASE_URL="file:../db/native-tax-reference.db"' > .env
           bunx prisma db push

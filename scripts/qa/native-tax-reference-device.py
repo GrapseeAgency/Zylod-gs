@@ -21,6 +21,7 @@ def main():
  with sqlite3.connect("file:"+str(pathlib.Path("db/native-tax-reference.db").resolve(strict=True))+"?mode=ro",uri=True) as c:
   assert c.execute("select count(*) from taxReferenceFilings").fetchone()==(1,);assert c.execute("select count(*) from sellerSupportTickets").fetchone()==(0,);assert c.execute("select count(*) from sellerVerificationDocuments").fetchone()==(1,)
  (out/(d.V+"-tax-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],taxFilings=1,uploadCount=0,tickets=0,issuerVerification=False)))
+ sp=importlib.util.spec_from_file_location("cert_qa",pathlib.Path(__file__).with_name("native-tax-certificate-picker.py"));cert=importlib.util.module_from_spec(sp);sp.loader.exec_module(cert);verified=cert.exercise(d,h,shot);(out/(d.V+"-private-cert-verified.json")).write_text(json.dumps(verified))
 if __name__=="__main__":
  try:main()
  except Exception:

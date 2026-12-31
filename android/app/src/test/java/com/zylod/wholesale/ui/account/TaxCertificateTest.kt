@@ -1,0 +1,8 @@
+package com.zylod.wholesale.ui.account
+import org.junit.*;import org.junit.Assert.*;import java.io.ByteArrayInputStream;import kotlinx.serialization.json.Json
+class TaxCertificateTest{
+ private val base=CertificateView("owner","supplier",true,"tax_certificate_submission",TaxBasis(3,"••••1234","approved","7".repeat(64)),taxImageTypes.toList(),taxFileMax,CertificateScope(true,true,false,false,false))
+ private val png=byteArrayOf(-119,80,78,71,13,10,26,10,0,72)
+ @Test fun rejectOversizedAndUnknown(){assertNull(readTaxImage(ByteArrayInputStream(png),4));assertArrayEquals(png,readTaxImage(ByteArrayInputStream(png),png.size));assertNull(readTaxImage(ByteArrayInputStream(byteArrayOf()),4));assertNull(evidenceMime(byteArrayOf(1,2,3)));assertNull(CertificatePending.create(base.copy(available=false),png));assertNull(CertificatePending.create(base.copy(effects=base.effects.copy(automaticApproval=true)),png))}
+ @Test fun reviewedFileOnly(){val f=CertificatePending.create(base,png)!!;assertTrue(f.exact(png));assertFalse(f.exact(png.copyOf().also{it[9]=73}));val j=Json.encodeToString(CertificatePending.serializer(),f);assertFalse(j.contains("content://"));assertFalse(j.contains("data:image"));val r=CertificateOriginal("id","owner","supplier","doc","tin_certificate","pending","owner_private_tax_certificate_filing",2,3,"approved","under_review","image/png",png.size,"2026-01-01T00:00:00Z",base.effects);assertTrue(r.valid(f));assertFalse(r.copy(statusAtFiling="verified").valid(f));assertFalse(r.copy(documentId="").valid(f));assertFalse(r.copy(effects=base.effects.copy(issuerVerified=true)).valid(f))}
+}
