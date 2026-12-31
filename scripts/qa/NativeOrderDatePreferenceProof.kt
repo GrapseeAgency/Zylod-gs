@@ -17,6 +17,10 @@ fun main(){runBlocking{
   check(a.original("o",key).body()!!.data==d&&a.file("o",key,terms).body()!!.data==d)
   val fresh=UUID.randomUUID().toString();check(a.file("o",fresh,terms).code()==409&&a.original("o",fresh).code()==404)
   check(a.file("o",key,terms.copy(window="afternoon")).code()==409)
+ }else if(phase=="history"){
+  var cursor:String?=null;val ids=mutableSetOf<String>();var count=0
+  do{val p=a.list("o",cursor,9).body()!!;check(p.valid(cursor,ids)&&p.hasMore!=null&&p.data.size<=9);check(p.data.none{it.instructions=="FOREIGN SYNTHETIC NOTE"});ids+=p.data.map{it.id};count++;cursor=p.nextCursor}while(cursor!=null)
+  check(ids.size==56&&count==7);val c=a.list("o",null,9).body()!!.nextCursor!!;check(a.list("previous",c,9).code()==400&&foreign.list("o",c,9).code()==404)
  }else{
   val d=a.original("o",key).body()!!.data;check(d.matches("o",terms))
   val recent=a.list("o").body()!!.data;val old=recent.single{it.id==d.id};check(old.status=="superseded"&&old.instructions=="Later synthetic correction"&&old.originalDay()==date)

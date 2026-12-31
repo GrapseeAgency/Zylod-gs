@@ -10,8 +10,12 @@ import retrofit2.http.*
 @Serializable internal data class CurrentDateRequest(val id:String,val requestedDate:String,val requestedCalendarDate:String?,val submittedCalendarInput:String?,val calendarDateEvidence:String,val window:String,val instructions:String?,val status:String,val confirmationStatus:String?,val createdAt:String)
 @Serializable internal data class OriginalDateRequest(val id:String,val requestId:String,val orderId:String,val orderNumber:String,val requestedDate:String,val requestedCalendarDate:String,val submittedCalendarInput:String,val calendarDateEvidence:String,
  val window:String,val instructions:String?,val status:String,val confirmationStatus:String,val createdAt:String,val noticeCount:Int,val source:String,val appointmentBooked:Boolean,val carrierConfirmed:Boolean,val feeQuote:JsonElement?)
+@Serializable internal data class DateHistoryPage(val success:Boolean,val data:List<CurrentDateRequest>,val hasMore:Boolean?=null,val nextCursor:String?=null){
+ fun valid(previous:String?,prior:Set<String> = emptySet())=success&&data.size<=20&&data.all{it.id.isNotBlank()&&it.id !in prior}&&data.distinctBy{it.id}.size==data.size&&
+     when(hasMore){true->data.isNotEmpty()&&!nextCursor.isNullOrBlank()&&nextCursor!=previous;false->nextCursor==null;null->previous==null&&nextCursor==null}
+}
 internal interface DatePreferenceApi{
- @GET("api/orders/{order}/reschedule")suspend fun list(@Path("order")o:String):Response<DispatchEnvelope<List<CurrentDateRequest>>>
+ @GET("api/orders/{order}/reschedule")suspend fun list(@Path("order")o:String,@Query("cursor")cursor:String?=null,@Query("limit")limit:Int=20):Response<DateHistoryPage>
  @GET("api/orders/{order}/reschedule/receipt")suspend fun original(@Path("order")o:String,@Header("Idempotency-Key")k:String):Response<DispatchEnvelope<OriginalDateRequest>>
  @POST("api/orders/{order}/reschedule")suspend fun file(@Path("order")o:String,@Header("Idempotency-Key")k:String,@Body v:DateTerms):Response<DispatchEnvelope<OriginalDateRequest>>
 }

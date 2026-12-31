@@ -16,7 +16,7 @@ import kotlinx.serialization.json.*
 
 @Serializable internal data class DatePending(val key:String,val terms:DateTerms)
 internal data class DatePreferenceState(val busy:Boolean=true,val error:Int?=null,val rows:List<CurrentDateRequest> = emptyList(),val name:String?=null,val eligible:Int=0,val canFile:Boolean=false,
- val pending:DatePending?=null,val receipt:OriginalDateRequest?=null,val info:String?=null)
+ val pending:DatePending?=null,val receipt:OriginalDateRequest?=null,val info:String?=null,val next:String?=null,val legacyHistory:Boolean=false,val historyBusy:Boolean=false,val historyError:Boolean=false)
 internal class DatePreferenceViewModel(private val ctx:Context):ViewModel(){
  private val m=MutableStateFlow(DatePreferenceState());val state=m.asStateFlow()
  private var seq=0;private var job:Job?=null;private var order="";private var base="";private var token:String?=null;private var scope="";private var wire:DatePreferenceApi?=null
@@ -41,21 +41,31 @@ internal class DatePreferenceViewModel(private val ctx:Context):ViewModel(){
     val v=h.create(ShipmentReadApi::class.java).order(o);val d=v.body()?.takeIf{v.isSuccessful&&it.success}?.data
     if(n!=seq||!active(o))return@launch
     if(d==null||!d.belongs(o,u.id)){m.value=DatePreferenceState(false,if(v.isSuccessful)502 else v.code());return@launch}
-    val res=api.list(o);val rows=res.body()?.takeIf{res.isSuccessful&&it.success}?.data
+    val res=api.list(o);val page=res.body()?.takeIf{res.isSuccessful&&it.valid(null)};val rows=page?.data
     if(n!=seq||!active(o))return@launch
-    if(rows==null||rows.any{it.id.isBlank()}||rows.distinctBy{it.id}.size!=rows.size){m.value=DatePreferenceState(false,if(res.isSuccessful)502 else res.code());return@launch}
+    if(rows==null||page==null){m.value=DatePreferenceState(false,if(res.isSuccessful)502 else res.code());return@launch}
     val eligible=d.subOrders.count{it.status in setOf("pending","confirmed","packed","shipped")}
     // Older servers can accept this POST without recognizing the request key. Probe the
     // read-only original endpoint, never send a preference when its contract is absent.
     val probe=if(eligible>0&&rows.none{it.status=="pending"})api.original(o,UUID.randomUUID().toString())else null
     val supported=probe!=null&&probe.code()==404&&code(probe)=="RESCHEDULE_FILING_NOT_FOUND"
-    if(n==seq&&active(o))m.value=DatePreferenceState(false,rows=rows,name=d.orderNumber,eligible=eligible,canFile=supported,
+    if(n==seq&&active(o))m.value=DatePreferenceState(false,rows=rows,name=d.orderNumber,eligible=eligible,canFile=supported,next=page.nextCursor,legacyHistory=page.hasMore==null,
        info=if(probe!=null&&!supported)"original_unavailable"else null)
   }catch(e:CancellationException){throw e}catch(_:Exception){if(n==seq)m.value=DatePreferenceState(false,503)}}
  }
+ fun older(o:String){
+    val s=m.value;val cursor=s.next?:return;val api=wire?:return;val n=seq
+    if(!active(o)||s.busy||s.historyBusy||s.pending!=null||s.receipt!=null)return
+    m.value=s.copy(historyBusy=true,historyError=false)
+    job=viewModelScope.launch{try{val res=api.list(o,cursor);if(n!=seq||!active(o))return@launch
+        if(res.code() in setOf(401,403,404)){m.value=DatePreferenceState(false,res.code());return@launch}
+        val p=res.body()?.takeIf{res.isSuccessful&&it.valid(cursor,s.rows.map{it.id}.toSet())}
+        m.value=if(p!=null)s.copy(rows=s.rows+p.data,next=p.nextCursor,historyBusy=false,historyError=false)else s.copy(historyBusy=false,historyError=true)
+    }catch(e:CancellationException){throw e}catch(_:Exception){if(n==seq&&active(o))m.value=s.copy(historyBusy=false,historyError=true)}}
+ }
  fun file(o:String,v:DateTerms){
   val a=wire?:return;val st=m.value;val n=seq;val sc=scope
-  if(st.busy||!st.canFile||st.pending!=null||st.error!=null||!active(o)||dateTerms(v.requestedDate,v.window,v.instructions.orEmpty(),LocalDate.now(ZoneId.of("Asia/Dhaka")))!=v)return
+  if(st.busy||st.historyBusy||!st.canFile||st.pending!=null||st.error!=null||!active(o)||dateTerms(v.requestedDate,v.window,v.instructions.orEmpty(),LocalDate.now(ZoneId.of("Asia/Dhaka")))!=v)return
   m.value=st.copy(busy=true);job=viewModelScope.launch{try{
     val k=DatePending(UUID.randomUUID().toString(),v);if(!set(sc,null,k)){if(n==seq&&active(o))m.value=DatePreferenceState(false,503,info="journal");return@launch}
     if(n!=seq||!active(o))return@launch;m.value=DatePreferenceState(true,pending=k)

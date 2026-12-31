@@ -62,11 +62,14 @@ import java.time.*
        }else StatementNotice(when{st.info=="original_unavailable"->t("মূল রসিদ যাচাইয়ের সুবিধা অনুপলব্ধ। নতুন অনুরোধ পাঠানো যাবে না।","Original receipt checking is unavailable. A new request cannot be filed.")
         st.rows.any{it.status=="pending"}->t("একটি অনুরোধ অপেক্ষমাণ আছে। নতুন অনুরোধ জমা হবে না।","A request is already pending. Another will not be filed.")
         else->t("এই অর্ডারে পরিবর্তনের উপযুক্ত চালান নেই।","No shipment in this order is eligible for a date request.")})
-       Text(t("সাম্প্রতিক অনুরোধ (সর্বোচ্চ ২০টি)","Recent requests (up to 20)"),fontWeight=FontWeight.Bold)
+       Text(t("তারিখ পরিবর্তনের অনুরোধ","Date request history"),fontWeight=FontWeight.Bold)
+       if(st.legacyHistory)Text(t("এই সার্ভার সর্বশেষ ২০টি পর্যন্ত অনুরোধ দেখায়।","This server only provides the latest 20 requests."))
        if(st.rows.isEmpty())Text(t("কোনো অনুরোধ নেই।","No requests recorded."))
        st.rows.forEach{v->StatementSection{StatementFact(t("রেফারেন্স","Reference"),v.id);StatementFact(t("দেওয়া তারিখ","Submitted date"),v.originalDay()?.let(l::digitsForDate)?:t("নথিভুক্ত নেই","Not recorded"))
           StatementFact(t("সময়","Window"),period(v.window));StatementFact(t("বর্তমান অবস্থা","Current filing status"),when(v.status){"pending"->t("অপেক্ষমাণ","Pending");"approved"->t("অনুরোধ অনুমোদিত","Request approved");"rejected"->t("অনুরোধ প্রত্যাখ্যাত","Request declined");"cancelled"->t("বাতিল","Cancelled");else->t("অন্যান্য","Other")+": "+v.status})
           v.instructions?.let{StatementFact(t("নির্দেশনা","Instructions"),it)}}}
+       if(st.historyError)StatementNotice(t("পুরোনো অনুরোধ লোড হয়নি। আগের ফল অপরিবর্তিত আছে।","Older requests could not be loaded. Earlier results are retained."))
+       if(st.next!=null)PrefAction(t("পুরোনো অনুরোধ দেখুন","Show older requests"),"preference-older",!st.historyBusy){vm.older(order)}
     }
    }
   }}

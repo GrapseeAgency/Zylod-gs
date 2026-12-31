@@ -22,5 +22,8 @@ try{
  await db.orderReschedules.update({where:{id:initial.id},data:{status:'superseded',instructions:'Later synthetic correction'}})
  const later=await fetch(base+'/api/orders/o/reschedule',{method:'POST',headers:{Authorization:'Bearer '+tokens.buyer,'Content-Type':'application/json','Idempotency-Key':randomUUID()},body:JSON.stringify({requestedDate:date,window:'afternoon',instructions:'A later synthetic request'})});assert.equal(later.status,201)
  await db.subOrders.updateMany({where:{orderId:'o'},data:{status:'delivered'}});run('after');assert.equal(await snapshot(),orig);assert.equal(await db.notifications.count(),2);assert.equal(await db.buyerRescheduleFilings.count(),2)
+ const stamp=new Date('2025-02-01T12:00:00Z');await db.orderReschedules.createMany({data:Array.from({length:54},(_,i)=>({id:'qa-native-old-'+String(i).padStart(3,'0'),orderId:'o',buyerId:'buyer',requestedDate:stamp,window:'morning',instructions:'Earlier '+i,status:'superseded',createdAt:stamp}))})
+ await db.orderReschedules.create({data:{orderId:'previous',buyerId:'buyer',requestedDate:stamp,window:'morning',instructions:'FOREIGN SYNTHETIC NOTE',status:'superseded'}})
+ run('history');assert.equal(await snapshot(),orig);assert.equal(await db.notifications.count(),2);assert.equal(await db.buyerRescheduleFilings.count(),2)
  console.log('Two synthetic preferences, one eligible supplier notice each; exact original survived another date request and closed order. Zero appointments or financial mutations.')
 }finally{await db.$disconnect()}
