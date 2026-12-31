@@ -6,6 +6,9 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/profile/*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/AccountSettingsScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/session/SessionManager.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/account/*Avatar*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/account/ProfilePhoto*.kt'
+      - 'android/app/src/androidTest/java/com/zylod/wholesale/ui/account/*.kt'
       - 'scripts/qa/native-owner-profile-*'
       - '.github/workflows/android-native-owner-profile.yml'
   workflow_dispatch:
@@ -81,7 +84,11 @@ jobs:
             [ -f "$CONFIG" ] || CONFIG="$HOME/.android/avd/test.avd/config.ini";
             sed -i -e '/^disk.dataPartition.size=/d' -e '/^hw.lcd.density=/d' "$CONFIG" &&
             printf 'disk.dataPartition.size=2048MB\nhw.lcd.density=${{ matrix.density }}\n' >> "$CONFIG"
-          script: python3 scripts/qa/native-owner-profile-device.py
+          script: |
+            python3 scripts/qa/native-owner-profile-device.py
+            adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class com.zylod.wholesale.ui.account.AvatarCropPixelsDeviceTest com.zylod.wholesale.debug.test/androidx.test.runner.AndroidJUnitRunner | tee owner-profile-evidence/crop-pixel-proof.txt
+            grep -q 'OK (1 test)' owner-profile-evidence/crop-pixel-proof.txt
       - name: Keep actual screenshots and native unit reports
         if: always()
         uses: actions/upload-artifact@v4

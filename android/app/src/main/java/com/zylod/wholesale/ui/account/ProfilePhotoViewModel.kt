@@ -1,226 +1,86 @@
 package com.zylod.wholesale.ui.account
-
 import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zylod.wholesale.data.api.ApiClient
 import com.zylod.wholesale.data.api.ServerConfig
 import com.zylod.wholesale.data.session.SessionManager
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import com.zylod.wholesale.ui.checkout.checkoutAttemptScope
+import com.zylod.wholesale.data.api.reviewedOwnerWire
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.File
+import retrofit2.Response
+import java.util.UUID
 
-/**
- * t280 — profile photo upload (profile-photo-page port).
- *
- * The photo pageId was a curated stub while the server exposes the real
- * contract: multipart POST api/profile/photo (field "photo", ≤10MB,
- * JPG/PNG/WebP/GIF) — persisted to users.avatarUrl since t280 (the route used
- * to return a URL nobody stored, so every refresh lost the avatar) — plus
- * GET api/profile/me (current avatarUrl) and PATCH me { avatarUrl: null }
- * (remove, honored since t280).
- */
-data class ProfilePhotoUiState(
-    val loading: Boolean = true,
-    val needsAuth: Boolean = false,
-    val error: String? = null,
-    /** Absolute URL of the current avatar (server-relative path resolved). */
-    val avatarUrl: String? = null,
-    val uploading: Boolean = false,
-    val removing: Boolean = false,
-    val formError: String? = null,
-    val savedTick: Int = 0,
-)
-
-class ProfilePhotoViewModel(private val appContext: Context) : ViewModel() {
-
-    private val _state = MutableStateFlow(ProfilePhotoUiState())
-    val state: StateFlow<ProfilePhotoUiState> = _state.asStateFlow()
-
-    private var baseUrl: String? = null
-
-    init { refresh() }
-
-    fun refresh() {
-        if (!_state.value.loading && _state.value.error == null) return
-        _state.update { it.copy(loading = true, error = null, needsAuth = false) }
-        viewModelScope.launch {
-            try {
-                val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-                val response = ApiClient.profileApi(base).me()
-                if (response.code() == 401) {
-                    _state.update { it.copy(loading = false, needsAuth = true) }
-                    return@launch
-                }
-                val me = response.body()?.takeIf { it.success }?.data
-                if (!response.isSuccessful || me == null) {
-                    _state.update { it.copy(loading = false, error = "Could not load your profile (HTTP ${response.code()})") }
-                    return@launch
-                }
-                _state.update { it.copy(loading = false, avatarUrl = me.avatarUrl?.let(::absolute)) }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = e.message ?: "Network error — tap retry") }
-            }
-        }
-    }
-
-    /**
-     * Upload — the KYC-uploader contract on the profile route: read the picked
-     * Uri on Dispatchers.IO, validate size/mime client-side (server re-checks),
-     * POST multipart field "photo", then adopt the returned avatarUrl.
-     */
-    fun upload(picked: Uri) {
-        val s = _state.value
-        if (s.uploading || s.needsAuth) return
-        _state.update { it.copy(uploading = true, formError = null) }
-        viewModelScope.launch {
-            try {
-                val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-
-                val (fileName, mime, bytes) = withContext(Dispatchers.IO) { readPick(picked) }
-                    ?: run {
-                        _state.update { it.copy(uploading = false, formError = "Could not read the selected image — try another one") }
-                        return@launch
-                    }
-                if (bytes.size > MAX_BYTES) {
-                    _state.update { it.copy(uploading = false, formError = "Image file too large (max 10MB)") }
-                    return@launch
-                }
-                if (mime !in ALLOWED) {
-                    _state.update { it.copy(uploading = false, formError = "Only JPG, PNG, WebP and GIF images are supported") }
-                    return@launch
-                }
-
-                val part = MultipartBody.Part.createFormData(
-                    name = "photo",
-                    filename = fileName.ifBlank { "avatar.${mime.substringAfter('/')}" },
-                    body = bytes.toRequestBody(mime.toMediaTypeOrNull()),
-                )
-                val response = ApiClient.profileSettingsApi(base).uploadPhoto(part)
-                if (response.code() == 401) {
-                    _state.update { it.copy(uploading = false, needsAuth = true) }
-                    return@launch
-                }
-                val data = response.body()?.takeIf { it.success }?.data
-                val url = data?.avatarUrl ?: data?.url
-                if (!response.isSuccessful || url == null) {
-                    val err = com.zylod.wholesale.data.api.parseErrorBody(response.errorBody())
-                    _state.update {
-                        it.copy(
-                            uploading = false,
-                            formError = err.error
-                                ?: "Photo upload failed. Please try again. (HTTP ${response.code()})",
-                        )
-                    }
-                    return@launch
-                }
-                // t280: the route persists users.avatarUrl — refresh the cached
-                // session seed too (greeting surfaces + WebView seed read it).
-                refreshSessionAvatar(url)
-                _state.update { it.copy(uploading = false, avatarUrl = absolute(url), savedTick = it.savedTick + 1) }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                _state.update { it.copy(uploading = false, formError = "Photo upload failed. Please check your connection and try again.") }
-            }
-        }
-    }
-
-    /** Remove — PATCH api/profile/me { avatarUrl: null } (honored since t280). */
-    fun remove() {
-        val s = _state.value
-        if (s.removing || s.needsAuth) return
-        if (s.avatarUrl == null) return
-        _state.update { it.copy(removing = true, formError = null) }
-        viewModelScope.launch {
-            try {
-                val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-                // { "avatarUrl": null } — explicit null ON THE WIRE (a typed DTO
-                // with explicitNulls=false would DROP the field instead).
-                val body = kotlinx.serialization.json.buildJsonObject {
-                    put("avatarUrl", kotlinx.serialization.json.JsonNull)
-                }
-                val response = ApiClient.profileApi(base).patchMeRaw(body)
-                if (response.code() == 401) {
-                    _state.update { it.copy(removing = false, needsAuth = true) }
-                    return@launch
-                }
-                if (!response.isSuccessful) {
-                    _state.update { it.copy(removing = false, formError = "Could not remove the photo (HTTP ${response.code()}) — try again") }
-                    return@launch
-                }
-                refreshSessionAvatar(null)
-                _state.update { it.copy(removing = false, avatarUrl = null, savedTick = it.savedTick + 1) }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                _state.update { it.copy(removing = false, formError = "Network error — please check your connection and try again.") }
-            }
-        }
-    }
-
-    /** Keep the cached UserProfileSeed's avatarUrl in sync (mirrors EditProfile's refresh). */
-    private fun refreshSessionAvatar(url: String?) {
-        runCatching {
-            val raw = SessionManager.userJson() ?: return
-            val seed = ApiClient.json.decodeFromString(
-                com.zylod.wholesale.data.api.UserProfileSeed.serializer(),
-                raw,
-            )
-            SessionManager.setUserJson(
-                ApiClient.json.encodeToString(
-                    com.zylod.wholesale.data.api.UserProfileSeed.serializer(),
-                    seed.copy(avatarUrl = url),
-                ),
-            )
-        }
-    }
-
-    private fun readPick(uri: Uri): Triple<String, String, ByteArray>? = runCatching {
-        val resolver = appContext.contentResolver
-        var name = ""
-        var size = -1L
-        resolver.query(uri, null, null, null, null)?.use { cursor ->
-            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-            if (nameIdx >= 0 && cursor.moveToFirst()) name = cursor.getString(nameIdx) ?: ""
-            if (sizeIdx >= 0 && cursor.moveToFirst()) size = cursor.getLong(sizeIdx)
-        }
-        // OpenableColumns.SIZE lies on some providers — trust the real stream.
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-        if (bytes.isEmpty()) return@runCatching null
-        val mime = resolver.getType(uri) ?: File(name).extension.lowercase().let { ext ->
-            when (ext) {
-                "png" -> "image/png"
-                "webp" -> "image/webp"
-                "gif" -> "image/gif"
-                else -> "image/jpeg"
-            }
-        }
-        Triple(name, mime, bytes)
-    }.getOrNull()
-
-    private fun absolute(url: String): String {
-        if (url.startsWith("http")) return url
-        val base = baseUrl ?: return url
-        return base.trimEnd('/') + "/" + url.trimStart('/')
-    }
-
-    companion object {
-        private const val MAX_BYTES = 10 * 1024 * 1024
-        private val ALLOWED = setOf("image/jpeg", "image/png", "image/webp", "image/gif")
-    }
+internal data class PhotoUi(val busy:Boolean=true,val guest:Boolean=false,val current:CurrentAvatar?=null,val pending:Boolean=false,val error:String?=null,val receipt:OriginalAvatar?=null)
+internal class ProfilePhotoViewModel(private val ctx:Context):ViewModel(){
+ private val m=MutableStateFlow(PhotoUi());val state=m.asStateFlow()
+ private var gen=0;private var task:Job?=null;private var token:String?=null;private var base="";private var api:ReviewedAvatarApi?=null
+ private var owner="";private var scope="";private var key:String?=null;private val journal=ctx.getSharedPreferences("reviewed_avatar_key_v1",Context.MODE_PRIVATE)
+ private companion object{val lock=Any()}
+ fun active()=token!=null&&token==SessionManager.token()&&base.isNotBlank()&&base==ServerConfig.cached(ctx)?.trimEnd('/')
+ fun origin()=base
+ private fun live(g:Int)=g==gen&&active()
+ private suspend fun reserve(sc:String,k:String)=withContext(Dispatchers.IO){synchronized(lock){journal.getString(sc,null)==null&&journal.edit().putString(sc,k).commit()}}
+ private suspend fun clear(sc:String,k:String)=withContext(Dispatchers.IO){synchronized(lock){journal.getString(sc,null)==k&&journal.edit().remove(sc).commit()}}
+ fun load(){
+  val g=++gen;task?.cancel();token=SessionManager.token();base="";api=null;owner="";scope="";key=null;m.value=PhotoUi()
+  val t=token?:run{m.value=PhotoUi(busy=false,guest=true);return}
+  task=viewModelScope.launch{try{
+   val b=ServerConfig.resolve(ctx).trimEnd('/');if(g!=gen||SessionManager.token()!=t)return@launch;base=b
+   val a=reviewedOwnerWire(b,t){active()&&token==t}.create(ReviewedAvatarApi::class.java);api=a
+   val r=a.current();if(!live(g))return@launch;if(r.code()==401){m.value=PhotoUi(busy=false,guest=true);return@launch}
+   val p=r.body()?.takeIf{r.isSuccessful&&it.success&&it.data.valid()}?.data?:error("unreadable");owner=p.ownerId;scope=checkoutAttemptScope(b,owner)
+   val k=synchronized(lock){journal.getString(scope,null)};if(!live(g))return@launch;key=k;m.value=PhotoUi(busy=false,current=p,pending=k!=null)
+   if(k!=null)checkOriginal()
+  }catch(e:CancellationException){throw e}catch(_:Exception){if(g==gen)m.value=PhotoUi(busy=false,error="read")}}
+ }
+ fun replace(basis:CurrentAvatar,cropped:ByteArray){
+   if(cropped.size !in 1..4*1024*1024)return
+   file(basis,"replace",avatarDigest(cropped)){a,k->
+     val text="text/plain".toMediaType();a.replace(k,MultipartBody.Part.createFormData("photo","reviewed-crop.jpg",cropped.toRequestBody("image/jpeg".toMediaType())),basis.revision.toString().toRequestBody(text),(basis.avatarUrl?:"").toRequestBody(text),"true".toRequestBody(text))
+   }
+ }
+ fun remove(basis:CurrentAvatar){if(basis.hasCurrentPhoto)file(basis,"remove",null){a,k->a.remove(k,RemoveReviewedPhoto(basis.revision,basis.avatarUrl))}}
+ private fun file(basis:CurrentAvatar,op:String,digest:String?,writer:suspend(ReviewedAvatarApi,String)->Response<AvatarReply<OriginalAvatar>>){
+  val s=m.value;val a=api?:return;val g=gen;val sc=scope;val k=UUID.randomUUID().toString()
+  if(!live(g)||s.busy||s.pending||key!=null||s.current!=basis||basis.ownerId!=owner||sc.isBlank())return
+  m.value=s.copy(busy=true,error=null,receipt=null);task=viewModelScope.launch{try{
+   if(!reserve(sc,k)){if(live(g))load();return@launch};if(!live(g))return@launch;key=k
+   val r=try{writer(a,k)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+   if(!live(g))return@launch;val receipt=r?.body()?.takeIf{r.isSuccessful&&it.success&&it.data.matches(owner,basis.basis(),op,digest)}?.data
+   if(receipt!=null){finish(g,sc,k,receipt);return@launch}
+   val code=r?.errorBody()?.string()?.let{Regex("\\\"code\\\"\\s*:\\s*\\\"([A-Z_]+)\\\"").find(it)?.groupValues?.get(1)}
+   if(r?.code() in listOf(400,409,413,415,422)&&code in setOf("AVATAR_CHANGED","REVIEW_AVATAR_REMOVAL","NO_AVATAR_TO_REMOVE","STATIC_AVATAR_REQUIRED","UNSUPPORTED_AVATAR_IMAGE","AVATAR_TOO_LARGE","AVATAR_IMAGE_COULD_NOT_BE_READ","REVIEW_PUBLIC_AVATAR")){
+     val cleared=clear(sc,k);if(live(g)){if(cleared){key=null;m.value=s.copy(error=if(r?.code()==409)"changed" else "rejected")}else m.value=s.copy(pending=true,error="disk")};return@launch
+   }
+   m.value=s.copy(pending=true,error="pending");checkOriginal()
+  }catch(e:CancellationException){throw e}catch(_:Exception){if(live(g))m.value=s.copy(pending=key!=null,error=if(key!=null)"pending" else "disk")}}
+ }
+ private suspend fun finish(g:Int,sc:String,k:String,original:OriginalAvatar){
+   val ok=clear(sc,k);if(!live(g))return
+   if(!ok){m.value=m.value.copy(busy=false,pending=true,error="disk");return}
+   key=null;val a=api?:return
+   val latest=try{a.current().let{r->r.body()?.takeIf{r.isSuccessful&&it.success&&it.data.valid()&&it.data.ownerId==owner}?.data}}catch(e:CancellationException){throw e}catch(_:Exception){null}
+   if(live(g))m.value=PhotoUi(busy=false,current=latest,receipt=original,error=if(latest==null)"read" else null)
+ }
+ fun checkOriginal(){
+  val s=m.value;val g=gen;val a=api?:return;val sc=scope;val k=key?:return;if(!live(g)||s.busy||!s.pending)return
+  m.value=s.copy(busy=true,error=null);task=viewModelScope.launch{try{
+   val r=a.original(k);if(!live(g))return@launch
+   val v=r.body()?.takeIf{r.code()==200&&it.success&&it.data.matches(owner)}?.data
+   if(v!=null)finish(g,sc,k,v) else{
+    val notFound=r.code()==404&&r.errorBody()?.string()?.contains("AVATAR_FILING_NOT_FOUND")==true
+    m.value=s.copy(busy=false,pending=true,error=if(notFound)"notYet" else "pending")
+   }
+  }catch(e:CancellationException){throw e}catch(_:Exception){if(live(g))m.value=s.copy(busy=false,pending=true,error="pending")}}
+ }
+ /** Only after a read-only 404, following a separate explicit choice to abandon the local key.
+  * A new edit must re-read/review the current server revision; competing edits cannot both win. */
+ fun reviewAgainAfterMissing(){val s=m.value;val g=gen;val sc=scope;val k=key?:return
+  if(!live(g)||s.busy||!s.pending||s.error!="notYet")return;m.value=s.copy(busy=true)
+  task=viewModelScope.launch{val ok=clear(sc,k);if(live(g)){if(ok)load() else m.value=s.copy(error="disk")}}
+ }
 }

@@ -21,7 +21,8 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
  val vm:ProfileViewModel=viewModel(key="owner-settings-091"){ProfileViewModel(ctx)};val s by vm.state.collectAsStateWithLifecycle()
  val session=section=="session"||section=="logout";ObserveOwnerProfile(vm,session)
  val p=s.profile?.takeIf{vm.active()};var reviewed by remember{mutableStateOf<String?>(null)}
- fun back(){when(section){"logout"->{reviewed=null;section="session"};"security","session"->section="main";else->onBack?.invoke()}}
+ var sessionParent by rememberSaveable(query){mutableStateOf("main")}
+ fun back(){when(section){"logout"->{reviewed=null;section="session"};"session"->section=sessionParent;"security"->section="main";else->onBack?.invoke()}}
  BackHandler(section!="main"){back()}
  AuthReferenceFrame(t("অ্যাকাউন্ট সেটিংস","Account settings"),{back()},when{section=="logout"->t("এই সেশন থেকে লগআউট","Sign out this session");section=="main"->t("প্রোফাইল দেখুন","View profile");else->t("ফিরে যান","Back")},{
    when{section=="logout"&&p!=null&&reviewed==p.id->vm.logout(p.id);section=="main"->openPage("profile","");else->back()}
@@ -50,13 +51,13 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
    section=="security"->{
      Text(t("অ্যাকাউন্ট নিরাপত্তা","Account security"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
      AccountRoute("forgot-password",openPage);AccountRoute("two-factor-auth",openPage);AccountRoute("linked-accounts",openPage)
-     AccountRow(t("সেশন ব্যবস্থাপনা","Session management"),null,"Shield","owner-sessions"){section="session"}
+     AccountRow(t("সেশন ব্যবস্থাপনা","Session management"),null,"Shield","owner-sessions"){sessionParent=section;section="session"}
    }
    else->{
      Text(t("অ্যাকাউন্ট ও নিরাপত্তা পরিচালনা","Manage your account and security"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
      for(id in listOf("edit-profile","notification-preferences","privacy-settings","language-settings","theme-settings","linked-accounts","two-factor-auth"))AccountRoute(id,openPage)
      AccountRow(t("অ্যাকাউন্ট নিরাপত্তা","Account security"),null,"Shield","owner-security"){section="security"}
-     AccountRow(t("সেশন ব্যবস্থাপনা","Session management"),null,"Shield","owner-sessions"){section="session"}
+     AccountRow(t("সেশন ব্যবস্থাপনা","Session management"),null,"Shield","owner-sessions"){sessionParent=section;section="session"}
      AccountRoute("delete-account",openPage)
    }
   }

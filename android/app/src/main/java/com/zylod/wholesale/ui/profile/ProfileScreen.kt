@@ -77,7 +77,7 @@ import com.zylod.wholesale.ui.theme.zText
         QuickTile(t("অর্ডার","Orders"),lang.digits(p.stats.totalOrders.toString()),Modifier.weight(1f),"profile-orders"){openPage("buyer-orders","")}
         QuickTile(t("ওয়ালেট","Wallet"),t("দেখুন","View"),Modifier.weight(1f),"profile-wallet"){openPage("my-wallet","")}
       }
-      AccountRoute("edit-profile",openPage)
+      AccountRoute("profile-photo",openPage);AccountRoute("edit-profile",openPage)
       if(p.userType in setOf("buyer","supplier"))AccountRoute("business-profile",openPage)
       AccountRow(t("অ্যাকাউন্টের দ্রুত কাজ","Quick actions"),null,"Grid","profile-quick"){openPage("my-profile","view=quick")}
       AccountRoute("account-settings",openPage);AccountRoute("account-verification-badge",openPage);AccountRoute("help-center",openPage)
@@ -117,7 +117,7 @@ import com.zylod.wholesale.ui.theme.zText
 @Composable internal fun AccountRoute(id:String,openPage:(String,String)->Unit){
  val t=LocalZylodLanguage.current::choose
  val n=when(id){
- "edit-profile"->t("ব্যক্তিগত তথ্য","Personal details");"business-profile"->t("ব্যবসার প্রোফাইল","Business profile");"account-settings"->t("সেটিংস","Settings");"account-verification-badge"->t("যাচাইয়ের অবস্থা","Verification status")
+ "profile-photo"->t("প্রোফাইল ছবি","Profile photo");"edit-profile"->t("ব্যক্তিগত তথ্য","Personal details");"business-profile"->t("ব্যবসার প্রোফাইল","Business profile");"account-settings"->t("সেটিংস","Settings");"account-verification-badge"->t("যাচাইয়ের অবস্থা","Verification status")
  "buyer-orders"->t("অর্ডার","Orders");"my-wallet"->t("ওয়ালেট","Wallet");"address-book"->t("ঠিকানা","Addresses");"wishlist"->t("পছন্দের পণ্য","Saved products");"seller-dashboard"->t("বিক্রেতা কেন্দ্র","Seller centre");"admin-dashboard"->t("প্রশাসন কেন্দ্র","Administration")
  "notification-preferences"->t("নোটিফিকেশন","Notifications");"privacy-settings"->t("গোপনীয়তা","Privacy");"language-settings"->t("ভাষা","Language");"theme-settings"->t("থিম","Theme");"linked-accounts"->t("সংযুক্ত অ্যাকাউন্ট","Linked accounts")
  "two-factor-auth"->t("দুই ধাপের যাচাই","Two-step verification");"forgot-password"->t("পাসওয়ার্ড পুনরুদ্ধার","Password recovery");"delete-account"->t("অ্যাকাউন্ট মুছুন","Delete account");else->t("সহায়তা","Help")}
