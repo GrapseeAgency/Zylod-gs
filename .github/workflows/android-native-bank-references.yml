@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/*Bank*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/FinanceCommonUi.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/*BankAccount*.kt'
       - 'scripts/qa/native-bank-reference-device.py'
       - '.github/workflows/android-native-bank-references.yml'
