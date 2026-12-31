@@ -29,19 +29,21 @@ import kotlin.math.*
 @Composable fun ShipmentReadScreen(pageId:String,query:String,onBack:(()->Unit)?,openPage:(String,String)->Unit){
  val ctx=LocalContext.current.applicationContext;val l=statementLabels();val t=l::t
  val route=ShipmentRoute.parse(query);val tracking=pageId=="shipping-tracker";val chat=pageId=="delivery-chat";val proof=pageId=="delivery-proof"
+ if(chat&&route?.shipment!=null){AssignedChatScreen(route,onBack,openPage);return}
  val vm:ShipmentReadViewModel=viewModel(key="native-shipment-archive:"+pageId){ShipmentReadViewModel(ctx)}
  val state by vm.state.collectAsStateWithLifecycle()
  var chosen by rememberSaveable(pageId,query){mutableStateOf<String?>(route?.shipment)};var panel by rememberSaveable(pageId,query){mutableStateOf("")}
  val now by produceState(SystemClock.elapsedRealtime(),state.readAt,tracking){if(tracking)while(true){value=SystemClock.elapsedRealtime();delay(5000)}}
  DisposableEffect(vm,route){
    val cfg=ctx.getSharedPreferences(FinanceCacheKeys.PREFS,Context.MODE_PRIVATE);val sec=ZylodApp.instance.securePrefs
-   val listener=SharedPreferences.OnSharedPreferenceChangeListener{_,k->if(k=="auth_token"||k=="native_base_url"){chosen=route?.shipment;panel="";vm.load(route,tracking||chat)}}
-   cfg.registerOnSharedPreferenceChangeListener(listener);sec.registerOnSharedPreferenceChangeListener(listener);vm.load(route,tracking||chat)
+   val listener=SharedPreferences.OnSharedPreferenceChangeListener{_,k->if(k=="auth_token"||k=="native_base_url"){chosen=route?.shipment;panel="";vm.load(route,tracking)}}
+   cfg.registerOnSharedPreferenceChangeListener(listener);sec.registerOnSharedPreferenceChangeListener(listener);vm.load(route,tracking)
    onDispose{cfg.unregisterOnSharedPreferenceChangeListener(listener);sec.unregisterOnSharedPreferenceChangeListener(listener)}
  }
  val order=state.order?.takeIf{vm.current(it,route)}
  // For multi-supplier orders a missing shipment is a choice, never "the first".
  val leg=order?.subOrders?.let{rows->if(chosen==null)rows.singleOrNull() else rows.singleOrNull{it.id==chosen}}
+ if(chat&&order!=null&&leg!=null){AssignedChatScreen(ShipmentRoute(order.id,leg.id),{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
  val e=if(tracking&&order!=null&&leg!=null)order.position(leg,state.live,max(0,now-state.readAt))else null
  fun next(page:String){if(order!=null&&leg!=null&&vm.current(order,route))openPage(page,ShipmentRoute(order.id,leg.id).query())}
  val back:()->Unit={if(panel.isNotBlank())panel="" else if(chosen!=null&&route?.shipment==null&&(order?.subOrders?.size?:0)>1)chosen=null else onBack?.invoke()}
@@ -59,7 +61,7 @@ import kotlin.math.*
   when{
    route==null->{StatementNotice(t("একটি অর্ডার বেছে নিন।","Choose an order first."));StatementButton(t("আমার অর্ডার","My orders")){openPage("buyer-orders","")}}
    state.loading->LinearProgressIndicator(Modifier.fillMaxWidth())
-   order==null->StatementProblem(state.failure?:503,l,{vm.load(route,tracking||chat)}){openPage("login","")}
+   order==null->StatementProblem(state.failure?:503,l,{vm.load(route,tracking)}){openPage("login","")}
    leg==null->{Text(t("চালান বেছে নিন","Choose a shipment"),fontSize=19.sp,fontWeight=FontWeight.Bold)
       StatementFact(t("অর্ডার","Order"),order.orderNumber)
       if(order.subOrders.isEmpty())StatementNotice(t("এই অর্ডারে কোনো চালান নথিভুক্ত নেই।","This order has no recorded shipments."))

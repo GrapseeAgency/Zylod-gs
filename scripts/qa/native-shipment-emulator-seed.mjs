@@ -14,5 +14,5 @@ try{
  await db.orderTracking.create({data:{subOrderId:a.id,status:'packed',trackedAt:at,note:'QA packed cartons'}})
  await db.orderTracking.create({data:{subOrderId:a.id,driverSessionId:assignment.id,status:'gps_ping',lat:23.8123,lng:90.4521,accuracy:7}})
  await db.auditLogs.create({data:{actorId:buyer.id,action:'buyer_receipt_confirmed',entityType:'subOrders',entityId:b.id}})
- console.log(JSON.stringify({order:o.id,number:o.orderNumber,active:a.id,delivered:b.id,buyer:buyer.id}))
+ console.log(JSON.stringify({order:o.id,number:o.orderNumber,active:a.id,delivered:b.id,buyer:buyer.id,assignment:assignment.id}))
 }finally{await db.$disconnect()}

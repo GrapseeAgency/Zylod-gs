@@ -9,7 +9,7 @@ internal fun readyForOrdinaryAppLink(route:String?,page:String?):Boolean{
  return page in setOf("explore","trending-products","new-arrivals","seasonal-products","flash-deals","daily-deals","brands","brand-directory",
   "all-categories","categories","category-browser","category-products","all-products","search","search-results","compare-products",
   "similar-products","wholesale-catalog","supplier-products","wholesale-pricing","price-list","product-specifications","size-guide","size-chart",
-  "product-reviews-list","all-reviews","my-orders","orders-history","order-detail","order-summary","order-confirmation","order-timeline","track-order","shipping-tracker","delivery-chat","delivery-proof","missed-delivery",
+  "product-reviews-list","all-reviews","my-orders","orders-history","order-detail","order-summary","order-confirmation","order-timeline","track-order","shipping-tracker","delivery-proof","missed-delivery",
   "invoice-management","seller-tax-invoices","order-invoice","invoice","order-receipt","order-invoice-download","transaction-history","transaction-detail","payment-history",
   "notifications","notification-center","notification-detail","address-book","payment-method","payment-methods-detail","credit-debit-cards")
 }

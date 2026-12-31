@@ -1,7 +1,6 @@
 package com.zylod.wholesale.ui.screens
 
 import androidx.compose.runtime.Composable
-import com.zylod.wholesale.ui.chat.DeliveryChatScreen as SharedDeliveryChatScreen
 import com.zylod.wholesale.ui.pages.NativePageKind
 import com.zylod.wholesale.ui.pages.NativePageLink
 import com.zylod.wholesale.ui.pages.NativePageMeta
@@ -39,12 +38,7 @@ data object DeliveryChatPageMeta : NativePageMeta() {
     )
 }
 
-/**
- * Delegation only — the shared [SharedDeliveryChatScreen] owns the
- * rendering; this file keeps the registry-facing signature (the aliased
- * import is what makes the delegation land on ui/chat, not on this file's
- * own same-named composable).
- */
+/** Native, participant-scoped conversation. No carrier GPS credential or support chat is reused. */
 @Composable fun DeliveryChatScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
     com.zylod.wholesale.ui.delivery.ShipmentReadScreen("delivery-chat",query,onBack,openPage)
 }

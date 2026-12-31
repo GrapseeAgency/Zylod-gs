@@ -27,15 +27,25 @@ def main():
     h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-proof-upload"));d.revealtext("কোনো ছবি");snap("078-02-no-unapproved-image")
     route("missed-delivery",x["active"]);h.tap(d.revealid("shipment-attempt"));d.revealtext("মিসের কারণ");snap("079-01-no-invented-attempt")
     h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-redelivery"));d.revealtext("সম্পূর্ণ অর্ডার");snap("079-02-no-fake-slot")
-    route("delivery-chat",x["active"]);h.tap(d.revealid("shipment-attachment"));d.revealtext("কোনো ক্যামেরা");snap("076-01-no-private-upload")
-    h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-room"));d.revealtext(x["active"]);snap("076-02-scoped-chat-availability")
+    route("delivery-chat",x["active"]);d.revealtext("এখনও কোনো বার্তা নেই")
+    r.textin("chat-input","Synthetic%sloading%sdock");h.tap(d.revealid("chat-review"));d.revealtext("এই চালককে পাঠান")
+    path=pathlib.Path("db/native-discovery.db").resolve(strict=True)
+    def stored():
+        with sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)as db:return db.execute("select m.text,m.senderRole from deliveryThreadMessages m join deliveryMessageThreads t on t.id=m.threadId where t.orderId=? and t.subOrderId=? order by m.sentAt,m.id",(x["order"],x["active"])).fetchall()
+    assert stored()==[];snap("076-review-no-file")
+    h.tap(d.revealid("chat-submit"));d.revealid("chat-recorded");d.revealtext("Synthetic loading dock");assert stored()==[("Synthetic loading dock","buyer")];snap("076-original-sent-ack")
+    h.tap(d.revealid("chat-return"));d.revealtext("Synthetic loading dock");snap("076-assignment-chat")
+    h.tap(d.revealid("shipment-attachment"));d.revealtext("কোনো ক্যামেরা");snap("076-01-no-private-upload")
+    h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-room"));d.revealtext(x["active"]);snap("076-02-private-participants")
+    h.adb("shell","input","keyevent",4);h.tap(d.revealid("chat-history"));d.revealid("chat-thread-"+x["assignment"]);snap("076-reopenable-assigned-history")
+    assert stored()==[("Synthetic loading dock","buyer")]
     path=pathlib.Path("db/native-discovery.db").resolve(strict=True)
     with sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)as db:
         assert db.execute("select count(*) from orders where buyerId=?",(x["buyer"],)).fetchone()==(1,)
         assert db.execute("select count(*) from payments where orderId=?",(x["order"],)).fetchone()==(0,)
         assert db.execute("select count(*) from orderTracking where subOrderId=?",(x["active"],)).fetchone()==(2,)
         assert db.execute("select count(*) from orderReschedules where orderId=?",(x["order"],)).fetchone()==(0,)
-    (r.OUT/(r.V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"steps":["same three identifiers throughout","fresh/absent selected position","actual event","receipt distinct from signature/photo","no fake missed reason or slot","private chat availability only"]}))
+    (r.OUT/(r.V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"steps":["same three identifiers throughout","fresh/absent selected position","actual event","receipt distinct from signature/photo","no fake missed reason or slot","private buyer message reviewed without write, filed once and read from assignment conversation","actual protected history"]}))
 if __name__=="__main__":
     try:main()
     except Exception:
