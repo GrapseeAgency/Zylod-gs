@@ -1,0 +1,7 @@
+# Optional assigned-driver appointments
+
+These are appointments between an order’s buyer and the driver assigned to that specific in-transit supplier shipment. There is no automatic availability, public carrier calendar, confirmed third-party slot, guaranteed delivery time, additional fee quote, charge consent or money movement. Existing order-wide buyer date preferences remain separate and pending; they do not select or reserve a window.
+
+Off by default: enable ZYLOD_DRIVER_WINDOWS_ENABLED=1 on every server only if operators actually authorize drivers to offer their own delivery appointments and support these records. Opting out stops new offers/bookings and hides bookable options. Existing participants can still read their genuine booking and original acknowledgement. The app must not manufacture time slots when none were offered.
+
+Only the one active assigned driver can deliberately offer a specific future start/end instant or withdraw their still-open offer. The buyer reviews an exact window and submits the ID, revision and previous current booking, with an owner-scoped idempotency key. Acceptance is transactional: preserve prior booking, no overlapping current assignment on that driver across two active in-transit shipments, no stale version or silently overwritten current reservation. Expired/reassigned/closed or unavailable offers are not bookable. A buyer can accept a genuine replacement; an old receipt remains readable with its key or booking history. No courier, financial, tracking or order state is changed.

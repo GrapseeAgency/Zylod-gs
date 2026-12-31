@@ -3431,3 +3431,50 @@ model driverShipmentAttempts {
   @@unique([assignmentId, attemptedAt])
   @@index([orderId, subOrderId, buyerId, filedAt])
 }
+
+// Manually offered, optional appointments. No external scheduler, courier confirmation or money movement.
+model driverWindowOffers {
+  id String @id @default(cuid())
+  driverId String
+  buyerId String
+  orderId String
+  subOrderId String
+  assignmentId String
+  requestKey String
+  startsAt DateTime
+  endsAt DateTime
+  createdAt DateTime @default(now())
+  revision Int @default(1)
+  status String @default("open")
+  @@unique([driverId, requestKey])
+  @@unique([assignmentId, startsAt, endsAt])
+  @@index([orderId, subOrderId, assignmentId, startsAt])
+}
+model buyerWindowBookings {
+  id String @id @default(cuid())
+  buyerId String
+  driverId String
+  orderId String
+  subOrderId String
+  assignmentId String
+  requestKey String
+  offerId String @unique
+  offerRevision Int
+  replacesBookingId String?
+  startsAt DateTime
+  endsAt DateTime
+  filedAt DateTime @default(now())
+  @@unique([buyerId, requestKey])
+  @@index([orderId, subOrderId, buyerId, filedAt])
+}
+// One current accepted internal booking per shipment. Replacing this pointer never rewrites original receipts.
+model driverWindowSchedule {
+  subOrderId String @id
+  orderId String
+  assignmentId String
+  driverId String
+  bookingId String @unique
+  startsAt DateTime
+  endsAt DateTime
+  @@index([driverId, startsAt, endsAt])
+}
