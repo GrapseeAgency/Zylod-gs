@@ -7,6 +7,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
+import { rootedPublicCategoryTree } from '@/lib/public-category-directory'
 import { importEvidence, InvalidImportArchive, supplierImportPage } from '@/lib/supplier-import-archive'
 import { acquireSellerUpload } from '@/lib/seller-upload-intent'
 
@@ -16,7 +17,7 @@ import { acquireSellerUpload } from '@/lib/seller-upload-intent'
  * POST /api/supplier/bulk-upload — REAL minimal CSV processor.
  *
  * CSV contract: header line `name,categoryId,unit,moq,basePrice,stockQuantity`
- * (exactly these columns), one product per row, max 100 rows per request.
+ * or those columns plus bundleSize (units per purchasable pack), max 100 rows.
  * Every row is strictly validated (Zod + real categoryId existence check);
  * valid rows become products with isApproved=false (moderation queue) for MY
  * supplierProfile inside one transaction. A sellerBulkUploads row records the
@@ -27,8 +28,10 @@ import { acquireSellerUpload } from '@/lib/seller-upload-intent'
 
 const MAX_ROWS = 100
 const EXPECTED_HEADER = ['name', 'categoryid', 'unit', 'moq', 'baseprice', 'stockquantity']
+const PACK_HEADER = [...EXPECTED_HEADER, 'bundlesize']
 const UNITS = PRODUCT_UNITS
-const decimalCell=z.string().trim().regex(/^\d+(?:\.\d{1,2})?$/, 'Enter a number with up to two decimal places').transform(Number).pipe(z.number().finite().max(1000000000))
+const digits=(v:string)=>v.trim().replace(/[০-৯]/g,c=>String('০১২৩৪৫৬৭৮৯'.indexOf(c)))
+const decimalCell=z.string().transform(digits).pipe(z.string().regex(/^\d+(?:\.\d{1,2})?$/, 'Enter a number with up to two decimal places')).transform(Number).pipe(z.number().finite().max(1000000000))
 
 const csvRowSchema = z.object({
   name: z.string().trim().min(1, 'name is required').max(200),
@@ -37,6 +40,9 @@ const csvRowSchema = z.object({
   moq: decimalCell.refine(x=>x>0,'moq must be greater than 0'),
   basePrice: decimalCell.refine(x=>x>0,'basePrice must be greater than 0'),
   stockQuantity: decimalCell,
+  bundleSize: z.string().transform(digits).pipe(z.string().regex(/^(?:\d+(?:\.\d{1,3})?)?$/, 'Pack size must contain at most three decimal places'))
+    .transform(s=>s===''?null:Number(s)).refine(n=>n===null||n>1&&n<=100000,'Pack size must be greater than one and no more than 100000'),
+
 })
 
 interface RowError {
@@ -158,8 +164,8 @@ export async function POST(request: NextRequest) {
     }
     const parsed = parseCsv(csvText)
     if (!parsed) return NextResponse.json({error:'CSV is empty or contains malformed quotation'},{status:400})
-    const headerOk=parsed.header.length===EXPECTED_HEADER.length&&EXPECTED_HEADER.every((col,idx)=>parsed.header[idx]===col)
-    if(!headerOk)return NextResponse.json({error:`CSV header must be exactly: ${EXPECTED_HEADER.join(',')}`},{status:400})
+    const header=[EXPECTED_HEADER,PACK_HEADER].find(h=>parsed.header.length===h.length&&h.every((col,idx)=>parsed.header[idx]===col))
+    if(!header)return NextResponse.json({error:'CSV header must be name,categoryId,unit,moq,basePrice,stockQuantity with optional final column bundleSize'},{status:400})
     if(parsed.rows.length===0)return NextResponse.json({error:'CSV contains no data rows'},{status:400})
     if(parsed.rows.length>MAX_ROWS)return NextResponse.json({error:`Too many rows — the limit is ${MAX_ROWS} rows per request`,receivedRows:parsed.rows.length},{status:400})
 
@@ -167,9 +173,10 @@ export async function POST(request: NextRequest) {
     const initialErrors:RowError[]=[]
     parsed.rows.forEach((cells,idx)=>{
       const rowNumber=idx+2
-      if(cells.length!==EXPECTED_HEADER.length){initialErrors.push({row:rowNumber,error:`Expected ${EXPECTED_HEADER.length} columns, found ${cells.length}`});return}
-      const result=csvRowSchema.safeParse({name:cells[0],categoryId:cells[1],unit:cells[2],moq:cells[3],basePrice:cells[4],stockQuantity:cells[5]})
+      if(cells.length!==header.length){initialErrors.push({row:rowNumber,error:`Expected ${header.length} columns, found ${cells.length}`});return}
+      const result=csvRowSchema.safeParse({name:cells[0],categoryId:cells[1],unit:cells[2],moq:cells[3],basePrice:cells[4],stockQuantity:cells[5],bundleSize:cells[6]??''})
       if(!result.success){initialErrors.push({row:rowNumber,error:result.error.issues[0]?.message||'Invalid row'});return}
+      if(result.data.unit==='bundle'&&result.data.bundleSize!==null){initialErrors.push({row:rowNumber,error:'Choose the actual base unit, not bundle, for a measured pack.'});return}
       validRows.push({data:result.data,rowIndex:rowNumber})
     })
     const current=attempt
@@ -179,11 +186,10 @@ export async function POST(request: NextRequest) {
         const prior=await tx.sellerBulkUploads.findUnique({where:{supplierId_requestKey:{supplierId:profile.id,requestKey:current.key}}})
         if(prior)return {row:prior,replayed:true}
       }
-      const ids=Array.from(new Set(validRows.map(r=>r.data.categoryId)))
-      const categories=ids.length?await tx.categories.findMany({where:{id:{in:ids},isActive:true},select:{id:true}}):[]
-      const categorySet=new Set(categories.map(c=>c.id)),errors=[...initialErrors]
+      const categories=validRows.length?await tx.categories.findMany({where:{isActive:true},select:{id:true,parentId:true,slug:true}}):[]
+      const categorySet=rootedPublicCategoryTree(categories).reachable,errors=[...initialErrors]
       const finalRows=validRows.filter(r=>{
-        if(!categorySet.has(r.data.categoryId)){errors.push({row:r.rowIndex,error:`categoryId "${r.data.categoryId}" does not exist`});return false}
+        if(!categorySet.has(r.data.categoryId)){errors.push({row:r.rowIndex,error:`categoryId "${r.data.categoryId}" is not in the active category directory`});return false}
         return true
       })
       const totalRows=parsed.rows.length,successCount=finalRows.length,failureCount=errors.length
@@ -192,7 +198,7 @@ export async function POST(request: NextRequest) {
         const created=await tx.products.createMany({data:finalRows.map(row=>({
           supplierId:profile.id,categoryId:row.data.categoryId,name:row.data.name,
           slug:`${slugify(row.data.name)}-${slugStamp}-${row.rowIndex}`,description:'',
-          unit:row.data.unit,moq:row.data.moq,basePrice:row.data.basePrice,currency:'BDT',stockQuantity:roundQty(row.data.stockQuantity),isActive:true,isApproved:false,
+          unit:row.data.unit,bundleSize:row.data.bundleSize,moq:row.data.moq,basePrice:row.data.basePrice,currency:'BDT',stockQuantity:roundQty(row.data.stockQuantity),isActive:true,isApproved:false,
         }))})
         if(created.count!==successCount)throw Error('Upload did not create the validated row count')
       }

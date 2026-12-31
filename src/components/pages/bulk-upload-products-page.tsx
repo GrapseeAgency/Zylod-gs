@@ -170,7 +170,7 @@ export function BulkUploadProductsPage() {
               <div className="text-xs text-gray-600 dark:text-gray-400 dark:text-gray-500 leading-relaxed">
                 <p className="font-bold text-gray-900 dark:text-gray-100">Upload a CSV of products</p>
                 <p className="mt-1 break-words">
-                  Header must be exactly <code className="bg-gray-100 dark:bg-gray-900 px-1 rounded font-mono text-[11px] break-all">name,categoryId,unit,moq,basePrice,stockQuantity</code> — one product per row, max 100 rows.
+                  Start with <code className="bg-gray-100 dark:bg-gray-900 px-1 rounded font-mono text-[11px] break-all">name,categoryId,unit,moq,basePrice,stockQuantity</code>. For measured packs add <code>bundleSize</code> as the last column. MOQ, stock and the BDT price refer to purchasable units or packs, not their contents. One product per row, up to 100 rows.
                   Valid rows become new products in your moderation queue. Uploads support up to 100 rows and 1 MB; new imports create new listings. If an upload outcome is unknown, select the same file to recover the recorded intent rather than starting another batch.
                   Get the template with your live category ids from the <button onClick={() => navigate('bulk-upload-template')} className="text-primary font-bold underline">template page</button>.
                 </p>

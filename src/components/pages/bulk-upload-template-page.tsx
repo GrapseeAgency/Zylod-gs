@@ -1,114 +1,82 @@
-'use client';
-import React, { useEffect, useState } from 'react';
-import { useNavigationStore } from '@/store/navigation-store';
-import { useAuthStore } from '@/store/auth-store';
-import { Button } from '@/components/ui/button';
-import { ArrowLeft, Download, Loader2, FileSpreadsheet } from 'lucide-react';
+'use client'
+import {useEffect,useMemo,useState} from 'react'
+import {ArrowLeft,Download,FileSpreadsheet} from 'lucide-react'
+import {Button} from '@/components/ui/button'
+import {Input} from '@/components/ui/input'
+import {useWebLocale} from '@/lib/web-locale'
+import {PRODUCT_UNITS} from '@/lib/product-contract'
+import {useNavigationStore} from '@/store/navigation-store'
 
-/**
- * Task 77 — the REAL template page (the old one listed two invented .xlsx
- * files that existed nowhere). Now it generates a downloadable CSV with the
- * EXACT server-expected header and example rows carrying the SELLER'S REAL
- * category ids from the live category tree — so the ids in the template are
- * copy-paste valid, not guessed.
- */
-
-interface CatNode {
-  id: string
-  name: string
-  children?: CatNode[]
-}
-
-export function BulkUploadTemplatePage() {
-  const { goBack, navigate } = useNavigationStore();
-  const { token } = useAuthStore();
-  const [cats, setCats] = useState<CatNode[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const headers: Record<string, string> = {};
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        const res = await fetch('/api/categories', { headers });
-        const json = await res.json().catch(() => null);
-        if (!cancelled && json?.success && Array.isArray(json.data)) {
-          setCats(json.data as CatNode[]);
-        }
-      } catch {
-        /* courtesy rail — the generic template still downloads */
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    void load();
-    return () => { cancelled = true };
-  }, [token]);
-
-  // Flatten the tree into leaf-usable rows (roots + two levels).
-  const flat: Array<{ id: string; label: string }> = [];
-  for (const c of cats) {
-    flat.push({ id: c.id, label: c.name });
-    for (const ch of c.children ?? []) {
-      flat.push({ id: ch.id, label: `${c.name} → ${ch.name}` });
-    }
+type Category={id:string;name:string;children?:Category[]}
+const baseHeader='name,categoryId,unit,moq,basePrice,stockQuantity'
+function directory(roots:Category[]){
+  const rows:{id:string;path:string}[]=[],seen=new Set<string>()
+  const stack=roots.map(v=>({v,parent:''})).reverse()
+  while(stack.length){
+    const entry=stack.pop()!,{v,parent}=entry
+    if(!v||typeof v.id!=='string'||typeof v.name!=='string'||seen.has(v.id))continue
+    const path=parent?parent+' › '+v.name:v.name;seen.add(v.id);rows.push({id:v.id,path})
+    if(Array.isArray(v.children))for(let i=v.children.length-1;i>=0;i--)stack.push({v:v.children[i],parent:path})
   }
-  const example = flat[0];
-
-  const header = 'name,categoryId,unit,moq,basePrice,stockQuantity';
-  const sampleRows = [
-    `Wholesale cotton t-shirt (pack of 12),${example?.id ?? 'REPLACE_WITH_CATEGORY_ID'},dozen,5,1800,120`,
-    `Stainless steel rod 12mm,${cats[0]?.children?.[0]?.id ?? example?.id ?? 'REPLACE_WITH_CATEGORY_ID'},kg,50,240,800`,
-    `LED bulb 12W carton,${example?.id ?? 'REPLACE_WITH_CATEGORY_ID'},carton,2,6400,30`,
-  ];
-  const csv = [header, ...sampleRows].join('\n');
-
-  const download = () => {
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'zylod-bulk-upload-template.csv';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  return (
-    <div className="min-h-screen bg-white dark:bg-gray-900 p-4 md:p-6 md:py-8">
-      <div className="max-w-3xl mx-auto">
-        <button onClick={goBack} className="mb-4 flex items-center gap-1 text-sm font-bold text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:text-gray-900 dark:text-gray-100" aria-label="Back">
-          <ArrowLeft className="w-4 h-4" /> Back
-        </button>
-        <h1 className="text-xl md:text-2xl font-bold mb-2 text-gray-900 dark:text-gray-100">Bulk Upload Template</h1>
-        <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-5 leading-relaxed">
-          The server expects the header <code className="bg-gray-100 dark:bg-gray-900 px-1 rounded font-mono text-[11px]">{header}</code> — exactly these columns, one product per row, max 100 rows per upload.
-          The template below carries your LIVE category ids, so the categoryId column is valid on the first try.
-        </p>
-
-        <div className="bg-gray-50 dark:bg-gray-950 rounded-2xl border border-gray-200 dark:border-gray-800 p-4 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-gray-800 dark:text-gray-200">
-            <FileSpreadsheet className="w-4 h-4 text-primary" /> Valid units: pcs · dozen · kg · carton · box · set
-          </div>
-          <pre className="bg-slate-100 dark:bg-card text-slate-800 dark:text-neutral-100 text-[11px] font-mono rounded-xl p-3 overflow-x-auto leading-relaxed border border-slate-200 dark:border-neutral-800">{csv}</pre>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <Button onClick={download} className="flex-1 h-11 rounded-2xl bg-primary hover:bg-primary/90 text-white font-bold text-xs gap-2">
-              <Download className="w-4 h-4" /> Download template CSV
-            </Button>
-            <Button variant="outline" onClick={() => navigate('bulk-upload-products')} className="flex-1 h-11 rounded-2xl text-xs font-bold border-gray-200 dark:border-gray-800">
-              Go to upload
-            </Button>
-          </div>
-          {loading && (
-            <p className="text-[10px] text-gray-400 dark:text-gray-500 flex items-center gap-1.5">
-              <Loader2 className="w-3 h-3 animate-spin" /> Loading your live category ids…
-            </p>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  return rows
 }
-export default BulkUploadTemplatePage;
+export function BulkUploadTemplatePage(){
+  const {goBack,navigate}=useNavigationStore(),{language}=useWebLocale(),w=(en:string,bn:string)=>language==='bn'?bn:en
+  const [roots,setRoots]=useState<Category[]>([]),[status,setStatus]=useState<'loading'|'ready'|'stale'|'error'>('loading'),[refresh,retry]=useState(0)
+  const [q,search]=useState(''),[id,choose]=useState(''),[unit,setUnit]=useState(''),[pack,withPack]=useState(false)
+  useEffect(()=>{
+    const ctl=new AbortController()
+    setStatus('loading');setRoots([]);choose('')
+    fetch('/api/categories',{signal:ctl.signal,cache:'no-store'}).then(async r=>{
+      const v=await r.json();if(!r.ok||!v.success||!Array.isArray(v.data))throw Error()
+      if(!ctl.signal.aborted){setRoots(v.data);setStatus(v.meta?.snapshot==='stale'?'stale':'ready')}
+    }).catch(()=>{if(!ctl.signal.aborted)setStatus('error')})
+    return ()=>ctl.abort()
+  },[refresh])
+  const rows=useMemo(()=>directory(roots),[roots]),selected=rows.find(x=>x.id===id)
+  const matches=useMemo(()=>{
+    const term=q.trim().toLocaleLowerCase()
+    return rows.filter(v=>!term||v.path.toLocaleLowerCase().includes(term)||v.id.toLocaleLowerCase().includes(term))
+  },[q,rows])
+  const header=baseHeader+(pack?',bundleSize':'')
+  // The upload sample never supplies a product, MOQ, stock or price. An unedited file cannot produce any listing.
+  const eligible=selected&&status==='ready'&&/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,199}$/u.test(selected.id)
+  const sample=eligible&&unit?[['',selected.id,unit,'','','',...(pack?['']:[])].join(',')]:[]
+  const csv=[header,...sample].join('\r\n')+'\r\n'
+  function download(){
+    const objectUrl=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}))
+    const a=document.createElement('a');a.href=objectUrl;a.download='zylod-bulk-upload-template.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)
+  }
+  return <main className="mx-auto min-h-[65vh] max-w-3xl space-y-5 p-4 sm:p-6">
+    <Button variant="ghost" onClick={goBack}><ArrowLeft/>{w('Back','ফিরুন')}</Button>
+    <header className="space-y-1"><p className="text-sm text-muted-foreground">{w('Supplier inventory','সরবরাহকারীর মজুত')}</p><h1 className="text-2xl font-bold">{w('Build a CSV template','সিএসভি টেমপ্লেট তৈরি করুন')}</h1>
+      <p className="text-sm text-muted-foreground">{w('Start with a blank file, or choose a category and unit for one unfinished row. Enter your own product, BDT price, MOQ and stock before upload. No sample goods are included.','খালি ফাইল দিয়ে শুরু করুন, অথবা একটি অসম্পূর্ণ সারির জন্য বিভাগ ও একক বেছে নিন। আপলোডের আগে নিজের পণ্য, টাকায় দাম, ন্যূনতম পরিমাণ ও মজুত লিখুন। কোনো নমুনা পণ্য যোগ করা হয় না।')}</p></header>
+    <section className="grid gap-3 rounded-xl border bg-card p-4">
+      <h2 className="font-semibold">{w('Optional category and unit','ঐচ্ছিক বিভাগ ও একক')}</h2>
+      {status==='loading'&&<p role="status">{w('Reading the category directory…','বিভাগের তালিকা পড়া হচ্ছে…')}</p>}
+      {(status==='error'||status==='stale')&&<div role="status" className="space-y-2"><p>{status==='error'?w('The category directory could not be read. A blank template is still available.','বিভাগের তালিকা পড়া যায়নি। খালি টেমপ্লেট ডাউনলোড করতে পারেন।'):w('These categories are cached, not a confirmed current list. Refresh before adding a category to the file.','বিভাগগুলো পুরোনো সংরক্ষিত তালিকা থেকে এসেছে। ফাইলে বিভাগ যোগ করার আগে রিফ্রেশ করুন।')}</p>
+        <Button variant="outline" onClick={()=>retry(x=>x+1)}>{w('Retry category directory','বিভাগের তালিকা আবার দেখুন')}</Button></div>}
+      {(status==='ready'||status==='stale')&&<>
+        <label className="grid gap-1 text-sm">{w('Search category path or ID','বিভাগের পথ বা আইডি খুঁজুন')}<Input value={q} onChange={e=>search(e.target.value)}/></label>
+        <label className="grid min-w-0 gap-1 text-sm">{w('Category','বিভাগ')}<select className="h-11 w-full min-w-0 rounded-md border bg-background px-2" value={id} onChange={e=>choose(e.target.value)} disabled={status==='stale'}>
+          <option value="">{w('Choose a category','একটি বিভাগ বাছুন')}</option>
+          {selected&&!matches.some(v=>v.id===id)&&<option value={id}>{selected.path}</option>}
+          {matches.map(v=><option key={v.id} value={v.id}>{v.path}</option>)}
+        </select></label>
+        {!matches.length&&<p className="text-sm">{q?w('No matching category paths.','কোনো মিল পাওয়া যায়নি।'):w('No active categories are listed.','কোনো সক্রিয় বিভাগ তালিকাভুক্ত নেই।')}</p>}
+        {selected&&<p className="break-words text-xs">{selected.path} · <code className="break-all">{selected.id}</code></p>}
+      </>}
+      <label className="grid gap-1 text-sm">{w('Base unit','মূল একক')}<select className="h-11 rounded-md border bg-background px-2" value={unit} onChange={e=>setUnit(e.target.value)}>
+        <option value="">{w('Choose a unit','একটি একক বাছুন')}</option>{PRODUCT_UNITS.filter(x=>!pack||x!=='bundle').map(x=><option key={x} value={x}>{x}</option>)}
+      </select></label>
+      <label className="flex min-h-11 items-center gap-2 text-sm font-medium"><input type="checkbox" checked={pack} onChange={e=>{withPack(e.target.checked);if(e.target.checked&&unit==='bundle')setUnit('')}}/>{w('Include a measured pack size','প্রতি প্যাকে মূল এককের পরিমাণ যোগ করুন')}</label>
+      {pack&&<p className="text-xs text-muted-foreground">{w('Use bundleSize for the number of base units in one purchasable pack (for example 12 pcs or 1.125 kg). Price, MOQ and stock are in packs. Do not put a per-piece price in the pack price column.','একটি ক্রয়যোগ্য প্যাকে মূল এককের সংখ্যা bundleSize-এ লিখুন (যেমন ১২টি বা ১.১২৫ কেজি)। দাম, ন্যূনতম পরিমাণ ও মজুত প্যাক হিসেবে লিখুন; প্যাকের দামের জায়গায় প্রতি পিসের দাম লিখবেন না।')}</p>}
+    </section>
+    <section className="grid min-w-0 gap-3 rounded-xl border bg-card p-4"><h2 className="flex items-center gap-2 font-semibold"><FileSpreadsheet className="size-4"/>{w('CSV preview','সিএসভি প্রিভিউ')}</h2>
+      <pre className="min-w-0 overflow-x-auto rounded-lg bg-muted p-3 text-xs">{csv}</pre>
+      {selected&&!eligible&&<p className="text-xs">{w('This category ID must be entered manually. Only the header will download.','এই বিভাগ আইডি নিজে লিখতে হবে। শুধু শিরোনাম ডাউনলোড হবে।')}</p>}
+      <div className="flex flex-wrap gap-2"><Button onClick={download}><Download/>{w('Download CSV','সিএসভি ডাউনলোড করুন')}</Button><Button variant="outline" onClick={()=>navigate('bulk-upload-products')}>{w('Go to upload','আপলোডে যান')}</Button></div>
+    </section>
+  </main>
+}
+export default BulkUploadTemplatePage
