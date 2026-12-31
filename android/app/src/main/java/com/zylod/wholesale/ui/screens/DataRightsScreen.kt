@@ -26,4 +26,4 @@ data object DataRightsPageMeta : NativePageMeta() {
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun DataRightsScreen(onBack: (() -> Unit)?, openPage: (String, String) -> Unit, query: String) =
-    PublishedPolicyScreen(PolicyRoute.RIGHTS, onBack, openPage)
+    if(query.trim().removePrefix("?")=="view=policy") PublishedPolicyScreen(PolicyRoute.RIGHTS, onBack, openPage) else com.zylod.wholesale.ui.account.PrivacyRequestScreen(onBack,openPage,"rights")

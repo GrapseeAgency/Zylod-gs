@@ -26,4 +26,4 @@ data object DataDeletionPageMeta : NativePageMeta() {
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun DataDeletionScreen(onBack: (() -> Unit)?, openPage: (String, String) -> Unit, query: String) =
-    PublishedPolicyScreen(PolicyRoute.DELETION, onBack, openPage)
+    if(query.trim().removePrefix("?")=="view=policy") PublishedPolicyScreen(PolicyRoute.DELETION, onBack, openPage) else com.zylod.wholesale.ui.account.PrivacyRequestScreen(onBack,openPage,"impact")
