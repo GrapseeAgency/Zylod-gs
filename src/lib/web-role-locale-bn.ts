@@ -238,6 +238,7 @@ export const bnRoleMessages: Record<string,string> = {
   "Sign out of your active session or manage account termination.": "সক্রিয় সেশন থেকে লগ আউট করুন অথবা অ্যাকাউন্ট পরিচালনা করুন।",
   "Sign Out of Zylod": "Zylod থেকে লগ আউট",
   "Security": "নিরাপত্তা",
+  "Saved contact handles": "সংরক্ষিত যোগাযোগের হ্যান্ডল",
   "Privacy": "গোপনীয়তা",
   "Appearance": "চেহারা",
   "Billing": "বিলিং",

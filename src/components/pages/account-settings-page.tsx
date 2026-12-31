@@ -358,6 +358,7 @@ export function AccountSettingsPage() {
                   SECTION 3: PRIVACY
               ═══════════════════════════════════════════════════════════ */}
               {activeSection==='privacy'&&<button data-testid="account-privacy-preferences" className="min-h-12 rounded-xl border px-4 font-semibold" onClick={()=>navigate('privacy-settings')}>{t('Privacy preferences')}</button>}
+              {activeSection==='privacy'&&<button data-testid="account-saved-handles" className="min-h-12 rounded-xl border px-4 font-semibold" onClick={()=>navigate('linked-accounts')}>{t('Saved contact handles')}</button>}
 
               {/* ═══════════════════════════════════════════════════════════
                   SECTION 4: APPEARANCE

@@ -12,6 +12,7 @@ datasource db {
 // ============================================================
 
 model users {
+  contactHandleFilings contactHandleFilings[]
   dmcaFilingReceipts dmcaFilingReceipts[]
   id                 String    @id @default(cuid())
   // userType: buyer | supplier | admin | driver
@@ -3721,4 +3722,20 @@ model displayPrivacyFilings {
 
   @@unique([userId,requestKey])
   @@unique([userId,field,revision])
+}
+
+// No saved handle, sign-in contact, token or provider subject retained in an original.
+model contactHandleFilings {
+  id String @id @default(cuid())
+  userId String
+  requestKey String?
+  intentDigest String?
+  action String
+  entryId String
+  provider String
+  revision Int
+  filedAt DateTime @default(now())
+  user users @relation(fields:[userId],references:[id],onDelete:Cascade)
+  @@unique([userId,requestKey])
+  @@unique([userId,revision])
 }

@@ -1,61 +1,19 @@
 import { db } from '@/lib/db'
-import crypto from 'crypto'
-
-/**
- * Shared helpers for the four userSettings-backed profile surfaces
- * (theme / language / privacy / linked-accounts).
- *
- * Contract (Task 52-c):
- *  - GET never creates a row — unset surfaces report their defaults with
- *    `configured: false` (true once a userSettings row exists).
- *  - Writes are Zod-validated upserts, and every change appends an auditLogs
- *    row (action 'user_settings_updated', metadata { keys: [...] }).
- *  - linkedAccounts is stored as a JSON string; corrupt JSON is treated as []
- *    and self-heals on the next write.
- */
-
-export interface LinkedAccountEntry {
-  id: string
-  provider: string
-  handle: string
-  linkedAt: string
+// A saved owner-declared contact handle is not a login, a verified identity, or a public listing.
+export interface LinkedAccountEntry { id:string|null; provider:string; handle:string; linkedAt:string|null; removable:boolean }
+export const LINKED_ACCOUNTS_LIMIT=5
+const rec=(v:unknown):v is Record<string,unknown>=>Boolean(v)&&typeof v==='object'&&!Array.isArray(v)
+const identity=(v:unknown)=>typeof v==='string'&&v.length>0&&v.length<=180?v:null
+export function readContactStorage(raw:string|null|undefined){
+ let rows:unknown[]=[];let unreadable=false
+ if(raw!=null){try{const parsed:unknown=JSON.parse(raw);if(Array.isArray(parsed))rows=parsed;else unreadable=true}catch{unreadable=true}}
+ const ids=new Map<string,number>();for(const v of rows){const id=rec(v)&&identity(v.id);if(id)ids.set(id,1+(ids.get(id)??0))}
+ const indexed=rows.flatMap((v,index)=>{if(!rec(v)||typeof v.provider!=='string'||!v.provider.trim()||typeof v.handle!=='string'||!v.handle.trim())return []
+  const id=identity(v.id),date=typeof v.linkedAt==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(v.linkedAt)&&Number.isFinite(Date.parse(v.linkedAt))?v.linkedAt:null
+  return [{index,entry:{id,provider:v.provider,handle:v.handle,linkedAt:date,removable:id!==null&&ids.get(id)===1} satisfies LinkedAccountEntry}]})
+ return {rows,indexed,unreadable,unreadableEntryCount:rows.length-indexed.length}
 }
-
-export const LINKED_ACCOUNTS_LIMIT = 5
-
-/**
- * Parse the stored linkedAccounts JSON defensively. Corrupt or malformed
- * values are treated as an empty list (the next write replaces the stored
- * value entirely, which self-heals the corruption).
- */
-export function parseLinkedAccounts(raw: string | null | undefined): LinkedAccountEntry[] {
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    const entries: LinkedAccountEntry[] = []
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue
-      const rec = item as Record<string, unknown>
-      const provider = typeof rec.provider === 'string' ? rec.provider : ''
-      const handle = typeof rec.handle === 'string' ? rec.handle : ''
-      if (!provider || !handle) continue
-      entries.push({
-        id: typeof rec.id === 'string' && rec.id ? rec.id : crypto.randomUUID(),
-        provider,
-        handle,
-        linkedAt: typeof rec.linkedAt === 'string' && rec.linkedAt ? rec.linkedAt : new Date(0).toISOString(),
-      })
-    }
-    return entries
-  } catch {
-    return []
-  }
-}
-
-export function serializeLinkedAccounts(accounts: LinkedAccountEntry[]): string {
-  return JSON.stringify(accounts)
-}
+export function parseLinkedAccounts(raw:string|null|undefined){return readContactStorage(raw).indexed.map(r=>r.entry)}
 
 /**
  * Audit-log a settings change. Field names match the auditLogs rows written

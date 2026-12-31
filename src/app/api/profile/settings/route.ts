@@ -3,7 +3,7 @@ import {view as noticePreferences} from '@/lib/reviewed-notification-preferences
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
-import { parseLinkedAccounts } from '@/lib/user-settings'
+import { viewContactHandles } from '@/lib/linked-account-mutation'
 
 /**
  * GET /api/profile/settings — Composite user settings from DB.
@@ -22,17 +22,16 @@ export async function GET(request: NextRequest) {
 
   try {
     const userId = auth.user.id
-    const [user, prefs, settings, privacy] = await Promise.all([
+    const [user, prefs, contacts, privacy] = await Promise.all([
       db.users.findUnique({
         where: { id: userId },
-        select: { isTwoFactorEnabled: true, email: true, phone: true, authProvider: true, createdAt: true },
+        select: { isTwoFactorEnabled: true },
       }),
       db.$transaction(tx=>noticePreferences(tx,userId)),
-      db.userSettings.findUnique({ where: { userId } }),
+      db.$transaction(tx=>viewContactHandles(tx,userId)),
       db.$transaction(tx=>displayPrivacy(tx,userId)),
     ])
 
-    const storedAccounts = parseLinkedAccounts(settings?.linkedAccounts)
 
     return NextResponse.json({
       success: true,
@@ -46,14 +45,9 @@ export async function GET(request: NextRequest) {
         },
         privacy:{profileVisible:null,preference:privacy.profileVisibility,showEmail:privacy.showEmail,showPhone:privacy.showPhone,effects:privacy.effects,canonicalPath:'/api/profile/privacy'},
         twoFactorEnabled: user?.isTwoFactorEnabled || false,
-        linkedAccounts: [
-          // Real SSO state: the provider the account actually authenticates with.
-          ...(user?.authProvider === 'google'
-            ? [{ provider: 'google', handle: user.email ?? '', linkedAt: user.createdAt.toISOString() }]
-            : []),
-          // Real stored contact handles (userSettings.linkedAccounts).
-          ...storedAccounts.map((a) => ({ provider: a.provider, handle: a.handle, linkedAt: a.linkedAt })),
-        ],
+        linkedAccounts:contacts.accounts,
+        linkedAccountEffects:contacts.effects,
+        linkedAccountsPath:'/api/profile/linked-accounts',
       },
     })
   } catch (error) {

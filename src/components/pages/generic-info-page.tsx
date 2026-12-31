@@ -399,7 +399,7 @@ const INFO_CONFIGS: Record<string, InfoConfig> = {
     { title: 'Theme', content: 'Switch between light and dark mode for the app.', icon: <Palette className="h-4 w-4" /> },
   ] },
   'linked-accounts': { name: 'Linked Accounts', description: 'Manage linked accounts', icon: <Link className="h-8 w-8 text-white" />, sections: [
-    { title: 'Linked Accounts', content: 'Connect or remove linked accounts for sign-in.', icon: <Link className="h-4 w-4" /> },
+    { title: 'Linked Accounts', content: 'Manage your own saved contact handles. Provider sign-in linking and disconnection are unavailable.', icon: <Link className="h-4 w-4" /> },
   ] },
   'delete-account': { name: 'Delete Account', description: 'Close your account', icon: <Trash2 className="h-8 w-8 text-white" />, sections: [
     { title: 'Delete Account', content: 'Permanently close your Zylod account and data.', icon: <Trash2 className="h-4 w-4" /> },

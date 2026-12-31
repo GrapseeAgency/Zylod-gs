@@ -111,9 +111,12 @@ try{
  }
  const accounts=(await call(buyer.token,'/api/profile/linked-accounts')).data.accounts
  assert.equal(accounts.length,2)
- await call(other.token,'/api/profile/linked-accounts/'+accounts[0].id+'/disconnect',undefined,'DELETE',[404])
+ await call(other.token,'/api/profile/linked-accounts/'+accounts[0].id+'/disconnect',undefined,'DELETE',[501])
  assert.deepEqual((await call(buyer.token,'/api/profile/linked-accounts')).data.accounts,accounts)
- await call(buyer.token,'/api/profile/linked-accounts/'+accounts[0].id+'/disconnect',undefined,'DELETE',[200])
+ await call(buyer.token,'/api/profile/linked-accounts/'+accounts[0].id+'/disconnect',undefined,'DELETE',[501])
+ assert.deepEqual((await call(buyer.token,'/api/profile/linked-accounts')).data.accounts,accounts)
+ await call(other.token,'/api/profile/linked-accounts/'+accounts[0].id,undefined,'DELETE',[404])
+ await call(buyer.token,'/api/profile/linked-accounts/'+accounts[0].id,undefined,'DELETE',[200])
  assert.equal((await call(buyer.token,'/api/profile/linked-accounts')).data.accounts.length,1)
  // Admin reason/status changes revoke credentials atomically. Public lookup
  // cannot reveal private moderation details or account existence/status.

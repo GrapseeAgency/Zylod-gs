@@ -1,351 +1,58 @@
 'use client'
-
-import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { useNavigationStore } from '@/store/navigation-store'
-import {
-  ArrowLeft, Link as LinkIcon, Loader2, AlertCircle, Trash2, Plus,
-  Globe, MessageCircle, Instagram, Facebook, Lock, RefreshCw
-} from 'lucide-react'
-import { PageLoader } from '@/components/ui/page-loader'
-
-/**
- * Real linked contact handles, persisted on the userSettings row via
- * GET/POST /api/profile/linked-accounts + DELETE /api/profile/linked-accounts/[id]
- * (cookies, credentials:'include').
- *
- * These are CONTACT HANDLES (e.g. a WhatsApp number, an Instagram/Facebook
- * page name) — NOT OAuth sign-in connections. The previous page showed five
- * fabricated services (bKash/Nagad settlement, Google SSO…) with a toggle
- * that flipped local state and claimed success without any API call — all of
- * that is gone. What remains is the real list, a real add form, real deletes,
- * the real 5-entry limit, and verbatim server errors. No optimistic writes.
- */
-
-interface LinkedAccount {
-  id: string
-  provider: string
-  handle: string
-  linkedAt: string
+import {useEffect,useRef,useState} from 'react'
+import {Link2,ArrowLeft,Plus,Trash2,Shield} from 'lucide-react'
+import {useWebLocale} from '@/lib/web-locale'
+import {useAuthStore} from '@/store/auth-store'
+import {useNavigationStore} from '@/store/navigation-store'
+import {AccountGate} from '@/components/shared/account-gate'
+const path='/api/profile/linked-accounts',providers=['whatsapp','facebook','instagram','google'] as const,brand:Record<string,string>={whatsapp:'WhatsApp',facebook:'Facebook',instagram:'Instagram',google:'Google'}
+type Entry={id:string|null;provider:string;handle:string;linkedAt:string|null;removable:boolean}
+type Basis={revision:number;snapshot:string}
+type View={ownerId:string;basis:Basis;accounts:Entry[];storageReadable:boolean;remainingCapacity:number;unreadableEntryCount:number;effects:Effects}
+type Draft={ownerId:string;expected:Basis;acknowledgeContactOnly:true}&({action:'add';provider:string;handle:string}|{action:'remove';entryId:string})
+type Original={id:string;ownerId:string;entryId:string;provider:string;revision:number;filedAt:string;source:string;action:'add'|'remove';effects:Effects}
+type Effects={selfDeclaredContactOnly:boolean;providerIdentityVerified:boolean;providerSignInLinked:boolean;providerDisconnectAvailable:boolean;alternateLoginProven:boolean;publicContactPublication:boolean}
+type Pointer={key:string;digest:string}
+const actual=(e:Effects)=>e?.selfDeclaredContactOnly===true&&e.providerIdentityVerified===false&&e.providerSignInLinked===false&&e.providerDisconnectAvailable===false&&e.alternateLoginProven===false&&e.publicContactPublication===false
+const digest=async(c:Draft)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([c.ownerId,c.expected.revision,c.expected.snapshot,c.action,c.action==='add'?[c.provider,c.handle]:c.entryId])))),n=>n.toString(16).padStart(2,'0')).join('')
+const btn='min-h-12 rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-55',card='rounded-2xl border border-border bg-card p-4 space-y-3'
+export function LinkedAccountsPage(){const {user,isAuthenticated,token}=useAuthStore(),{language}=useWebLocale();if(!isAuthenticated||!user)return <AccountGate title={language==='bn'?'নিজের যোগাযোগের হ্যান্ডল দেখতে সাইন ইন করুন':'Sign in to see your contact handles'} message={language==='bn'?'শুধু নিজের নথিভুক্ত হ্যান্ডল দেখা যায়।':'Only your own records are available here.'}/>
+ return <HandleEditor key={user.id+':'+(token??'cookie')} owner={user.id} token={token}/>}
+function HandleEditor({owner,token}:{owner:string;token:string|null}){
+ const {language}=useWebLocale(),{goBack}=useNavigationStore(),l=(e:string,b:string)=>language==='bn'?b:e
+ const [view,setView]=useState<View|null>(null),[load,setLoad]=useState(0),[busy,setBusy]=useState(true),[error,setError]=useState(''),[provider,setProvider]=useState('whatsapp'),[handle,setHandle]=useState(''),[draft,setDraft]=useState<Draft|null>(null),[selected,setSelected]=useState<Entry|null>(null),[ack,setAck]=useState(false),[pending,setPending]=useState<Pointer|null>(null),[notFound,missing]=useState(false),[original,setOriginal]=useState<Original|null>(null)
+ const alive=useRef(false),lock=useRef(false),active=()=>alive.current&&useAuthStore.getState().user?.id===owner,slot='zylod:contact-handle-original:1:'+owner
+ const pointer=():Pointer|null=>{const raw=localStorage.getItem(slot);if(!raw)return null;const p=JSON.parse(raw);if(Object.keys(p).length!==2||!/^[\w-]{16,100}$/.test(p.key)||!/^[a-f0-9]{64}$/.test(p.digest))throw Error();return p}
+ const clear=(p:Pointer)=>{if(pointer()?.key===p.key)localStorage.removeItem(slot);setPending(null);missing(false)}
+ const request=(endpoint:string,opts:RequestInit={})=>fetch(endpoint,{...opts,credentials:'include',cache:'no-store',headers:{...token&&{Authorization:'Bearer '+token},...opts.headers}})
+ async function refresh(){const r=await request(path),j=await r.json(),v:View=j.data;if(!r.ok||v?.ownerId!==owner||!actual(v.effects)||!Number.isSafeInteger(v.basis?.revision)||!/^[0-9a-f]{64}$/.test(v.basis?.snapshot)||!Array.isArray(v.accounts)||!v.accounts.every(a=>typeof a.handle==='string'&&typeof a.provider==='string'&&(a.id===null||typeof a.id==='string')&&(a.linkedAt===null||Number.isFinite(Date.parse(a.linkedAt)))&&typeof a.removable==='boolean')||!Number.isSafeInteger(v.remainingCapacity)||!Number.isSafeInteger(v.unreadableEntryCount)||typeof v.storageReadable!=='boolean')throw Error();if(active())setView(v)}
+ async function accept(p:Pointer,x:Original,c?:Draft){if(!x?.id||x.ownerId!==owner||x.source!=='owner_contact_handle_change'||!['add','remove'].includes(x.action)||!x.provider||!x.entryId||!Number.isSafeInteger(x.revision)||x.revision<1||!Number.isFinite(Date.parse(x.filedAt))||!actual(x.effects)||c&&(x.revision!==c.expected.revision+1||x.action!==c.action||(c.action==='remove'?x.entryId!==c.entryId:x.provider!==c.provider)))throw Error()
+  if(active()){clear(p);setOriginal(x);setDraft(null);setHandle('');setSelected(null);await refresh()}}
+ async function recover(p:Pointer){const r=await request(path+'/filings',{headers:{'Idempotency-Key':p.key}}),j=await r.json();if(!active())return;if(r.status===404&&j.code==='CONTACT_ORIGINAL_NOT_FOUND'){missing(true);return}if(!r.ok)throw Error();await accept(p,j.data)}
+ useEffect(()=>{alive.current=true;let disposed=false;setBusy(true);setError('');(async()=>{try{await refresh();if(disposed||!active())return;const p=pointer();setPending(p);if(p)await recover(p)}catch{if(!disposed&&active())setError('read')}finally{if(!disposed&&active())setBusy(false)}})();return()=>{disposed=true;alive.current=false}},[load,owner,token]) // eslint-disable-line react-hooks/exhaustive-deps
+ function begin(action:'add'|'remove',entry?:Entry){if(!view||busy||!view.storageReadable)return;const prefix={ownerId:owner,expected:{...view.basis},acknowledgeContactOnly:true as const};if(action==='remove'&&entry?.removable&&entry.id){setDraft({...prefix,action,entryId:entry.id});setSelected(entry)}else if(action==='add'&&handle.trim()&&view.remainingCapacity>0){setDraft({...prefix,action,provider,handle:handle.trim()});setSelected(null)}else return;setAck(false);setError('');setOriginal(null)}
+ async function submit(){const c=draft;if(!c||!ack||busy||lock.current)return;lock.current=true;setBusy(true);setError('');let saved=false
+  try{const prior=pointer();if(prior&&prior.key!==pending?.key){setPending(prior);setDraft(null);await recover(prior);return}
+   const h=await digest(c);if(prior&&(!notFound||h!==prior.digest)){setError('different');return}const p=prior??{key:crypto.randomUUID(),digest:h};if(!prior)localStorage.setItem(slot,JSON.stringify(p));setPending(p);missing(false);saved=true
+   const r=await request(path+'/filings',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':p.key},body:JSON.stringify(c)}),j=await r.json();if(!active())return
+   if(!r.ok){if(r.status===409&&['REVIEWED_CONTACTS_CHANGED','CONTACT_ALREADY_SAVED','CONTACT_LIMIT_REACHED','AMBIGUOUS_CONTACT_ENTRY','CONTACT_STORAGE_UNREADABLE'].includes(j.code)){clear(p);setError('stale');setDraft(null);await refresh();return}throw Error()}
+   await accept(p,j.data,c)
+  }catch{if(active()){setDraft(null);setError(saved?'uncertain':'read')}}finally{lock.current=false;if(active())setBusy(false)}}
+ const scope=l('These are contact labels you entered, not verified identities. Saving or removing a handle does not connect a sign-in provider, change account recovery or publish the contact.','এগুলো আপনার লেখা যোগাযোগের হ্যান্ডল, যাচাইকৃত পরিচয় নয়। হ্যান্ডল রাখলে বা সরালে সাইন-ইন পদ্ধতি বা অ্যাকাউন্ট পুনরুদ্ধার বদলায় না এবং যোগাযোগের তথ্য প্রকাশ হয় না।')
+ const date=(s:string)=>new Intl.DateTimeFormat(language==='bn'?'bn-BD':'en-GB',{dateStyle:'medium',timeZone:'Asia/Dhaka'}).format(new Date(s)),count=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-GB')
+ return <main data-testid="contact-handles" className="mx-auto min-h-screen max-w-2xl space-y-4 p-4 pb-28"><button onClick={goBack} className={btn}><ArrowLeft aria-hidden className="inline size-4"/> {l('Back','ফিরুন')}</button>
+ <header className="space-y-2"><Link2 aria-hidden className="text-primary"/><h1 className="text-2xl font-bold">{l('Contact handles','যোগাযোগের হ্যান্ডল')}</h1><p>{scope}</p></header>
+ <section className={card} data-testid="handle-provider-gate"><h2 className="font-semibold"><Shield className="inline size-4" aria-hidden/> {l('Provider sign-in','প্রদানকারীর মাধ্যমে সাইন-ইন')}</h2><p className="text-sm">{l('Provider linking and disconnection are unavailable here. No alternate login has been established.','এখান থেকে সাইন-ইন প্রদানকারী যুক্ত বা বিচ্ছিন্ন করা যায় না। বিকল্প লগইন নিশ্চিত করা হয়নি।')}</p></section>
+ {error&&<p role="alert" data-testid="handle-error">{error==='stale'?l('The list changed. Review the current contact records before saving.','তালিকা বদলেছে। সংরক্ষণের আগে বর্তমান তথ্য দেখুন।'):error==='different'?l('This is not the original review. Nothing was sent.','এটি মূল পর্যালোচনা নয়। কিছু পাঠানো হয়নি।'):error==='uncertain'?l('The change is unconfirmed. Check the original before retrying.','পরিবর্তন নিশ্চিত নয়। আবার চেষ্টার আগে মূল রেকর্ড দেখুন।'):l('The record could not be confirmed.','রেকর্ড নিশ্চিত করা যায়নি।')}</p>}
+ {busy&&!view&&<p aria-live="polite">{l('Reading your records…','আপনার রেকর্ড দেখা হচ্ছে…')}</p>}
+ {pending&&!draft&&<section className={card} data-testid="handle-pending"><p>{notFound?l('No original found. Rebuild the same edit or discard only the local reference.','মূল রেকর্ড পাওয়া যায়নি। একই পরিবর্তন আবার পর্যালোচনা করুন অথবা শুধু স্থানীয় রেফারেন্স সরান।'):l('Look up the original edit without sending it again.','আবার না পাঠিয়ে মূল পরিবর্তনের রেকর্ড দেখুন।')}</p><button className={btn} disabled={busy} onClick={()=>setLoad(n=>n+1)}>{l('Check original','মূল রেকর্ড দেখুন')}</button>{notFound&&<button data-testid="handle-forget" className={btn} onClick={()=>clear(pending)}>{l('Discard local reference','স্থানীয় রেফারেন্স সরান')}</button>}</section>}
+ {original&&<section className={card} data-testid="handle-original"><h2 className="font-semibold">{l('Original contact edit','মূল যোগাযোগ পরিবর্তন')}</h2><p>{brand[original.provider]??original.provider} · {original.action==='add'?l('Handle recorded','হ্যান্ডল নথিভুক্ত'):l('Handle removed','হ্যান্ডল সরানো হয়েছে')} · {date(original.filedAt)} · {l('Revision','সংস্করণ')} {count(original.revision)}</p><p className="text-xs">{l('This confirms the edit, not a provider connection.','এটি পরিবর্তনের রেকর্ড, প্রদানকারী সংযোগের প্রমাণ নয়।')}</p></section>}
+ {view&&!draft&&(!pending||notFound)&&<><section className={card}><h2 className="font-semibold">{l('Your saved handles','আপনার সংরক্ষিত হ্যান্ডল')}</h2>
+ {!view.storageReadable?<p data-testid="handle-unreadable">{l('Your earlier records could not be read. Editing is disabled so they are not overwritten.','আগের রেকর্ড পড়া যাচ্ছে না। সেগুলো অক্ষত রাখতে সম্পাদনা বন্ধ।')}</p>:!view.accounts.length?<p>{l('No readable contact handles recorded.','পাঠযোগ্য যোগাযোগের হ্যান্ডল নথিভুক্ত নেই।')}</p>:null}
+ {view.unreadableEntryCount>0&&<p>{l('Unrecognized entries preserved:','অচেনা রেকর্ড অক্ষত আছে:')} {count(view.unreadableEntryCount)}</p>}
+ <ul className="divide-y">{view.accounts.map((a,i)=><li data-testid="handle-row" key={i+':'+(a.id??'unrecorded')} className="flex flex-wrap items-center justify-between gap-2 py-3"><div className="min-w-0"><h3 className="font-semibold">{brand[a.provider]??a.provider}</h3><p className="break-all">{a.handle}</p><small>{a.linkedAt?date(a.linkedAt):l('Filing date not recorded','নথিভুক্তির তারিখ নেই')}</small></div><button data-testid="handle-remove" className={btn} disabled={busy||!a.removable} onClick={()=>begin('remove',a)}><Trash2 aria-hidden className="inline size-4"/> {a.removable?l('Review removal','সরানোর আগে দেখুন'):l('No unique record ID','স্বতন্ত্র রেকর্ড আইডি নেই')}</button></li>)}</ul></section>
+ {view.storageReadable&&<form className={card} onSubmit={e=>{e.preventDefault();begin('add')}}><h2 className="font-semibold">{l('Save a contact handle','যোগাযোগের হ্যান্ডল রাখুন')}</h2><label className="block">{l('Service','সেবা')} <select className={btn} data-testid="handle-provider" value={provider} onChange={e=>setProvider(e.target.value)}>{providers.map(p=><option key={p} value={p}>{brand[p]}</option>)}</select></label><label className="block">{l('Handle or number','হ্যান্ডল অথবা নম্বর')}<input autoComplete="off" className={'block w-full '+btn} data-testid="handle-input" maxLength={100} value={handle} onChange={e=>setHandle(e.target.value)}/></label><p>{l('Available places:','আর রাখা যাবে:')} {count(view.remainingCapacity)}</p><button data-testid="handle-add" className={btn} disabled={busy||!handle.trim()||!view.remainingCapacity}><Plus aria-hidden className="inline size-4"/> {l('Review handle','হ্যান্ডল পর্যালোচনা')}</button></form>}</>}
+ {draft&&<section className={card} data-testid="handle-review"><h2 className="font-semibold">{draft.action==='add'?l('Review new handle','নতুন হ্যান্ডল পর্যালোচনা'):l('Review handle removal','হ্যান্ডল সরানোর পর্যালোচনা')}</h2><p className="break-all">{draft.action==='add'?brand[draft.provider]+' · '+draft.handle:(brand[selected?.provider??'']??selected?.provider)+' · '+selected?.handle}</p><p>{scope}</p><label className="flex min-h-12 gap-2 items-center"><input data-testid="handle-ack" type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>{l('Change this contact record only.','শুধু এই যোগাযোগের রেকর্ড বদলান।')}</label><div className="flex flex-wrap gap-2"><button data-testid="handle-confirm" className={btn+' bg-primary text-white'} disabled={busy||!ack} onClick={()=>void submit()}>{l('Confirm edit','পরিবর্তন নিশ্চিত করুন')}</button><button data-testid="handle-cancel" className={btn} disabled={busy} onClick={()=>{setDraft(null);setSelected(null)}}>{l('Cancel','বাতিল')}</button></div></section>}
+ <button className={btn} disabled={busy||!!draft} onClick={()=>setLoad(n=>n+1)}>{l('Refresh records','রেকর্ড হালনাগাদ')}</button></main>
 }
-
-const LINKED_ACCOUNTS_LIMIT = 5
-
-const PROVIDERS: { value: string; label: string; icon: React.ElementType; placeholder: string }[] = [
-  { value: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, placeholder: '+8801XXXXXXXXX' },
-  { value: 'facebook', label: 'Facebook', icon: Facebook, placeholder: 'facebook.com/yourpage' },
-  { value: 'instagram', label: 'Instagram', icon: Instagram, placeholder: '@yourhandle' },
-  { value: 'google', label: 'Google', icon: Globe, placeholder: 'your business profile or email' },
-]
-
-function providerMeta(provider: string): { label: string; icon: React.ElementType } {
-  const found = PROVIDERS.find((p) => p.value === provider)
-  return found ? { label: found.label, icon: found.icon } : { label: provider, icon: LinkIcon }
-}
-
-export function LinkedAccountsPage() {
-  const { goBack, navigate } = useNavigationStore()
-
-  const [accounts, setAccounts] = useState<LinkedAccount[]>([])
-  const [configured, setConfigured] = useState(false)
-
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-
-  const [provider, setProvider] = useState('whatsapp')
-  const [handle, setHandle] = useState('')
-  const [formError, setFormError] = useState('')
-  const [adding, setAdding] = useState(false)
-  const [removingId, setRemovingId] = useState<string | null>(null)
-  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null)
-  const listRef = useRef<HTMLDivElement | null>(null)
-
-  const loadAccounts = useCallback(async () => {
-    setLoading(true)
-    setLoadError('')
-    setNeedsAuth(false)
-    try {
-      const res = await fetch('/api/profile/linked-accounts', { credentials: 'include' })
-      if (res.status === 401 || res.status === 403) {
-        setNeedsAuth(true)
-        setAccounts([])
-        return
-      }
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        setLoadError(json?.error || `Failed to load your linked accounts (HTTP ${res.status}).`)
-        setAccounts([])
-        return
-      }
-      setAccounts(Array.isArray(json.data?.accounts) ? json.data.accounts : [])
-      setConfigured(Boolean(json.data?.configured))
-    } catch {
-      setLoadError('Network error while loading your linked accounts. Check your connection and retry.')
-      setAccounts([])
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => { loadAccounts() }, [loadAccounts])
-
-  const addAccount = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (adding) return
-    setFormError('')
-    setRowError(null)
-    const trimmed = handle.trim()
-    if (!trimmed) {
-      setFormError('Enter the handle or number you want to link.')
-      return
-    }
-    setAdding(true)
-    try {
-      const res = await fetch('/api/profile/linked-accounts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ provider, handle: trimmed }),
-      })
-      const json = await res.json().catch(() => null)
-      if (res.status === 401 || res.status === 403) {
-        setNeedsAuth(true)
-        setFormError(json?.error || 'Your session ended — sign in to manage linked accounts.')
-        return
-      }
-      if (!res.ok || !json?.success) {
-        setFormError(json?.error || `Linking this account failed (HTTP ${res.status}).`)
-        return
-      }
-      setAccounts(Array.isArray(json.data?.accounts) ? json.data.accounts : [])
-      setConfigured(true)
-      setHandle('')
-    } catch {
-      setFormError('Network error while linking this account. Check your connection and retry.')
-    } finally {
-      setAdding(false)
-    }
-  }
-
-  const removeAccount = async (account: LinkedAccount) => {
-    if (removingId) return
-    setRowError(null)
-    setRemovingId(account.id)
-    try {
-      const res = await fetch(`/api/profile/linked-accounts/${encodeURIComponent(account.id)}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      })
-      const json = await res.json().catch(() => null)
-      if (res.status === 401 || res.status === 403) {
-        setNeedsAuth(true)
-        setRowError({ id: account.id, message: json?.error || 'Your session ended — sign in to manage linked accounts.' })
-        return
-      }
-      if (!res.ok || !json?.success) {
-        setRowError({ id: account.id, message: json?.error || `Removing this account failed (HTTP ${res.status}).` })
-        return
-      }
-      setAccounts(Array.isArray(json.data?.accounts) ? json.data.accounts : [])
-    } catch {
-      setRowError({ id: account.id, message: 'Network error while removing this account. Check your connection and retry.' })
-    } finally {
-      setRemovingId(null)
-    }
-  }
-
-  return (
-    <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-8">
-      {/* Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <span className="text-base font-black tracking-tight text-primary">Linked Accounts</span>
-        <div className="w-8" />
-      </header>
-
-      <main className="max-w-lg mx-auto lg:max-w-3xl px-4 py-5 md:px-6 md:py-6 space-y-4 md:space-y-6">
-        {/* Banner */}
-        <div className="bg-gradient-to-br from-slate-100 to-rose-100 dark:from-neutral-900 dark:to-rose-950 rounded-3xl p-5 md:p-6 text-gray-900 dark:text-white shadow-xl space-y-2">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 md:w-12 md:h-12 rounded-2xl bg-black/5 dark:bg-gray-900/10 border border-black/10 dark:border-white/20 flex items-center justify-center">
-              <LinkIcon className="h-5 w-5 text-rose-600 dark:text-rose-300" />
-            </div>
-            <div>
-              <h1 className="text-base md:text-xl font-black">Linked Contact Handles</h1>
-              <p className="text-xs md:text-sm text-slate-600 dark:text-neutral-300">
-                Save the WhatsApp number, Facebook page, or Instagram handle buyers can reach you on. Saved to your account instantly.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {needsAuth ? (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center space-y-3">
-            <AlertCircle className="h-8 w-8 text-amber-500 mx-auto" />
-            <h2 className="text-sm font-black">Sign in to manage your linked accounts</h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Linked contact handles are stored on your account.</p>
-            <Button onClick={() => navigate('login')} className="h-11 px-6 rounded-xl text-xs font-bold">Sign In</Button>
-          </div>
-        ) : (
-          <>
-            {/* Real load error + retry */}
-            {loadError && (
-              <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-                  <p className="text-xs font-bold text-red-600">{loadError}</p>
-                </div>
-                <Button variant="outline" onClick={loadAccounts} className="h-9 px-3 rounded-xl text-xs font-bold shrink-0">
-                  <RefreshCw className="h-3.5 w-3.5 mr-1" /> Retry
-                </Button>
-              </div>
-            )}
-
-            {/* Add form */}
-            <form onSubmit={addAccount} className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Link a contact handle</h2>
-                {!loading && (
-                  <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                    {accounts.length}/{LINKED_ACCOUNTS_LIMIT} linked
-                    {configured ? '' : ' · platform default — nothing linked yet'}
-                  </span>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {PROVIDERS.map((p) => {
-                  const Icon = p.icon
-                  const isSelected = provider === p.value
-                  return (
-                    <button
-                      key={p.value}
-                      type="button"
-                      onClick={() => setProvider(p.value)}
-                      className={`p-3 rounded-2xl border flex items-center gap-2 text-left transition-all ${
-                        isSelected
-                          ? 'border-primary bg-rose-50/60 ring-2 ring-primary/20 shadow-xs'
-                          : 'border-slate-200 dark:border-neutral-800 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:hover:bg-card'
-                      }`}
-                    >
-                      <Icon className={`h-4 w-4 shrink-0 ${isSelected ? 'text-primary' : 'text-slate-400 dark:text-neutral-500'}`} />
-                      <span className={`text-xs font-bold ${isSelected ? 'text-primary' : 'text-slate-900 dark:text-neutral-100'}`}>{p.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-              <div>
-                <label htmlFor="linked-handle" className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block mb-1.5">
-                  Handle / number
-                </label>
-                <Input
-                  id="linked-handle"
-                  value={handle}
-                  onChange={(e) => { setHandle(e.target.value); setFormError('') }}
-                  placeholder={PROVIDERS.find((p) => p.value === provider)?.placeholder}
-                  maxLength={100}
-                  className="h-11 rounded-xl text-xs"
-                />
-              </div>
-              {formError && (
-                <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-                  <p className="text-xs font-bold text-red-600">{formError}</p>
-                </div>
-              )}
-              <Button
-                type="submit"
-                disabled={adding}
-                className="w-full h-11 rounded-2xl text-xs font-bold bg-primary hover:bg-primary/90 text-white gap-2"
-              >
-                {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                {adding ? 'Linking…' : 'Link this handle'}
-              </Button>
-            </form>
-
-            {/* Real linked accounts list */}
-            <div ref={listRef}>
-              {loading ? (
-                <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs p-8 flex items-center justify-center text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                  <PageLoader className="min-h-0" />
-                </div>
-              ) : accounts.length === 0 ? (
-                <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center space-y-2">
-                  <LinkIcon className="h-8 w-8 text-slate-400 dark:text-neutral-300 mx-auto" />
-                  <h3 className="text-sm font-black">No contact handles linked yet</h3>
-                  <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">
-                    Add a WhatsApp number or a social handle above so buyers know how to reach your business.
-                  </p>
-                </div>
-              ) : (
-                <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden divide-y divide-slate-100 dark:divide-neutral-800">
-                  {accounts.map((acc) => {
-                    const meta = providerMeta(acc.provider)
-                    const Icon = meta.icon
-                    const isRemoving = removingId === acc.id
-                    return (
-                      <div key={acc.id} className="p-4 md:px-6 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3.5 flex-1 min-w-0">
-                          <div className="w-10 h-10 md:w-11 md:h-11 rounded-2xl bg-rose-50 border border-rose-100 text-primary flex items-center justify-center shrink-0">
-                            <Icon className="h-5 w-5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="text-xs md:text-sm font-bold text-slate-900 dark:text-neutral-100">{meta.label}</h3>
-                              <span className="text-[9px] font-black text-emerald-600 bg-emerald-50 border border-emerald-100 px-1.5 py-0.5 rounded-full">
-                                LINKED
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5 truncate font-mono">{acc.handle}</p>
-                            <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                              Linked {acc.linkedAt && acc.linkedAt !== '1970-01-01T00:00:00.000Z' ? new Date(acc.linkedAt).toLocaleDateString() : '—'}
-                            </p>
-                          </div>
-                        </div>
-                        <Button
-                          variant="outline"
-                          onClick={() => removeAccount(acc)}
-                          disabled={removingId !== null}
-                          className="h-10 min-h-11 w-11 p-0 rounded-xl text-slate-500 dark:text-neutral-400 dark:text-neutral-500 hover:text-red-600 hover:border-red-200 shrink-0"
-                          aria-label={`Remove ${meta.label} handle ${acc.handle}`}
-                        >
-                          {isRemoving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                        </Button>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Per-row removal error — verbatim */}
-            {rowError && (
-              <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 flex items-start gap-2">
-                <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-                <p className="text-xs font-bold text-red-600">{rowError.message}</p>
-              </div>
-            )}
-
-            {/* Honest scope note */}
-            <div className="bg-slate-100 dark:bg-card rounded-2xl p-4 border border-slate-200 dark:border-neutral-800 text-xs text-slate-600 dark:text-neutral-400 dark:text-neutral-500 space-y-1">
-              <span className="font-bold text-slate-800 dark:text-neutral-200 flex items-center gap-1.5">
-                <Lock className="h-3.5 w-3.5 text-primary" />
-                What these links are — and are not
-              </span>
-              <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-                These are contact handles displayed for buyer outreach. Zylod does not offer OAuth
-                sign-in through them, and payment-settlement integrations (bKash / Nagad) do not exist
-                yet — they will only appear here when a real integration ships.
-              </p>
-            </div>
-          </>
-        )}
-      </main>
-    </div>
-  )
-}
-
 export default LinkedAccountsPage
