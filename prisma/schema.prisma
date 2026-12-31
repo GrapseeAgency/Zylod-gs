@@ -35,6 +35,7 @@ model users {
   avatarUrl          String?
   managedAvatar      profileAvatarState?
   avatarChanges      profileAvatarFilings[]
+  identityChanges    profileIdentityFilings[]
   // Suspension metadata (set when accountStatus != active)
   suspensionReason   String?
   suspensionRef      String?
@@ -3607,4 +3608,19 @@ model profileAvatarFilings {
   filedAt DateTime @default(now())
   @@unique([userId,requestKey])
   @@unique([userId,resultRevision])
+}
+
+// Persist only fields reviewed in this identity change; never duplicate contacts or KYC documents.
+model profileIdentityFilings {
+  id String @id @default(cuid())
+  userId String
+  owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
+  requestKey String
+  role String
+  changesJson String
+  acceptedSupplierReview Boolean
+  verificationBefore String?
+  verificationAfter String?
+  filedAt DateTime @default(now())
+  @@unique([userId,requestKey])
 }

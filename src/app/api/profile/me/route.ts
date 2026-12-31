@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
         userType: user.userType,
         email: user.email,
         phone: user.phone,
-        fullName: user.buyerProfile?.fullName || user.supplierProfile?.companyName || user.email?.split('@')[0] || null,
+        fullName: user.userType==='buyer' ? user.buyerProfile?.fullName ?? null : null,
         avatarUrl: (user as any).avatarUrl || null,
         isEmailVerified: user.isEmailVerified,
         isPhoneVerified: user.isPhoneVerified,
@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
           ? {
               id: user.supplierProfile.id,
               companyName: user.supplierProfile.companyName,
-              contactPersonName: user.supplierProfile.bankAccountName,
+              contactPersonName: null, // A bank account holder is not a recorded personal contact.
               verificationStatus: user.supplierProfile.verificationStatus,
               rejectionReason: user.supplierProfile.rejectionReason,
               slug: user.supplierProfile.companyName?.toLowerCase().replace(/\s+/g, '-') || 'supplier',
