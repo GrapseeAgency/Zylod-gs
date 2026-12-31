@@ -392,6 +392,7 @@ internal fun CheckoutPlacedPanel(order: CheckoutCreatedOrder, openPage: (String,
         Button({openPage("order-detail","orderId="+android.net.Uri.encode(id))},Modifier.fillMaxWidth().heightIn(min=52.dp)) {
             Text(zText("এই অর্ডারের বিস্তারিত","Open this order"))
         }
+        OutlinedButton({openPage("order-confirmation","orderId="+android.net.Uri.encode(id))},Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("checkout-open-confirmation")){Text(zText("অর্ডারের নিশ্চিতকরণ ও রসিদ","Order confirmation and receipt"))}
         TextButton({openPage("orders","")},Modifier.heightIn(min=48.dp)){Text(zText("আমার অর্ডার","View My Orders"))}
         TextButton({openPage("home","")},Modifier.heightIn(min=48.dp)){Text(zText("কেনাকাটা চালিয়ে যান","Continue shopping"))}
     }

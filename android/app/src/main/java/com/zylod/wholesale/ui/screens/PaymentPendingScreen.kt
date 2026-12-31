@@ -48,5 +48,10 @@ fun PaymentPendingScreen(
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
+    // From a specific confirmation, the register must not substitute another order.
+    if(query.isNotBlank()){
+        com.zylod.wholesale.ui.checkout.CheckoutSuccessScreen("payment-pending",onBack,openPage,query)
+        return
+    }
     SharedPendingPaymentsScreen(pageId = "payment-pending", onBack = onBack, openPage = openPage, query = query)
 }

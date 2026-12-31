@@ -41,4 +41,9 @@ def main():
     assert lines==[(.25,10.02,"ship-measured")];db.close()
     (r.OUT/(r.V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"viewport":[r.W,r.H],
         "steps":["real native PDP selection","separate freight explicit","actual manual method","hardware Back retains review","before confirm zero writes","one 0.25kg buyer order 2.51 BDT unpaid","no cart row"]}))
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:main()
+    except Exception:
+        try:r.shot("failure");h.tree();(r.OUT/(r.V+"-failure.xml")).write_bytes(h.adb("exec-out","cat","/sdcard/zylod-design-ui.xml"))
+        except Exception:pass
+        raise
