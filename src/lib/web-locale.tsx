@@ -41,6 +41,7 @@ for (const page of ['transaction-history','transaction-detail']) LOCALIZED_SHOPP
 for (const page of ['profile-photo','crop-image']) LOCALIZED_SHOPPING_PAGES.add(page)
 LOCALIZED_SHOPPING_PAGES.add('payment-history')
 LOCALIZED_SHOPPING_PAGES.add('delivery-chat')
+for (const page of ['import-export-tracker','freight-tracking','customs-clearance','international-shipping']) LOCALIZED_SHOPPING_PAGES.add(page)
 for (const page of ['pickup-point','pickup-points','shipping-policies','shipping-policy','shipping-policy-detail','delivery-policy','logistics-delivery-policy','shipping-faq']) LOCALIZED_SHOPPING_PAGES.add(page)
 function languageOf(value: unknown): WebLanguage { return value === 'bn' ? 'bn' : 'en' }
 

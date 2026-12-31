@@ -310,6 +310,7 @@ export function ShippingTrackerPage({ pageParams: _pageParams }: { pageParams?: 
                 <Button className="min-h-11 w-full whitespace-normal" variant="outline" onClick={()=>navigate('reschedule-delivery',{orderId,subOrderId:so.id})}>{language==='bn'?'চালানের নির্ধারিত সময়':'Shipment appointments'}</Button>
                 <Button className="min-h-11 w-full whitespace-normal" variant="outline" onClick={()=>navigate('delivery-proof',{orderId,subOrderId:so.id})}>{language==='bn'?'চালানের ব্যক্তিগত ছবি':'Private shipment photos'}</Button>
                 <Button className="min-h-11 w-full whitespace-normal" variant="outline" onClick={()=>navigate('pickup-point',{orderId,subOrderId:so.id})}>{language==='bn'?'সংগ্রহের পছন্দ':'Collection preferences'}</Button>
+                <Button className="min-h-11 w-full whitespace-normal" variant="outline" onClick={()=>navigate('import-export-tracker',{orderId,subOrderId:so.id})}>{language==='bn'?'আন্তর্জাতিক প্রমাণ ও চালান নথি':'International evidence and shipment records'}</Button>
                 <Button className="min-h-11 w-full whitespace-normal" variant="outline" onClick={()=>navigate('missed-delivery',{orderId,subOrderId:so.id})}>{language==='bn'?'চেষ্টার প্রতিবেদন':'Attempt reports'}</Button>
                 {/* Chat driver — only when there's an active shipment */}
                 {(stage === 'shipped') && (

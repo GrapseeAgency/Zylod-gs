@@ -1,0 +1,11 @@
+import {realpathSync,mkdtempSync,writeFileSync} from 'node:fs'
+const file=process.env.DATABASE_URL?.slice(5);if(process.env.ZYLOD_QA_DISPOSABLE_DB!=='1'||!file||!/^\/tmp\/zylod-border-evidence-[\w-]+\.sqlite$/.test(file)||file!==realpathSync(file))throw Error('Fresh scoped border-page fixture only')
+const {db}=await import('../../src/lib/db.ts'),{createSession}=await import('../../src/lib/auth.ts')
+try{if(await db.users.count())throw Error('New database required');const actors={}
+ for(const [who,userType] of [['buy','buyer'],['north','supplier'],['south','supplier'],['ops','admin']]){await db.users.create({data:{id:who,authProvider:'email',userType}});actors[who]={id:who,role:userType,token:await createSession(who)};if(userType==='supplier')await db.supplierProfiles.create({data:{id:'p'+who,userId:who,companyName:who==='north'?'নমুনা সরবরাহকারী উত্তর':'Synthetic south',...Object.fromEntries(['nidNumber','nidFrontImageUrl','nidBackImageUrl','tradeLicenseNumber','tradeLicenseImageUrl','tinNumber','bankAccountName','bankAccountNumber','bankName','branch'].map(s=>[s,'test']))}})}
+ await db.orders.create({data:{id:'o',orderNumber:'QA-BORDER-085',buyerId:'buy',totalAmount:100}})
+ const stamp=new Date('2026-06-26T20:15:00Z');for(let i=0;i<26;i++){const sub='leg-'+String(i).padStart(2,'0');await db.subOrders.create({data:{id:sub,orderId:'o',supplierId:i%2?'pnorth':'psouth',subtotal:10,status:i===25?'shipped':'confirmed',trackingNumber:i===25?'MARKETPLACE-ONLY-17':null,shippingMethodName:i===25?'Seller road shipment':null,createdAt:stamp}})
+ if(i===25||i===0){for(let j=0;j<(i===25?54:1);j++){const suffix=String(j).padStart(2,'0');await db.orderTracking.create({data:{id:sub+'-event-'+suffix,subOrderId:sub,status:j===52?'legacy_operator_note':j%2?'shipped':'packed',note:'Private fixture free text '+suffix,location:'Irrelevant sample address',lat:23.9,lng:90.1,trackedAt:stamp}})}}
+ }await db.orderTracking.create({data:{id:'never-a-milestone',subOrderId:'leg-25',status:'gps_ping',lat:23.81,lng:90.41,trackedAt:stamp}})
+ const f=mkdtempSync('/tmp/zylod-border-evidence-')+'/actors.json';writeFileSync(f,JSON.stringify(actors),{mode:0o600});console.log(f)
+}finally{await db.$disconnect()}
