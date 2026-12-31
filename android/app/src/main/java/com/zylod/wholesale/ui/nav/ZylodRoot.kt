@@ -338,6 +338,7 @@ fun ZylodRoot() {
                         // parent on the stack so system Back returns to the actual review.
                         val parentQuery = backStackEntry?.arguments?.getString("params")
                         val childDetail = retainsNativeParent(route,webPageId,destination.pageId,destination.query,parentQuery) ||
+                            retainsOwnerAccountParent(route,webPageId,destination.pageId,destination.query,parentQuery) ||
                             retainsCheckoutReviewParent(route,webPageId,destination.pageId,destination.query,parentQuery)
                         if (!childDetail && (route?.startsWith("web/") == true || route?.startsWith("native/") == true)) {
                             popUpTo(HOME_ROUTE) { saveState = false }

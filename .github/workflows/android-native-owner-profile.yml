@@ -5,6 +5,7 @@ on:
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/icons/*Glyph*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/profile/*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/nav/OwnerAccountNavigation.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/AccountSettingsScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/session/SessionManager.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/*Avatar*.kt'
