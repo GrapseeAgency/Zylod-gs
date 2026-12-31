@@ -298,6 +298,7 @@ model supplierProfiles {
   favoritedBy           favoriteSuppliers[]
 
   @@index([verificationStatus])
+  pickupPoints supplierPickupPoints[]
 }
 
 // ============================================================
@@ -3505,4 +3506,68 @@ model rescheduleSupplierRecipients {
   filing buyerRescheduleFilings @relation(fields:[requestId],references:[requestId],onDelete:Cascade)
   @@id([requestId, supplierUserId])
   @@index([supplierUserId, filedAt])
+}
+
+// Explicit public opt-in. Warehouse/inventory records are never automatically collection points.
+model supplierPickupPoints {
+ id String @id @default(cuid())
+ supplierId String
+ ownerUserId String
+ requestKey String
+ creationIntent String
+ name String
+ district String
+ city String
+ publicAddress String
+ lat Float?
+ lng Float?
+ openingHours String?
+ declaredDailyVisits Int?
+ revision Int @default(1)
+ published Boolean @default(true)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ supplier supplierProfiles @relation(fields:[supplierId],references:[id],onDelete:Cascade)
+ offers shipmentPickupOffers[]
+ @@unique([ownerUserId, requestKey])
+ @@index([published,district,createdAt,id])
+ @@index([supplierId,createdAt,id])
+}
+model shipmentPickupOffers {
+ id String @id @default(cuid())
+ orderId String
+ subOrderId String
+ buyerId String
+ supplierId String
+ pointId String
+ pointRevision Int
+ revision Int @default(1)
+ offered Boolean @default(true)
+ filedAt DateTime @default(now())
+ point supplierPickupPoints @relation(fields:[pointId],references:[id],onDelete:Cascade)
+ @@unique([subOrderId,pointId])
+ @@index([orderId,subOrderId,offered,filedAt,id])
+}
+model buyerPickupSelections {
+ id String @id @default(cuid())
+ orderId String
+ subOrderId String
+ buyerId String
+ supplierId String
+ requestKey String
+ offerId String
+ offerRevision Int
+ pointId String
+ pointRevision Int
+ replacesSelectionId String?
+ pointSnapshot String
+ filedAt DateTime @default(now())
+ @@unique([buyerId,requestKey])
+ @@index([orderId,subOrderId,buyerId,filedAt,id])
+}
+model shipmentPickupChoice {
+ subOrderId String @id
+ orderId String
+ buyerId String
+ selectionId String @unique
 }
