@@ -1,4 +1,5 @@
 'use client'
+import {PhysicalGoods} from '@/components/receiving/physical-goods'
 
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Button} from '@/components/ui/button'
@@ -9,7 +10,12 @@ import {recordedPurchaseBasisLabel} from '@/lib/recorded-purchase-basis'
 import {reviewableProducts,type ReviewOrder} from '@/components/reviews/order-review-data'
 import {ArrowLeft,Truck,Package,Star} from 'lucide-react'
 
-export function DeliveryConfirmationPage({pageParams:props}:{pageParams?:Record<string,string>}){
+export function DeliveryConfirmationPage({pageParams}:{pageParams?:Record<string,string>}={}){
+ const stored=useNavigationStore(s=>s.pageParams),p=pageParams??stored,order=p.orderId||p.id||''
+ if(order&&p.subOrderId)return <PhysicalGoods order={order} sub={p.subOrderId}/>
+ return <DeliveryOverview pageParams={p}/>
+}
+function DeliveryOverview({pageParams:props}:{pageParams?:Record<string,string>}){
   const {navigate,goBack,pageParams:storeParams}=useNavigationStore()
   const {t,language}=useWebLocale()
   const params=props??storeParams??{}
@@ -52,6 +58,7 @@ export function DeliveryConfirmationPage({pageParams:props}:{pageParams?:Record<
       const latest=(s.tracking??[]).filter(e=>e.status==='delivered'&&Number.isFinite(Date.parse(e.trackedAt))).map(e=>e.trackedAt).sort().pop()
       return <section key={s.id} data-delivery-shipment-id={s.id} className={card}>
         <div className="flex flex-wrap justify-between gap-2"><h2 className="font-bold break-words min-w-0">{s.supplier?.companyName??t('Supplier')}</h2><span className="text-sm font-semibold rounded-full bg-muted px-2 py-1">{t(s.status)}</span></div>
+        <div className="flex flex-wrap gap-2"><Button variant="outline" className={action} onClick={()=>navigate('delivery-confirmation',{orderId,subOrderId:s.id})}>{language==='bn'?'পণ্যের প্রকৃত পরিমাণ নথিভুক্ত করুন':'Record physical goods count'}</Button><Button variant="outline" className={action} onClick={()=>navigate('order-feedback',{orderId,subOrderId:s.id})}>{language==='bn'?'চালানের ব্যক্তিগত মতামত':'Private shipment feedback'}</Button></div>
         {s.trackingNumber&&<p className="text-sm text-muted-foreground break-all">{t('Tracking number')}: {s.trackingNumber}</p>}
         {latest?<p className="text-xs text-muted-foreground">{t('Recorded delivered tracking event')}: {new Date(latest).toLocaleString(language==='bn'?'bn-BD':'en-GB',{dateStyle:'medium',timeStyle:'short'})}</p>:<p className="text-xs text-muted-foreground">{t('No delivered tracking event recorded.')}</p>}
         <h3 className="font-semibold text-sm">{t(s.status==='delivered'?'Delivered shipment items':'Other shipment items')}</h3>

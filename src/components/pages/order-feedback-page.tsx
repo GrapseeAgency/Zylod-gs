@@ -1,4 +1,5 @@
 'use client'
+import {PrivateServiceFeedback} from '@/components/receiving/private-service-feedback'
 
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Button} from '@/components/ui/button'
@@ -16,9 +17,14 @@ type Result={feedbackRecordId?:string;id?:string;orderId:string;createdReviews?:
 const card='rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-3'
 const action='min-h-11 whitespace-normal text-sm font-semibold rounded-xl'
 
-export function OrderFeedbackPage({pageParams:props}:{pageParams?:Record<string,string>}){
+export function OrderFeedbackPage({pageParams}:{pageParams?:Record<string,string>}={}){
+ const stored=useNavigationStore(s=>s.pageParams),p=pageParams??stored,order=p.orderId||p.id||''
+ if(order&&p.subOrderId)return <PrivateServiceFeedback order={order} sub={p.subOrderId}/>
+ return <PublicOrderReviews pageParams={p}/>
+}
+function PublicOrderReviews({pageParams:props}:{pageParams?:Record<string,string>}){
   const {navigate,goBack,pageParams:storeParams}=useNavigationStore()
-  const {t}=useWebLocale()
+  const {t,language}=useWebLocale()
   const orderId=(props??storeParams??{}).orderId||(props??storeParams??{}).id||''
   const [order,setOrder]=useState<ReviewOrder|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('')
   const [selected,setSelected]=useState<string[]>([])
@@ -99,6 +105,7 @@ export function OrderFeedbackPage({pageParams:props}:{pageParams?:Record<string,
       <h2 className="font-bold">{t('Other shipment items (not eligible through this shipment)')}</h2>
       {unavailable.map(({item,shipment})=><div key={item.id} className="flex flex-wrap gap-2 justify-between text-sm border-t border-border pt-2"><span className="min-w-0 break-words">{item.product?.name??t('Product')}</span><span className="text-muted-foreground">{t(shipment.status)}</span></div>)}
     </section>}
+    {!!order?.subOrders?.length&&<section className={card}><h2 className="font-semibold">{language==='bn'?'চালানের ব্যক্তিগত সেবা মূল্যায়ন':'Private shipment service feedback'}</h2><p>{language==='bn'?'এই বিকল্পটি প্রকাশ্য পণ্য পর্যালোচনা তৈরি করে না।':'This option does not create a public product review.'}</p>{order.subOrders.map(s=><Button variant="outline" key={s.id} className={action} onClick={()=>navigate('order-feedback',{orderId,subOrderId:s.id})}>{language==='bn'?'চালানের ব্যক্তিগত মতামত':'Private shipment feedback'}: {s.supplier?.companyName??s.id}</Button>)}</section>}
     {result?<section role="status" className={card}>
       <h2 className="font-bold flex gap-2 items-center">{!result.alreadyReviewed&&<CheckCircle2 aria-hidden="true" className="w-5 h-5 text-emerald-600"/>}{t(result.alreadyReviewed?'Existing reviews found':result.replayed?'Previous feedback receipt retrieved':'Feedback recorded')}</h2>
       {result.data.feedbackRecordId&&<p className="text-xs font-mono break-all text-muted-foreground">{t('Feedback reference')}: {result.data.feedbackRecordId}</p>}
