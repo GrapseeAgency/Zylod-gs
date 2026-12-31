@@ -154,6 +154,7 @@ export function InventoryWarehouseLocationsPage() {
           Supplier-recorded ship-from locations and private SKU declarations. Directory activation does not promise stock, pickup availability, or a warehouse-selected checkout.
         </p>
 
+        <button type="button" className="min-h-11 rounded-lg border px-4" onClick={()=>navigate('pickup-point',{view:'manage'})}>Manage public collection points</button>
         <button type="button" onClick={()=>navigate('self-pickup-settings')} className="min-h-11 w-full sm:w-auto rounded-lg border px-4 text-sm font-medium text-primary">Manage warehouse location records</button>
         {warehouses.length === 0 ? (
           <div className="bg-white dark:bg-gray-900 p-6 rounded-xl border border-gray-100 dark:border-gray-800 shadow-sm text-center space-y-2">

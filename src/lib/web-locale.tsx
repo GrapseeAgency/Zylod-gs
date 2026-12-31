@@ -40,6 +40,7 @@ for (const page of ['supplier-products','supplier-listing','suppliers','supplier
 for (const page of ['transaction-history','transaction-detail']) LOCALIZED_SHOPPING_PAGES.add(page)
 LOCALIZED_SHOPPING_PAGES.add('payment-history')
 LOCALIZED_SHOPPING_PAGES.add('delivery-chat')
+for (const page of ['pickup-point','pickup-points','shipping-policies','shipping-policy','shipping-policy-detail','delivery-policy','logistics-delivery-policy','shipping-faq']) LOCALIZED_SHOPPING_PAGES.add(page)
 function languageOf(value: unknown): WebLanguage { return value === 'bn' ? 'bn' : 'en' }
 
 type LocaleContextValue = {

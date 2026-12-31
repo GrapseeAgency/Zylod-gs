@@ -53,6 +53,7 @@ export function LogisticsPage() {
     { title:'My orders', page:'orders', details:'Recorded order and shipment milestones', icon:PackageCheck },
     { title:'Domestic delivery', page:'domestic-shipping', details:'Configured rates and separate arrangements', icon:Truck },
     { title:'International inquiries', page:'international-shipping', details:'No verified cross-border booking or customs service', icon:Globe },
+    { title:'Supplier collection points', page:'pickup-point', details:'Explicitly published public locations; not collection reservations', icon:Warehouse },
     { title:'Warehouse directory', page:'warehouse-locator', details:'Supplier-listed locations, not pickup reservations', icon:Warehouse },
   ]
   return <main className="min-h-screen bg-background px-4 md:px-6 py-4 pb-24 md:pb-10 max-w-6xl mx-auto space-y-6">

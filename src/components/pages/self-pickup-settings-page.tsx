@@ -267,6 +267,7 @@ export function SelfPickupSettingsPage() {
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
           <div className="space-y-2 text-xs text-amber-800 dark:text-amber-300">
             <p>Saved fields are the actual location name, address, city, district and directory state. Operating hours, pickup appointments, contact/gate-pass scheduling and physical shipment selection are not recorded by this workflow. Activating a directory record is not a checkout pickup option or current stock promise.</p>
+            <button type="button" className="min-h-11 rounded-lg border px-3" onClick={()=>navigate('pickup-point',{view:'manage'})}>Manage public collection points</button>
             <button type="button" onClick={()=>navigate('inventory-warehouse-locations')} className="min-h-11 px-3 border rounded-lg text-sm font-medium">Reconcile SKU counts by location</button>
           </div>
         </div>

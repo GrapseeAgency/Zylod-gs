@@ -1,252 +1,44 @@
 'use client'
-
-import React, { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
-import { useNavigationStore } from '@/store/navigation-store'
-import {
-  ArrowLeft, Search, MapPin, Star, BadgeCheck, Loader2, Warehouse,
-  AlertCircle, Store, Package,
-} from 'lucide-react'
-import { PageLoader } from '@/components/ui/page-loader'
-
-/**
- * REAL pickup points — replaces the fabricated "Downtown Logistics Center
- * / Northside Industrial Park / Westport Depot" hubs with invented
- * distances, traffic levels, and pickup estimates, plus a "Confirm Hub"
- * button that only navigated away.
- *
- * Source of truth: GET /api/warehouses (the Task 163 public rail — the
- * REAL warehouseLocations rows of APPROVED suppliers, with live q= search
- * and district list derived from live rows).
- *
- * On Zylod a "pickup point" is a verified supplier warehouse where goods
- * can be collected. There are no invented operating hours, traffic levels,
- * or distances — the platform cannot know those; pickup timing is arranged
- * with the supplier directly (the honest path is their storefront).
- */
-
-interface ApiWarehouse {
-  id: string
-  name: string
-  city: string
-  district: string
-  addressLine1: string
-  addressLine2: string | null
-  supplierId: string
-  companyName: string
-  ratingAvg: number
-  ratingCount: number
-  verificationStatus: string
+import {useCallback,useEffect,useRef,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {readShipment,ShipmentHttpError,useShipmentWords} from '@/components/shared/shipment-session-frame'
+import {PointDetail,pointTerms,pointValid,type Point} from '@/components/collection/point-details'
+import {SupplierPointEditor} from '@/components/collection/supplier-point-editor'
+type Page={enabled:boolean;items:Point[];nextCursor:string|null;source:'explicit_supplier_publication';reservationAvailable:false}
+export function PickupPointPage({pageParams}:{pageParams?:Record<string,string>}={}){
+ const stored=useNavigationStore(s=>s.pageParams),p=pageParams??stored,actor=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token),manage=p.view==='manage'
+ return <Directory key={JSON.stringify([manage,p.supplierId,actor,token])} manage={manage} supplier={p.supplierId??''}/>
 }
-
-export function PickupPointPage() {
-  const { navigate, goBack } = useNavigationStore()
-  const [allRows, setAllRows] = useState<ApiWarehouse[]>([])
-  const [districts, setDistricts] = useState<string[]>([])
-  const [district, setDistrict] = useState<string>('all')
-  const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [selected, setSelected] = useState<string | null>(null)
-
-  const load = React.useCallback(async (q: string) => {
-    setLoading(true)
-    setError('')
-    try {
-      const params = new URLSearchParams()
-      if (q.trim()) params.set('q', q.trim())
-      const res = await fetch(`/api/warehouses?${params.toString()}`, { credentials: 'include' })
-      const json = await res.json().catch(() => null)
-      if (!res.ok) { setError(json?.error || `HTTP ${res.status}`); return }
-      setAllRows(Array.isArray(json?.data) ? json.data : [])
-      setDistricts(Array.isArray(json?.districts) ? json.districts : [])
-    } catch {
-      setError('Network error — check your connection and retry.')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    const t = setTimeout(() => { load(search) }, 300)
-    return () => clearTimeout(t)
-  }, [search, load])
-
-  // District chips filter client-side over the fetched rows (the rail's q=
-  // covers name/city/district/company text; district is a facet, not a param).
-  const rows = district === 'all'
-    ? allRows
-    : allRows.filter(r => (r.district || '') === district)
-
-  return (
-    <div className="min-h-screen bg-background pb-24 md:pb-8 text-slate-900 dark:text-neutral-100">
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-gray-900 border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back" aria-label="Back">
-          <ArrowLeft className="h-5 w-5 text-primary" />
-        </button>
-        <span className="text-base font-black tracking-tight text-primary">Pickup Points</span>
-        <span className="w-6" />
-      </header>
-
-      <main className="px-4 py-4 md:px-6 md:py-6 space-y-4 max-w-lg mx-auto md:max-w-3xl lg:max-w-5xl">
-        <div className="hidden md:block">
-          <h1 className="text-2xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">Pickup points</h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-            Verified supplier warehouses where you can collect your orders
-          </p>
-        </div>
-
-        {/* Honest explainer */}
-        <div className="flex items-start gap-3 bg-white dark:bg-gray-900 rounded-3xl p-4 border border-slate-200 dark:border-neutral-800 shadow-2xs">
-          <Warehouse className="h-5 w-5 text-primary mt-0.5 shrink-0" />
-          <p className="text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-            Every location below is a real warehouse registered by a verified supplier. Collection
-            windows are arranged directly with the supplier after your order is confirmed — open their
-            storefront to coordinate.
-          </p>
-        </div>
-
-        {/* Search */}
-        <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-neutral-500 dark:text-neutral-400" />
-          <Input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search by name, company, or address…"
-            className="h-11 pl-10 rounded-2xl bg-white dark:bg-gray-900 border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-            aria-label="Search pickup points"
-          />
-        </div>
-
-        {/* District chips (derived from live rows) */}
-        {districts.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
-            <button
-              onClick={() => setDistrict('all')}
-              aria-pressed={district === 'all'}
-              className={
-                'px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ' +
-                (district === 'all' ? 'bg-primary text-white shadow-xs' : 'bg-slate-200/80 text-slate-700 dark:text-neutral-300 hover:bg-slate-300/80')
-              }
-            >
-              All districts
-            </button>
-            {districts.map(d => (
-              <button
-                key={d}
-                onClick={() => setDistrict(d)}
-                aria-pressed={district === d}
-                className={
-                  'px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ' +
-                  (district === d ? 'bg-primary text-white shadow-xs' : 'bg-slate-200/80 text-slate-700 dark:text-neutral-300 hover:bg-slate-300/80')
-                }
-              >
-                {d}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* States */}
-        {loading && (
-          <PageLoader />
-        )}
-        {!loading && error && (
-          <div className="rounded-3xl bg-white dark:bg-gray-900 border border-red-200 p-8 text-center space-y-3">
-            <AlertCircle className="h-8 w-8 text-red-500 mx-auto" />
-            <h2 className="text-base font-bold text-slate-900 dark:text-neutral-100">Couldn't load pickup points</h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 break-words">{error}</p>
-            <Button onClick={() => load(search)} variant="outline" className="text-xs font-bold gap-2">
-              <Loader2 className="h-4 w-4" /> Retry
-            </Button>
-          </div>
-        )}
-        {!loading && !error && rows.length === 0 && (
-          <div className="rounded-3xl bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 p-10 text-center space-y-3">
-            <Package className="h-10 w-10 text-slate-300 mx-auto" />
-            <h2 className="text-base font-bold text-slate-900 dark:text-neutral-100">
-              {search || district !== 'all' ? 'No pickup points match' : 'No pickup points yet'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">
-              {search || district !== 'all'
-                ? 'Try a different search term or clear the district filter.'
-                : 'Verified suppliers register their warehouses here. Check back soon.'}
-            </p>
-          </div>
-        )}
-
-        {/* Real warehouse cards */}
-        {!loading && !error && rows.length > 0 && (
-          <div className="space-y-3.5 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-3.5 md:space-y-0">
-            {rows.map(w => {
-              const isSelected = selected === w.id
-              return (
-                <div
-                  key={w.id}
-                  onClick={() => setSelected(w.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') setSelected(w.id) }}
-                  aria-pressed={isSelected}
-                  className={
-                    'bg-white dark:bg-gray-900 rounded-3xl p-5 border transition-all cursor-pointer shadow-2xs space-y-3 ' +
-                    (isSelected ? 'border-primary ring-2 ring-primary/20 border-l-4 border-l-primary' : 'border-slate-200 dark:border-neutral-800 hover:border-slate-300')
-                  }
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-black text-slate-900 dark:text-neutral-100 break-words">{w.name}</h2>
-                      <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-                        {w.companyName}
-                      </p>
-                    </div>
-                    {w.verificationStatus === 'approved' ? (
-                      <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-100 shrink-0 gap-1">
-                        <BadgeCheck className="h-3 w-3" /> Verified
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="shrink-0 text-[10px]">{w.verificationStatus}</Badge>
-                    )}
-                  </div>
-
-                  <div className="flex items-start gap-1.5 text-[11px] text-slate-600 dark:text-neutral-400 dark:text-neutral-500">
-                    <MapPin className="h-3.5 w-3.5 text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5 shrink-0" />
-                    <span className="break-words">
-                      {[w.addressLine1, w.addressLine2, w.city, w.district].filter(Boolean).join(', ')}
-                    </span>
-                  </div>
-
-                  {w.ratingCount > 0 && (
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-neutral-300">
-                      <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
-                      {w.ratingAvg.toFixed(1)} ({w.ratingCount} review{w.ratingCount === 1 ? '' : 's'})
-                    </div>
-                  )}
-
-                  <div className="pt-2 border-t border-slate-50 flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                      {w.district || w.city}
-                    </span>
-                    <Button
-                      onClick={e => {
-                        e.stopPropagation()
-                        navigate('seller-storefront', { supplierId: w.supplierId })
-                      }}
-                      className="bg-primary hover:bg-primary/90 text-white font-bold h-9 px-4 rounded-xl text-xs shadow-xs gap-1.5"
-                    >
-                      <Store className="h-3.5 w-3.5" /> Visit store
-                    </Button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </main>
-    </div>
-  )
+function Directory({manage,supplier}:{manage:boolean;supplier:string}){
+ const {w,language}=useShipmentWords(),nav=useNavigationStore(s=>s.navigate),back=useNavigationStore(s=>s.goBack),auth=useAuthStore(s=>s.user),[owner,setOwner]=useState(''),[account,scope]=useState(manage?0:200),[session,retrySession]=useState(0)
+ useEffect(()=>{if(!manage)return;let live=true;scope(0);setOwner('');readShipment<{id:string;userType:string}>('/api/profile/me').then(v=>{if(live){if(v.id&&(!auth?.id||auth.id===v.id)&&v.userType==='supplier'){setOwner(v.id);scope(200)}else scope(403)}}).catch(e=>{if(live)scope(e instanceof ShipmentHttpError?e.status:503)});return()=>{live=false}},[manage,auth?.id,session])
+ const [draft,setDraft]=useState(''),[district,setDistrict]=useState(''),[filter,applied]=useState({q:'',district:''}),[version,refresh]=useState(0),[data,setData]=useState<Page|null>(null),[status,setStatus]=useState(0),[more,loadingMore]=useState(false),[pageErr,moreFailed]=useState(false),seq=useRef(0)
+ const [editor,edit]=useState<Point|'new'|null>(null),[pendingRef,setPendingRef]=useState(false)
+ const base=manage?'/api/supplier/pickup-points':'/api/pickup-points',url=useCallback((cursor?:string)=>base+'?'+new URLSearchParams({limit:'12',...filter.q&&{q:filter.q},...filter.district&&{district:filter.district},...supplier&&!manage&&{supplierId:supplier},...cursor&&{cursor}}),[base,filter,manage,supplier])
+ const read=useCallback(async(cursor?:string)=>{const n=++seq.current;if(cursor){loadingMore(true);moreFailed(false)}else{setData(null);setStatus(0);loadingMore(false);moreFailed(false)}
+  try{const v=await readShipment<Page>(url(cursor));if(v.source!=='explicit_supplier_publication'||v.reservationAvailable!==false||!Array.isArray(v.items)||v.items.some(p=>!pointValid(p)))throw Error()
+   if(seq.current===n){setStatus(200);setData(a=>cursor&&a?{...v,items:[...new Map([...a.items,...v.items].map(it=>[it.id,it])).values()]}:v)}}
+  catch(e){if(seq.current===n){if(cursor)moreFailed(true);else setStatus(e instanceof ShipmentHttpError?e.status:503)}}finally{if(seq.current===n)loadingMore(false)}
+ },[url])
+ useEffect(()=>{if(account===200)void read();return()=>{seq.current++}},[account,version,read])
+ useEffect(()=>{if(manage&&owner){try{setPendingRef(!!localStorage.getItem('zylod.pickup-publication.v1:'+owner))}catch{}}},[manage,owner,version])
+ const done=()=>{edit(null);setPendingRef(false);refresh(v=>v+1)}
+ const editOk=manage&&owner&&(editor||pendingRef)
+ return <main lang={language} className="mx-auto w-full min-w-0 max-w-3xl space-y-4 px-4 py-5 pb-24">
+ <Button variant="ghost" onClick={back}>{w('Back','ফিরে যান')}</Button><header className="space-y-2"><h1 className="text-2xl font-semibold">{manage?w('Manage collection points','সংগ্রহ কেন্দ্র পরিচালনা'):w('Supplier collection points','সরবরাহকারীর সংগ্রহ কেন্দ্র')}</h1>
+ <p>{w('Only locations suppliers explicitly publish for collection appear here. A public listing is not permission to collect an order.','শুধু সংগ্রহের জন্য সরবরাহকারীর প্রকাশিত স্থান এখানে দেখা যায়। প্রকাশিত ঠিকানা কোনো অর্ডার সংগ্রহের অনুমতি নয়।')}</p></header>
+ {editOk?<SupplierPointEditor key={editor&&editor!=='new'?editor.id:owner} owner={owner} point={editor&&editor!=='new'?editor:undefined} done={done}/>:<>
+ <nav className="flex flex-wrap gap-2">{manage?<Button variant="outline" onClick={()=>nav('pickup-point')}>{w('View public directory','প্রকাশ্য তালিকা দেখুন')}</Button>:<Button variant="outline" onClick={()=>nav('warehouse-locator')}>{w('Open ship-from warehouses','মাল পাঠানোর গুদাম দেখুন')}</Button>}{!manage&&auth?.userType==='supplier'&&<Button variant="outline" onClick={()=>nav('pickup-point',{view:'manage'})}>{w('Manage my collection points','আমার সংগ্রহ কেন্দ্র পরিচালনা')}</Button>}</nav>
+ {account===0?<p role="status">{w('Checking account…','হিসাব যাচাই হচ্ছে…')}</p>:account!==200?<section role="alert"><p>{account===401?w('Sign in with your supplier account.','সরবরাহকারী হিসেবে সাইন ইন করুন।'):account===403?w('Only the supplier can manage these points.','শুধু সরবরাহকারী এই কেন্দ্র পরিচালনা করতে পারেন।'):w('Could not read your session.','সেশন পড়া যায়নি।')}</p><Button onClick={()=>account===401?nav('login'):retrySession(n=>n+1)}>{account===401?w('Sign in','সাইন ইন'):w('Retry','আবার চেষ্টা করুন')}</Button></section>:<>
+ <form className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={e=>{e.preventDefault();applied({q:draft.trim(),district:district.trim()})}}><label>{w('Search locations','স্থান খুঁজুন')}<input className="block min-h-11 w-full rounded-md border p-2" value={draft} maxLength={100} onChange={e=>setDraft(e.target.value)}/></label><label>{w('Exact district','নির্দিষ্ট জেলা')}<input className="block min-h-11 w-full rounded-md border p-2" value={district} maxLength={80} onChange={e=>setDistrict(e.target.value)}/></label><Button className="self-end">{w('Search directory','তালিকায় খুঁজুন')}</Button></form>
+ {status===0?<p role="status">{w('Loading locations…','স্থান লোড হচ্ছে…')}</p>:status!==200?<div role="alert"><p>{status===403?w('An approved active supplier profile is required.','অনুমোদিত ও সক্রিয় সরবরাহকারী প্রোফাইল প্রয়োজন।'):w('The collection directory could not be loaded.','সংগ্রহ কেন্দ্রের তালিকা লোড হয়নি।')}</p><Button onClick={()=>refresh(v=>v+1)}>{w('Retry directory','তালিকা আবার লোড করুন')}</Button></div>:data&&<>
+ {!data.enabled&&<p>{w('New pickup publication and selection are not enabled.','নতুন সংগ্রহ কেন্দ্র প্রকাশ বা নির্বাচন চালু নেই।')}</p>}
+ {manage&&data.enabled&&<Button onClick={()=>edit('new')}>{w('Publish a collection point','একটি সংগ্রহ কেন্দ্র প্রকাশ করুন')}</Button>}
+ {!data.items.length&&<p>{w('No collection points match this directory search.','এই অনুসন্ধানে কোনো সংগ্রহ কেন্দ্র পাওয়া যায়নি।')}</p>}
+ <ul className="grid gap-3 sm:grid-cols-2">{data.items.map(p=><li key={p.id} className="min-w-0 space-y-3 rounded-xl border p-4"><PointDetail terms={pointTerms(p)} supplier={p.supplier.companyName}/>{manage&&<><p>{p.published?w('Published','প্রকাশিত'):w('Unpublished','অপ্রকাশিত')}</p><Button variant="outline" onClick={()=>edit(p)}>{w('Review or edit this point','কেন্দ্র পর্যালোচনা বা সম্পাদনা')}</Button></>}</li>)}</ul>
+ {pageErr&&<p role="alert">{w('More locations could not be loaded; the shown results are retained.','আরও স্থান লোড হয়নি; আগের ফল রয়েছে।')}</p>}{data.nextCursor&&<Button variant="outline" disabled={more} onClick={()=>void read(data.nextCursor!)}>{w('More locations','আরও স্থান')}</Button>}</>}
+ </>}</>}</main>
 }
 export default PickupPointPage
