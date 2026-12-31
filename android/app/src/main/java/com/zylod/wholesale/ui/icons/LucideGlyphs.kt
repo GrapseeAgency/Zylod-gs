@@ -135,10 +135,42 @@ internal object LucideGlyphs {
         "HomeActive" -> "house"
         "Message" -> "message-circle"
         "DealsTag" -> "tag"
+        // Native profile, verification and settings pass semantic icon names directly.
+        "AlertTriangle" -> "triangle-alert"
+        "ArrowLeft" -> "arrow-left"
+        "Bell" -> "bell"
+        "Camera" -> "camera"
+        "Circle" -> "circle"
+        "CircleDot" -> "circle-dot"
+        "FileText" -> "file-text"
+        "Grid" -> "layout-grid"
+        "Heart" -> "heart"
+        "Image" -> "image"
+        "Languages" -> "languages"
+        "ListChecks" -> "list-checks"
+        "LogIn" -> "log-in"
+        "LogOut" -> "log-out"
+        "MapPin" -> "map-pin"
+        "MoreVertical" -> "ellipsis-vertical"
+        "Pencil" -> "pencil"
+        "Plus" -> "plus"
+        "RefreshCw" -> "refresh-cw"
+        "Trash2" -> "trash-2"
+        "User" -> "user-round"
+        "X" -> "x"
+        "list" -> "list"
+        "schedule" -> "clock"
+        "settings" -> "settings"
         else -> null
     }
 
     fun paths(key: String): List<String>? = when (key) {
+        "circle" -> listOf("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z")
+        "circle-dot" -> listOf("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z", "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z")
+        "image" -> listOf("M5 3H19a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "M7 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z", "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21")
+        "languages" -> listOf("m5 8 6 6", "m4 14 6-6 2-3", "M2 5h12", "M7 2h1", "m22 22-5-10-5 10", "M14 18h6")
+        "list-checks" -> listOf("m3 17 2 2 4-4", "m3 7 2 2 4-4", "M13 6h8", "M13 12h8", "M13 18h8")
+        "list" -> listOf("M3 12h.01", "M3 18h.01", "M3 6h.01", "M8 12h13", "M8 18h13", "M8 6h13")
         "archive" -> listOf("M3 3H21Q22 3 22 4V7Q22 8 21 8H3Q2 8 2 7V4Q2 3 3 3Z", "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8", "M10 12h4")
         "arrow-down" -> listOf("M12 5v14", "m19 12-7 7-7-7")
         "arrow-left" -> listOf("m12 19-7-7 7-7", "M19 12H5")

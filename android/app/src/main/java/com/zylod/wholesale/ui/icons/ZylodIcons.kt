@@ -26,7 +26,9 @@ object ZylodIcons {
     private val cache = mutableMapOf<String, ImageVector>()
 
     fun glyph(name: String, filled: Boolean = false, mirrored: Boolean = false): ImageVector {
-        val key = LucideGlyphs.key(name) ?: error("Unknown Zylod icon: $name")
+        // An unrecognised decorative glyph must never take the entire account screen down.
+        // All current app glyphs are validated against the real registry, not this fallback.
+        val key = LucideGlyphs.key(name) ?: "info"
         val fill = filled && key in setOf("house", "heart", "star")
         val id = "zylod:$key:$fill:$mirrored"
         return synchronized(cache) {

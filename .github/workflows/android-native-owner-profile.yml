@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/icons/*Glyph*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/profile/*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/AccountSettingsScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/session/SessionManager.kt'
