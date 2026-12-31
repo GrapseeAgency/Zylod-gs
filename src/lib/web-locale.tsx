@@ -39,6 +39,7 @@ for (const page of ['buyer-protection-policy','buyer-protection','quality-guaran
 for (const page of ['supplier-products','supplier-listing','suppliers','supplier-directory','approved-suppliers','business-directory','featured-suppliers','manufacturing-partners','top-suppliers','verified-suppliers']) LOCALIZED_SHOPPING_PAGES.add(page)
 for (const page of ['transaction-history','transaction-detail']) LOCALIZED_SHOPPING_PAGES.add(page)
 LOCALIZED_SHOPPING_PAGES.add('payment-history')
+LOCALIZED_SHOPPING_PAGES.add('delivery-chat')
 function languageOf(value: unknown): WebLanguage { return value === 'bn' ? 'bn' : 'en' }
 
 type LocaleContextValue = {

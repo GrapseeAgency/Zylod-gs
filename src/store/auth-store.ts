@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-export type UserRole = 'buyer' | 'supplier' | 'admin' | null
+export type UserRole = 'buyer' | 'supplier' | 'admin' | 'driver' | null
 
 interface UserProfile {
   id: string

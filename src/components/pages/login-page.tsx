@@ -225,7 +225,7 @@ export function LoginPage() {
         // Build the user profile for auth store
         const userProfile = {
           id: user.id,
-          userType: user.userType as 'buyer' | 'supplier' | 'admin' | null,
+          userType: user.userType as 'buyer' | 'supplier' | 'admin' | 'driver' | null,
           email: user.email || null,
           phone: user.phone || null,
           fullName: null,
@@ -243,6 +243,8 @@ export function LoginPage() {
         // Navigate based on user type
         if (user.userType === 'supplier') {
           navigate('supplier-dashboard')
+        } else if (user.userType === 'driver') {
+          navigate('delivery-chat')
         } else if (user.userType === 'admin') {
           navigate('admin-dashboard')
         } else {

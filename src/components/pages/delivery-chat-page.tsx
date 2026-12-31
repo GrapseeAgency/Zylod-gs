@@ -5,6 +5,7 @@ import {ArrowLeft,MessageSquare,RefreshCw,Send} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {useNavigationStore} from '@/store/navigation-store'
 import {useAuthStore} from '@/store/auth-store'
+import {DriverAssignmentBook} from '@/components/shared/driver-assignment-book'
 import {useWebLocale} from '@/lib/web-locale'
 type Msg={id:string;conversationId:string;orderId:string;subOrderId:string;assignmentId:string;senderRole:'buyer'|'driver';text:string;sentAt:string;acknowledgement:'recorded';readAt:null}
 type Thread={orderId:string;subOrderId:string;assignmentId:string|null;conversationId:string|null;viewerRole:'buyer'|'driver';capabilities:{canSend:boolean;reason:string};messages:Msg[];nextCursor:string|null}
@@ -16,25 +17,25 @@ function useWords(){const {language}=useWebLocale();return {language,w:(en:strin
 function formatTime(raw:string,l:string){const d=new Date(raw);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat(l==='bn'?'bn-BD':'en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Dhaka'}).format(d):''}
 function belongs(m:Msg,order:string,sub:string,assignment:string){return m?.orderId===order&&m?.subOrderId===sub&&m?.assignmentId===assignment&&m.acknowledgement==='recorded'&&typeof m.id==='string'&&typeof m.text==='string'&&!!m.conversationId}
 export function DeliveryChatPage(){
- const {pageParams,navigate,goBack}=useNavigationStore(),actor=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token),{w,language}=useWords()
- const order=pageParams?.orderId??'',sub=pageParams?.subOrderId??''
+ const {pageParams,navigate,goBack}=useNavigationStore(),actor=useAuthStore(s=>s.user?.id),role=useAuthStore(s=>s.user?.userType),token=useAuthStore(s=>s.token),{w,language}=useWords()
+ const order=pageParams?.orderId??'',sub=pageParams?.subOrderId??'',initial=pageParams?.assignmentId??''
  return <main lang={language} className="mx-auto w-full max-w-2xl space-y-4 px-3 py-5 pb-24 sm:px-6 md:pb-10">
   <Button type="button" variant="ghost" onClick={goBack} className="min-h-11"><ArrowLeft aria-hidden="true"/>{w('Back','ফিরে যান')}</Button>
   <header className="space-y-1 border-b pb-4"><p className="flex items-center gap-2 text-sm text-muted-foreground"><MessageSquare aria-hidden="true" size={17}/>{w('Shipment messages','চালানের বার্তা')}</p><h1 className="text-2xl font-semibold">{w('Delivery chat','ডেলিভারি চ্যাট')}</h1><p className="text-sm">{w('Only the buyer and the assigned driver can use this conversation.','শুধু ক্রেতা ও এই চালানের দায়িত্বপ্রাপ্ত চালক এই কথোপকথন ব্যবহার করতে পারেন।')}</p></header>
-  {!order||!sub?<section className="space-y-3 rounded-xl border p-4"><h2>{w('Choose a shipment first','আগে একটি চালান বেছে নিন')}</h2><p>{w('Open an order and select its shipment in tracking.','অর্ডারের ট্র্যাকিং থেকে নির্দিষ্ট চালান বেছে নিন।')}</p><Button onClick={()=>navigate(order?'shipping-tracker':'order-history',order?{orderId:order}:{})}>{w('View orders and shipments','অর্ডার ও চালান দেখুন')}</Button></section>
-  :<Scoped key={JSON.stringify([actor??'',token??'',order,sub])} order={order} sub={sub} expected={actor}/>}
+  {(!order||!sub)&&role==='driver'?<DriverAssignmentBook key={actor}/>:!order||!sub?<section className="space-y-3 rounded-xl border p-4"><h2>{w('Choose a shipment first','আগে একটি চালান বেছে নিন')}</h2><p>{w('Open an order and select its shipment in tracking.','অর্ডারের ট্র্যাকিং থেকে নির্দিষ্ট চালান বেছে নিন।')}</p><Button onClick={()=>navigate(order?'shipping-tracker':'orders',order?{orderId:order}:{})}>{w('View orders and shipments','অর্ডার ও চালান দেখুন')}</Button></section>
+  :<Scoped key={JSON.stringify([actor??'',token??'',order,sub,initial])} order={order} sub={sub} initial={initial} expected={actor}/>}
  </main>
 }
-function Scoped({order,sub,expected}:{order:string;sub:string;expected?:string}){
+function Scoped({order,sub,initial,expected}:{order:string;sub:string;initial:string;expected?:string}){
  const {w}=useWords(),{navigate}=useNavigationStore(),[owner,setOwner]=useState(''),[status,setStatus]=useState(0),[retry,setRetry]=useState(0)
  useEffect(()=>{let alive=true;call<{id:string}>('/api/profile/me').then(x=>{if(!alive)return;if(!x.id||expected&&expected!==x.id){setStatus(403);return}setOwner(x.id)}).catch(e=>{if(alive)setStatus(e instanceof ResponseProblem?e.status:503)});return()=>{alive=false}},[expected,retry])
  if(!owner)return <section aria-live="polite" className="space-y-3 rounded-xl border p-4"><p>{status===401?w('Sign in to open your shipment conversation.','চালানের কথোপকথন দেখতে সাইন ইন করুন।'):status===403?w('The current session does not match this account.','বর্তমান সেশন এই হিসাবের সঙ্গে মিলছে না।'):status?w('Could not check the signed-in account.','সাইন ইন করা হিসাব যাচাই করা যায়নি।'):w('Checking account…','হিসাব যাচাই হচ্ছে…')}</p>{status===401?<Button onClick={()=>navigate('login')}>{w('Sign in','সাইন ইন')}</Button>:status>0&&<Button onClick={()=>{setStatus(0);setRetry(v=>v+1)}}>{w('Retry','আবার চেষ্টা করুন')}</Button>}</section>
- return <Conversation key={owner} {...{owner,order,sub}}/>
+ return <Conversation key={owner} {...{owner,order,sub,initial}}/>
 }
-function Conversation({owner,order,sub}:{owner:string;order:string;sub:string}){
+function Conversation({owner,order,sub,initial}:{owner:string;order:string;sub:string;initial:string}){
  const {w,language}=useWords()
  const base='/api/delivery/orders/'+encodeURIComponent(order)+'/messages',prefix='zylod.shipment-message.v1:'+JSON.stringify([owner,order,sub])
- const [assignment,select]=useState(''),[thread,setThread]=useState<Thread|null>(null),[archive,setArchive]=useState<Archive[]>([]),[historyCursor,setHistoryCursor]=useState<string|null>(null)
+ const [assignment,select]=useState(initial),[thread,setThread]=useState<Thread|null>(null),[archive,setArchive]=useState<Archive[]>([]),[historyCursor,setHistoryCursor]=useState<string|null>(null)
  const [draft,setDraft]=useState(''),[pending,setPending]=useState<Pending|null>(null),[status,setStatus]=useState(''),[error,setError]=useState(0),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[notFound,setNotFound]=useState(false),[unresolved,setUnresolved]=useState<Pending[]>([])
  const alive=useRef(true),locked=useRef(false),seq=useRef(0),lastAssignment=useRef<string|null>(null)
  const query=useCallback((args:Record<string,string>={})=>base+'?'+new URLSearchParams({subOrderId:sub,...args}),[base,sub])
