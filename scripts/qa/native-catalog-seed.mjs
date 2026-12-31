@@ -8,6 +8,8 @@ try{
  assert.equal(await db.orders.count(),0);assert.equal(await db.cartItems.count(),0)
  assert.equal(await db.products.count({where:{id:'qa-discovery-bundle'}}),1)
  await db.$transaction(async tx=>{
+  await tx.categories.create({data:{id:'qa-home-garden',name:'Home and garden',slug:'home-garden'}})
+  await tx.banners.create({data:{id:'qa-catalog-home-banner',title:'পাইকারি অফার',subtitle:'পণ্য খুঁজুন, পরিমাণ অনুযায়ী কিনুন।',imageUrl:'/artwork/hero-products.png',linkPageId:'all-products',position:'home_top',isActive:true,sortOrder:0}})
   const child=await tx.categories.create({data:{id:'qa-catalog-child',name:'Child fixtures',slug:'qa-catalog-child',parentId:'qa-discovery-category'}})
   await tx.products.create({data:{id:'qa-catalog-child-product',name:'QA child fabric',slug:'qa-catalog-child-fabric',description:'Disposable native catalog',categoryId:child.id,supplierId:'qa-discovery-supplier',isActive:true,isApproved:true,basePrice:30,currency:'BDT',unit:'kg',moq:0.25,stockQuantity:4}})
   await tx.shippingZones.create({data:{id:'qa-catalog-zone',name:'QA fixture lane',districts:'Dhaka'}})

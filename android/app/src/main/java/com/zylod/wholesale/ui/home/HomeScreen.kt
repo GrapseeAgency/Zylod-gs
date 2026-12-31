@@ -118,9 +118,9 @@ internal fun HomeContent(
     BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas).testTag("zylod-home")) {
         val narrow = maxWidth < 380.dp
         val compact = narrow || maxHeight < 690.dp
-        val columns = when { maxWidth >= 760.dp -> 4; maxWidth >= 600.dp -> 3; else -> 2 }
+        val columns = homeProductColumns(maxWidth.value,LocalDensity.current.fontScale)
         val inset = if (maxWidth < 360.dp) 14.dp else 16.dp
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("home-stream"),
             contentPadding = PaddingValues(horizontal = inset, vertical = if (compact) 6.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)) {
             item(key = "brand") { HomeHeaderRow(state.unreadNotifications, openPage, narrow) }
@@ -309,7 +309,7 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
                     Column(Modifier.padding(horizontal = 2.dp, vertical = if (narrow) 4.dp else 5.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         CategoryArtwork(tile.kind, Modifier.size(if (narrow) 26.dp else 29.dp))
                         Spacer(Modifier.height(if (narrow) 3.dp else 4.dp))
-                        CategoryRailLabel(tile.name, if (active) p.red else p.ink,
+                        CategoryRailLabel(tile.name,"home-category-title-"+(tile.category?.id ?: tile.kind.name.lowercase()), if (active) p.red else p.ink,
                             if (active) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
@@ -322,10 +322,10 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
  * line split (the previous real compact/tall captures broke Electronics and
  * Packaging). Multi-word names keep their deliberate two-line hierarchy. */
 @Composable
-private fun CategoryRailLabel(name: String, color: Color, weight: FontWeight) {
+private fun CategoryRailLabel(name: String, tag:String, color: Color, weight: FontWeight) {
     Box(Modifier.heightIn(min = 22.dp), contentAlignment = Alignment.Center) {
-        Text(name, color=color, fontSize=10.sp, lineHeight=12.sp, letterSpacing=0.sp,
-            fontWeight=weight, maxLines=2, overflow=TextOverflow.Ellipsis, textAlign=TextAlign.Center)
+        Text(name, modifier=Modifier.testTag(tag), color=color, fontSize=10.sp, lineHeight=12.sp, letterSpacing=0.sp,
+            fontWeight=weight, maxLines=if(LocalDensity.current.fontScale>=1.45f)Int.MAX_VALUE else 2, overflow=TextOverflow.Ellipsis, textAlign=TextAlign.Center)
     }
 }
 
@@ -420,6 +420,7 @@ private fun LazyListScope.productGrid(products: List<ProductDto>, columns: Int, 
 @Composable
 private fun FeaturedCard(product: ProductDto, catalogOrigin: String?, wished: Boolean, saving: Boolean, onToggleWish: () -> Unit, openPage: (String, String) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false) {
     val p = homePalette()
+    val largeType=LocalDensity.current.fontScale>=1.45f
     val context = LocalContext.current
     val url = remember(catalogOrigin, product.firstImage) { resolveHomeImage(product.firstImage, catalogOrigin) }
     val open = { openPage("product-detail", "productId=" + Uri.encode(product.id)) }
@@ -449,9 +450,9 @@ private fun FeaturedCard(product: ProductDto, catalogOrigin: String?, wished: Bo
                     }
                 }
                 Column(Modifier.padding(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 2.dp)) {
-                    Text(product.name, fontSize = if (narrow) 11.sp else 11.5.sp, lineHeight = if (narrow) 13.sp else 14.sp, fontWeight = FontWeight.Bold, color = p.ink, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(product.name, fontSize = if (narrow) 11.sp else 11.5.sp, lineHeight = if (narrow) 13.sp else 14.sp, fontWeight = FontWeight.Bold, color = p.ink, minLines = if(largeType)1 else 2, maxLines = if(largeType)Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                     val details = listOfNotNull(display.contents, product.category?.name?.takeIf(String::isNotBlank), product.supplier?.companyName?.takeIf(String::isNotBlank)).distinct().joinToString(" · ")
-                    Text(details, fontSize = if (narrow) 8.sp else 8.5.sp, lineHeight = 11.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(details, fontSize = if (narrow) 8.sp else 8.5.sp, lineHeight = 11.sp, color = p.muted, maxLines = if(largeType)Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis, modifier=Modifier.testTag("home-contents-"+product.id))
                     Column(Modifier.fillMaxWidth().padding(top = 2.dp, end = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(buildAnnotatedString {
                             append(display.price)

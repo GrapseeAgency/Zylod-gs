@@ -240,6 +240,7 @@ fun HomeSearchSection(
     val showPanel = dropdownOpen && query.isNotBlank() && (loading || suggestions.isNotEmpty())
 
     val p = homePalette()
+    val largeType=androidx.compose.ui.platform.LocalDensity.current.fontScale>=1.45f
     Column(modifier = Modifier.animateContentSize()) {
         // Reference-sized visual capsule sits behind the actual 44dp
         // search, clear and scan hit targets. Do not shrink the controls.
@@ -247,7 +248,7 @@ fun HomeSearchSection(
             Surface(
                 shape = RoundedCornerShape(40.dp), color = p.card, shadowElevation = .7.dp,
                 border = BorderStroke(.8.dp, if (focused) p.red else p.border),
-                modifier = Modifier.fillMaxWidth().height(if (narrow) 34.dp else 38.dp),
+                modifier = if(largeType)Modifier.matchParentSize() else Modifier.fillMaxWidth().height(if (narrow) 34.dp else 38.dp),
             ) {}
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 11.dp, end = 3.dp)) {
                 Icon(ZylodIcons.glyph("Search"), contentDescription = null, tint = p.ink, modifier = Modifier.size(20.dp))
@@ -255,13 +256,14 @@ fun HomeSearchSection(
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
-                            zText("পাইকারি পণ্য, ব্র্যান্ড বা সরবরাহকারী খুঁজুন","Search products, brands, or suppliers…"),
+                            zText("পণ্য, ব্র্যান্ড বা সরবরাহকারী খুঁজুন","Search products, brands, or suppliers…"),
                             fontSize = if (narrow) 11.sp else 12.sp,
                             lineHeight = 16.sp,
                             letterSpacing = 0.sp,
                             color = p.muted,
-                            maxLines = 1,
+                            maxLines = if(largeType)Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier=Modifier.testTag("home-search-prompt"),
                         )
                     }
                     BasicTextField(
