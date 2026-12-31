@@ -5,6 +5,8 @@ on:
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/logistics/PublicWarehouse*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/ShippingPoliciesScreen.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/delivery/ShipmentPickup*.kt'
+      - 'scripts/qa/native-public-pickup-*'
       - 'scripts/qa/native-public-logistics-*'
       - '.github/workflows/android-native-public-logistics.yml'
   workflow_dispatch:
@@ -29,6 +31,7 @@ jobs:
             density: '420'
     env:
       ZYLOD_QA_DISPOSABLE_DB: '1'
+      ZYLOD_PICKUP_POINTS_ENABLED: '1'
       DATABASE_URL: 'file:../db/native-public-logistics.db'
       ZYLOD_QA_VIEWPORT: ${{ matrix.viewport }}
     steps:

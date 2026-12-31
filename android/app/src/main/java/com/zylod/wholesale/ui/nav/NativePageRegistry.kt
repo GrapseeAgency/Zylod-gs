@@ -613,7 +613,7 @@ object NativePageRegistry {
         // t281 5-b: "pickup-point" — the curated stub shadowed the TYPED
         // ui/logistics PickupPointsScreen (same screen "pickup-points" serves).
         "pickup-point" to entry(PickupPointPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.logistics.PickupPointsScreen(pageId = "pickup-point", onBack = onBack, openPage = openPage, query = query) },
-        "pickup-point-selection" to entry(PickupPointSelectionPageMeta) { onBack, openPage, query -> PickupPointSelectionScreen(onBack = onBack, openPage = openPage, query = query) },
+        "pickup-point-selection" to entry(PickupPointSelectionPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.delivery.ShipmentPickupScreen("pickup-point-selection", query, onBack, openPage) },
         "pickup-points" to entry(PickupPointsPageMeta) { onBack, openPage, query -> PickupPointsScreen(onBack = onBack, openPage = openPage, query = query) },
         // t282: both points rows are BACK on typed surfaces (the t281
         // "typed ui/rewards port noted for later"): points-detail is the
