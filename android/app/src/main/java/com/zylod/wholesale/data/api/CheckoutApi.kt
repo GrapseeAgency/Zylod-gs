@@ -49,6 +49,10 @@ interface CheckoutApi {
     @POST("api/orders/reviewed-address")
     suspend fun createOrderAtReviewedAddress(@Header("Idempotency-Key") key:String,@Body payload:okhttp3.RequestBody):Response<CheckoutCreateEnvelope>
 
+    /** Read-only: never choose either order writer when checking a saved filing. */
+    @POST("api/orders/receipt")
+    suspend fun originalCartReceipt(@Header("Idempotency-Key") key:String,@Body original:okhttp3.RequestBody):Response<CheckoutCreateEnvelope>
+
     @GET("api/shipping/quote")
     suspend fun quote(
         @Query("district") district: String,
@@ -141,6 +145,8 @@ data class CheckoutCreatedOrder(
     val shippingFee: Double? = null,
     val paymentStatus: String? = null,
     val paymentMethod: String? = null,
+    val walletPaymentId:String?=null,
+    val manualPaymentId:String?=null,
     val couponApplied: CheckoutCouponApplied? = null,
     val promotionApplied: CheckoutPromotionApplied? = null,
 )

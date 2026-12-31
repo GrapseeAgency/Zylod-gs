@@ -5,6 +5,9 @@ import com.zylod.wholesale.ui.paychoice.OrdinaryPaymentScreen
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.zylod.wholesale.ui.theme.zText
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -166,28 +169,42 @@ fun CheckoutScreen(
 
 @Composable
 private fun CheckoutRecoveryPanel(state: CheckoutUiState, vm: CheckoutViewModel, openPage: (String, String) -> Unit) {
+    val lang=LocalZylodLanguage.current
     val payment = when (state.pendingPaymentMethod) {
-        "bank_transfer" -> "Bank transfer"
-        "mobile_banking" -> "Mobile banking"
-        "wallet" -> "Wallet"
-        "cod" -> "Cash on delivery"
-        else -> "Original payment choice"
+        "bank_transfer" -> zText("ব্যাংক ট্রান্সফার","Bank transfer")
+        "mobile_banking" -> zText("মোবাইল ব্যাংকিং","Mobile banking")
+        "wallet" -> zText("ওয়ালেট","Wallet")
+        "cod" -> zText("ক্যাশ অন ডেলিভারি","Cash on delivery")
+        else -> zText("আগের পেমেন্ট পদ্ধতি","Original payment choice")
     }
-    Column(Modifier.fillMaxSize().padding(24.dp).testTag("checkout-recovery"),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).testTag("checkout-recovery"),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(Icons.Outlined.ReceiptLong, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
-        Text(if (state.submitting) "Confirming checkout" else "Recover your checkout", fontSize = 21.sp, fontWeight = FontWeight.Black)
-        Text("${state.pendingItemCount} original selected items · $payment", fontSize = 13.sp,
+        Text(zText("আগের অর্ডারের রসিদ","Find the original receipt"), fontSize = 21.sp, fontWeight = FontWeight.Black)
+        val count=lang.digits(state.pendingItemCount.toString())
+        Text(zText("বাছাই করা পণ্য: $count · $payment","Selected items: $count · $payment"), fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
-        Text("The previous request may have reached Zylod. Retry the same saved checkout to recover its receipt instead of creating another order.",
+        Text(zText("অর্ডারটি জমা হয়ে থাকতে পারে। রসিদ খুঁজলে নতুন অর্ডার বা পেমেন্ট হবে না।",
+            "The original order may already have been placed. Checking its receipt will not place an order or make a payment."),
             fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 14.dp))
-        if (state.error.isNotBlank()) CheckoutErrorBanner(state.error)
-        Button(onClick = vm::retryPending, enabled = !state.submitting && !state.recoveryBlocked,
+        val status=when(state.receiptCheck) {
+            CheckoutReceiptCheck.NOT_RECORDED -> zText("এখনও রসিদ পাওয়া যায়নি। অর্ডার বাতিল ধরে নেবেন না। পরে আবার রসিদ দেখুন।",
+                "No receipt is recorded yet. This does not mean the order failed. Check again later.")
+            CheckoutReceiptCheck.MISMATCH -> zText("সংরক্ষিত অনুরোধের সঙ্গে রসিদ মিলছে না। আমার অর্ডার দেখুন।",
+                "The saved request does not match the receipt. Check My Orders.")
+            CheckoutReceiptCheck.INVALID -> zText("পুরোনো অনুরোধটি যাচাই করা যায়নি। আমার অর্ডার দেখুন।",
+                "The original request could not be validated. Check My Orders.")
+            CheckoutReceiptCheck.UNAVAILABLE -> zText("রসিদ পড়া যায়নি। আগের অনুরোধটি সংরক্ষিত আছে।",
+                "The receipt could not be read. The original request is still saved.")
+            null -> null
+        }
+        if(status!=null) CheckoutErrorBanner(status)
+        Button(onClick = vm::recoverPending, enabled = !state.submitting && !state.recoveryBlocked,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("checkout-retry-intent")) {
             if (state.submitting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-            else Text("Recover checkout receipt", fontWeight = FontWeight.Bold)
+            else Text(zText("রসিদ খুঁজুন","Check original receipt"), fontWeight = FontWeight.Bold)
         }
-        TextButton(onClick = { openPage("orders", "") }) { Text("View My Orders") }
+        TextButton(onClick = { openPage("orders", "") },modifier=Modifier.heightIn(min=48.dp)) { Text(zText("আমার অর্ডার","View My Orders")) }
     }
 }
 
@@ -347,126 +364,39 @@ private fun CheckoutEmptyCartWall(openPage: (pageId: String, query: String) -> U
 /* ─── success panel (inline — orderPlaced replaces the form) ─────────────── */
 
 @Composable
-private fun CheckoutPlacedPanel(
-    order: CheckoutCreatedOrder,
-    openPage: (pageId: String, query: String) -> Unit,
-) {
-    // Web status colors — read in composable scope, never inside remember.
-    val emerald = Color(0xFF059669)
-    val amber = Color(0xFFB45309)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp).testTag("checkout-order-receipt"),
-    ) {
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = emerald.copy(alpha = 0.14f),
-        ) {
-            Icon(
-                Icons.Outlined.Check,
-                contentDescription = null,
-                tint = emerald,
-                modifier = Modifier
-                    .padding(18.dp)
-                    .size(34.dp),
-            )
+private fun CheckoutPlacedPanel(order: CheckoutCreatedOrder, openPage: (String,String)->Unit) {
+    val lang=LocalZylodLanguage.current
+    fun cash(v:Double)=lang.digits(formatBdt(v))
+    val id=order.orderId ?: return
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).testTag("checkout-order-receipt"),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+        Icon(Icons.Outlined.ReceiptLong,null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(44.dp))
+        Text(zText("অর্ডার জমা হয়েছে","Order placed"),fontSize=22.sp,fontWeight=FontWeight.Black)
+        order.orderNumber?.let { Text(it,modifier=Modifier.padding(top=8.dp),fontWeight=FontWeight.Bold) }
+        order.totalAmount?.let { Text(zText("রসিদের মোট: ","Receipt total: ")+cash(it),fontSize=18.sp) }
+        order.shippingFee?.takeIf{it>0}?.let { Text(zText("নথিভুক্ত ডেলিভারি চার্জ: ","Recorded shipping fee: ")+cash(it)) }
+        // Zero billed freight is not evidence of free delivery: a supplier can quote separately.
+        order.promotionApplied?.takeIf { it.discount>0 }?.let{
+            Text(zText("প্রমোশন: ","Promotion: ")+it.name+" · "+cash(it.discount))
         }
-        Text(
-            if (order.orderNumber.isNullOrBlank()) "Order confirmed" else "Order ${order.orderNumber} Created",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Black,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = 10.dp),
-        ) {
-            order.promotionApplied?.let { promotion ->
-                Text(
-                    "Promotion “${promotion.name}” saved you ${formatBdt(promotion.discount)}.",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    color = emerald,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            order.couponApplied?.let { coupon ->
-                Text(
-                    "Coupon ${coupon.code} saved you ${formatBdt(coupon.discount)}.",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    color = emerald,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            val shippingFee = order.shippingFee ?: 0.0
-            val totalAmount = order.totalAmount
-            if (shippingFee > 0.0 && totalAmount != null) {
-                Text(
-                    "Goods ${formatBdt(totalAmount - shippingFee)} + Shipping ${formatBdt(shippingFee)} = ${formatBdt(totalAmount)}",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
+        order.couponApplied?.takeIf{it.discount>0}?.let{
+            Text(zText("কুপন: ","Coupon: ")+it.code+" · "+cash(it.discount))
         }
-        Text(
-            text = when {
-                order.paymentStatus?.lowercase(Locale.US) == "paid" -> buildAnnotatedString {
-                    append("Status: ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Black, color = emerald)) {
-                        append("PAID")
-                    }
-                    append(" — settled from your wallet balance. The supplier can confirm and start packing right away.")
-                }
-                order.paymentMethod == "cod" -> buildAnnotatedString {
-                    append("Status: ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Black, color = amber)) {
-                        append("Cash on Delivery")
-                    }
-                    append(". The supplier collects the cash when the goods arrive.")
-                }
-                else -> buildAnnotatedString {
-                    append("Status: ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Black, color = amber)) {
-                        append(order.paymentStatus?.uppercase(Locale.US).orEmpty())
-                    }
-                    append(". The order is NOT confirmed until payment is verified — submit your payment reference from My Orders.")
-                }
-            },
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        Button(
-            onClick = { openPage("orders", "") },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .padding(top = 24.dp)
-                .heightIn(min = 44.dp),
-        ) {
-            Text("View My Orders", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        val status=when(receiptPaymentEvidence(order.paymentStatus,order.paymentMethod,order.walletPaymentId,order.manualPaymentId)){
+            ReceiptPaymentEvidence.WALLET_SETTLED -> zText("ওয়ালেট পেমেন্ট সম্পন্ন হয়েছে।","The original wallet payment was recorded as paid.")
+            ReceiptPaymentEvidence.COD_UNPAID -> zText("ক্যাশ অন ডেলিভারি বেছে নেওয়া হয়েছে। রসিদে এখনো পরিশোধ দেখানো হয়নি।","Cash on delivery was selected. The original receipt is unpaid.")
+            ReceiptPaymentEvidence.MANUAL_PENDING -> zText("ম্যানুয়াল পেমেন্টের অনুরোধ আছে। টাকা পাওয়ার প্রমাণ এখনো নেই।","A manual payment is pending. The original receipt does not confirm payment.")
+            ReceiptPaymentEvidence.UNKNOWN -> zText("অর্ডারের রসিদ পাওয়া গেছে। পেমেন্টের বিস্তারিত অর্ডারে দেখুন।","The order was recorded. Open its details for payment information.")
         }
-        OutlinedButton(
-            onClick = { openPage("home", "") },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .padding(top = 10.dp)
-                .heightIn(min = 44.dp),
-        ) {
-            Text("Continue Shopping", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(status,modifier=Modifier.padding(vertical=16.dp),textAlign=TextAlign.Center)
+        Button({openPage("order-detail","orderId="+android.net.Uri.encode(id))},Modifier.fillMaxWidth().heightIn(min=52.dp)) {
+            Text(zText("এই অর্ডারের বিস্তারিত","Open this order"))
         }
+        TextButton({openPage("orders","")},Modifier.heightIn(min=48.dp)){Text(zText("আমার অর্ডার","View My Orders"))}
+        TextButton({openPage("home","")},Modifier.heightIn(min=48.dp)){Text(zText("কেনাকাটা চালিয়ে যান","Continue shopping"))}
     }
 }
+
 
 /* ─── the review form ────────────────────────────────────────────────────── */
 

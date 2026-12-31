@@ -76,6 +76,7 @@ data class CheckoutUiState(
     val cartError: String = "",
     val intentLoading: Boolean = true,
     val pendingRecovery: Boolean = false,
+    internal val receiptCheck: CheckoutReceiptCheck? = null,
     val pendingItemCount: Int = 0,
     val pendingPaymentMethod: String = "",
     val recoveryBlocked: Boolean = false,
@@ -253,7 +254,7 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                 }
                 _state.update { it.copy(intentLoading = false, needsAuth = false, recoveryBlocked = false,
                     codLocked = !profile.isEmailVerified && !profile.isPhoneVerified,
-                    pendingRecovery = pending != null, pendingItemCount = pending?.cartItemIds?.size ?: 0,
+                    receiptCheck = null, pendingRecovery = pending != null, pendingItemCount = pending?.cartItemIds?.size ?: 0,
                     pendingPaymentMethod = pending?.let { request ->
                         runCatching { ApiClient.json.decodeFromString(com.zylod.wholesale.data.api.CheckoutCreatePayload.serializer(), request.body).paymentMethod }.getOrDefault("")
                     }.orEmpty(), cartLoading = pending == null, error = "") }
@@ -283,6 +284,7 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         val client = ApiClient.okHttpClient().newBuilder().apply {
             interceptors().clear()
             authenticator(Authenticator.NONE)
+            retryOnConnectionFailure(false); followRedirects(false); followSslRedirects(false)
             addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $token").build()) }
         }.build()
         return Retrofit.Builder().baseUrl(base.trimEnd('/') + "/").client(client)
@@ -676,7 +678,7 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
 
     fun placeOrder() {
         val snapshot = _state.value
-        if (snapshot.pendingRecovery) { retryPending(); return }
+        if (snapshot.pendingRecovery) { recoverPending(); return }
         if (!snapshot.canPlaceOrder) {
             _state.update { it.copy(error = "Review the selected cart, address, payment and current shipping terms before placing the order.") }
             return
@@ -765,9 +767,9 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
                     return@launch
                 }
                 pendingAttempt = intent
-                _state.update { it.copy(pendingRecovery = true, pendingItemCount = intent.cartItemIds.size,
+                _state.update { it.copy(receiptCheck = null, pendingRecovery = true, pendingItemCount = intent.cartItemIds.size,
                     pendingPaymentMethod = snapshot.paymentMethod) }
-                sendAttempt(base, scope, intent)
+                sendAttempt(base, scope, intent, readingReceipt = false)
             } catch (ce: CancellationException) { throw ce }
             catch (_: Exception) {
                 _state.update { it.copy(error = if (it.pendingRecovery) "Order outcome not confirmed. Retry the same checkout to recover its receipt." else "Could not refresh checkout. Try again when connected.") }
@@ -775,20 +777,20 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         }
     }
 
-    fun retryPending() {
+    fun recoverPending() {
         val intent = pendingAttempt ?: return
         val scope = activeScope ?: return
         if (_state.value.submitting || _state.value.recoveryBlocked || _state.value.needsAuth) return
         _state.update { it.copy(submitting = true, error = "") }
         viewModelScope.launch {
-            try { sendAttempt(resolveBase(), scope, intent) }
+            try { sendAttempt(resolveBase(), scope, intent, readingReceipt = true) }
             catch (ce: CancellationException) { throw ce }
-            catch (_: Exception) { _state.update { it.copy(error = "Order outcome not confirmed. Retry the same checkout to recover its receipt.") } }
+            catch (_: Exception) { if (activeScope == scope) _state.update { it.copy(receiptCheck = CheckoutReceiptCheck.UNAVAILABLE, error = "") } }
             finally { _state.update { it.copy(submitting = false) } }
         }
     }
 
-    private suspend fun sendAttempt(base: String, scope: String, intent: NativeCheckoutAttempt) {
+    private suspend fun sendAttempt(base: String, scope: String, intent: NativeCheckoutAttempt, readingReceipt: Boolean) {
         // Confirm current account scope, even when retrying after sign-in.
         val token = SessionManager.token()
         if (token == null || activeScope != scope) { _state.update { it.copy(needsAuth = true) }; return }
@@ -805,7 +807,8 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         val frozen=ApiClient.json.decodeFromString(com.zylod.wholesale.data.api.CheckoutCreatePayload.serializer(),intent.body)
         val requestBody=intent.body.toRequestBody("application/json".toMediaType())
         // Pick solely from the frozen body, including after lost acknowledgement.
-        val response=if(frozen.expectedShippingAddressRevision!=null)checkout.createOrderAtReviewedAddress(intent.key,requestBody)
+        val response=if(readingReceipt) checkout.originalCartReceipt(intent.key,requestBody)
+            else if(frozen.expectedShippingAddressRevision!=null)checkout.createOrderAtReviewedAddress(intent.key,requestBody)
             else checkout.createOrder(intent.key,requestBody)
         if (activeScope != scope) return
         // A rotated token may still represent the same buyer. Verify it
@@ -826,7 +829,8 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         if (!currentScope(scope)) return
         val status = response.code()
         val receipt = response.body()?.takeIf { response.isSuccessful && it.success }?.data
-        if (receipt?.orderId?.isNotBlank() == true) {
+        if (receipt != null && (!readingReceipt || status==200) &&
+            originalReceiptMatches(receipt.orderId,receipt.orderNumber,receipt.totalAmount,receipt.shippingFee,receipt.paymentMethod,frozen.paymentMethod)) {
             // Fresh 201 and replayed 200 return the same authoritative order.
             // Never clear the buyer's different/unselected current cart lines.
             CartStore.removeItems(intent.cartItemIds.toSet())
@@ -842,6 +846,12 @@ class CheckoutViewModel internal constructor(private val appContext: Context, pr
         val message = rejection?.error
         if (status == 401) {
             _state.update { it.copy(needsAuth = true, error = message ?: "Sign in to recover this checkout.") }
+            return
+        }
+        if (readingReceipt) {
+            // Even a structured 404 only says that the server saw no receipt at
+            // this instant. A prior write can still settle. Keep the original key.
+            _state.update { it.copy(receiptCheck = receiptReadFailure(status, rejection?.code), error = "") }
             return
         }
         if (!checkoutDefinitiveRejection(status, message)) {
