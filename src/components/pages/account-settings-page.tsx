@@ -174,17 +174,6 @@ export function AccountSettingsPage() {
   const [profilePublic, setProfilePublic] = useState(true)
   const [privacyError, setPrivacyError] = useState('')
 
-  // Appearance — initialized from the active next-themes value
-  const { theme: activeTheme, setTheme: setAppliedTheme } = useTheme()
-  const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>(
-    (activeTheme === 'dark' || activeTheme === 'light' || activeTheme === 'system' ? activeTheme : 'light') as 'light' | 'dark' | 'system'
-  )
-
-  const handleThemeModeChange = (mode: 'light' | 'dark' | 'system') => {
-    setThemeMode(mode)
-    setAppliedTheme(mode)
-  }
-
   // Saving states
   const [savingPrivacy, setSavingPrivacy] = useState(false)
   const [savedPrivacy, setSavedPrivacy] = useState(false)
@@ -455,25 +444,7 @@ export function AccountSettingsPage() {
                 <>
                   <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-4">
                     <SettingsRow icon={Globe} label={t("Language & currency")} sub={t("Choose your saved interface language and display currency")} onClick={()=>navigate("language-settings")} />
-                    <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t("Display Theme")}</h2>
-                    <div className="grid grid-cols-3 gap-3">
-                      {[
-                        { key: 'light', label: 'Light', icon: Sun },
-                        { key: 'dark', label: 'Dark', icon: Moon },
-                        { key: 'system', label: 'System', icon: Laptop2 },
-                      ].map(({ key, label, icon: Icon }) => (
-                        <button
-                          key={key}
-                          onClick={() => handleThemeModeChange(key as any)}
-                          className={`p-3.5 rounded-2xl border-2 text-center space-y-2 transition-all ${
-                            themeMode === key ? 'border-primary bg-rose-50' : 'border-slate-200 dark:border-neutral-800 bg-white dark:bg-gray-900'
-                          }`}
-                        >
-                          <Icon className={`h-5 w-5 mx-auto ${themeMode === key ? 'text-primary' : 'text-slate-500 dark:text-neutral-400'}`} />
-                          <span className={`text-xs font-bold block ${themeMode === key ? 'text-primary' : 'text-slate-600 dark:text-neutral-400'}`}>{t(label)}</span>
-                        </button>
-                      ))}
-                    </div>
+                    <SettingsRow icon={Laptop2} label={t("Display Theme")} sub={t("Appearance")} onClick={()=>navigate("theme-settings")} />
                   </div>
                 </>
               )}

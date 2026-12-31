@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import {ReviewedAppearance} from '@/components/account/reviewed-appearance'
 import { useWebLocale } from '@/lib/web-locale'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useCurrencyStore } from '@/store/currency-store'
@@ -66,8 +67,9 @@ export function LanguageSettingsPage() {
         </div>
 
         <>
-            {/* Language Selection */}
-            <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
+            {account&&<ReviewedAppearance field="language"/>}
+            {/* Guest language is stored locally, not silently synced to an account. */}
+            {!account&&<div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">{t('Interface Language')}</h2>
                 {!loading && (
@@ -127,6 +129,7 @@ export function LanguageSettingsPage() {
               </p>
             </div>
 
+            }
             {/* Preferred Currency — real device-local preference (zustand persist) */}
             <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
               <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-center gap-1.5">

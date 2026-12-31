@@ -29,6 +29,7 @@ const webMessages={...bnSupplierCatalogMessages,...bnOrderNoticeMessages,...bnPr
 export type WebLanguage = 'en' | 'bn'
 export const LOCALIZED_SHOPPING_PAGES = new Set(['wholesale-terms','buyer-terms','seller-terms','wholesale-agreement','home','wishlist', 'search-results', 'category-browser', 'category-products', 'product-detail', 'cart', 'checkout', 'language-settings', 'app-language-settings', 'profile','buyer-profile','seller-profile','supplier-profile','buyer-dashboard','seller-dashboard','supplier-dashboard','account-settings','buyer-settings','edit-profile','tax-information','delete-account','account-suspended','orders','buyer-orders','rfq-list','quote-request','customer-rfq-inbox','return-request','buyer-returns','return-management','returns-exchange','warranty-claims','return-page','return-claim-detail','help-center','help','support','admin-dashboard','admin-profile','seller-orders','supplier-orders','seller-order-management','reorder','quick-order','bulk-pricing','price-list','pricing','wholesale-pricing','notifications','notification-detail','my-samples','supplier-samples','admin-inspections','order-detail','buyer-queries','customer-queries','customer-query-detail','seller-storefront','return-detail','admin-returns','submit-ticket','report-user','reschedule-delivery','missed-delivery','order-feedback','delivery-confirmation','write-review','upload-review-photos','product-reviews','seller-reviews','seller-review-reply','seller-create-ticket','support-tickets','seller-support','ticket-detail','seller-ticket-detail','admin-support-tickets','seller-order-detail','search-price-alert','price-alerts','back-in-stock-alerts','stock-alert-create','warehouse-locator','price-drop-alerts','price-alert-create','promo-notifications','promo-detail','newsletter','notification-filter','order-updates','order-update-detail','delivery-proof','escrow-protection-guide','payment-methods-detail'])
 LOCALIZED_SHOPPING_PAGES.add('favorite-suppliers')
+LOCALIZED_SHOPPING_PAGES.add('theme-settings')
 for (const page of ['add-card','credit-debit-cards','bank-accounts','add-bank-account','seller-payout-methods','upi-payment-setup']) LOCALIZED_SHOPPING_PAGES.add(page)
 LOCALIZED_SHOPPING_PAGES.add('product-qa')
 LOCALIZED_SHOPPING_PAGES.add('seller-tax-invoices')
@@ -74,6 +75,13 @@ export function WebLocaleProvider({ children }: { children: ReactNode }) {
   const currentOwner = useRef(accountId)
   currentOwner.current = accountId
 
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    const update = (e: Event) => { if ((e as CustomEvent).detail?.owner === accountId) setRefresh(n => n + 1) }
+    window.addEventListener('zylod:account-language-refresh', update)
+    return () => window.removeEventListener('zylod:account-language-refresh', update)
+  }, [accountId])
+
   useEffect(() => {
     const seq = ++operation.current
     setSaved(null)
@@ -86,13 +94,13 @@ export function WebLocaleProvider({ children }: { children: ReactNode }) {
       .then(async response => {
         const json = await response.json().catch(() => null)
         if (seq !== operation.current || controller.signal.aborted) return
-        if (!response.ok || !json?.success) throw new Error('Could not load your saved language. Try choosing it again.')
+        if (!response.ok || !json?.success || json.data?.ownerId !== accountId) throw new Error('Could not load your saved language. Try choosing it again.')
         setSaved({ owner: accountId, language: languageOf(json.data?.language), configured: Boolean(json.data?.configured) })
       })
       .catch(e => { if (!controller.signal.aborted && seq === operation.current) setError(e instanceof Error ? e.message : 'Could not load language preference.') })
       .finally(() => { if (!controller.signal.aborted && seq === operation.current) setLoading(false) })
     return () => controller.abort()
-  }, [accountId])
+  }, [accountId, refresh])
 
   const configured = !!accountId && saved?.owner === accountId && saved.configured
   const language = configured ? saved!.language : languageOf(prefs.language)
@@ -105,20 +113,8 @@ export function WebLocaleProvider({ children }: { children: ReactNode }) {
       if (!update('language', next)) setError('Could not save your language on this browser. Check browser storage settings.')
       return
     }
-    const seq = ++operation.current
-    setLoading(false)
-    setSaving(true)
-    try {
-      const response = await fetch('/api/profile/language', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: next }) })
-      const json = await response.json().catch(() => null)
-      if (seq !== operation.current || currentOwner.current !== accountId) return
-      if (!response.ok || !json?.success || json.data?.language !== next) throw new Error(response.status === 401 ? 'Your session ended. Sign in again to save your language.' : 'Could not save your language. Please try again.')
-      setSaved({ owner: accountId, language: next, configured: true })
-    } catch (e) {
-      if (seq === operation.current && currentOwner.current === accountId) setError(e instanceof Error ? e.message : 'Could not save your language.')
-    } finally {
-      if (seq === operation.current && currentOwner.current === accountId) setSaving(false)
-    }
+    // Signed-in choices go through the owner-reviewed panel and its original receipt.
+    setError('Use the account language controls to review this change.')
   }, [accountId, saving, update])
 
   const value = useMemo(() => ({ language, account: !!accountId, configured, loading, saving, error, setLanguage, t: (english: string) => language === 'bn' && Object.prototype.hasOwnProperty.call(webMessages, english) ? webMessages[english] : english }), [language, accountId, configured, loading, saving, error, setLanguage])
