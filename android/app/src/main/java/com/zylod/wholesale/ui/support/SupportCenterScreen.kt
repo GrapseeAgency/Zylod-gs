@@ -89,6 +89,8 @@ fun SupportCenterScreen(
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
+    val taxDraft = query.removePrefix("?").split('&').firstOrNull { it.substringBefore('=') == "taxDraft" }?.substringAfter('=', "")
+    if (taxDraft != null) { com.zylod.wholesale.ui.account.TaxDocHelpScreen(taxDraft,onBack); return }
     val context = LocalContext.current
     val vm: SupportCenterViewModel = viewModel { SupportCenterViewModel(context.applicationContext) }
     val state by vm.state.collectAsStateWithLifecycle()

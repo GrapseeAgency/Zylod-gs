@@ -1,0 +1,17 @@
+package com.zylod.wholesale.ui.account
+import com.zylod.wholesale.data.api.reviewedOwnerWire
+import com.zylod.wholesale.ui.profile.CurrentProfileApi
+import kotlinx.coroutines.runBlocking
+import java.util.UUID
+import javax.crypto.spec.SecretKeySpec
+fun main(){try{runBlocking{
+ val base=System.getenv("QA_BASE")!!;check(System.getenv("ZYLOD_QA_DISPOSABLE_DB")=="1"&&Regex("http://127[.]0[.]0[.]1:[0-9]{4,5}").matches(base));val wire=reviewedOwnerWire(base,readln()){true};val a=wire.create(TaxRegisterApi::class.java);val buyer=reviewedOwnerWire(base,readln()){true}.create(TaxRegisterApi::class.java);val other=reviewedOwnerWire(base,readln()){true}.create(TaxRegisterApi::class.java)
+ val profile=wire.create(CurrentProfileApi::class.java).profile().body()!!.data;val v=a.read().body()!!.data;check(v.valid(profile.id,profile.userType,profile.supplierProfile?.id)&&v.maskedTaxId=="••••A431"&&v.documentCount==24&&v.documents.size==20);check(buyer.read().body()!!.data.valid("buyer","buyer",null));check(other.read().body()!!.data.documents.isEmpty())
+ val page=a.docs(v.nextCursor!!).body()!!.data;check(page.valid(v)&&page.documents.size==4&&page.nextCursor==null);val oldest=page.documents.last();val detail=a.detail(oldest.id).body()!!.data;check(detail.valid(v,oldest.id)&&!detail.document.isLatest&&other.detail(oldest.id).code()==404);check(v.documents.count{it.isLatest}==2)
+ val key=UUID.randomUUID().toString();val macKey=SecretKeySpec(ByteArray(32){(it+1).toByte()},"HmacSHA256");val raw="০১২৩৪৫৬৭৪৩২১";val marker=taxIntentMarker(macKey,key,raw)!!;val p=TaxPending(key,profile.id,v.supplierProfileId!!,v.basis!!,"••••4321",marker);val cmd=p.exact(raw,marker)!!
+ check(a.original(key).code()==404&&buyer.amend(key,cmd).code()==403);val made=a.amend(key,cmd);check(made.code()==201);val ack=made.body()!!.data;check(ack.valid(p)&&ack.verificationAfter=="under_review"&&ack.documentsRequiringReview==2);check(a.amend(key,cmd).code()==409&&a.original(key).body()!!.data==ack&&other.original(key).code()==404)
+ val current=a.read().body()!!.data;check(current.maskedTaxId=="••••4321"&&current.documents.filter{it.isLatest}.all{it.status in setOf("pending","under_review")}&&a.amend(UUID.randomUUID().toString(),cmd).code()==409)
+ val key2=UUID.randomUUID().toString();val raw2="888888884321";val p2=p.copy(key=key2,expected=current.basis!!,deviceMac=taxIntentMarker(macKey,key2,raw2)!!);check(a.amend(key2,p2.exact(raw2,p2.deviceMac)!!).body()!!.data.valid(p2));check(a.original(key).body()!!.data==ack)
+ val message=taxHelpMessage(detail.document.id,true);val h=wire.create(TaxHelpApi::class.java);val hk=UUID.randomUUID().toString();val ticket=h.submit(hk,message);check(ticket.code()==201);val f=ticket.body()!!;check(f.success&&f.data.supplierId==v.supplierProfileId&&f.filingReceipt.id==f.data.id&&f.data.description==message.description&&!f.data.description.contains(cmd.taxId));check(h.submit(hk,message).body()!!.filingReceipt==f.filingReceipt&&h.read(f.data.id).body()!!.data.id==f.data.id)
+ println("PASS native 100: buyer gate, 24 private metadata records and exact owner detail, two latest certificates returned to review; distinct 12-digit inputs sharing a suffix, original read and stale rejection. One explicit supplier support filing carried only the document reference, exact retry recovered the same ticket. No certificate files read or automatic external verification.")
+}}catch(e:Throwable){e.printStackTrace();kotlin.system.exitProcess(1)};kotlin.system.exitProcess(0)}
