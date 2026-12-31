@@ -37,12 +37,16 @@ def main():
  def remote(k):
   with urlopen(Request("http://127.0.0.1:3000/api/profile/"+k,headers={"Authorization":"Bearer "+token}),timeout=15) as response:return json.load(response)["data"]
  assert all(remote(k)["source"]=="platform_default" for k in ("language","theme"));restart();d.route("login");h.by_id("login-identity");h.tap(h.by_text("অন্য বিকল্প ও সহায়তা"));h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);h.tap(h.by_id("auth-primary-action"));h.by_id("zylod-home")
- d.route("language-settings");h.tap(h.by_text("অন্য বিকল্প ও সহায়তা"));tap("appearance-account");d.revealtext("এটি প্ল্যাটফর্মের প্রাথমিক মান");tap("auth-primary-action");d.revealtext("আগের অ্যাকাউন্ট মান");assert not remote("language")["configured"];tap("auth-primary-action");h.by_id("appearance-original");shot("094-confirmed-specific-account-filing")
+ d.route("language-settings");h.by_id("appearance-option-bn");h.tap(h.by_id("reference-more"));h.tap(h.by_id("appearance-account"));d.revealtext("এটি প্ল্যাটফর্মের প্রাথমিক মান");tap("auth-primary-action");d.revealtext("আগের অ্যাকাউন্ট মান");assert not remote("language")["configured"];tap("auth-primary-action");h.by_id("appearance-original");shot("094-confirmed-specific-account-filing")
  assert remote("language")["source"]=="owner_selected" and remote("language")["language"]=="bn" and not remote("theme")["configured"]
- restart();d.route("language-settings");h.tap(h.by_text("অন্য বিকল্প ও সহায়তা"));tap("appearance-account");h.by_id("appearance-original");shot("094-recovered-original-after-restart")
+ restart();d.route("language-settings");h.by_id("appearance-option-bn");h.tap(h.by_id("reference-more"));h.tap(h.by_id("appearance-account"));h.by_id("appearance-original");shot("094-recovered-original-after-restart")
  db=sqlite3.connect("file:"+str(pathlib.Path("db/native-appearance.db").resolve(strict=True))+"?mode=ro",uri=True);assert db.execute("select count(*) from accountAppearanceFilings").fetchone()==(1,);db.close()
  print("Actual Android confirmed one server language choice of the same value as the preview, recovered after process restart, and did not change account theme or device appearance.")
 try:main()
 except BaseException:
- try:shot("failure");(out/(d.V+"-failure.xml")).write_bytes(h.adb("exec-out","uiautomator","dump","/dev/tty"))
+ try:
+  shot("failure");(out/(d.V+"-failure.xml")).write_bytes(h.adb("exec-out","uiautomator","dump","/dev/tty"))
+  # Record real app frames without copying exception messages, user input, tokens or non-app logcat.
+  frames=[ln.split(" at ")[-1].strip() for ln in h.adb("shell","logcat","-b","crash","-d","-v","raw").decode(errors="replace").splitlines() if ln.strip().startswith("at com.zylod.wholesale.")]
+  (out/(d.V+"-app-crash-frames.txt")).write_text("\n".join(frames[-80:]))
  finally:raise
