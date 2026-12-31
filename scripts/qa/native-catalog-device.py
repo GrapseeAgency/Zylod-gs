@@ -29,7 +29,8 @@ def main():
     h.tap(d.revealid("freight-quote"));d.revealtext("QA measured domestic freight");d.revealtext("৳২১.২৫");pic("011-01-to-083-02")
     type_("freight-weight","5");assert all(h.rid(n)!="freight-results" for n in h.tree())
     h.tap(d.revealid("freight-quote"));d.revealtext("চালু ভাড়া পাওয়া যায়নি");pic("083-03-no-match")
-    route("category-browser");h.by_id("native-category-directory")
+    # The freight editor rejects replacing it via a warm external link. Leave by its visible tab.
+    h.tap(h.by_id("tab-categories"));h.by_id("native-category-directory")
     h.tap(d.revealid("directory-subcategories-qa-discovery-category"));h.tap(d.revealid("directory-pick-qa-catalog-child"))
     h.by_id("native-browse-catalog");d.revealid("catalog-product-qa-catalog-child-product")
     exact=d.api("/api/products?categoryId=qa-catalog-child");assert [r["id"] for r in exact["data"]]==["qa-catalog-child-product"]

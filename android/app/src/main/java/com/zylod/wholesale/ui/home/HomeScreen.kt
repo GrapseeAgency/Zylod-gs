@@ -118,11 +118,12 @@ internal fun HomeContent(
     BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas).testTag("zylod-home")) {
         val narrow = maxWidth < 380.dp
         val compact = narrow || maxHeight < 690.dp
+        val tightFold = homeTightProductFold(maxWidth.value,maxHeight.value,LocalDensity.current.fontScale)
         val columns = homeProductColumns(maxWidth.value,LocalDensity.current.fontScale)
         val inset = if (maxWidth < 360.dp) 14.dp else 16.dp
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("home-stream"),
             contentPadding = PaddingValues(horizontal = inset, vertical = if (compact) 6.dp else 8.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)) {
+            verticalArrangement = Arrangement.spacedBy(if(tightFold) 3.dp else if (compact) 5.dp else 7.dp)) {
             item(key = "brand") { HomeHeaderRow(state.unreadNotifications, openPage, narrow) }
             item(key = "delivery") { DeliveryWholesaleRow(state.deliveryDistricts, state.deliveryGeneration, openPage, narrow) }
             item(key = "search") { HomeSearchSection(state.searchQuery, state.suggestions, state.suggestionsLoading, onSearchQueryChange, openPage, narrow, state.catalogOrigin) }
@@ -138,7 +139,7 @@ internal fun HomeContent(
                 }
             }
             if (state.categories.isNotEmpty()) item(key = "categories") { HomeCategoryRail(state.categories, openPage, narrow) }
-            if (!state.offline && (state.banners.isNotEmpty() || state.dealsRaw.isNotEmpty())) item(key = "hero") { HomeHero(state.banners, state.dealsRaw.isNotEmpty(), state.offerProgram, state.catalogOrigin, openPage) }
+            if (!state.offline && (state.banners.isNotEmpty() || state.dealsRaw.isNotEmpty())) item(key = "hero") { HomeHero(state.banners, state.dealsRaw.isNotEmpty(), state.offerProgram, state.catalogOrigin, tightFold, openPage) }
             when {
                 state.loading -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().height(130.dp), contentAlignment = Alignment.Center) {
@@ -331,7 +332,7 @@ private fun CategoryRailLabel(name: String, tag:String, color: Color, weight: Fo
 
 private data class HeroSlide(val key: String, val title: String, val subtitle: String?, val image: String?, val pageId: String?, val query: String, val deals: Boolean = false)
 @Composable
-private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, program:HomeOffersAvailability,catalogOrigin: String?, openPage: (String, String) -> Unit) {
+private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, program:HomeOffersAvailability,catalogOrigin: String?, tightFold:Boolean, openPage: (String, String) -> Unit) {
     val p = homePalette()
     val slides = remember(banners, hasDeals) {
         buildList {
@@ -342,12 +343,13 @@ private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, program:HomeOf
     if (slides.isEmpty()) return
     val pager = rememberPagerState(pageCount = { slides.size })
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val height = (maxWidth / 2.82f).coerceIn(112.dp, 185.dp)
+        // On a short phone leave room for the actual price and MOQ, not a larger promotion.
+        val height = if(tightFold) 95.dp else (maxWidth / 2.82f).coerceIn(112.dp, 185.dp)
         val compact = maxWidth < 350.dp
         Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(15.dp)).background(p.hero)) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
                 val slide = slides.getOrNull(index) ?: return@HorizontalPager
-                HeroSlideCard(slide, compact, program,catalogOrigin, openPage)
+                HeroSlideCard(slide, compact, tightFold, program,catalogOrigin, openPage)
             }
             if (slides.size > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 repeat(slides.size) { index ->
@@ -359,7 +361,7 @@ private fun HomeHero(banners: List<BannerDto>, hasDeals: Boolean, program:HomeOf
     }
 }
 @Composable
-private fun HeroSlideCard(slide: HeroSlide, compact: Boolean,program:HomeOffersAvailability, catalogOrigin: String?, openPage: (String, String) -> Unit) {
+private fun HeroSlideCard(slide: HeroSlide, compact: Boolean, tightFold:Boolean, program:HomeOffersAvailability, catalogOrigin: String?, openPage: (String, String) -> Unit) {
     val p = homePalette()
     val context = LocalContext.current
     val url = remember(catalogOrigin, slide.image) { resolveHomeImage(slide.image, catalogOrigin) }
@@ -390,9 +392,9 @@ private fun HeroSlideCard(slide: HeroSlide, compact: Boolean,program:HomeOffersA
                     } else append(slide.title)
                 }
             }, color = p.ink, fontSize = if (compact) 16.5.sp else 18.sp, lineHeight = if (compact) 18.5.sp else 20.sp,
-                letterSpacing = 0.sp, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                letterSpacing = 0.sp, fontWeight = FontWeight.Black, maxLines = if(tightFold)2 else 3, overflow = TextOverflow.Ellipsis)
             slide.subtitle?.takeIf(String::isNotBlank)?.let { Text(if(slide.deals) zText("পাইকারি সরবরাহকারীদের বর্তমান অফার দেখুন।",it) else it, color = p.ink, fontSize = if (compact) 10.sp else 11.sp, lineHeight = if (compact) 12.sp else 13.sp,
-                letterSpacing = 0.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
+                letterSpacing = 0.sp, maxLines = if(tightFold)1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
             if (target != null) {
                 Row(Modifier.padding(top = 5.dp).clip(RoundedCornerShape(50)).background(p.red)
                     .padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -450,7 +452,7 @@ private fun FeaturedCard(product: ProductDto, catalogOrigin: String?, wished: Bo
                     }
                 }
                 Column(Modifier.padding(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 2.dp)) {
-                    Text(product.name, fontSize = if (narrow) 11.sp else 11.5.sp, lineHeight = if (narrow) 13.sp else 14.sp, fontWeight = FontWeight.Bold, color = p.ink, minLines = if(largeType)1 else 2, maxLines = if(largeType)Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                    Text(product.name, fontSize = if (narrow) 11.sp else 11.5.sp, lineHeight = if (narrow) 13.sp else 14.sp, fontWeight = FontWeight.Bold, color = p.ink, minLines = 1, maxLines = if(largeType)Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                     val details = listOfNotNull(display.contents, product.category?.name?.takeIf(String::isNotBlank), product.supplier?.companyName?.takeIf(String::isNotBlank)).distinct().joinToString(" · ")
                     Text(details, fontSize = if (narrow) 8.sp else 8.5.sp, lineHeight = 11.sp, color = p.muted, maxLines = if(largeType)Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis, modifier=Modifier.testTag("home-contents-"+product.id))
                     Column(Modifier.fillMaxWidth().padding(top = 2.dp, end = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
