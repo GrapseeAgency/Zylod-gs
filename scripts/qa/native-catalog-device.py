@@ -43,7 +43,13 @@ def main():
     h.tap(d.revealid("catalog-filters"));type_("catalog-filter-min","200");type_("catalog-filter-max","10")
     h.tap(d.revealid("catalog-apply-filters"));d.revealid("catalog-filter-error");pic("025-rejected-range")
     h.adb("shell","input","keyevent",4);d.revealid("catalog-product-qa-discovery-bundle")
-    route("category-products",{"categoryId":"qa-discovery-category","q":"nonexistent-fixture"});d.revealid("catalog-empty");pic("023-02-scoped-empty")
+    # Warm links do not discard a potentially editable catalog form. Leave it through
+    # the actual Home tab, open the category, then perform the scoped search in the UI.
+    h.tap(d.revealid("tab-home"));h.by_id("zylod-home")
+    route("category-products",{"categoryId":"qa-discovery-category"});h.by_id("native-browse-catalog");d.revealtext("এই ক্যাটাগরিতে খুঁজুন")
+    type_("catalog-search","nonexistent-fixture");h.tap(d.revealtext("অনুসন্ধান করুন"))
+    assert d.api("/api/products?categoryId=qa-discovery-category&search=nonexistent-fixture")["data"]==[]
+    d.revealid("catalog-empty");pic("023-02-scoped-empty")
     (OUT/(V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"viewport":V,"physical":[W,H],"scopedCases":["011-01","083-02","083-03","020-02","023-01","022","022-01","025-invalid","023-02"]},indent=2))
 if __name__=="__main__":
     OUT.mkdir(exist_ok=True)
