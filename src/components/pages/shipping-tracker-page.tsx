@@ -308,6 +308,7 @@ export function ShippingTrackerPage({ pageParams: _pageParams }: { pageParams?: 
                 )}
 
                 <Button className="min-h-11 w-full whitespace-normal" variant="outline" onClick={()=>navigate('reschedule-delivery',{orderId,subOrderId:so.id})}>{language==='bn'?'চালানের নির্ধারিত সময়':'Shipment appointments'}</Button>
+                <Button className="min-h-11 w-full whitespace-normal" variant="outline" onClick={()=>navigate('delivery-proof',{orderId,subOrderId:so.id})}>{language==='bn'?'চালানের ব্যক্তিগত ছবি':'Private shipment photos'}</Button>
                 {/* Chat driver — only when there's an active shipment */}
                 {(stage === 'shipped') && (
                   <Button

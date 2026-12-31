@@ -1,5 +1,6 @@
 'use client'
 import {useEffect,useState} from 'react'
+import {DriverPhotoPage} from '@/components/shared/driver-photo-panel'
 import {Button} from '@/components/ui/button'
 import {AccountGate} from '@/components/shared/account-gate'
 import {useAuthStore} from '@/store/auth-store'
@@ -13,7 +14,9 @@ type Evidence={id:string;orderNumber:string|null;subOrders:Shipment[];shippingAd
 const known:Record<string,string>={pending:'Pending',confirmed:'Confirmed',packed:'Packed',shipped:'Shipped',delivered:'Delivered',cancelled:'Cancelled',returned:'Returned',partial:'Partial fulfillment'}
 export function DeliveryProofPage({pageParams:given}:{pageParams?:Record<string,string>}={}){
  const stored=useNavigationStore(s=>s.pageParams),{isAuthenticated,user}=useAuthStore(),orderId=(given??stored).orderId||(given??stored).id
+ const p=given??stored
  const {t}=useWebLocale(),navigate=useNavigationStore(s=>s.navigate)
+ if(orderId&&p.subOrderId)return <DriverPhotoPage order={orderId} sub={p.subOrderId} expected={p.assignmentId??''}/>
  if(!isAuthenticated)return <AccountGate title="Sign in to view delivery evidence" message="Delivery evidence belongs to the account for this order."/>
  if(!orderId)return <section className="mx-auto max-w-xl space-y-3 p-5"><h1 className="text-xl font-semibold">{t('Choose an order')}</h1><Button className="min-h-11" onClick={()=>navigate('buyer-orders')}>{t('My orders')}</Button></section>
  return <Proof key={JSON.stringify([user?.id,orderId])} id={orderId}/>
@@ -43,7 +46,7 @@ function Proof({id}:{id:string}){
    {err?<p role="alert">{t(err)} <Button className="min-h-11" variant="outline" onClick={()=>reload(v=>v+1)}>{t('Retry')}</Button></p>:!order?<p role="status">{t('Loading…')}</p>:<>
      <p className="break-words text-sm">{t('Order reference')}: {order.orderNumber||order.id} · {t('Current purchase status')}: {overall?t(known[overall]):t('Unknown')}</p>
      {address&&<p className="break-words text-sm">{t('Order shipping address')}: {address}</p>}
-     <p className="text-sm text-muted-foreground">{t('Shipment status, tracking events and buyer confirmation are separate records. No recipient signature or delivery photo is attached here.')}</p>
+     <p className="text-sm text-muted-foreground">{language==='bn'?'চালানের অবস্থা, ট্র্যাকিং ঘটনা ও ক্রেতার নিশ্চয়তা আলাদা নথি। কোনো চালানের ব্যক্তিগত ছবি আলাদাভাবে খুলুন; ছবিটি স্বাক্ষর নয়।':'Shipment status, tracking events and buyer confirmation are separate records. Open private photos for a specific shipment; a filed photo is not a signature.'}</p>
      {!order.subOrders.length&&<p className="rounded-xl border p-4">{t('No shipments recorded.')}</p>}
      <div className="grid gap-3 md:grid-cols-2">{order.subOrders.map(so=>{
        const events=(so.tracking??[]).filter(e=>e.status?.toLowerCase()==='delivered').sort((a,b)=>new Date(b.trackedAt).getTime()-new Date(a.trackedAt).getTime()||a.id.localeCompare(b.id))
@@ -55,6 +58,7 @@ function Proof({id}:{id:string}){
            <div><dt className="inline font-medium">{t('Buyer receipt')}: </dt><dd className="inline">{t(so.receiptConfirmed===true?'Receipt confirmed by buyer':so.receiptConfirmed===false?'No buyer receipt confirmation recorded':'Unknown')}{so.receiptConfirmed&&confirmedDate?' · '+confirmedDate:''}</dd></div></dl>
          <h3 className="text-sm font-medium">{t('Recorded delivery events')}</h3>
          {!events.length?<p className="text-sm text-muted-foreground">{t('No delivered tracking event is recorded for this shipment.')}</p>:<ul className="space-y-2 text-sm">{events.map(e=><li className="rounded-lg bg-muted p-2" key={e.id}><p>{date(e.trackedAt)??t('Date not recorded')}</p>{e.location&&<p>{e.location}</p>}{Number.isFinite(e.lat)&&Number.isFinite(e.lng)&&<p>{t('Recorded coordinates')}: {e.lat}, {e.lng}</p>}{e.note&&<p className="whitespace-pre-wrap">{e.note}</p>}</li>)}</ul>}
+         <Button variant="outline" className="min-h-11 print:hidden" onClick={()=>navigate('delivery-proof',{orderId:id,subOrderId:so.id})}>{language==='bn'?'ব্যক্তিগত ছবি দেখুন':'View private photos'}</Button>
          <Button variant="outline" className="min-h-11 print:hidden" onClick={()=>navigate('order-detail',{orderId:id,subOrderId:so.id})}>{t('View shipment in order')}</Button>
        </article>
      })}</div>
