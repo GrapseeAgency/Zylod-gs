@@ -43,7 +43,7 @@ export async function GET(request: NextRequest) {
             skip,
             take: limit,
             include: {
-              user: { select: { id: true, email: true, phone: true, accountStatus: true } },
+              user: { select: { accountStatus: true } },
               warehouseAddress: { select: { city: true, district: true } },
               _count: {
                 select: {

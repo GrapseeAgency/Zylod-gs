@@ -22,6 +22,8 @@ export interface AuthResult {
   error?: string
   /** Task 124: when authenticated, the current session's expiry — read by
    * GET /api/auth/session-info so the shell can rotate only near expiry. */
+  sessionId?: string
+  credentialVerifiedAt?: Date|null
   sessionExpiresAt?: Date
 }
 
@@ -34,7 +36,8 @@ function hashToken(token: string): string {
 export async function createSession(
   userId: string,
   ip?: string,
-  deviceInfo?: string
+  deviceInfo?: string,
+  credentialVerifiedAt: Date | null = null
 ): Promise<string> {
   const token = crypto.randomBytes(48).toString('hex')
   const tokenHash = hashToken(token)
@@ -43,6 +46,7 @@ export async function createSession(
     data: {
       userId,
       tokenHash,
+      credentialVerifiedAt,
       ip: ip || null,
       deviceInfo: deviceInfo || null,
       expiresAt: new Date(Date.now() + SESSION_DURATION_HOURS * 60 * 60 * 1000),
@@ -93,7 +97,7 @@ export async function validateSession(token: string): Promise<AuthResult> {
     return { authenticated: false, user: null, error: 'Account suspended' }
   }
 
-  return { authenticated: true, user: session.user as AuthUser, sessionExpiresAt: session.expiresAt }
+  return { authenticated: true, user: session.user as AuthUser, sessionId:session.id, credentialVerifiedAt:session.credentialVerifiedAt, sessionExpiresAt: session.expiresAt }
 }
 
 /* ─── Destroy a session (logout) ─── */

@@ -1,4 +1,5 @@
 'use client'
+import {consumePrivacyPage} from '@/lib/return-after-privacy-sign-in'
 
 import React, { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -240,6 +241,7 @@ export function LoginPage() {
 
         login(userProfile, data.token)
 
+        const returnPage=consumePrivacyPage(user.id);if(returnPage){navigate(returnPage);return}
         // Navigate based on user type
         if (user.userType === 'supplier') {
           navigate('supplier-dashboard')

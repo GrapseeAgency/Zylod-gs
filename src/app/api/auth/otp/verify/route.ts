@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
     }
     await db.users.update({where:{id:user.id},data:email?{isEmailVerified:true}:{isPhoneVerified:true}})
     if (accountVerification) return NextResponse.json({success:true,verified:true})
-    const token = await createSession(user.id,getClientIP(request),request.headers.get('user-agent')||undefined)
+    const token = await createSession(user.id,getClientIP(request),request.headers.get('user-agent')||undefined, purpose==='login'?new Date():null)
     const response = NextResponse.json({success:true,verified:true,token,user:{id:user.id,userType:user.userType,email:user.email,phone:user.phone,authProvider:user.authProvider,accountStatus:user.accountStatus}})
     setAuthCookie(response,token)
     return response

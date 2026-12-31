@@ -37,6 +37,7 @@ model users {
   avatarChanges      profileAvatarFilings[]
   identityChanges    profileIdentityFilings[]
   licenseChanges     supplierLicenseFilings[]
+  privacyRequests    privacyRequestFilings[]
   appearanceFilings  accountAppearanceFilings[]
   noticeChoices      notificationPreferenceChoices[]
   noticeFilings      notificationPreferenceFilings[]
@@ -164,6 +165,8 @@ model sessions {
   // device info for multi-device tracking
   deviceInfo String?
   ip         String?
+  // Actual credential sign-in only; refresh never renews this proof.
+  credentialVerifiedAt DateTime?
   expiresAt  DateTime
   createdAt  DateTime @default(now())
 
@@ -3688,4 +3691,18 @@ model accountAppearanceFilings {
 
   @@unique([userId, field, requestKey])
   @@unique([userId, field, revision])
+}
+
+model privacyRequestFilings {
+  id            String @id @default(cuid())
+  userId        String
+  requestKey    String
+  requestType   String
+  ticketId      String @unique
+  reviewJson    String
+  filedAt       DateTime @default(now())
+  user users @relation(fields:[userId],references:[id],onDelete:Cascade)
+
+  @@unique([userId,requestKey])
+  @@index([userId,filedAt,id])
 }

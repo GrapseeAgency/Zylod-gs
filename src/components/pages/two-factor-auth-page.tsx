@@ -1,4 +1,5 @@
 'use client'
+import {consumePrivacyPage} from '@/lib/return-after-privacy-sign-in'
 
 import React, { useState, useCallback, useEffect } from 'react'
 import { motion } from 'framer-motion'
@@ -199,6 +200,7 @@ export function TwoFactorAuthPage() {
             },
             data.token
           )
+          const returnPage=consumePrivacyPage(data.user.id);if(returnPage){navigate(returnPage);return}
           toast.success('Identity confirmed!', {
             description: 'Welcome back to Zylod.',
           })

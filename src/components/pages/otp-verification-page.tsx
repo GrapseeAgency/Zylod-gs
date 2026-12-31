@@ -1,4 +1,5 @@
 'use client'
+import {consumePrivacyPage} from '@/lib/return-after-privacy-sign-in'
 
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
@@ -194,7 +195,7 @@ export default function OtpVerificationPage() {
         case 'email_verify':
           navigate(pageParams.returnTo || 'home')
           break
-        case 'login':
+        case 'login': { const page=data.user?.id?consumePrivacyPage(data.user.id):null;navigate(page??'home');break }
         default:
           navigate('home')
           break

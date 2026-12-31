@@ -161,7 +161,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Create real session with token stored in DB
-    const token = await createSession(user.id, ip, request.headers.get('user-agent') || undefined)
+    const token = await createSession(user.id, ip, request.headers.get('user-agent') || undefined, new Date())
 
     // Success - reset rate limit
     recordAttempt(ip, true)

@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
     // 3. Issue a fresh session token bound to the same user
     const ip = getClientIP(request)
     const deviceInfo = request.headers.get('user-agent') || undefined
-    const newToken = await createSession(userId, ip, deviceInfo)
+    const newToken = await createSession(userId, ip, deviceInfo, result.credentialVerifiedAt??null)
 
     // 4. Optionally clean up other expired sessions for this user (best-effort)
     await db.sessions

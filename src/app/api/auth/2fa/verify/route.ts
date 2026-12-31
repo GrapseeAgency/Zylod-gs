@@ -29,7 +29,7 @@ export async function POST(request:NextRequest){
     if(!verifyTOTPCode(user.twoFactorSecret,code))return NextResponse.json({error:'Invalid verification code'},{status:400})
     const consumed=await db.otpCodes.updateMany({where:{id:record.id,...where},data:{isUsed:true}})
     if(consumed.count!==1)return NextResponse.json({error:'Sign-in challenge already used',code:'LOGIN_CHALLENGE_REQUIRED'},{status:401})
-    const token=await createSession(userId,getClientIP(request),request.headers.get('user-agent')||undefined)
+    const token=await createSession(userId,getClientIP(request),request.headers.get('user-agent')||undefined, new Date())
     const response=NextResponse.json({success:true,token,user:{id:user.id,userType:user.userType,email:user.email,phone:user.phone,authProvider:user.authProvider,accountStatus:user.accountStatus,isEmailVerified:user.isEmailVerified,isPhoneVerified:user.isPhoneVerified}})
     response.cookies.set({name:'zylod-2fa-challenge',value:'',httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',path:'/api/auth/2fa/verify',maxAge:0})
     setAuthCookie(response,token)

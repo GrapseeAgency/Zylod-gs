@@ -35,7 +35,7 @@ export function DeleteAccountPage(){
   <section className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 sm:p-5 space-y-3">
    <h2 className="flex gap-2 items-center font-semibold"><AlertTriangle className="size-5 text-destructive"/>{t('Account access and records')}</h2>
    <p className="text-sm leading-relaxed">{t('Deactivation removes account access. Existing trade, financial and legal records are not permanently erased by this action. Unresolved orders, funds or seller obligations may require review first.')}</p>
-   <p className="text-sm">{t('For permanent data-erasure requests, contact support. Retention and outstanding obligations must be reviewed.')}</p>
+   <button type="button" className="min-h-12 text-start underline" onClick={()=>navigate('data-deletion')}>{t('Request review of data deletion')}</button>
    <dl className="text-sm space-y-2 pt-2 border-t border-border"><div className="flex flex-wrap gap-2 justify-between"><dt>{t('Email Address')}</dt><dd className="break-all font-medium">{user?.email||t('Not provided')}</dd></div><div className="flex flex-wrap gap-2 justify-between"><dt>{t('Order records')}</dt><dd>{account?.ordersCount??'—'}</dd></div>{user?.userType==='supplier'&&<div className="flex flex-wrap gap-2 justify-between"><dt>{t('Product records')}</dt><dd>{account?.productsCount??'—'}</dd></div>}</dl>
   </section>
   <form onSubmit={deactivate} className="rounded-2xl border border-border bg-card p-4 sm:p-6 space-y-4">
