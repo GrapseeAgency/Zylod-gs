@@ -3308,3 +3308,15 @@ model withdrawalRequestReceipts {
   @@unique([actorId, rail, requestKey])
   @@unique([rail, payoutId])
 }
+
+// Filing-time masked bank-reference acknowledgement. Deleting a current
+// method does not fabricate a new method or remove the original acknowledgement.
+model bankReferenceFilingReceipts {
+  id          String   @id @default(cuid())
+  actorId     String
+  requestKey  String
+  fingerprint String
+  receipt     String
+  filedAt     DateTime @default(now())
+  @@unique([actorId, requestKey])
+}
