@@ -31,7 +31,12 @@ def main():
                 h.by_id("home-search-input");h.by_id("home-category-rail")
                 if scale=="1.0":
                     # Do not scroll here. Artifact records what a buyer actually sees.
-                    h.get(lambda n:h.rid(n).startswith("home-hero-"),"actual published Home banner at rest");capture("compact-011-default-first-fold.png");h.by_id("home-price-qa-discovery-bundle");h.by_id("home-moq-qa-discovery-bundle")
+                    h.get(lambda n:h.rid(n).startswith("home-hero-"),"actual published Home banner at rest");capture("compact-011-default-first-fold.png")
+                    # A semantics node is not sufficient if the bottom tab overlays its price.
+                    price=h.bounds(h.by_id("home-price-qa-discovery-bundle"));moq=h.bounds(h.by_id("home-moq-qa-discovery-bundle"))
+                    tabs=h.bounds(h.by_id("tab-home"))
+                    assert 0<=price[1]<price[3]<=moq[1]<moq[3]<=tabs[1], (price,moq,tabs)
+                    (OUT/"compact-011-first-fold-bounds.json").write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"price":price,"minimum":moq,"tab":tabs}))
                 else:
                     capture("compact-011-max-type-entry.png")
                     d.revealid("home-moq-qa-discovery-bundle");capture("compact-011-max-type-priced-bundle.png")
