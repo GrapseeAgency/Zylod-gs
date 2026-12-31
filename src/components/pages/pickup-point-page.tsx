@@ -5,10 +5,12 @@ import {useNavigationStore} from '@/store/navigation-store'
 import {useAuthStore} from '@/store/auth-store'
 import {readShipment,ShipmentHttpError,useShipmentWords} from '@/components/shared/shipment-session-frame'
 import {PointDetail,pointTerms,pointValid,type Point} from '@/components/collection/point-details'
+import {ShipmentCollection} from '@/components/collection/shipment-collection'
 import {SupplierPointEditor} from '@/components/collection/supplier-point-editor'
 type Page={enabled:boolean;items:Point[];nextCursor:string|null;source:'explicit_supplier_publication';reservationAvailable:false}
 export function PickupPointPage({pageParams}:{pageParams?:Record<string,string>}={}){
  const stored=useNavigationStore(s=>s.pageParams),p=pageParams??stored,actor=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token),manage=p.view==='manage'
+ if(p.orderId&&p.subOrderId)return <ShipmentCollection order={p.orderId} sub={p.subOrderId}/>
  return <Directory key={JSON.stringify([manage,p.supplierId,actor,token])} manage={manage} supplier={p.supplierId??''}/>
 }
 function Directory({manage,supplier}:{manage:boolean;supplier:string}){

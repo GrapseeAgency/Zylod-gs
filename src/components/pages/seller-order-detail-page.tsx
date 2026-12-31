@@ -35,7 +35,7 @@ const next:Record<string,{status:string;label:string}>={
   shipped:{status:'delivered',label:'Record actual delivery'},
 }
 export function SellerOrderDetailPage() {
-  const {t}=useWebLocale()
+  const {t,language}=useWebLocale()
   const {pageParams,goBack,navigate}=useNavigationStore()
   const token=useAuthStore(s=>s.token)
   const orderId=pageParams?.orderId,selectedShipment=pageParams?.subOrderId
@@ -108,6 +108,7 @@ export function SellerOrderDetailPage() {
         {selectedShipment&&!order.subOrders.some(s=>s.id===selectedShipment)&&<p role="alert" className="text-sm text-destructive">{t('The referenced shipment is not available in this order.')}</p>}
         {order.subOrders.length===0&&<p className="text-sm text-muted-foreground">No shipments were returned for your account.</p>}
         {order.subOrders.map((shipment,i)=><section key={shipment.id} data-ship-detail-id={shipment.id} className={`rounded-xl border p-4 bg-card space-y-4 ${selectedShipment===shipment.id?'border-primary ring-1 ring-primary/25':''}`}>
+          <button className="min-h-11 max-w-full whitespace-normal rounded-lg border px-3 py-2 text-sm font-medium" onClick={()=>navigate('pickup-point',{orderId:order.id,subOrderId:shipment.id})}>{language==='bn'?'চালানের সংগ্রহ কেন্দ্র প্রস্তাব':'Shipment collection offers'}</button>
           <header className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold flex gap-2 items-center"><Package size={17}/> Shipment {i+1}{selectedShipment===shipment.id&&<span className="text-xs font-medium text-primary">Selected shipment</span>}</h2><span className="rounded-lg border px-2 py-1 text-xs capitalize">{shipment.status}</span>
           </header>
