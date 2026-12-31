@@ -1,3 +1,4 @@
+import {postingDenomination} from './wallet-posting-denomination'
 import type {Prisma} from '@prisma/client'
 import {accountWithdrawalHolds} from './account-wallet-holds'
 import {withdrawalProjection} from './account-withdrawal-availability'
@@ -5,11 +6,6 @@ type Tx=Prisma.TransactionClient
 type Group={kind:string;currency:string|null;n:number|bigint;minor:number;bad:number|bigint;direction:string}
 const currency=(s:unknown):s is string=>typeof s==='string' && /^[A-Z]{3}$/.test(s)
 const units=(n:number)=>Number.isFinite(n)&&Number.isSafeInteger(Math.round(n*100))&&Math.abs(n-Math.round(n*100)/100)<=1e-8
-const posted=(r:{postingCurrency:string|null;orderDebitCurrency:string|null;type:string})=>{
- const old=r.type==='payment'?r.orderDebitCurrency:null
- if(r.postingCurrency!==null && old!==null && r.postingCurrency!==old)return null
- const c=r.postingCurrency??old;return currency(c)?c:null
-}
 // Null means incomplete; a known subtotal and its omitted count are supplied independently.
 function measure(rows:Group[],denom:string,predicate:(r:Group)=>boolean){
  let minor=0,knownCount=0,unknownCount=0;for(const r of rows.filter(predicate)){const n=Number(r.n),q=Number(r.minor)
@@ -44,5 +40,5 @@ export async function accountWalletStatement(tx:Tx,ownerId:string,role:string){
  return {recentFundingClaims,ownerId,role,id:wallet?.id??null,walletId:wallet?.id??null,walletState:funds.state,withdrawalState:funds.state,currency:walletCurrency,recordedBalance,ledgerBalance:recordedBalance,balance:recordedBalance,availableBalance:funds.available,buyerHeld:funds.buyerHeld,supplierHeld:funds.supplierHeld,reservedForWithdrawal:funds.onHold,holdCurrency:'BDT',
  ledger:{scope:'posted_wallet_records',credits:wallet?credits:null,debits:wallet?debits:null},escrow:{buyer:buyerEscrow,supplier:supplierEscrow,separateFromWallet:true},
  escrowBalance:perspective.held.total,heldInEscrow:perspective.held.total,releasedEscrow:perspective.released.total,totalInflow:wallet?credits.total:null,totalOutflow:wallet?debits.total:null,totalDeposits:kind('deposit','credit'),totalWithdrawals:kind('withdrawal','debit'),totalPayments:kind('payment','debit'),totalRefunds:kind('refund','credit'),totalCashback:kind('cashback','credit'),summaryCurrency:'BDT',
- recentTransactions:latest.map(r=>({id:r.id,type:r.type,amount:r.amount,balanceAfter:r.balanceAfter,currency:posted(r),direction:r.amount>0?'credit':r.amount<0?'debit':'zero',description:r.description,date:r.createdAt.toISOString()}))}
+ recentTransactions:latest.map(r=>({id:r.id,type:r.type,amount:r.amount,balanceAfter:r.balanceAfter,currency:postingDenomination(r).currency,direction:r.amount>0?'credit':r.amount<0?'debit':'zero',description:r.description,date:r.createdAt.toISOString()}))}
 }

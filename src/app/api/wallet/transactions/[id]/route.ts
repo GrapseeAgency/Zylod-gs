@@ -8,10 +8,10 @@ export async function GET(request:NextRequest,{params}:{params:Promise<{id:strin
   if(!auth.authenticated || !auth.user)return NextResponse.json({error:'Authentication required'},{status:401})
   try{
     const {id}=await params
-    const t=await db.walletTransactions.findFirst({where:{id,wallet:{userId:auth.user.id}},include:{wallet:{select:{currency:true}}}})
+    const t=await db.walletTransactions.findFirst({where:{id,wallet:{userId:auth.user.id}}})
     if(!t)return NextResponse.json({error:'Transaction not found'},{status:404})
-    const evidence=await walletLedgerEvidence(t,auth.user.id,t.wallet.currency)
-    return NextResponse.json({success:true,data:{...ledgerRow(t,t.wallet.currency),
+    const evidence=await walletLedgerEvidence(t,auth.user.id)
+    return NextResponse.json({success:true,data:{...ledgerRow(t),
       referenceNumber:t.id,fee:evidence.fee,paymentMethod:evidence.paymentMethod,evidence}})
   }catch{return NextResponse.json({error:'Could not read this wallet entry'},{status:500})}
 }

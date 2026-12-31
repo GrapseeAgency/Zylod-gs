@@ -1,12 +1,13 @@
+import {postingDenomination} from './wallet-posting-denomination'
 import {db} from '@/lib/db'
 import type {walletTransactions} from '@prisma/client'
 
 export const ledgerDirection = (n:number) => n>0?'credit':n<0?'debit':'zero'
 /** No description parsing. A posted wallet record alone cannot identify a
  * payout destination, attest external transfer, or establish a zero fee. */
-export function ledgerRow(t:walletTransactions,currency:string) {
+export function ledgerRow(t:walletTransactions) {
   return {
-    id:t.id,type:t.type,amount:t.amount,balanceAfter:t.balanceAfter,currency,
+    id:t.id,type:t.type,amount:t.amount,balanceAfter:t.balanceAfter,...postingDenomination(t),
     description:t.description,relatedEntityId:t.relatedEntityId,createdAt:t.createdAt.toISOString(),
     status:'recorded' as const,direction:ledgerDirection(t.amount),
   }
@@ -21,7 +22,8 @@ const noEvidence={basis:'wallet_record_only',paymentMethod:null as string|null,f
 /** Read only an explicitly linked source with the same owner, amount, rail
  * and record. References, operator statements and raw destinations are not
  * copied into the public wallet view. Historic unlinked payouts stay unlinked. */
-export async function walletLedgerEvidence(t:walletTransactions,userId:string,currency:string){
+export async function walletLedgerEvidence(t:walletTransactions,userId:string){
+  const {currency}=postingDenomination(t)
   if(!t.relatedEntityId || !currency)return noEvidence
   if(t.type==='deposit' && t.amount>0){
     // Manual verification writes the topup ID; the existing provider credit

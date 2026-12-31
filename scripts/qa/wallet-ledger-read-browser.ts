@@ -30,11 +30,12 @@ export async function run({db,origin,buyerToken,foreignToken}:any){
   }})
   const browser=await core.chromium.launch({executablePath:process.env.QA_CHROMIUM,headless:true,args:['--disable-dev-shm-usage']})
   try{
-    for(const [width,lang] of [[360,'en'],[1280,'bn']] as const){
+    for(const [width,lang] of [[320,'bn'],[360,'en'],[768,'bn'],[1440,'en']] as const){
       await db.userSettings.upsert({where:{userId:'ledger-buyer'},create:{userId:'ledger-buyer',language:lang},update:{language:lang}})
       const ctx=await browser.newContext({viewport:{width,height:840}})
       const p=await ctx.newPage(),L=(en:string,bn:string)=>lang==='bn'?bn:en
       await ctx.addCookies([{name:'auth-token',value:buyerToken,url:pageServer.url.origin}])
+      await p.addInitScript((language:string)=>localStorage.setItem('zylod:device-prefs:v1',JSON.stringify({language})),lang)
       await p.addInitScript(()=>localStorage.setItem('b2b-auth-storage',JSON.stringify({state:{user:{id:'ledger-buyer',userType:'buyer'},isAuthenticated:true,token:null},version:0})))
       await p.route('**/*',r=>new URL(r.request().url()).origin===pageServer.url.origin?r.continue():r.abort())
       await p.goto(pageServer.url.origin)
@@ -69,6 +70,8 @@ export async function run({db,origin,buyerToken,foreignToken}:any){
         if(id==='qa-a-SAME1234')assert(facts.includes('bank_transfer'))
         assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       }
+      await p.goto(pageServer.url.origin+'/?page=transaction-detail&id=qa-unmatched');await p.locator('[data-wallet-record="qa-unmatched"]').waitFor()
+      assert.equal(await p.locator('[data-wallet-record]').innerText(),L('+12.25 (currency not recorded)','+১২.২৫ (মুদ্রা নথিভুক্ত নেই)'));assert(!(await p.locator('dl').innerText()).includes('bank_transfer'))
       await p.goto(pageServer.url.origin+'/?page=transaction-detail&id=qa-missing');await p.getByText(L('Entry not found.','লেনদেনটি পাওয়া যায়নি।')).waitFor()
       await ctx.close();console.log('PASS Chromium '+width+' '+lang+': 51 real ledger rows, failed cursor and keyboard retry, midnight/debit search, exact permanent reference and unknowns, neutral zero, credited source, masked attested payout; no external requests.')
     }

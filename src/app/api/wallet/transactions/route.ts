@@ -30,7 +30,7 @@ export async function GET(request:NextRequest){
     if((anchor!==null||before!==null)&&(!cursorMode||!anchor||anchor.length>180||!Number.isFinite(anchorDate.getTime())||anchorDate.toISOString()!==before))return invalid('Invalid ledger cursor')
     const wallet=await db.wallets.findUnique({where:{userId:auth.user.id},select:{id:true,currency:true}})
     const position={hasMore:false,nextCursor:null as string|null,nextBefore:null as string|null}
-    if(!wallet)return NextResponse.json({success:true,data:{transactions:[],total:0,page,limit,totalPages:0,currency:null,...position}})
+    if(!wallet)return NextResponse.json({success:true,data:{transactions:[],total:0,page,limit,totalPages:0,currency:null,currencyScope:'current_wallet_only',...position}})
     const filters:Prisma.walletTransactionsWhereInput={walletId:wallet.id}
     if(type && type!=='all')filters.type=type
     if(search)filters.OR=[{id:{contains:search}},{description:{contains:search}},{relatedEntityId:{contains:search}}]
@@ -43,6 +43,6 @@ export async function GET(request:NextRequest){
     ])
     const rows=batch.slice(0,limit)
     if(cursorMode && batch.length>limit){const last=rows[rows.length-1];position.hasMore=true;position.nextCursor=last.id;position.nextBefore=last.createdAt.toISOString()}
-    return NextResponse.json({success:true,data:{transactions:rows.map(t=>ledgerRow(t,wallet.currency)),total,page,limit,totalPages:Math.ceil(total/limit),currency:wallet.currency,...position}})
+    return NextResponse.json({success:true,data:{transactions:rows.map(ledgerRow),total,page,limit,totalPages:Math.ceil(total/limit),currency:wallet.currency,currencyScope:'current_wallet_only',...position}})
   }catch{return NextResponse.json({error:'Could not read wallet history'},{status:500})}
 }

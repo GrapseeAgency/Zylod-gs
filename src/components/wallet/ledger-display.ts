@@ -1,14 +1,15 @@
 export type LedgerLang='bn'|'en'
 export interface WalletEntry {
- id:string;type:string;amount:number;balanceAfter:number;description:string|null;currency:string;createdAt:string;relatedEntityId:string|null;status:string
+ id:string;type:string;amount:number;balanceAfter:number;description:string|null;currency:string|null;currencySource:string;createdAt:string;relatedEntityId:string|null;status:string
 }
 export interface WalletRecord extends WalletEntry {
  referenceNumber:string;fee:number|null;paymentMethod:string|null
  evidence?:{basis:string;maskedBeneficiary:string|null;settledAt:string|null}
 }
-export function ledgerMoney(value:number|null|undefined,currency:string,lang:LedgerLang,signed=false){
- if(typeof value!=='number'||!Number.isFinite(value)||!currency)return lang==='bn'?'নথিভুক্ত নেই':'Not recorded'
+export function ledgerMoney(value:number|null|undefined,currency:string|null,lang:LedgerLang,signed=false){
+ if(typeof value!=='number'||!Number.isFinite(value) )return lang==='bn'?'নথিভুক্ত নেই':'Not recorded'
  const n=new Intl.NumberFormat(lang==='bn'?'bn-BD':'en-BD',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Math.abs(value))
+ if(!currency){const raw=new Intl.NumberFormat(lang==='bn'?'bn-BD':'en-BD',{maximumFractionDigits:15}).format(Math.abs(value));return (value<0?'−':signed&&value>0?'+':'')+raw+' ('+(lang==='bn'?'মুদ্রা নথিভুক্ত নেই':'currency not recorded')+')'}
  const mark=currency==='BDT'?'৳':currency+' '
  return (value<0?'−':signed&&value>0?'+':'')+mark+n
 }
