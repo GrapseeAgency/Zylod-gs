@@ -195,6 +195,7 @@ export async function POST(request: NextRequest) {
     await sendNotification({
       userId: buyerId,
       type: 'promotion',
+      purpose: 'action_receipt',
       title: `Task Reward Unlocked: ${task.rewardLabel}`,
       body: `You completed "${task.title}" and earned a ৳${task.rewardBDT} discount voucher! Use code ${earnedCoupon.code} at checkout.`,
       relatedEntityId: earnedCoupon.id,

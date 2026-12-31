@@ -69,6 +69,7 @@ export async function POST(request: NextRequest) {
       await sendNotification({
         userId: auth.user.id,
         type: 'promotion',
+      purpose: 'action_receipt',
         title: `Quiz graded: ${correct}/10 correct`,
         body: `You earned ${pointsWon} loyalty points from the B2B Wholesale Master Quiz.`,
         relatedEntityId: challenge.id,

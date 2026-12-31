@@ -1,0 +1,4 @@
+import {mkdtempSync,writeFileSync,realpathSync} from 'node:fs'
+const f=process.env.DATABASE_URL?.slice(5);if(process.env.ZYLOD_QA_DISPOSABLE_DB!=='1'||!f||!/^\/tmp\/zylod-notice-ui-[\w-]+\.sqlite$/.test(f)||realpathSync(f)!==f)throw Error('Fresh synthetic notification settings fixture only')
+const {db}=await import('../../src/lib/db.ts'),{createSession}=await import('../../src/lib/auth.ts')
+try{if(await db.users.count())throw Error('Nonempty DB');const a={};for(const w of [320,360,768,1440]){const id='prefs'+w;await db.users.create({data:{id,userType:'buyer',authProvider:'email'}});a[w]={id,token:await createSession(id)};if(w===360||w===1440)await db.notificationPreferences.create({data:{userId:id,emailPromotions:true,pushPromotions:true}})}const path=mkdtempSync('/tmp/zylod-notice-ui-')+'/actors.json';writeFileSync(path,JSON.stringify(a),{mode:0o600});console.log(path)}finally{await db.$disconnect()}

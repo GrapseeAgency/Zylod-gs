@@ -180,6 +180,7 @@ export async function POST(request: NextRequest) {
     await sendNotification({
       userId,
       type: 'promotion',
+      purpose: 'action_receipt',
       title: `Points Redeemed: ৳${cashValueBDT}`,
       body:
         result.kind === 'voucher'

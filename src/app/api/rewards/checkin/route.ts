@@ -136,6 +136,7 @@ export async function POST(request: NextRequest) {
     await sendNotification({
       userId: auth.user.id,
       type: 'promotion',
+      purpose: 'action_receipt',
       title: `Daily Check-in Day ${streakCount}! 🔥`,
       body: `You received +${pointsAwarded} loyalty points for your ${streakCount}-day check-in streak.`,
       relatedEntityId: checkin.id,

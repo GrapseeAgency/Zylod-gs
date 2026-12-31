@@ -17,6 +17,8 @@ export type NotificationType =
 export interface CreateNotificationParams {
   userId: string
   type: NotificationType
+  /** Only for evidence of a user-initiated action, never marketing. */
+  purpose?: 'action_receipt'
   title: string
   body: string
   relatedEntityId?: string | null
@@ -36,6 +38,7 @@ export interface CreateNotificationParams {
 export async function persistNotification(client: Pick<Prisma.TransactionClient,'notificationPreferences'|'notifications'>, {
   userId,
   type,
+  purpose,
   title,
   body,
   relatedEntityId = null,
@@ -51,12 +54,11 @@ export async function persistNotification(client: Pick<Prisma.TransactionClient,
     where: { userId },
   })
 
-  // If quiet hours enabled and in range, still persist but can tag silent
+  // A mailbox marketing notice needs its own explicit in-app consent. Neither
+  // a default, a newsletter, nor an email/push preference opts the inbox in.
+  // Quiet hours are saved preferences, not proof a transport actually silenced a device.
+  if (type==='promotion' && purpose!=='action_receipt' && prefs?.inAppPromotions!==true) return null
   if (prefs) {
-    if (type === 'promotion' && prefs.pushPromotions === false && prefs.emailPromotions === false) {
-      // User opted out of marketing promos
-      return null
-    }
     if (type === 'price_drop' && prefs.pushPriceDrops === false && prefs.emailPriceDrops === false) {
       return null
     }

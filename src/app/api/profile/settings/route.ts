@@ -1,3 +1,4 @@
+import {view as noticePreferences} from '@/lib/reviewed-notification-preferences'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
         where: { id: userId },
         select: { isTwoFactorEnabled: true, email: true, phone: true, authProvider: true, createdAt: true },
       }),
-      db.notificationPreferences.findUnique({ where: { userId } }),
+      db.$transaction(tx=>noticePreferences(tx,userId)),
       db.userSettings.findUnique({ where: { userId } }),
     ])
 
@@ -35,12 +36,11 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         notifications: {
-          email: true,
-          push: prefs?.pushSystem ?? true,
-          sms: false,
-          orderUpdates: prefs?.pushOrderUpdates ?? true,
-          priceAlerts: prefs?.pushPriceDrops ?? true,
-          promotions: prefs?.pushPromotions ?? false,
+          email:null,push:null,sms:null, // No blanket OS permission or transport enrollment is stored here.
+          orderUpdates:prefs.fields.pushOrderUpdates.value,
+          priceAlerts:prefs.fields.pushPriceDrops.value,
+          promotions:prefs.fields.pushPromotions.value,
+          source:prefs.source,canonicalPath:'/api/notifications/preferences',deliveryConfirmed:false,
         },
         privacy: {
           profileVisible: (settings?.profileVisibility ?? 'public') !== 'private',

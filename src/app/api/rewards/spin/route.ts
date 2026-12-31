@@ -126,6 +126,7 @@ export async function POST(request: NextRequest) {
     await sendNotification({
       userId: auth.user.id,
       type: 'promotion',
+      purpose: 'action_receipt',
       title: `Lucky Spin Winner! 🎁`,
       body: `Congratulations! You won ${selectedPrize.label} on the Spin & Win wheel.`,
       relatedEntityId: result.id,

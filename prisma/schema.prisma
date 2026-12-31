@@ -37,6 +37,8 @@ model users {
   avatarChanges      profileAvatarFilings[]
   identityChanges    profileIdentityFilings[]
   licenseChanges     supplierLicenseFilings[]
+  noticeChoices      notificationPreferenceChoices[]
+  noticeFilings      notificationPreferenceFilings[]
   // Suspension metadata (set when accountStatus != active)
   suspensionReason   String?
   suspensionRef      String?
@@ -2353,6 +2355,9 @@ model contactSubmissions {
 model notificationPreferences {
   id                String   @id @default(cuid())
   userId            String   @unique
+  reviewedDefaults  Boolean @default(false)
+  inAppPromotions   Boolean @default(false)
+  quietHoursZone    String?
   // Push notification toggles per category
   pushOrderUpdates  Boolean  @default(true)
   pushPromotions    Boolean  @default(false)
@@ -3643,4 +3648,25 @@ model supplierLicenseFilings {
   filedAt DateTime @default(now())
   @@unique([userId,requestKey])
   @@unique([supplierProfileId,resultingRevision])
+}
+
+model notificationPreferenceChoices {
+  userId String
+  owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
+  field String
+  valueJson String
+  revision Int
+  chosenAt DateTime @default(now())
+  @@id([userId,field])
+}
+model notificationPreferenceFilings {
+  id String @id @default(cuid())
+  userId String
+  owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
+  requestKey String
+  changesJson String
+  promotionsJson String
+  resultsJson String
+  filedAt DateTime @default(now())
+  @@unique([userId,requestKey])
 }

@@ -118,6 +118,7 @@ export async function POST(request: NextRequest) {
     await sendNotification({
       userId: ref.buyerId,
       type: 'promotion',
+      purpose: 'action_receipt',
       title: 'Referral Reward Unlocked! ৳500 Points 🎉',
       body: `A new wholesale merchant registered using your invite code ${ref.code}. You received +500 points!`,
     })
@@ -125,6 +126,7 @@ export async function POST(request: NextRequest) {
     await sendNotification({
       userId: auth.user.id,
       type: 'promotion',
+      purpose: 'action_receipt',
       title: 'Welcome Bonus Claimed! 🎁',
       body: `You received +300 loyalty points and a ৳200 voucher from referral code ${ref.code}.`,
     })

@@ -170,14 +170,6 @@ export function AccountSettingsPage() {
   const [twoFaEnabled, setTwoFaEnabled] = useState(false)
   const [loginAlerts, setLoginAlerts] = useState(true)
 
-  // Notification preferences
-  const [notifOrderPush, setNotifOrderPush] = useState(true)
-  const [notifOrderEmail, setNotifOrderEmail] = useState(true)
-  const [notifOrderSms, setNotifOrderSms] = useState(false)
-  const [notifPromoPush, setNotifPromoPush] = useState(false)
-  const [notifPricePush, setNotifPricePush] = useState(true)
-  const [notifShipPush, setNotifShipPush] = useState(true)
-
   // Privacy toggles
   const [profilePublic, setProfilePublic] = useState(true)
   const [privacyError, setPrivacyError] = useState('')
@@ -194,8 +186,6 @@ export function AccountSettingsPage() {
   }
 
   // Saving states
-  const [savingNotifications, setSavingNotifications] = useState(false)
-  const [savedNotifications, setSavedNotifications] = useState(false)
   const [savingPrivacy, setSavingPrivacy] = useState(false)
   const [savedPrivacy, setSavedPrivacy] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
@@ -205,12 +195,8 @@ export function AccountSettingsPage() {
     async function loadSettings() {
       if (!isAuthenticated) return
       try {
-        const [settingsRes, notifRes] = await Promise.all([
-          fetch('/api/profile/settings', { credentials:'include', headers: token ? { Authorization: `Bearer ${token}` } : {} }),
-          fetch('/api/profile/notifications', { credentials:'include', headers: token ? { Authorization: `Bearer ${token}` } : {} }),
-        ])
-
-        if (settingsRes.status === 401 || notifRes.status === 401) {
+        const settingsRes=await fetch('/api/profile/settings',{credentials:'include',headers:token?{Authorization:'Bearer '+token}:{}})
+        if(settingsRes.status===401){
           setSessionExpired(true)
           return
         }
@@ -225,15 +211,6 @@ export function AccountSettingsPage() {
           }
         }
 
-        if (notifRes.ok) {
-          const nJson = await notifRes.json()
-          if (nJson.prefs) {
-            setNotifOrderPush(nJson.prefs.pushOrderUpdates ?? true)
-            setNotifPricePush(nJson.prefs.pushPriceDrops ?? true)
-            setNotifShipPush(nJson.prefs.pushDelivery ?? true)
-            setNotifPromoPush(nJson.prefs.pushPromotions ?? false)
-          }
-        }
       } catch {
         // Graceful
       }
@@ -241,45 +218,6 @@ export function AccountSettingsPage() {
     loadSettings()
   }, [token,isAuthenticated,user?.id])
 
-  // ─── SAVE NOTIFICATION PREFERENCES ─────────────────────────────────────────
-  const saveNotifications = async () => {
-    setSavingNotifications(true)
-    try {
-      if (!isAuthenticated) {
-        toast.error('You must be signed in to save notification preferences.')
-        return
-      }
-      const res = await fetch('/api/profile/notifications', {
-        method: 'PATCH',
-        credentials:'include',
-        headers: { 'Content-Type': 'application/json', ...(token?{Authorization:`Bearer ${token}`}:{}) },
-        body: JSON.stringify({
-          order: { push: notifOrderPush, email: notifOrderEmail, sms: notifOrderSms },
-          promotions: { push: notifPromoPush, email: false },
-          shipping: { push: notifShipPush, email: true, sms: false },
-          // t280: the Price Drop & Restock toggle hydrated from
-          // prefs.pushPriceDrops but its value was DROPPED on save — a dead
-          // control. The route processes the categories map alongside the
-          // flat groups, so price_alerts persists it for real.
-          categories: { price_alerts: { push: notifPricePush, email: false } },
-        }),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        toast.error(json?.error || `Saving notification preferences failed (HTTP ${res.status}).`)
-        return
-      }
-      setSavedNotifications(true)
-      toast.success('Notification preferences saved.')
-      setTimeout(() => setSavedNotifications(false), 2500)
-    } catch (err) {
-      toast.error('Network error — please check your connection and try again.')
-    } finally {
-      setSavingNotifications(false)
-    }
-  }
-
-  // ─── SAVE PRIVACY PREFERENCES ──────────────────────────────────────────────
   // Real contract: PATCH /api/profile/privacy persists profileVisibility on
   // the userSettings row. The old "allow messages" toggle had no backend
   // backing (it saved nothing) and is shown honestly as not implemented.
@@ -463,46 +401,7 @@ export function AccountSettingsPage() {
               {/* ═══════════════════════════════════════════════════════════
                   SECTION 2: NOTIFICATIONS
               ═══════════════════════════════════════════════════════════ */}
-              {activeSection === 'notifications' && (
-                <>
-                  <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
-                    <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center gap-2">
-                      <Bell className="h-3.5 w-3.5 text-primary" />
-                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">{t("Alert Preferences")}</span>
-                    </div>
-                    <ToggleRow icon={ShoppingBag} label={t("Order Status Updates")} sub={t("Instant push alerts for order state changes")} checked={notifOrderPush} onChange={setNotifOrderPush} />
-                    <ToggleRow icon={Truck} label={t("Shipping & Tracking Alerts")} sub={t("Real-time freight & delivery notifications")} checked={notifShipPush} onChange={setNotifShipPush} />
-                    <ToggleRow icon={Zap} label={t("Price Drop & Restock Alerts")} sub={t("Notifications when watched SKUs change price")} checked={notifPricePush} onChange={setNotifPricePush} />
-                    <ToggleRow icon={Mail} label={t("Email Notification Digest")} sub={t("Receive order summaries via email")} checked={notifOrderEmail} onChange={setNotifOrderEmail} />
-                  </div>
-
-                  <div className="flex gap-2">
-                    <Button
-                      onClick={saveNotifications}
-                      disabled={savingNotifications}
-                      className={`flex-1 font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2 ${
-                        savedNotifications ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-primary hover:bg-primary/90'
-                      } text-white`}
-                    >
-                      {savingNotifications ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : savedNotifications ? (
-                        <><Check className="h-4 w-4" />{" "}{t("Preferences Saved!")}</>
-                      ) : (
-                        'Save Notification Settings'
-                      )}
-                    </Button>
-                    <Button
-                      onClick={() => navigate('notification-preferences')}
-                      variant="outline"
-                      className="h-12 px-4 rounded-2xl text-xs font-bold border-slate-200 dark:border-neutral-800"
-                    >
-                      {t("Advanced")}
-                    </Button>
-                  </div>
-                </>
-              )}
-
+              {activeSection==='notifications'&&<div className="space-y-3 rounded-2xl border p-4"><h2 className="font-bold">{t('Notification preferences')}</h2><button type="button" className="min-h-12 rounded-xl border px-4 text-sm font-semibold" data-testid="account-notice-settings" onClick={()=>navigate('notification-preferences')}>{t('Notification preferences')}</button></div>}
               {/* ═══════════════════════════════════════════════════════════
                   SECTION 3: PRIVACY
               ═══════════════════════════════════════════════════════════ */}

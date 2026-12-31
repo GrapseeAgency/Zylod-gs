@@ -70,6 +70,7 @@ export async function POST(request: NextRequest) {
       await sendNotification({
         userId: auth.user.id,
         type: 'promotion',
+      purpose: 'action_receipt',
         title: `Cargo matcher: ${correct}/${MEMORY_SEQUENCE_LENGTH}`,
         body: `You earned ${pointsWon} loyalty points matching the cargo sequence.`,
         relatedEntityId: challenge.id,

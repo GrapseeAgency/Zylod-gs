@@ -143,6 +143,7 @@ export async function POST(request: NextRequest) {
     await sendNotification({
       userId,
       type: 'promotion',
+      purpose: 'action_receipt',
       title: `Coupon Collected: ${claimed.code}`,
       body: `You claimed ${claimed.discountLabel} discount for your next wholesale order. Valid until ${new Date(claimed.validUntil).toLocaleDateString('en-GB')}.`,
       relatedEntityId: claimed.userCoupon.id,

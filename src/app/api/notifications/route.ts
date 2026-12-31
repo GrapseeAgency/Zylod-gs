@@ -151,21 +151,3 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
-
-/** Helper to create a notification. Call from other API routes. */
-export async function createNotification(
-  userId: string,
-  type: string,
-  title: string,
-  body: string,
-  relatedEntityId?: string,
-) {
-  try {
-    return await db.notifications.create({
-      data: { userId, type, title, body, relatedEntityId: relatedEntityId || null },
-    })
-  } catch (e) {
-    console.error('Failed to create notification:', e)
-    return null
-  }
-}

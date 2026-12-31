@@ -88,6 +88,7 @@ export async function POST(request: NextRequest) {
     await sendNotification({
       userId: auth.user.id,
       type: 'promotion',
+      purpose: 'action_receipt',
       title: `The crate held a voucher: ৳${value} OFF`,
       body: `Code ${code} is in your voucher vault — 7 days to use it.`,
       relatedEntityId: coupon.id,
