@@ -25,40 +25,33 @@ export async function GET(
       return NextResponse.json({ error: auth.error || 'Authentication required' }, { status: 401 })
     }
 
-    const order = await db.orders.findUnique({
-      where: { id },
-      include: {
-        subOrders: {
-          include: {
-            trackingHistory: { where: { status: { not: 'gps_ping' } }, orderBy: { trackedAt: 'desc' } },
-          },
-        },
-      },
-    })
-
-    if (!order) {
-      return NextResponse.json({ error: 'Order not found' }, { status: 404 })
-    }
-
-    // SECURITY: subOrders.supplierId is a supplierProfiles.id (NOT a users.id)
-    // — comparing it to auth.user.id can never match, so a participating
-    // supplier was always 403-locked out of their own orders' tracking.
-    // Resolve the caller's real profile id and compare like-for-like.
-    let isParticipatingSupplier = false
-    if (auth.user.userType === 'supplier') {
-      const profile = await db.supplierProfiles.findUnique({
-        where: { userId: auth.user.id },
-        select: { id: true },
+    // Read in one snapshot, authorizing the current account before fetching any
+    // timeline. A supplier participating in a shared order sees only its own
+    // shipments; ordinary buyer/admin views retain their original shape.
+    const actor=auth.user
+    const result=await db.$transaction(async tx=>{
+      const order=await tx.orders.findUnique({where:{id},select:{id:true,orderNumber:true,buyerId:true}})
+      if(!order)return {status:404 as const}
+      let supplierScope:string|null=null
+      if(order.buyerId!==actor.id&&actor.userType!=='admin'){
+        if(actor.userType!=='supplier')return {status:403 as const}
+        const p=await tx.supplierProfiles.findUnique({where:{userId:actor.id},select:{id:true}})
+        if(!p||!await tx.subOrders.findFirst({where:{orderId:order.id,supplierId:p.id},select:{id:true}}))return {status:403 as const}
+        supplierScope=p.id
+      }
+      const subOrders=await tx.subOrders.findMany({
+        where:{orderId:order.id,...(supplierScope?{supplierId:supplierScope}:{}),...(subOrderId?{id:subOrderId}:{})},
+        select:{id:true,status:true,trackingNumber:true,estimatedDelivery:true,trackingHistory:{
+          where:{status:{not:'gps_ping'}},orderBy:[{trackedAt:'desc'},{id:'desc'}],
+          select:{id:true,status:true,location:true,note:true,lat:true,lng:true,accuracy:true,speed:true,trackedAt:true}
+        }},
+        orderBy:[{createdAt:'asc'},{id:'asc'}]
       })
-      isParticipatingSupplier = Boolean(profile && order.subOrders.some((so) => so.supplierId === profile.id))
-    }
-    if (order.buyerId !== auth.user.id && !isParticipatingSupplier && auth.user.userType !== 'admin') {
-      return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-    }
-
-    const subOrders = subOrderId
-      ? order.subOrders.filter(so => so.id === subOrderId)
-      : order.subOrders
+      if(subOrderId&&!subOrders.length)return {status:404 as const}
+      return {status:200 as const,order,subOrders}
+    })
+    if(result.status!==200)return NextResponse.json({error:result.status===403?'Not authorized':'Order or shipment not found'},{status:result.status,headers:{'Cache-Control':'private, no-store'}})
+    const {order,subOrders}=result
 
     const data = {
       orderId: order.id,
@@ -97,7 +90,7 @@ export async function GET(
       }),
     }
 
-    return NextResponse.json({ success: true, data })
+    return NextResponse.json({ success: true, data },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Order tracking GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
