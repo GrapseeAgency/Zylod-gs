@@ -1,6 +1,9 @@
 package com.zylod.wholesale.ui.categories
 
 import android.net.Uri
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -143,7 +146,7 @@ fun CategoriesScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class,ExperimentalComposeUiApi::class)
 @Composable
 private fun CategoriesList(
     state: CategoriesUiState,
@@ -156,7 +159,7 @@ private fun CategoriesList(
     val all=remember(state.categories){directoryCategories(state.categories)}
     val rows=remember(all,search){ val q=search.trim(); if(q.isBlank())all else all.filter{it.category.name.contains(q,ignoreCase=true)||it.category.slug?.contains(q,ignoreCase=true)==true} }
     val parent=all.firstOrNull{it.category.id==selected}?.category
-    if(parent!=null)ModalBottomSheet(onDismissRequest={selected=null}){
+    if(parent!=null)ModalBottomSheet(onDismissRequest={selected=null},modifier=Modifier.semantics{testTagsAsResourceId=true}){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(parent.name,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
             Text(t("উপক্যাটাগরি বাছুন","Choose a subcategory"))

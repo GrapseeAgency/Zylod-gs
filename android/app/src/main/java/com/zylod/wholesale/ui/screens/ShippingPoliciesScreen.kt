@@ -1,118 +1,79 @@
 package com.zylod.wholesale.ui.screens
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import com.zylod.wholesale.ui.icons.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zylod.wholesale.ui.pages.NativePageBody
-import com.zylod.wholesale.ui.pages.NativePageKind
-import com.zylod.wholesale.ui.pages.NativePageLink
-import com.zylod.wholesale.ui.pages.NativePageMeta
-import com.zylod.wholesale.ui.pages.NativePageViewModel
+import com.zylod.wholesale.ui.auth.*
+import com.zylod.wholesale.ui.legal.*
+import com.zylod.wholesale.ui.pages.*
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
+import com.zylod.wholesale.ui.theme.zText
 
-/**
- * t233 — NATIVE Kotlin screen for the SPA pageId "shipping-policies"
- * (src/lib/page-loader.ts registry entry, now owned by Compose — the
- * WebView is fallback-only for unregistered ids).
- *
- * No obvious SPA endpoint feeds this page — it renders its curated Kotlin metadata.
-"Shipping Policies — order, shipping and delivery operations for Zylod buyers. This long-tail page renders its honest on-device content and links into the live native surfaces around it."
- */
-data object ShippingPoliciesPageMeta : NativePageMeta() {
-    override val pageId = "shipping-policies"
-    override val title = "Shipping Policies"
-    override val category = "Orders & Logistics"
-    override val kind = NativePageKind.CONTENT
-    override val endpoint: String? = null
-    override val summary = "Comprehensive documentation for global logistics, shipping terms, insurance, and claims procedures. Review these policies carefully before initiating large-scale freight operations."
-    override val tabHint = ""
-    override val bullets = listOf(
-        "Logistics Suite",
-        "Our primary operating terms default to FOB (Free on Board) and CIF (Cost, Insurance, and Freight). Please verify your specific contract.",
-        "Shipping &amp; Logistics Policies",
-        "All high-value shipments (&gt; 50,000 USD) mandate comprehensive cargo insurance. Claims must be filed within 72 hours of receipt.",
-        "Standard Incoterms 2020",
-        "Our logistics support team is available 24/7 for complex routing inquiries.",
-    )
-    override val related = listOf(
-        NativePageLink("notifications", "Notifications"),
-        NativePageLink("delivery-chat", "Delivery Chat"),
-    )
+data object ShippingPoliciesPageMeta:NativePageMeta(){
+    override val pageId="shipping-policies"
+    override val title="ডেলিভারি নীতিমালা"
+    override val category="Orders & Logistics"
+    override val kind=NativePageKind.CONTENT
+    override val endpoint="api/legal/shipping_policy"
+    override val summary="Published delivery policy and its own active FAQs. No implied fee, deadline or insurance terms."
+    override val tabHint=""
+    override val bullets=emptyList<String>()
+    override val related=listOf(NativePageLink("shipping-calculator","Shipping calculator"),NativePageLink("help-center","Help center"))
 }
 
-/**
- * Real themed Compose screen: native top bar (back arrow pops the back
- * stack toward Home), sections driven by the shared [NativePageData] model
- * through [NativePageBody] — live data when the endpoint feeds it, the
- * device-saved cache offline, curated Kotlin metadata otherwise, with a
- * working retry state. Stable keys inside the shared renderer.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ShippingPoliciesScreen(
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    val context = LocalContext.current
-    val vm: NativePageViewModel = viewModel(key = "native-page-shipping-policies") {
-        NativePageViewModel(context.applicationContext, ShippingPoliciesPageMeta)
-    }
-    val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refresh(query) }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "Shipping Policies",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.ArrowBack,
-                                "Go back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+@Composable fun ShippingPoliciesScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
+    val context=LocalContext.current;val lang=LocalZylodLanguage.current;val bn=lang.code!="en"
+    val vm:MarketplacePolicyViewModel=viewModel(key="delivery-policy-084"){MarketplacePolicyViewModel(context.applicationContext,MarketPolicyRoute.SHIPPING)}
+    val s by vm.state.collectAsStateWithLifecycle()
+    var section by rememberSaveable(query){mutableStateOf("home")}
+    var expanded by rememberSaveable(section){mutableStateOf<String?>(null)}
+    LaunchedEffect(section){vm.load()}
+    BackHandler(section!="home"){section="home"}
+    AuthReferenceFrame(zText("ডেলিভারি নীতিমালা","Delivery policy"),if(section!="home")({section="home"})else onBack,
+        if(section=="home")zText("সহায়তা","Help")else zText("ফিরে যান","Back"),{if(section=="home")openPage("help-center","")else section="home"}){
+        Text(when(section){"detail"->zText("স্থানীয় ডেলিভারি নীতি","Local delivery policy");"faq"->zText("ডেলিভারি নীতির সাধারণ প্রশ্ন","Delivery policy questions");else->zText("ডেলিভারি সংক্রান্ত তথ্য","Delivery information")},style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        if(section=="home"){
+            AuthReferenceLink(zText("স্থানীয় ডেলিভারি নীতি","Local delivery policy"),{section="detail"},Modifier.testTag("delivery-policy-detail"))
+            AuthReferenceLink(zText("ডেলিভারি নীতির সাধারণ প্রশ্ন","Delivery policy questions"),{section="faq"},Modifier.testTag("delivery-policy-faq"))
+        }
+        if(section!="faq")when(s.docState){
+            MarketReadState.LOADING->LinearProgressIndicator(Modifier.fillMaxWidth())
+            MarketReadState.ERROR->{AuthReferenceStatus(zText("নীতি লোড করা যায়নি।","Could not load the policy."));AuthReferenceLink(zText("আবার চেষ্টা","Retry"),vm::load)}
+            MarketReadState.MISSING->{AuthReferenceStatus(zText("বর্তমানে ডেলিভারি নীতি প্রকাশিত নেই।","No delivery policy is currently published."),false);AuthReferenceLink(zText("আবার যাচাই","Check again"),vm::load)}
+            MarketReadState.READY->s.document?.let{doc->
+                Surface(shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),modifier=Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text(doc.displayedTitle(bn),fontWeight=FontWeight.Bold);Text(zText("সংস্করণ: ","Version: ")+lang.digits(doc.version.orEmpty()))
+                        doc.effectiveDate?.takeIf(String::isNotBlank)?.let{Text(zText("কার্যকর: ","Effective: ")+lang.digits(dhakaPolicyDate(it,false,bn)))}
+                        doc.updatedAt?.takeIf(String::isNotBlank)?.let{Text(zText("হালনাগাদ: ","Updated: ")+lang.digits(dhakaPolicyDate(it,true,bn)))}
+                        if(bn&&!doc.bengaliAvailable())Text("বাংলা সংস্করণ প্রকাশিত নেই। মূল ইংরেজি দেখানো হচ্ছে।")else if(!bn&&(doc.titleEn.isNullOrBlank()||doc.contentEn.isNullOrBlank()))Text("No English edition is published. Showing the Bengali original.")
+                        if(section=="detail"){HorizontalDivider();Text(doc.displayedContent(bn),Modifier.testTag("delivery-policy-body"))}
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            NativePageBody(
-                meta = ShippingPoliciesPageMeta,
-                state = state,
-                onRetry = { vm.refresh() },
-                openPage = openPage,
-            )
+                }
+            }
+        }
+        if(section=="detail"){
+            Text(zText("কোনো নির্দিষ্ট চালানের ভাড়া বা সময় এই পাতায় হিসাব করা হয় না।","This page does not calculate a shipment-specific charge or date."))
+            AuthReferenceLink(zText("শিপিং খরচ যাচাই","Check shipping costs"),{openPage("shipping-calculator","")})
+        }
+        if(section=="faq")when(s.faqState){
+            MarketReadState.LOADING->LinearProgressIndicator(Modifier.fillMaxWidth())
+            MarketReadState.ERROR->{AuthReferenceStatus(zText("সাধারণ প্রশ্ন লোড করা যায়নি।","Could not load the published questions."));AuthReferenceLink(zText("আবার চেষ্টা","Retry"),vm::load)}
+            else->{if(s.faqs.isEmpty())Text(zText("এই নীতির জন্য কোনো প্রশ্ন প্রকাশিত নেই।","No questions are published for this policy."));s.faqs.forEach{faq->key(faq.id){
+                OutlinedButton({expanded=if(expanded==faq.id)null else faq.id},Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("delivery-faq-"+faq.id)){Text(faq.question(bn))}
+                if(expanded==faq.id){if(bn&&!faq.hasBengali())Text("প্রকাশিত ইংরেজি উত্তর।")else if(!bn&&!faq.hasEnglish())Text("Published Bengali answer.");Text(faq.answer(bn),Modifier.testTag("delivery-faq-answer"))}
+            }}}
         }
     }
 }

@@ -325,8 +325,8 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
  * Packaging). Multi-word names keep their deliberate two-line hierarchy. */
 @Composable
 private fun CategoryRailLabel(name: String, tag:String, color: Color, weight: FontWeight) {
-    Box(Modifier.heightIn(min = 22.dp), contentAlignment = Alignment.Center) {
-        Text(name, modifier=Modifier.testTag(tag), color=color, fontSize=10.sp, lineHeight=14.sp, letterSpacing=0.sp,
+    Box(Modifier.fillMaxWidth().heightIn(min = 22.dp), contentAlignment = Alignment.Center) {
+        Text(name, modifier=Modifier.fillMaxWidth().testTag(tag), color=color, fontSize=10.sp, lineHeight=14.sp, letterSpacing=0.sp,
             fontWeight=weight, softWrap=true, overflow=TextOverflow.Clip, textAlign=TextAlign.Center)
     }
 }
@@ -461,10 +461,10 @@ private fun FeaturedCard(product: ProductDto, catalogOrigin: String?, wished: Bo
                             append(display.price)
                             display.each?.let { unit -> withStyle(SpanStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold)) { append(" / "); append(unit) } }
                         }, fontSize = if (narrow) 13.5.sp else 14.5.sp, lineHeight = 16.sp, letterSpacing = 0.sp, color = p.red, fontWeight = FontWeight.Black,
-                            modifier = Modifier.testTag("home-price-" + product.id))
+                            modifier = Modifier.fillMaxWidth().testTag("home-price-" + product.id))
                         if(display.minimum!=null) Box(Modifier.clip(RoundedCornerShape(12.dp)).background(p.pink).padding(horizontal=5.dp,vertical=2.dp)){
                             Text(display.minimum,fontSize=8.5.sp,lineHeight=13.sp,letterSpacing=0.sp,fontWeight=FontWeight.SemiBold,color=p.ink,
-                                modifier=Modifier.testTag("home-moq-"+product.id))
+                                modifier=Modifier.fillMaxWidth().testTag("home-moq-"+product.id))
                         }
                     }
                 }
