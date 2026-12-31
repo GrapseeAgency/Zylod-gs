@@ -29,6 +29,8 @@ import kotlin.math.*
 @Composable fun ShipmentReadScreen(pageId:String,query:String,onBack:(()->Unit)?,openPage:(String,String)->Unit){
  val ctx=LocalContext.current.applicationContext;val l=statementLabels();val t=l::t
  val route=ShipmentRoute.parse(query);val tracking=pageId=="shipping-tracker";val chat=pageId=="delivery-chat";val proof=pageId=="delivery-proof"
+ val arrangement=pageId=="missed-delivery"||pageId=="reschedule-delivery";val slots=pageId=="reschedule-delivery"
+ if(arrangement&&route?.shipment!=null){ArrangementScreen(route,slots,onBack,openPage);return}
  if(proof&&route?.shipment!=null){DriverPhotoScreen(route,onBack,openPage);return}
  if(chat&&route?.shipment!=null){AssignedChatScreen(route,onBack,openPage);return}
  val vm:ShipmentReadViewModel=viewModel(key="native-shipment-archive:"+pageId){ShipmentReadViewModel(ctx)}
@@ -44,6 +46,7 @@ import kotlin.math.*
  val order=state.order?.takeIf{vm.current(it,route)}
  // For multi-supplier orders a missing shipment is a choice, never "the first".
  val leg=order?.subOrders?.let{rows->if(chosen==null)rows.singleOrNull() else rows.singleOrNull{it.id==chosen}}
+ if(arrangement&&order!=null&&leg!=null){ArrangementScreen(ShipmentRoute(order.id,leg.id),slots,{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
  if(proof&&order!=null&&leg!=null){DriverPhotoScreen(ShipmentRoute(order.id,leg.id),{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
  if(chat&&order!=null&&leg!=null){AssignedChatScreen(ShipmentRoute(order.id,leg.id),{if(route?.shipment==null&&order.subOrders.size>1)chosen=null else onBack?.invoke()},openPage);return}
  val e=if(tracking&&order!=null&&leg!=null)order.position(leg,state.live,max(0,now-state.readAt))else null
@@ -51,7 +54,7 @@ import kotlin.math.*
  val back:()->Unit={if(panel.isNotBlank())panel="" else if(chosen!=null&&route?.shipment==null&&(order?.subOrders?.size?:0)>1)chosen=null else onBack?.invoke()}
  BackHandler(panel.isNotBlank()||chosen!=null&&route?.shipment==null&&(order?.subOrders?.size?:0)>1){back()}
  val unknown=t("নথিভুক্ত নেই","Not recorded");val trackTitle=t("লাইভ ডেলিভারি ম্যাপ","Live delivery map");val proofTitle=t("ডেলিভারির প্রমাণ","Delivery evidence");val missTitle=t("মিস হওয়া ডেলিভারি","Missed delivery");val chatTitle=t("ডেলিভারি চ্যাট","Delivery chat")
- val title=when(panel){"map"->t("অবস্থানের বিস্তারিত","Position details");"events"->t("চালানের সময়রেখা","Shipment timeline")
+ val title=if(slots)t("ডেলিভারির সময় পরিবর্তন","Change delivery time")else when(panel){"map"->t("অবস্থানের বিস্তারিত","Position details");"events"->t("চালানের সময়রেখা","Shipment timeline")
   "proof"->t("প্রমাণ দেখুন","View evidence");"upload"->t("প্রমাণ যোগ করার অনুমতি","Proof upload availability");"reason"->t("মিস হওয়ার কারণ","Attempt details")
   "retry"->t("পুনরায় ডেলিভারি","Redelivery");"attachment"->t("বার্তার সংযুক্তি","Message attachment");"room"->t("ডেলিভারি চ্যাটের তথ্য","Delivery chat information");else->if(tracking)trackTitle else if(proof)proofTitle else if(chat)chatTitle else missTitle}
  Scaffold(containerColor=Color(0xfffbfaf9),contentColor=Color(0xff211911),topBar={StatementHeader(title,l,back)},bottomBar={

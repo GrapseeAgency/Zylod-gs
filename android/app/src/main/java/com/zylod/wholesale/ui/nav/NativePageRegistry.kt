@@ -731,9 +731,7 @@ object NativePageRegistry {
     // action (orderId/userId) landed on bullets. WebScreen → the SPA's real
     // report form (reads orderId/userId).
         "report-violation" to entry(ReportViolationPageMeta) { onBack, openPage, query -> ReportViolationScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t280 4-b#2: the "reschedule-delivery" row REMOVED — OrderDetailScreen's
-        // reschedule action (orderId=<id>) landed on bullets. WebScreen → the
-        // SPA's real reschedule form (reads orderId).
+        "reschedule-delivery" to entry(RescheduleDeliveryPageMeta) { onBack, openPage, query -> RescheduleDeliveryScreen(onBack,openPage,query) },
         // t281 5-b: the "reset-password" row REMOVED — bullet stub; the token
         // flow is the SPA's own; WebScreen → the SPA's real reset page.
         "restricted-items" to entry(RestrictedItemsPageMeta) { onBack, openPage, query -> RestrictedItemsScreen(onBack = onBack, openPage = openPage, query = query) },

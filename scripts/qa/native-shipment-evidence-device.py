@@ -30,8 +30,18 @@ def main():
         route("delivery-proof",x["active"]);h.tap(d.revealid("shipment-view-proof"));d.revealtext("QA private cartons")
         h.tap(d.revealid("photo-open-"+photo["id"]));d.revealid("photo-private-pixels");snap("078-01-private-registered-image")
         assert not any(n.get("text","").startswith("http") or "grant=" in n.get("text","") for n in h.tree())
-    route("missed-delivery",x["active"]);h.tap(d.revealid("shipment-attempt"));d.revealtext("মিসের কারণ");snap("079-01-no-invented-attempt")
+    route("missed-delivery",x["active"]);h.tap(d.revealid("shipment-attempt"));d.revealtext("মিসের কারণ");d.revealtext("চালকের প্রতিবেদন নথিভুক্ত নেই");snap("079-01-no-invented-attempt")
     h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-redelivery"));d.revealtext("সম্পূর্ণ অর্ডার");snap("079-02-no-fake-slot")
+    if os.environ.get("ZYLOD_DRIVER_WINDOWS_ENABLED")=="1":
+        slot=json.loads(subprocess.check_output(["bun","scripts/qa/native-arrangement-emulator-seed.mjs",em,x["order"],x["active"],x["assignment"]]))
+        route("missed-delivery",x["active"]);h.tap(d.revealid("shipment-attempt"));d.revealtext("পণ্য গ্রহণের স্থান বন্ধ");d.revealtext(slot["attempt"]);snap("079-01-actual-private-driver-report")
+        route("reschedule-delivery",x["active"]);h.tap(d.revealid("window-select-"+slot["id"]));d.revealid("arrangement-review")
+        def booking_count():
+            target=pathlib.Path("db/native-discovery.db").resolve(strict=True)
+            with sqlite3.connect("file:"+str(target)+"?mode=ro",uri=True)as db:return db.execute("select count(*) from buyerWindowBookings where orderId=? and subOrderId=?",(x["order"],x["active"])).fetchone()[0]
+        assert booking_count()==0;snap("080-01-versioned-offer-review")
+        h.tap(d.revealid("arrangement-submit"));d.revealid("window-filed");d.revealtext("নির্ধারিত চালকের সঙ্গে");assert booking_count()==1;snap("080-02-confirmed-only-with-driver")
+        h.tap(d.revealid("window-return"));h.tap(d.revealid("window-history"));d.revealid("window-history-list");assert booking_count()==1
     route("delivery-chat",x["active"]);d.revealtext("এখনও কোনো বার্তা নেই")
     r.textin("chat-input","Synthetic%sloading%sdock");h.tap(d.revealid("chat-review"));d.revealtext("এই চালককে পাঠান")
     path=pathlib.Path("db/native-discovery.db").resolve(strict=True)
