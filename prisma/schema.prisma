@@ -37,6 +37,7 @@ model users {
   avatarChanges      profileAvatarFilings[]
   identityChanges    profileIdentityFilings[]
   licenseChanges     supplierLicenseFilings[]
+  appearanceFilings  accountAppearanceFilings[]
   noticeChoices      notificationPreferenceChoices[]
   noticeFilings      notificationPreferenceFilings[]
   // Suspension metadata (set when accountStatus != active)
@@ -3669,4 +3670,22 @@ model notificationPreferenceFilings {
   resultsJson String
   filedAt DateTime @default(now())
   @@unique([userId,requestKey])
+}
+
+// User-reviewed account appearance only; never changes device preferences on read.
+model accountAppearanceFilings {
+  id            String   @id @default(cuid())
+  userId        String
+  field         String
+  requestKey    String?
+  previousValue String
+  previousSource String
+  previousRevision Int
+  chosenValue   String
+  revision      Int
+  filedAt       DateTime @default(now())
+  user users @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, field, requestKey])
+  @@unique([userId, field, revision])
 }
