@@ -1,0 +1,7 @@
+# Trade terms come from independent reviewed publishing slots
+
+Wholesale Terms, Buyer Terms, Supplier Terms and Wholesale Agreement now read distinct public legal-document categories: `wholesale_terms`, `buyer_terms`, `supplier_terms` and `wholesale_agreement`. The existing authorized company-content editor can publish each slot independently. Adding an empty slot publishes no wording or effective date. No general document is silently substituted for an absent role document, and reading a public agreement neither signs it nor records buyer/supplier consent.
+
+The reader shows the actual published language, an explicit English fallback when no Bangla body was filed, the filed version and Dhaka effective date, and independently active category FAQs. A missing publication and a failed request are distinct. Prior hard-coded fulfillment/payment deadlines and contract claims are not a policy source.
+
+**Disposable evidence only.** Actual editor API writes and public Chromium views at 320, 360, 768 and 1440 px exercised all four distinct synthetic documents, localized and fallback body/FAQ, same-version revision, withdrawal, interrupted lookup and successful retry. Both return/refund paths retained their own published bodies. No new registration acceptance or signature was written, the general registration policy revision did not change, and no production content was read or published. Operators remain responsible for deciding, reviewing and publishing their real text.
