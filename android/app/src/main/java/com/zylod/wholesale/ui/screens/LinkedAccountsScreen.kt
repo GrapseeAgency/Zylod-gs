@@ -23,7 +23,7 @@ data object LinkedAccountsPageMeta : NativePageMeta() {
     override val category = "Settings & App"
     override val kind = NativePageKind.CONTENT
     override val endpoint: String? = null
-    override val summary = "Linked Accounts — GET/POST/DELETE api/profile/linked-accounts (whatsapp/facebook/instagram/google handles, max 5 server-enforced); add/remove adopt the server-returned list on 2xx."
+    override val summary = "Own contact verification, provider evidence boundaries and reviewed owner-declared contact references."
     override val tabHint = "profile"
     override val bullets = listOf(
         "Real wire — the same endpoints the web page calls, rendered natively.",
