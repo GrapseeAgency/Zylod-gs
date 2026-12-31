@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
+import {useWebLocale} from '@/lib/web-locale'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -68,6 +69,7 @@ function formatDate(iso: string | null): string {
 }
 
 export function ShippingTrackerPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
+  const {language}=useWebLocale()
   const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
   const pageParams = _pageParams || storeParams || {}
   const orderId = pageParams.orderId || pageParams.id || ''
@@ -305,6 +307,7 @@ export function ShippingTrackerPage({ pageParams: _pageParams }: { pageParams?: 
                   </div>
                 )}
 
+                <Button className="min-h-11 w-full whitespace-normal" variant="outline" onClick={()=>navigate('reschedule-delivery',{orderId,subOrderId:so.id})}>{language==='bn'?'চালানের নির্ধারিত সময়':'Shipment appointments'}</Button>
                 {/* Chat driver — only when there's an active shipment */}
                 {(stage === 'shipped') && (
                   <Button

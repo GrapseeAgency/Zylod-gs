@@ -64,10 +64,16 @@ function anchor(raw:string|null,scope:string){
  try{if(raw.length>1600)throw Error();const v=JSON.parse(Buffer.from(raw,'base64url').toString()),at=new Date(v.at);if(v.scope!==scope||v.v!==1||!id.safeParse(v.id).success||at.toISOString()!==v.at)throw Error();return {at,id:v.id as string}}catch{throw new WindowProblem(400,'INVALID_WINDOW_PAGE')}
 }
 export async function windowsRead(tx:Tx,p:WindowActor,order:string,q:URLSearchParams,k:string|null){
- if(['subOrderId','cursor','limit','view'].some(x=>q.getAll(x).length>1))throw new WindowProblem(400,'INVALID_WINDOW_QUERY')
+ if(['subOrderId','cursor','limit','view','offerId'].some(x=>q.getAll(x).length>1))throw new WindowProblem(400,'INVALID_WINDOW_QUERY')
  const sub=q.get('subOrderId')??'',s=await shipment(tx,p,order,sub),mode=q.get('view')??'offers'
  if(k){if(q.has('cursor')||q.has('limit')||q.has('view'))throw new WindowProblem(400,'INVALID_WINDOW_QUERY');const prev=await old(tx,p,s,k);if(!prev)throw new WindowProblem(404,'WINDOW_FILING_NOT_FOUND');return prev.data}
- if(mode!=='offers'&&mode!=='bookings')throw new WindowProblem(400,'INVALID_WINDOW_QUERY')
+ if(mode==='offer'){
+  const offerId=q.get('offerId');if(!id.safeParse(offerId).success||q.has('cursor')||q.has('limit'))throw new WindowProblem(400,'INVALID_WINDOW_QUERY')
+  const o=await tx.driverWindowOffers.findFirst({where:{id:offerId!,orderId:order,subOrderId:sub,buyerId:s.order.buyerId,...(p.role==='driver'?{driverId:p.id}:{})},select:offerMeta})
+  if(!o)throw new WindowProblem(404,'WINDOW_OFFER_NOT_FOUND')
+  return {...offerOriginal(o),revision:o.revision,recordedStatus:o.status,elapsed:o.startsAt.getTime()<=Date.now()}
+ }
+ if(q.has('offerId')||mode!=='offers'&&mode!=='bookings')throw new WindowProblem(400,'INVALID_WINDOW_QUERY')
  const l=q.get('limit')??'15';if(!/^\d{1,2}$/.test(l)||+l<1||+l>30)throw new WindowProblem(400,'INVALID_WINDOW_PAGE')
  const n=+l,a=await live(tx,s),visible=!!a&&(p.role==='buyer'||a.driverId===p.id),{at:ptr,b}=await pointers(tx,s)
  const scope=JSON.stringify([p.id,order,sub,mode,mode==='offers'?a?.id??null:null]),at=anchor(q.get('cursor'),scope)

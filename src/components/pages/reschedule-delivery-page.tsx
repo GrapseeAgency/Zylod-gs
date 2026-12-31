@@ -1,5 +1,6 @@
 'use client'
 
+import {AssignedWindowPage} from '@/components/shared/assigned-window-panel'
 import React, {useCallback, useEffect, useRef, useState} from 'react'
 import {Button} from '@/components/ui/button'
 import {Textarea} from '@/components/ui/textarea'
@@ -29,6 +30,11 @@ const timestamp = (value:string|null|undefined, language:string) => value && Num
 /** Both delivery entry points submit the same owner-scoped pending request.
  * Never display a date-only buyer preference by shifting an ISO instant in the browser's timezone. */
 export function RescheduleDeliveryPage({pageParams:props,missed=false}:{pageParams?:Record<string,string>;missed?:boolean}) {
+  const stored=useNavigationStore(s=>s.pageParams),p=props??stored??{},order=p.orderId||p.id||''
+  if(!missed&&order&&p.subOrderId)return <AssignedWindowPage order={order} sub={p.subOrderId} expected={p.assignmentId??''}/>
+  return <OrderWidePreference pageParams={p} missed={missed}/>
+}
+function OrderWidePreference({pageParams:props,missed}:{pageParams:Record<string,string>;missed:boolean}) {
   const {navigate,goBack,pageParams:storeParams}=useNavigationStore()
   const {language,t}=useWebLocale()
   const params=props??storeParams??{}
@@ -168,6 +174,7 @@ export function RescheduleDeliveryPage({pageParams:props,missed=false}:{pagePara
       {shipments.length?shipments.map(s=><div key={s.id} className="border-t border-border pt-3 flex flex-wrap justify-between gap-x-3 gap-y-1">
         <div className="min-w-0 break-words"><p className="font-semibold text-sm">{s.supplier?.companyName||t('Supplier')}</p><p className="text-xs text-muted-foreground">{t(s.status)}</p></div>
         <span className="text-sm text-muted-foreground flex gap-1.5 items-center"><Clock aria-hidden="true" className="w-4 h-4 shrink-0"/>{timestamp(s.estimatedDelivery,language)?t('Estimate')+': '+timestamp(s.estimatedDelivery,language):t('No recorded estimate')}</span>
+        <Button className="min-h-11" variant="outline" onClick={()=>navigate('reschedule-delivery',{orderId,subOrderId:s.id})}>{language==='bn'?'এই চালানের নির্ধারিত সময় দেখুন':'View this shipment’s appointments'}</Button>
       </div>):<p className="text-sm text-muted-foreground">{t('No shipments recorded.')}</p>}
     </section>
     {notice&&<div role={notice.kind==='error'?'alert':'status'} className={'p-4 rounded-2xl border break-words text-sm '+(notice.kind==='error'?'bg-red-50 border-red-200 text-red-900 dark:bg-red-950 dark:text-red-200':notice.kind==='success'?'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200':'bg-muted border-border text-foreground')}>
