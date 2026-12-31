@@ -316,8 +316,7 @@ object NativePageRegistry {
         // SessionManager.clear on success), WebView hop retired.
         "delete-account" to entry(DeleteAccountPageMeta) { onBack, openPage, query -> DeleteAccountScreen(onBack = onBack, openPage = openPage) },
         "delivery-chat" to entry(DeliveryChatPageMeta) { onBack, openPage, query -> DeliveryChatScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "delivery-confirmation" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real delivery confirmation page.
+        "delivery-confirmation" to entry(DeliveryConfirmationPageMeta) { onBack, openPage, query -> DeliveryConfirmationScreen(onBack = onBack, openPage = openPage, query = query) },
         // t281 5-b: "delivery-method" — the curated stub shadowed the TYPED
         // ui/logistics DeliveryMethodsScreen (GET api/delivery-methods) — the
         // screen AddressBookScreen.onContinue opens mid-checkout.

@@ -92,6 +92,8 @@ import kotlin.math.*
        if(panel.isBlank()){
             DeliveryAction(proofTitle,"shipment-open-proof"){next("delivery-proof")}
             DeliveryAction(missTitle,"shipment-open-attempt"){next("missed-delivery")}
+            DeliveryAction(t("পণ্য গ্রহণের গণনা","Record physical receipt"),"shipment-count"){next("delivery-confirmation")}
+            DeliveryAction(t("অর্ডারের ব্যক্তিগত মতামত","Private order feedback"),"shipment-feedback"){next("order-feedback")}
        }
     }else if(chat){
        val assignment=state.live?.takeIf{it.orderNumber==order.orderNumber}?.legs?.singleOrNull{it.subOrderId==leg.id}
