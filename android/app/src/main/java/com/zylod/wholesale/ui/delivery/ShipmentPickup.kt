@@ -1,5 +1,6 @@
 package com.zylod.wholesale.ui.delivery
 
+import com.zylod.wholesale.data.api.reviewedOwnerHttp
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.*
@@ -60,7 +61,6 @@ internal interface PickupApi{
 }
 private val pickupJson=Json{ignoreUnknownKeys=true;encodeDefaults=true}
 internal fun pickupWire(base:String,token:String?=null,permitted:()->Boolean={true}):Retrofit{
- val builder=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
- if(token!=null)builder.addInterceptor{ch->check(permitted());ch.proceed(ch.request().newBuilder().header("Authorization","Bearer "+token).build())}
- return Retrofit.Builder().baseUrl(base.trimEnd('/')+"/").client(builder.build()).addConverterFactory(pickupJson.asConverterFactory("application/json".toMediaType())).build()
+ val client=if(token!=null)reviewedOwnerHttp(token,permitted)else OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+ return Retrofit.Builder().baseUrl(base.trimEnd('/')+"/").client(client).addConverterFactory(pickupJson.asConverterFactory("application/json".toMediaType())).build()
 }

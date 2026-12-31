@@ -28,6 +28,13 @@ def main():
  def count():
   with sqlite3.connect("file:"+str(pathlib.Path("db/native-public-logistics.db").resolve(strict=True))+"?mode=ro",uri=True) as db:return db.execute("select count(*) from buyerPickupSelections where orderId=? and subOrderId=?",(x["order"],x["shipment"])).fetchone()[0]
  h.tap(d.revealid("pickup-open-"+x["point"]));h.tap(d.revealid("pickup-select"));d.revealid("pickup-review");assert count()==0;pic("081-02-review-no-write");h.tap(h.by_id("auth-primary-action"))
+ # Never mask an uncertain filing with a second submission. Check its own original key.
+ for attempt in range(12):
+  nodes=h.tree();names={h.rid(n) for n in nodes}
+  if "pickup-filed" in names:break
+  if "pickup-recover" in names and attempt in (2,6):h.tap(next(n for n in nodes if h.rid(n)=="pickup-recover"))
+  import time;time.sleep(.5)
+ else:raise AssertionError("Native pickup original not confirmed; synthetic selection rows="+str(count())+"; visible="+str(sorted(n for n in names if n.startswith("pickup-"))))
  h.by_id("pickup-filed");d.revealtext("পণ্য প্রস্তুত নয়");assert count()==1;pic("081-02-preference-not-reservation")
  # Never turn a supplier-entered parcel number, scan or free-text order note into border clearance.
  d.route("import-export-tracker");h.tap(d.revealid("border-first"));d.revealtext("অনুমোদিত কপি নেই");pic("085-01-no-verified-documents");h.adb("shell","input","keyevent",4);h.tap(d.revealid("border-second"));d.revealtext("কল্পিত চালান তৈরি");pic("085-02-no-cross-border-shipment")

@@ -90,11 +90,11 @@ internal class ShipmentPickupViewModel(private val ctx:Context):ViewModel(){
     m.value=s.copy(busy=true)
     job=viewModelScope.launch{try{val k=PickupPending(UUID.randomUUID().toString(),v);if(!record(sc,null,k)){if(n==generation&&active(r))load(r);return@launch}
         if(n!=generation||!active(r))return@launch;m.value=PickupState(true,pending=k)
-        val res=a.file(r.order,k.key,v);if(n!=generation||!active(r))return@launch
-        val f=res.body()?.takeIf{res.isSuccessful&&it.success&&it.data.matches(r,v)}?.data
+        val res=try{a.file(r.order,k.key,v)}catch(e:CancellationException){throw e}catch(_:Exception){null};if(n!=generation||!active(r))return@launch
+        val f=res?.body()?.takeIf{res.isSuccessful&&it.success&&it.data.matches(r,v)}?.data
         if(f!=null&&record(sc,k,null)){m.value=PickupState(false,receipt=f);return@launch}
-        if(res.code() in setOf(400,403,404,409,503)&&code(res) in setOf("CURRENT_PICKUP_SELECTION_CHANGED","PICKUP_PREFERENCE_ALREADY_RECORDED","PICKUP_OFFER_CHANGED","PICKUP_POINT_CHANGED","PICKUP_SHIPMENT_NOT_ELIGIBLE","PICKUP_OPERATOR_NOT_CONFIGURED","PICKUP_DISPATCH_ALREADY_RECORDED","PICKUP_SUPPLIER_NOT_AVAILABLE")&&record(sc,k,null)){m.value=PickupState(false,error=409,message="changed");return@launch}
-        m.value=PickupState(false,pending=k)
+        if(res!=null&&res.code() in setOf(400,403,404,409,503)&&code(res) in setOf("CURRENT_PICKUP_SELECTION_CHANGED","PICKUP_PREFERENCE_ALREADY_RECORDED","PICKUP_OFFER_CHANGED","PICKUP_POINT_CHANGED","PICKUP_SHIPMENT_NOT_ELIGIBLE","PICKUP_OPERATOR_NOT_CONFIGURED","PICKUP_DISPATCH_ALREADY_RECORDED","PICKUP_SUPPLIER_NOT_AVAILABLE")&&record(sc,k,null)){m.value=PickupState(false,error=409,message="changed");return@launch}
+        m.value=PickupState(false,pending=k);recover(r)
     }catch(e:CancellationException){throw e}catch(_:Exception){if(n==generation&&active(r))m.value=m.value.copy(busy=false,error=503)}}
  }
  fun retryExact(r:ShipmentRoute){
