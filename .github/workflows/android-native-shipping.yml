@@ -65,7 +65,8 @@ jobs:
           node scripts/qa/native-shipping-seed.mjs
           node scripts/generate-bundle-identity.mjs
           bun run build
-          nohup bunx next start -p 3000 > /tmp/zylod-discovery.log 2>&1 &
+          # Presence-only marker in the local QA server, never a real payment destination.
+          PAYMENT_BKASH_MERCHANT=qa-manual-fixture PAYMENT_NAGAD_MERCHANT= nohup bunx next start -p 3000 > /tmp/zylod-discovery.log 2>&1 &
           for i in $(seq 1 80); do
             if curl -fsS http://127.0.0.1:3000/api/categories >/dev/null; then break; fi
             sleep 3

@@ -44,5 +44,5 @@ fun PaymentMethodScreen(
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
-    com.zylod.wholesale.ui.paychoice.OrdinaryPaymentScreen(refs=false,onBack=onBack,open=openPage)
+    com.zylod.wholesale.ui.paychoice.OrdinaryPaymentScreen(refs=false,onBack=onBack,open=openPage,entryReview=com.zylod.wholesale.ui.paychoice.ManualRail.fromReviewQuery(query))
 }

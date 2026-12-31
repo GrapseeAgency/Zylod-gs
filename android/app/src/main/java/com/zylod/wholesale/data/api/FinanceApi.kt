@@ -33,13 +33,8 @@ import retrofit2.http.Query
  *    { success, message }. PATCH on the same file only flips isDefault
  *    (declared here for contract completeness, the way AddressesApi
  *    declares its unused DELETE — no native screen calls it).
- *  - GET api/cards (cards/route.ts): 200 { success, data: [CardDto] } —
- *    the user's type-in(card,debit,credit) rows; cardType arrives already
- *    labeled ('Debit Card' | 'Credit Card'), last4 is the tokenized PAN.
- *  - POST api/cards (rate limit 10/min): REQUIRED cardNumber + holderName +
- *    expiry — the FULL PAN is sent and the SERVER tokenizes it (only last4
- *    is stored; 400 "Card number, holder name, and expiry are required").
- *    Success 200 { success, message: 'Card added securely', data: CardDto }.
+ *  - GET api/cards returns private historical display references and enrollment availability.
+ *    A masked suffix does not authorize charges. Raw card enrollment is unsupported.
  *  - DELETE api/cards/{id} (cards/[id]/route.ts): 404 'Card not found';
  *    success { success, message }. PATCH flips isDefault only (declared,
  *    unused by native screens).
@@ -48,13 +43,8 @@ import retrofit2.http.Query
  *    families: bKash/Nagad/Upay/Rocket wallets, debit/credit cards AND the
  *    'bank' rows the bank-accounts rail owns; the native list renders the
  *    wallet+card families and leaves bank rows to the bank-accounts page).
- *  - POST api/payment-methods (rate limit 10/min), two families:
- *      wallet (type bKash|Nagad|Upay|Rocket) — REQUIRES a Bangladeshi
- *      mobile accountNumber (^(\+8801|8801|01)[3-9]\d{8}$) and a label;
- *      card (type debit|credit) — REQUIRES the tokenized last4 ONLY
- *      (^\d{4}$, "Card must be tokenized"), a holderName, and an optional
- *      MM/YY expiry. A miss is 400 with the route's REAL error text.
- *      Success 201 { success, data: PaymentMethodRowDto }.
+ *  - Mobile references can be recorded but do not authorize collection.
+ *    Card, debit and credit enrollment are explicitly unavailable.
  *  - DELETE api/payment-methods/{id} (payment-methods/[id]/route.ts — the
  *    file's ONLY method, 38 lines): 404 'Payment method not found';
  *    success { success } — NO message field, unlike the other two rails.

@@ -67,8 +67,30 @@ def main():
     d.revealtext("সংরক্ষিত কার্ডের রেকর্ড নেই")
     assert records()["data"] == []
     r.shot("110-empty")
+    # Warm 110 -> 109. The local buyer never links a wallet, discloses a phone,
+    # or pays. One configured synthetic manual receiving lane isn't enrollment.
+    r.route("upi-payment-setup")
+    d.revealtext("এই অ্যাপে সমর্থিত নয়")
+    no_inputs()
+    r.shot("109-root")
+    h.tap(d.revealtext("কেন যুক্ত করা যাচ্ছে না?"))
+    d.revealtext("এই ব্যবস্থা এখন সমর্থিত নয়")
+    r.shot("109-02-unsupported")
+    h.adb("shell","input","keyevent",4)
+    h.tap(d.revealtext("স্থানীয় পদ্ধতি দেখুন"))
+    # The CI server has only a synthetic bKash marker, not an actual merchant.
+    d.revealtext("প্রাপক কনফিগার করা নেই")
+    h.tap(d.revealid("manual-review-bkash"))
+    r.shot("109-01-local")
+    h.tap(d.revealtext("নির্বাচিত পদ্ধতি পর্যালোচনা করুন"))
+    d.revealtext("পদ্ধতি বাছা টাকা পাঠানো নয়")
+    d.revealid("method-option-Bkash")
+    assert records()["data"] == []
+    with sqlite3.connect(str(dbpath)) as db:
+        assert db.execute("SELECT count(*) FROM orders WHERE buyerId=?",(uid,)).fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM paymentMethods WHERE userId=?",(uid,)).fetchone()[0] == 0
     (r.OUT/(r.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[r.W,r.H],
-        cases=["guest gate","real login","historical suffix","111 no credential inputs","110 detail","cancel no write","explicit remove + list readback"])))
+        cases=["guest gate","real login","historical suffix","111 no credential inputs","110 detail","cancel no write","explicit remove + list readback","UPI unavailable","configured manual bKash vs absent Nagad","read-only 049 handoff without orders or enrollment"])))
 
 if __name__ == "__main__":
     main()

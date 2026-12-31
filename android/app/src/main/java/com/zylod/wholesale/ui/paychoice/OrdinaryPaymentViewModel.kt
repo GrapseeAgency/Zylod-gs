@@ -48,6 +48,7 @@ internal class OrdinaryPaymentViewModel(private val ctx:Context,private val refs
    }catch(e:CancellationException){throw e}catch(_:Exception){if(g==seq)fail(if(current(g))MethodIssue.Read else MethodIssue.Login)}
   }
  }
+ fun isCurrentSession()=current(seq)
  fun next(){
   val s=_s.value;val cursor=s.next?:return;val service=wire?:return;val owner=who?:return;val g=seq;if(s.busy||!current(g)||!s.refsRead)return
   _s.value=s.copy(busy=true,issue=null)

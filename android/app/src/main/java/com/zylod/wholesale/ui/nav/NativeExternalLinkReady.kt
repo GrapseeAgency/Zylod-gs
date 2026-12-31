@@ -22,6 +22,7 @@ internal fun retainsCheckoutReviewParent(route:String?,parent:String?,page:Strin
  return when(parent){
   "payment-method"->page=="add-payment-method"&&query.isEmpty()
   "add-payment-method"->page=="payment-methods-detail"&&reference("id")||page in setOf("credit-debit-cards","upi-payment-setup")&&query.isEmpty()
+  "upi-payment-setup"->page=="payment-method" && (query.isEmpty() || com.zylod.wholesale.ui.paychoice.ManualRail.fromReviewQuery(query)!=null)
   "credit-debit-cards"->page=="add-card"&&query.isEmpty()
   "address-book"->page=="add-address"&&query.isEmpty()||page=="edit-address"&&reference("addressId|id")
   "shipping-address"->when(page){

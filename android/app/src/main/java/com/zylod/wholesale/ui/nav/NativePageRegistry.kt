@@ -1022,8 +1022,7 @@ object NativePageRegistry {
         "update-changelog" to entry(UpdateChangelogPageMeta) { onBack, openPage, query -> UpdateChangelogScreen(onBack = onBack, openPage = openPage, query = query) },
         "update-history" to entry(UpdateHistoryPageMeta) { onBack, openPage, query -> UpdateHistoryScreen(onBack = onBack, openPage = openPage, query = query) },
         "upgrade-plan" to entry(UpgradePlanPageMeta) { onBack, openPage, query -> UpgradePlanScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "upi-payment-setup" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real UPI setup page.
+        "upi-payment-setup" to entry(UpiPaymentSetupPageMeta) { onBack, openPage, query -> UpiPaymentSetupScreen(onBack, openPage, query) },
         "upload-review-photos" to entry(UploadReviewPhotosPageMeta) { onBack, openPage, query -> UploadReviewPhotosScreen(onBack = onBack, openPage = openPage, query = query) },
         "vat-guide" to entry(VatGuidePageMeta) { onBack, openPage, query -> VatGuideScreen(onBack = onBack, openPage = openPage, query = query) },
         "vendor-registration" to entry(VendorRegistrationPageMeta) { onBack, openPage, query -> VendorRegistrationScreen(onBack = onBack, openPage = openPage, query = query) },

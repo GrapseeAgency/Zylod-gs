@@ -32,16 +32,24 @@ import com.zylod.wholesale.ui.theme.ZylodLanguage
 
 private val bg=Color(0xfffbfaf9);private val card=Color(0xfffefdfc);private val border=Color(0xffe6e0db);private val ink=Color(0xff1c130c);private val red=Color(0xffc90019)
 @Composable internal fun OrdinaryPaymentScreen(refs:Boolean,onBack:(()->Unit)?,open:(String,String)->Unit,basis:PaymentBasis?=null,
- accept:((Choice,PaymentBasis,Double?)->Unit)?=null,inner:Boolean=false){
+ accept:((Choice,PaymentBasis,Double?)->Unit)?=null,inner:Boolean=false,entryReview:ManualRail?=null){
  val ctx=LocalContext.current.applicationContext;val l=LocalZylodLanguage.current;val t=l::choose
  val vm:OrdinaryPaymentViewModel=viewModel(key="ordinary-payment-options-"+refs+"-"+inner){OrdinaryPaymentViewModel(ctx,refs)}
  val s by vm.state.collectAsStateWithLifecycle();var registration by remember(vm){mutableStateOf(false)}
  var pickedRef by remember(vm){mutableStateOf<String?>(null)}
+ var applied by remember(vm,entryReview){mutableStateOf(false)}
+ val reviewedWhenAvailable=s.options?.manual?.let{entryReview?.configured(it.bKash,it.Nagad)}
+ LaunchedEffect(s.options,entryReview){
+  if(!refs && basis==null && !inner && entryReview!=null && !applied && s.options!=null && vm.isCurrentSession()) {
+   applied=true
+   if(reviewedWhenAvailable==true)vm.choose(if(entryReview==ManualRail.Bkash)Choice.Bkash else Choice.Nagad,null)
+  }
+ }
  val latestBasis by rememberUpdatedState(basis)
  DisposableEffect(vm){
   // Historical instrument data must not be restored from an unqualified old preferences key.
   ctx.getSharedPreferences("zylod_config",Context.MODE_PRIVATE).edit().remove("native_payment_methods_cache").apply()
-  val prefs=ZylodApp.instance.securePrefs;val change=SharedPreferences.OnSharedPreferenceChangeListener{_,k->if(k=="auth_token"){pickedRef=null;registration=false;vm.load()}}
+  val prefs=ZylodApp.instance.securePrefs;val change=SharedPreferences.OnSharedPreferenceChangeListener{_,k->if(k=="auth_token"){pickedRef=null;registration=false;applied=false;vm.load()}}
   prefs.registerOnSharedPreferenceChangeListener(change);vm.load();onDispose{prefs.unregisterOnSharedPreferenceChangeListener(change)}
  }
  BackHandler(enabled=registration||pickedRef!=null||inner){when{registration->registration=false;pickedRef!=null->pickedRef=null;else->onBack?.invoke()}}
@@ -73,6 +81,7 @@ private val bg=Color(0xfffbfaf9);private val card=Color(0xfffefdfc);private val 
   }}
   if(!refs&&s.options!=null){
    val options=s.options!!
+   if(entryReview!=null && reviewedWhenAvailable==false)item("stale-manual"){Text(t("আগের স্থানীয় মাধ্যম এখন উপলভ্য নয়। নতুন পদ্ধতি দেখে নিন।","The previously reviewed local method is no longer available. Review the current options."))}
    item("intro"){Head(t("আপনার সুবিধামতো পেমেন্ট পদ্ধতি বাছুন","Choose how to pay"));Text(if(basis==null)t("কার্টের নির্দিষ্ট পণ্য বাছলে প্রদেয় মূল্য দেখা যাবে। এখানে কোনো অর্ডার বা পেমেন্ট তৈরি হয় না।","Select cart items to review an amount. Opening this screen does not create an order or payment.")
     else t("এই চেকআউটে পর্যালোচিত মূল্য: ","Reviewed checkout amount: ")+"৳"+homeNumber(basis.payable,l)+(if(basis.separateFreight)t(" · আলাদা ভাড়া অন্তর্ভুক্ত নয়"," · separate freight is not included")else ""))}
    items(Choice.entries.toList(),key={it.name}){c->
@@ -97,6 +106,7 @@ private val bg=Color(0xfffbfaf9);private val card=Color(0xfffefdfc);private val 
    registration->item("setup-types"){Head(t("পেমেন্ট মাধ্যম যোগের ধরন","Payment setup types"))
     listOf(t("কার্ড","Card"),t("ব্যাংক হিসাব","Bank account"),t("মোবাইল ওয়ালেট","Mobile wallet")).forEach{Text(it+" · "+t("অনুমোদিত সংযোগ নেই","no approved enrollment"))}
     Text(t("অনুমোদিত সেবা সংযুক্ত না থাকায় অ্যাকাউন্ট নম্বর, কার্ড, সিভিভি বা পিন চাওয়া বা সংরক্ষণ করা হয় না। ওয়ালেটের অর্থায়ন অর্ডারের পেমেন্ট নয়।","Without an approved setup service, no account number, card data, CVV or PIN is requested or stored. Wallet funding is not an order payment."))
+    OutlinedButton(onClick={open("upi-payment-setup","")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("open-digital-setup")){Text(t("ডিজিটাল পেমেন্ট সেটআপ","Digital payment setup"))}
     OutlinedButton(onClick={open("credit-debit-cards","")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("open-card-register")){Text(t("সংরক্ষিত কার্ডসমূহ","Saved card references"))}
    }
    pickedRef!=null->item("saved-review"){val ref=s.saved.singleOrNull{it.id==pickedRef}
