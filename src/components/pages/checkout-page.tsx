@@ -3,6 +3,7 @@
 import { useWebLocale } from '@/lib/web-locale'
 import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { OriginalCheckoutReceipt, CheckoutRecovery, isCheckoutReceipt, usePendingCheckout, type CheckoutReceipt } from '@/components/shared/checkout-recovery'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice } from '@/lib/settlement-display'
@@ -35,6 +36,7 @@ import {
  */
 
 interface AddressData {
+  revision?: string
   id: string
   label: string
   companyName?: string | null
@@ -95,10 +97,10 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   const [basisReviewAccepted,setBasisReviewAccepted]=useState(false)
   const [variantReviewRequired,setVariantReviewRequired]=useState(false)
   const [variantReviewAccepted,setVariantReviewAccepted]=useState(false)
-  const [pendingIntent, setPendingIntent] = useState<{ key: string; body: string } | null>(null)
 
   const [submitting, setSubmitting] = useState(false)
   const [orderPlaced, setOrderPlaced] = useState(false)
+  const [recovered,setRecovered]=useState<{owner:string;record:CheckoutReceipt}|null>(null)
   const [placedOrder, setPlacedOrder] = useState<{ orderNumber: string; paymentStatus: string; paymentMethod?: string } | null>(null)
   const [placedCoupon, setPlacedCoupon] = useState<{ code: string; discount: number } | null>(null)
   // Task 100: the platform campaign the server applied (automatic, before the coupon).
@@ -130,21 +132,12 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   // the UI honest instead of letting the buyer hit a wall after submitting.
   const { user } = useAuthStore()
   const pendingStorageKey = user?.id && attempt ? 'zylod-checkout-pending:' + user.id + ':' + attempt : ''
-  useEffect(() => {
-    if (!user?.id) return
-    void useCartStore.getState().syncWithApi(user.id)
-    if (pendingStorageKey) {
-      try { setPendingIntent(JSON.parse(sessionStorage.getItem(pendingStorageKey) || 'null')) }
-      catch { setPendingIntent(null) }
-    }
-  }, [user?.id, pendingStorageKey])
+  const {pending:pendingIntent,save:setPendingIntent}=usePendingCheckout(pendingStorageKey)
+  useEffect(()=>{if(user?.id)void useCartStore.getState().syncWithApi(user.id)},[user?.id])
   useEffect(() => {
     setSeparateShippingAccepted(false)
   }, [ids, selectedAddressId])
-  const forgetIntent = () => {
-    if (pendingStorageKey) try { sessionStorage.removeItem(pendingStorageKey) } catch {}
-    setPendingIntent(null)
-  }
+  const forgetIntent=()=>setPendingIntent(null)
   const codLocked = user?.userType === 'buyer' && !user.isEmailVerified && !user.isPhoneVerified
 
   // Task 74: coupon application — the API honors couponCode and now refuses
@@ -394,6 +387,13 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     void applyCoupon(couponApplied.code)
   }, [subtotal, couponApplied?.code])
 
+  const showReceipt=(r:CheckoutReceipt)=>{
+    forgetIntent();setError('')
+    if(user?.id)void useCartStore.getState().syncWithApi(user.id)
+    setPlacedOrder({orderNumber:r.orderNumber,paymentStatus:r.paymentStatus,paymentMethod:r.paymentMethod})
+    setPlacedCoupon(r.couponApplied??null);setPlacedPromotion(r.promotionApplied??null);setPlacedPoolSavings(r.groupPoolDiscount?.amount??null)
+    setPlacedReceipt({totalAmount:r.totalAmount,shippingFee:r.shippingFee});setOrderPlaced(true)
+  }
   const handlePlaceOrder = async () => {
     setError('')
     if (submittingRef.current) return
@@ -401,7 +401,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       setError('Your selected cart lines need to be reviewed again.')
       return
     }
-    if (!pendingIntent && !selectedAddress) {
+    if (!pendingIntent && !selectedAddress?.revision) {
       setError('Select a real shipping address before placing the order.')
       return
     }
@@ -451,7 +451,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     const intent = pendingIntent ?? {
       key: crypto.randomUUID(),
       body: JSON.stringify({
-        shippingAddressId: selectedAddress?.id,
+        shippingAddressId: selectedAddress?.id, expectedShippingAddressRevision:selectedAddress?.revision,
         paymentMethod,
         couponCode: couponApplied?.code,
         shippingChoices: reviewedChoices,
@@ -463,11 +463,10 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     // Retain the exact request across a network error/reload. A retry never
     // submits a changed basket, which could otherwise create two orders.
     setPendingIntent(intent)
-    if (pendingStorageKey) try { sessionStorage.setItem(pendingStorageKey, JSON.stringify(intent)) } catch {}
     submittingRef.current = true
     setSubmitting(true)
     try {
-      const res = await fetch('/api/orders', {
+      const res = await fetch('/api/orders/reviewed-address', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': intent.key },
         credentials: 'include',
@@ -475,13 +474,17 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       })
       const data = await res.json().catch(() => null)
 
+      if(useAuthStore.getState().user?.id!==user?.id)return
       // Definitive domain rejection permits a new order attempt. Network
       // failures/5xx/429 may have an ambiguous outcome; retain exact intent.
-      if (res.status >= 400 && res.status < 500 && ![401, 429].includes(res.status)) forgetIntent()
+      if (res.status >= 400 && res.status < 500 && ![401, 429].includes(res.status)&&!(/retry key.*different order intent/i.test(data?.error??''))) forgetIntent()
       if (res.status === 401) {
         setNeedsAuth(true)
         setError(data?.error || 'Your session has expired. Sign in again to place this order.')
         return
+      }
+      if(data?.code==='shipping_address_changed'){
+        setShippingChoices({});setSeparateShippingAccepted(false);await loadAddresses(new AbortController().signal);setError(data.error);return
       }
       if (res.status === 402) {
         // The server re-checked the REAL balance at write time — trust it.
@@ -532,30 +535,16 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
         setError(data?.error || 'Shipping options changed — pick a method again.')
         return
       }
-      if (!res.ok || !data?.success) {
+      if (!res.ok || !data?.success || !isCheckoutReceipt(data.data)) {
         // Surface the REAL backend error (stock, MOQ, address, product availability…)
         setError(data?.error || `Order failed (HTTP ${res.status}). Please try again.`)
         return
       }
 
-      // Real order created server-side — wallet-paid orders land PAID.
-      forgetIntent()
-      if (user?.id) await useCartStore.getState().syncWithApi(user.id)
-      setPlacedOrder({
-        orderNumber: data.data.orderNumber,
-        paymentStatus: data.data.paymentStatus,
-        paymentMethod: data.data.paymentMethod ?? paymentMethod,
-      })
-      setPlacedCoupon(data.data.couponApplied ?? null)
-      setPlacedPromotion(data.data.promotionApplied ?? null)
-      setPlacedPoolSavings(typeof data.data.groupPoolDiscount?.amount==='number'?data.data.groupPoolDiscount.amount:null)
-      setPlacedReceipt({
-        totalAmount: typeof data.data.totalAmount === 'number' ? data.data.totalAmount : 0,
-        shippingFee: typeof data.data.shippingFee === 'number' ? data.data.shippingFee : 0,
-      })
-      setOrderPlaced(true)
+      if(res.status===200&&user?.id){forgetIntent();setRecovered({owner:user.id,record:data.data})}
+      else showReceipt(data.data)
     } catch {
-      setError('No order confirmation was received. Retry the same checkout attempt to avoid duplicate orders.')
+      setError('No order confirmation was received. Check the original receipt before submitting anything else.')
     } finally {
       submittingRef.current = false
       setSubmitting(false)
@@ -563,6 +552,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   }
 
   // ─── Success screen (real order number, honest unpaid status) ───
+  if(recovered&&user?.id===recovered.owner)return <OriginalCheckoutReceipt receipt={recovered.record} onOpen={()=>navigate('order-detail',{orderId:recovered.record.orderId})}/>
   if (orderPlaced && placedOrder) {
     return (
       <div className="min-h-screen bg-white dark:bg-gray-900 flex flex-col items-center justify-center p-6 md:p-10 text-center text-slate-900 dark:text-neutral-100">
@@ -666,15 +656,8 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     )
   }
 
-  if (pendingIntent) {
-    return <main className="max-w-lg mx-auto p-6 space-y-4 text-center" aria-live="polite">
-      <h1 className="text-xl font-bold">{t("Confirm your last checkout attempt")}</h1>
-      <p>{t("The exact order request is saved in this browser. Retry it to recover the original receipt or finish that same order, without placing it twice.")}</p>
-      {error && <p role="alert" className="text-destructive">{error}</p>}
-      <Button disabled={submitting} onClick={handlePlaceOrder}>{submitting ? 'Checking order…' : 'Retry same order'}</Button>
-      <Button variant="outline" onClick={() => navigate('orders')}>{t("View my orders")}</Button>
-    </main>
-  }
+  if(pendingIntent&&user)return <CheckoutRecovery key={pendingStorageKey+':'+pendingIntent.key} intent={pendingIntent} direct={false} owner={user.id} sending={submitting} error={error}
+    onReceipt={r=>{forgetIntent();setRecovered({owner:user.id,record:r});void useCartStore.getState().syncWithApi(user.id)}} onResubmit={handlePlaceOrder} onOrders={()=>navigate('orders')}/>
   if (!isSynced || syncing) {
     return <main className="max-w-lg mx-auto p-6 text-center space-y-4"><p>{syncError || 'Checking your selected cart lines…'}</p>
       <Button disabled={syncing} onClick={() => user?.id && void useCartStore.getState().syncWithApi(user.id)}>{t("Refresh selection")}</Button>

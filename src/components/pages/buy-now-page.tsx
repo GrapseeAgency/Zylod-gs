@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { OriginalCheckoutReceipt, CheckoutRecovery, isCheckoutReceipt, usePendingCheckout, type CheckoutReceipt } from '@/components/shared/checkout-recovery'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
 import { formatSettlementBdt as formatPrice } from '@/lib/settlement-display'
@@ -38,6 +39,7 @@ interface ProductData {
 }
 
 interface AddressData {
+  revision?: string
   id: string
   label: string
   addressLine1: string
@@ -90,13 +92,11 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   const [basisReviewAccepted,setBasisReviewAccepted]=useState(false)
   const [variantReviewRequired,setVariantReviewRequired]=useState(false)
   const [variantReviewAccepted,setVariantReviewAccepted]=useState(false)
-  const [pending,setPending] = useState<{key:string;body:string}|null>(null)
   const posting = useRef(false)
   const pendingKey = user?.id && productId ? 'zylod-direct-pending:'+user.id+':'+productId : ''
-  useEffect(()=>{
-    if (pendingKey) try { setPending(JSON.parse(sessionStorage.getItem(pendingKey)||'null')) } catch {}
-  },[pendingKey])
-  const clearPending = () => {setPending(null);if(pendingKey)try{sessionStorage.removeItem(pendingKey)}catch{}}
+  const {pending,save:setPending}=usePendingCheckout(pendingKey)
+  const clearPending=()=>setPending(null)
+  const [addressTick,setAddressTick]=useState(0)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -116,6 +116,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
 
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [recovered,setRecovered]=useState<{owner:string;record:CheckoutReceipt}|null>(null)
   const [placedOrder, setPlacedOrder] = useState<PlacedOrder | null>(null)
 
   // t194: payment intent — the buyer MUST explicitly pick a method; there is
@@ -206,7 +207,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     }
     loadAddresses()
     return () => { mounted = false }
-  }, [pageParams.shippingAddressId])
+  }, [pageParams.shippingAddressId,addressTick,user?.id])
 
   // t194: fetch the REAL wallet balance so the wallet option can be shown
   // with the actual spendable amount (and honestly disabled when short).
@@ -282,7 +283,8 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
         )
         const data = await res.json().catch(() => null)
         if (cancelled) return
-        if (!res.ok || !data?.success) {
+        if(useAuthStore.getState().user?.id!==user?.id)return
+      if (!res.ok || !data?.success || !isCheckoutReceipt(data.data)) {
           setQuote({ loading: false, options: [], error: data?.error || `Could not quote shipping (HTTP ${res.status})` })
           return
         }
@@ -316,7 +318,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     if (!pending && (!product || !product.supplier?.id || !validVariant || (quantity ?? 0)<moq || (quantity??0)>stock)) {
       setSubmitError('Choose an available product variant and a valid wholesale quantity first.');return
     }
-    if (!pending && (!selectedAddressId || !paymentMethod)) {
+    if (!pending && (!selectedAddress?.revision || !paymentMethod)) {
       setSubmitError('Choose a delivery address and payment method.');return
     }
     if (!pending && paymentMethod==='cod' && codLocked) {
@@ -346,21 +348,22 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     }
     const intent = pending || {
       key:crypto.randomUUID(),
-      body:JSON.stringify({productId,quantity,variantId:selectedVariant?.id || null,expectedUnitPrice:unitPrice,expectedPurchaseBasis:reviewedBasis,...(selectedVariant?{expectedVariantIdentity:reviewedVariant}:{}),shippingAddressId:selectedAddressId,paymentMethod,
+      body:JSON.stringify({productId,quantity,variantId:selectedVariant?.id || null,expectedUnitPrice:unitPrice,expectedPurchaseBasis:reviewedBasis,...(selectedVariant?{expectedVariantIdentity:reviewedVariant}:{}),shippingAddressId:selectedAddressId,expectedShippingAddressRevision:selectedAddress?.revision,paymentMethod,
         ...(shippingMethodId ? {shippingMethodId,expectedShippingPrice:quotedOption?.price} : {}),acceptSeparateShipping})
     }
     setPending(intent)
-    if(pendingKey)try{sessionStorage.setItem(pendingKey,JSON.stringify(intent))}catch{}
     posting.current = true
     setSubmitting(true);setSubmitError(null)
     try {
-      const res = await fetch('/api/orders/create-direct',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':intent.key},body:intent.body})
+      const res = await fetch('/api/orders/create-direct/reviewed-address',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':intent.key},body:intent.body})
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.success) {
-        if(res.status>=400&&res.status<500&&![401,429].includes(res.status)) clearPending()
+        if(res.status>=400&&res.status<500&&![401,429].includes(res.status)&&!(/retry key.*different order intent/i.test(data?.error??''))) clearPending()
         if (res.status === 401) {
           setNeedsAuth(true)
           setSubmitError('Your session has expired. Please sign in to place this order.')
+        } else if(data?.code==='shipping_address_changed'){
+          setAddressTick(x=>x+1);setShippingMethodId('');setAcceptSeparateShipping(false);setSubmitError(data.error)
         } else if (res.status === 402) {
           // The server re-checked the REAL balance at write time — trust it.
           setPaymentMethod('')
@@ -398,22 +401,18 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
         return
       }
       clearPending()
-      setPlacedOrder(data?.data || null)
+      if(res.status===200&&user?.id)setRecovered({owner:user.id,record:data.data});else setPlacedOrder(data.data)
     } catch (e) {
-      setSubmitError('No order confirmation received. Retry the same order to avoid duplicates.')
+      setSubmitError('No order confirmation was received. Check the original receipt before submitting anything else.')
     } finally {
       posting.current=false
       setSubmitting(false)
     }
   }
 
-  if (pending && user) return <main className="max-w-lg mx-auto p-6 text-center space-y-4">
-    <h1 className="text-xl font-bold">Confirm your last Buy Now attempt</h1>
-    <p>Retry the exact order to recover its receipt or finish that order without creating it twice.</p>
-    {submitError && <p role="alert" className="text-destructive">{submitError}</p>}
-    <Button disabled={submitting} onClick={handlePlaceOrder}>{submitting ? 'Checking order…' : 'Retry same order'}</Button>
-    <Button variant="outline" onClick={()=>navigate('orders')}>View my orders</Button>
-  </main>
+  if(recovered&&user?.id===recovered.owner)return <OriginalCheckoutReceipt receipt={recovered.record} onOpen={()=>navigate('order-detail',{orderId:recovered.record.orderId})}/>
+  if(pending&&user)return <CheckoutRecovery key={pendingKey+':'+pending.key} intent={pending} direct owner={user.id} sending={submitting} error={submitError}
+    onReceipt={r=>{clearPending();setSubmitError(null);setRecovered({owner:user.id,record:r})}} onResubmit={handlePlaceOrder} onOrders={()=>navigate('orders')}/>
 
   /* ─── No product id — honest state ─── */
   if (!productId) {
