@@ -422,8 +422,7 @@ object NativePageRegistry {
         "flash-sale-page" to entry(FlashSalePagePageMeta) { onBack, openPage, query -> FlashSalePageScreen(onBack = onBack, openPage = openPage, query = query) },
         "flash-sales" to entry(FlashSalesPageMeta) { onBack, openPage, query -> FlashSalesScreen(onBack = onBack, openPage = openPage, query = query) },
         "free-samples" to entry(FreeSamplesPageMeta) { onBack, openPage, query -> FreeSamplesScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "freight-tracking" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real freight tracking page.
+        "freight-tracking" to entry(FreightTrackingPageMeta) { onBack, openPage, query -> FreightTrackingScreen(onBack,openPage,query) },
         "frequently-bought" to entry(FrequentlyBoughtPageMeta) { onBack, openPage, query -> FrequentlyBoughtScreen(onBack = onBack, openPage = openPage, query = query) },
         "frequently-bought-together" to entry(FrequentlyBoughtTogetherPageMeta) { onBack, openPage, query -> FrequentlyBoughtTogetherScreen(onBack = onBack, openPage = openPage, query = query) },
         "fulfillment-center" to entry(FulfillmentCenterPageMeta) { onBack, openPage, query -> FulfillmentCenterScreen(onBack = onBack, openPage = openPage, query = query) },

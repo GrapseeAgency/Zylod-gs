@@ -13,6 +13,7 @@ try{
    const seller=await user('supplier'),s=await db.supplierProfiles.create({data:{userId:seller.id,companyName:'Synthetic '+legs.length,...Object.fromEntries(['nidNumber','nidFrontImageUrl','nidBackImageUrl','tradeLicenseNumber','tradeLicenseImageUrl','tinNumber','bankAccountName','bankAccountNumber','bankName','branch'].map(k=>[k,'fixture']))}})
    legs.push(await db.subOrders.create({data:{orderId:order.id,supplierId:s.id,subtotal:10,status}}))
  }
+ await db.subOrders.update({where:{id:legs[0].id},data:{trackingNumber:'QA-DOMESTIC-ONLY'}})
  const before=new Date(Date.now()-30000)
  const active=await db.deliveryAssignments.create({data:{subOrderId:legs[0].id,driverId:driver.id,assignedAt:before}})
  await db.deliveryAssignments.create({data:{subOrderId:legs[1].id,driverId:driver.id,assignedAt:before}})

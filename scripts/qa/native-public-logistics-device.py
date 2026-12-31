@@ -29,6 +29,16 @@ def main():
   with sqlite3.connect("file:"+str(pathlib.Path("db/native-public-logistics.db").resolve(strict=True))+"?mode=ro",uri=True) as db:return db.execute("select count(*) from buyerPickupSelections where orderId=? and subOrderId=?",(x["order"],x["shipment"])).fetchone()[0]
  h.tap(d.revealid("pickup-open-"+x["point"]));h.tap(d.revealid("pickup-select"));d.revealid("pickup-review");assert count()==0;pic("081-02-review-no-write");h.tap(h.by_id("auth-primary-action"))
  h.by_id("pickup-filed");d.revealtext("পণ্য প্রস্তুত নয়");assert count()==1;pic("081-02-preference-not-reservation")
+ # Never turn a supplier-entered parcel number, scan or free-text order note into border clearance.
+ d.route("import-export-tracker");h.tap(d.revealid("border-first"));d.revealtext("অনুমোদিত কপি নেই");pic("085-01-no-verified-documents");h.adb("shell","input","keyevent",4);h.tap(d.revealid("border-second"));d.revealtext("কল্পিত চালান তৈরি");pic("085-02-no-cross-border-shipment")
+ d.route("customs-clearance");h.tap(d.revealid("border-first"));d.revealtext("দায়ের পরিমাণ নথিভুক্ত নেই");pic("086-01-no-clearance");h.adb("shell","input","keyevent",4);h.tap(d.revealid("border-second"));d.revealtext("সংবেদনশীল কাস্টমস নথি");pic("086-02-no-authority-request")
+ d.route("freight-tracking");d.revealtext("কোনো বন্দর");pic("087-no-invented-route")
+ h.adb("shell","input","keyevent",4);h.by_id("zylod-home")
+ # r.route performs the separate deep link, after leaving the native view by actual Back.
+ if not any(h.rid(n)=="zylod-home" for n in h.tree()):
+  h.adb("shell","input","keyevent",4);h.by_id("zylod-home")
+ r.route("freight-tracking",{"orderId":x["order"],"subOrderId":x["domestic"]});d.revealid("border-market-only");d.revealtext("QA-DOMESTIC-PARCEL")
+ h.tap(d.revealid("border-first"));d.revealtext("বাহ্যিক ঘটনা নেই");pic("087-01-domestic-not-consignment");h.adb("shell","input","keyevent",4);h.tap(d.revealid("border-second"));d.revealtext("দেশীয় চালকের অবস্থান");pic("087-02-no-carrier-position")
  print("Guest directory and published shipping policy plus exact eligible buyer pickup preference; preview wrote nothing and only one preference was filed.")
 
 try:main()

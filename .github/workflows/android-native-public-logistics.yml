@@ -6,6 +6,7 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/logistics/PublicWarehouse*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/ShippingPoliciesScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/delivery/ShipmentPickup*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/delivery/CrossBorder*.kt'
       - 'scripts/qa/native-public-pickup-*'
       - 'scripts/qa/native-public-logistics-*'
       - '.github/workflows/android-native-public-logistics.yml'

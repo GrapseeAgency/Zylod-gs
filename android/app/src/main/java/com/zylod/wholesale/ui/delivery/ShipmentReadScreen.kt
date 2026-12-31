@@ -101,6 +101,7 @@ import kotlin.math.*
        if(panel.isBlank()){
             DeliveryAction(proofTitle,"shipment-open-proof"){next("delivery-proof")}
             DeliveryAction(missTitle,"shipment-open-attempt"){next("missed-delivery")}
+            DeliveryAction(t("ফ্রেইট নথির অবস্থা","Freight carrier record status"),"shipment-freight"){next("freight-tracking")}
             DeliveryAction(t("চালানের পিকআপ পছন্দ","Shipment pickup preference"),"shipment-pickup"){next("pickup-point-selection")}
             DeliveryAction(t("পণ্য গ্রহণের গণনা","Record physical receipt"),"shipment-count"){next("delivery-confirmation")}
             DeliveryAction(t("অর্ডারের ব্যক্তিগত মতামত","Private order feedback"),"shipment-feedback"){next("order-feedback")}

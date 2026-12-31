@@ -14,6 +14,8 @@ fun main(){runBlocking{
  fun client(t:String):ShipmentReadApi{val c=OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false).addInterceptor{x->x.proceed(x.request().newBuilder().header("Authorization","Bearer "+t).build())}.build()
    clients+=c;return Retrofit.Builder().baseUrl(base+"/").client(c).addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build().create(ShipmentReadApi::class.java)}
  val api=client(token);val o=api.order(id).body()?.data?:error("no order");check(o.belongs(id,buyer)&&!o.belongs(id,"foreign")&&o.subOrders.size==3)
+ check(marketShipmentContext(o,buyer,ShipmentRoute(id))==null&&marketShipmentContext(o,"foreign",ShipmentRoute(id,one))==null)
+ val border=marketShipmentContext(o,buyer,ShipmentRoute(id,one))!!;check(border.shipmentId==one&&border.domesticReference=="QA-DOMESTIC-ONLY"&&border.lastMarketplaceEvent?.status=="packed");check(marketShipmentContext(o,buyer,ShipmentRoute(id,two))?.domesticReference==null)
  val l=api.live(id).body()?:error("no live response");val a=o.subOrders.single{it.id==one};val b=o.subOrders.single{it.id==two};val c=o.subOrders.single{it.id==three}
  check(o.position(a,l,0).kind==PositionKind.FRESH&&o.position(a,l,310000).kind==PositionKind.STALE)
  check(o.position(a,l,0).ping?.lat==23.8123&&o.position(b,l,0).ping==null&&o.position(b,l,0).kind==PositionKind.WAITING)
