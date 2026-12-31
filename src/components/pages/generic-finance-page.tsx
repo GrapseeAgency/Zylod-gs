@@ -204,7 +204,7 @@ export function GenericFinancePage({ pageId }: { pageId: string }) {
         </div>
 
         {tab === 'overview' && <Overview data={data} loading={loading} formatPrice={formatPrice} navigate={navigate} />}
-        {tab === 'topup' && <TopUpPanel token={token} formatPrice={formatPrice} onDone={loadBalance} />}
+        {tab === 'topup' && <TopUpPanel />}
         {tab === 'withdraw' && <WithdrawPanel token={token} formatPrice={formatPrice} onDone={loadBalance} />}
         {tab === 'methods' && <MethodsPanel methods={methods} loading={methodsLoading} token={token} onChanged={loadMethods} formatPrice={formatPrice} />}
         {tab === 'history' && <HistoryPanel data={data} loading={loading} formatPrice={formatPrice} />}
@@ -252,131 +252,8 @@ function Overview({ data, loading, formatPrice, navigate }: {
   )
 }
 
-// ============ TOP UP ============
-function TopUpPanel({ token, formatPrice, onDone }: { token: string | null; formatPrice: (n: number) => string; onDone: () => void }) {
-  const { toast } = useToast()
-  const [method, setMethod] = useState<string | null>(null)
-  const [amount, setAmount] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-
-  // Gateway result banner — callback redirects back with ?topup=success|failed|cancelled
-  const [banner, setBanner] = useState<string | null>(null)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const result = params.get('topup')
-    if (result === 'success') setBanner('success')
-    else if (result === 'failed') setBanner('failed')
-    else if (result === 'cancelled') setBanner('cancelled')
-    if (result) {
-      params.delete('topup'); params.delete('reason')
-      window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`)
-      onDone()
-    }
-     
-  }, [])
-
-  // bKash goes direct; the rest + cards go through the SSLCommerz checkout
-  const TOPUP_METHODS = [
-    ...WALLET_METHODS,
-    { type: 'card', label: 'Card', color: '#1a1f36', hint: 'Visa / Mastercard / Amex' },
-  ]
-
-  const submit = async () => {
-    if (!method) return
-    if (!amount || Number(amount) < 10) { toast({ title: 'Enter an amount of at least ৳10', variant: 'destructive' }); return }
-    setSubmitting(true)
-    try {
-      const res = await fetch('/api/wallet/topup/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ amount: Number(amount), method }),
-      })
-      const json = await res.json()
-      if (!res.ok || !json.success) throw new Error(json.error || 'Could not start payment')
-      // Redirect to the real gateway (bKash checkout / SSLCommerz EasyCheckout).
-      // The wallet is credited only after server-side verification on return.
-      window.location.href = json.data.redirectUrl
-    } catch (e) {
-      toast({ title: e instanceof Error ? e.message : 'Could not start payment', variant: 'destructive' })
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <div className="space-y-4">
-      {banner && (
-        <Card className={`border ${banner === 'success' ? 'border-emerald-300 bg-emerald-50' : banner === 'cancelled' ? 'border-amber-300 bg-amber-50' : 'border-red-300 bg-red-50'}`}>
-          <CardContent className="p-4 flex items-center gap-3">
-            {banner === 'success'
-              ? <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-              : <ShieldCheck className={`h-5 w-5 shrink-0 ${banner === 'cancelled' ? 'text-amber-600' : 'text-red-600'}`} />}
-            <p className="text-sm font-medium">
-              {/* t214: this banner is driven by the gateway callback's ?topup=
-                  param (only set after server-side validation), but a hand-typed
-                  URL can also render it — so the copy never asserts money moved;
-                  the balance card below always shows the real API number. */}
-              {banner === 'success' && 'Gateway reported success. Your balance below comes from the wallet API — the credit lands only if server-side verification passed.'}
-              {banner === 'cancelled' && 'Payment was cancelled. Nothing was charged.'}
-              {banner === 'failed' && 'Payment could not be verified. If money left your account, contact support with your TrxID.'}
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
-      <div className="grid md:grid-cols-2 gap-6">
-        <Card className="border-border/50 bg-card">
-          <CardContent className="p-5 space-y-3">
-            <p className="text-sm font-semibold">Choose payment method</p>
-            <div className="grid grid-cols-2 gap-3">
-              {TOPUP_METHODS.map(w => (
-                <button
-                  key={w.type}
-                  onClick={() => setMethod(w.type)}
-                  className={`p-4 rounded-xl border-2 text-left transition-all ${method === w.type ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/40'}`}
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="h-6 w-6 rounded-full" style={{ background: w.color }} />
-                    <span className="font-semibold text-sm">{w.label}</span>
-                  </div>
-                  <span className="text-[11px] text-muted-foreground">{w.hint}</span>
-                </button>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border/50 bg-card">
-          <CardContent className="p-5 space-y-4">
-            {!method ? (
-              <div className="text-center py-10 text-sm text-muted-foreground space-y-2">
-                <Smartphone className="h-8 w-8 mx-auto opacity-50" />
-                <p>Select a payment method to continue</p>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-2">
-                  <span className="h-6 w-6 rounded-full" style={{ background: methodMeta(method).color }} />
-                  <p className="font-semibold text-sm">Pay with {methodMeta(method).label}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label>Amount (৳)</Label>
-                  <Input type="number" min="10" placeholder="e.g. 500" value={amount} onChange={e => setAmount(e.target.value)} />
-                </div>
-                <p className="text-[11px] text-muted-foreground flex items-center gap-1">
-                  <ShieldCheck className="h-3 w-3" />
-                  You&apos;ll be redirected to the secure {method === 'bKash' ? 'bKash' : 'gateway'} checkout. Your wallet is credited only after the payment is verified server-side.
-                </p>
-                <Button className="w-full" disabled={submitting} onClick={submit}>
-                  {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-2 h-4 w-4" />} Continue to Payment
-                </Button>
-              </>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  )
-}
+// Funding is actioned only in the reviewed register, never from callback URL text.
+function TopUpPanel(){const {navigate}=useNavigationStore();return <Card><CardContent className="space-y-3 p-4"><p>আগে করা ট্রান্সফারের তথ্য জমা দিতে বা যাচাইয়ের অবস্থা দেখতে ব্যক্তিগত রেকর্ড খুলুন। A redirect or submitted report is not proof of wallet credit.</p><Button onClick={()=>navigate('add-money')}>অর্থ জমার রেকর্ড / Funding records</Button></CardContent></Card>}
 
 // ============ WITHDRAW ============
 function WithdrawPanel({ token, formatPrice, onDone }: { token: string | null; formatPrice: (n: number) => string; onDone: () => void }) {
