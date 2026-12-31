@@ -1,30 +1,23 @@
-import {selectedShippingAddress,shippingAddressError} from '@/lib/reviewed-shipping-address'
-import {revisionValid} from '@/lib/address-book-version'
+import { prepareDirectIntent } from './intent'
+import { selectedShippingAddress, shippingAddressError } from '@/lib/reviewed-shipping-address'
 import { acquireCheckoutKey, checkoutTransaction, isCheckoutBusy } from '@/lib/checkout-write'
 import { applyHistoricalPoolPrice, GroupPoolConflict } from '@/lib/group-pool-pricing'
 import { debitOrderWallet, WalletReviewError, WalletInsufficientError } from '@/lib/order-wallet-debit'
 import { holdEscrowInTx } from '@/lib/escrow'
-import { readPurchaseInputJson } from '@/lib/purchase-input-json'
-import { exactPurchaseQuantity, normalizeExactPurchaseInput, purchaseQuantityMessage } from '@/lib/purchase-quantity'
 import { CheckoutStockError, checkPurchaseBalance, reserveCheckoutStock } from '@/lib/checkout-stock'
-import {exactOrdinaryAmounts,ordinaryTotalRule} from '@/lib/ordinary-settlement'
+import { exactOrdinaryAmounts, ordinaryTotalRule } from '@/lib/ordinary-settlement'
 import { snapshotOrderFinancials } from '@/lib/order-financials'
 import { NextRequest, NextResponse } from 'next/server'
-import { z } from 'zod'
-import { createHash } from 'node:crypto'
-import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { notifyOrderMilestone } from '@/lib/notifications'
 import { resolveUnitPrice, PricingError } from '@/lib/wholesale-pricing'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 import { buildAddressSnapshot } from '@/lib/addresses'
-import { reviewedVariantIdentitySchema } from '@/lib/variant-identity-schema'
-import { normalizeReviewedVariantIdentity, assertReviewedVariantIdentity, VariantIdentityChangedError } from '@/lib/variant-identity-precondition'
-import { reviewedPurchaseBasisSchema } from '@/lib/purchase-basis-schema'
-import { normalizeReviewedPurchaseBasis, validReviewedPurchaseBasisDigits, assertReviewedPurchaseBasis, PurchaseBasisChangedError } from '@/lib/purchase-basis-precondition'
-import { assertReviewedOrdinaryUnitPrice, OrdinaryPriceChangedError, isReviewedOrdinaryUnitPrice, matchesReviewedOrdinaryPriceDigits } from '@/lib/ordinary-price-precondition'
-import { assertExpectedShippingQuote, ShippingQuoteChangedError, isExactExpectedShippingPrice, matchesExpectedShippingDigits } from '@/lib/shipping-quote-precondition'
+import { assertReviewedVariantIdentity, VariantIdentityChangedError } from '@/lib/variant-identity-precondition'
+import { assertReviewedPurchaseBasis, PurchaseBasisChangedError } from '@/lib/purchase-basis-precondition'
+import { assertReviewedOrdinaryUnitPrice, OrdinaryPriceChangedError } from '@/lib/ordinary-price-precondition'
+import { assertExpectedShippingQuote, ShippingQuoteChangedError } from '@/lib/shipping-quote-precondition'
 import { computeQuote, shipmentWeightKg, exactShippingGoodsSubtotal } from '@/lib/shipping'
 import { activePromotionFilter, resolveBestPromotionApplication, claimPromotionUsage } from '@/lib/promotions'
 import { PromotionUsageError } from '@/lib/promotions-errors'
@@ -48,41 +41,6 @@ import { PromotionUsageError } from '@/lib/promotions-errors'
  *   (/api/admin/orders/[id]/verify-payment).
  * - supplierId is taken from the product row, never from the client.
  */
-
-/* ─── Body schema: the client never sends prices — only what it wants to buy ─── */
-const createDirectSchema = z.object({
-  productId: z.string().min(1, 'productId is required'),
-  quantity: z.preprocess(normalizeExactPurchaseInput, z.coerce
-    .number()
-    .positive('Quantity must be greater than 0')
-    .max(10000, 'Quantity exceeds the per-line limit of 10000')),
-  expectedUnitPrice: z.number().refine(isReviewedOrdinaryUnitPrice,'Reviewed ordinary unit price must be a positive exact recorded amount.').optional(),
-  expectedPurchaseBasis: reviewedPurchaseBasisSchema.optional(),
-  expectedVariantIdentity: reviewedVariantIdentitySchema.optional(),
-  variantId: z.string().min(1).optional().nullable(),
-  // t190 SECURITY HARDENING: a wholesale order ships physical goods — an
-  // order without a real shipping address can never be fulfilled, so the
-  // address is REQUIRED (the address must also belong to the buyer —
-  // validated below). The buy-now page always sends it; direct API callers
-  // no longer get address-less orders through.
-  shippingAddressId: z.string().min(1, 'shippingAddressId is required'),
-  expectedShippingAddressRevision:z.string().refine(revisionValid,'Invalid reviewed delivery address revision.').optional(),
-  // t194 ZERO-PAYMENT HARDENING: buy-now can no longer silently default to a
-  // zero-money COD order. The buyer must explicitly pick HOW they pay —
-  //   wallet         → debited now, order lands 'paid' (402 if balance short)
-  //   bank_transfer  → pending payments row, verified via the manual leg
-  //   mobile_banking → pending payments row, verified via the manual leg
-  //   cod            → explicit pay-on-delivery choice, stays 'unpaid'
-  paymentMethod: z.enum(['wallet', 'bank_transfer', 'mobile_banking', 'cod'], {
-    message: 'paymentMethod is required — choose wallet, bank transfer, mobile banking or cash on delivery',
-  }),
-  // Task 95: the shipping method the buyer picked for this shipment. The
-  // client may supply its reviewed price only as a precondition. The server
-  // re-quotes the shipment and calculates the fee.
-  shippingMethodId: z.string().min(1).optional(),
-  expectedShippingPrice: z.number().refine(isExactExpectedShippingPrice,'Reviewed shipping price must be an exact nonnegative BDT amount.').optional(),
-  acceptSeparateShipping: z.boolean().optional(),
-})
 
 /** Task 95: thrown when the shipping choice cannot be honored — 400 for
  *  structurally wrong requests, 409 when the quoted book no longer covers
@@ -111,68 +69,10 @@ export async function POST(request: NextRequest) {
 
     // NOTE: unitPrice / supplierId / totalAmount are deliberately NOT read
     // from the body — the server derives all of them from the database.
-    const submitted = await readPurchaseInputJson(request).catch(() => null)
-    const body = submitted?.body
-    const parsed = createDirectSchema.safeParse(body)
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || 'Missing required fields: productId, quantity' },
-        { status: 400 }
-      )
-    }
-    if(parsed.data.expectedVariantIdentity){
-      if(!parsed.data.variantId)return NextResponse.json({error:'A reviewed option identity requires the exact selected variant.'},{status:400})
-      parsed.data.expectedVariantIdentity=normalizeReviewedVariantIdentity(parsed.data.expectedVariantIdentity)
-    }
-    if(parsed.data.expectedPurchaseBasis){
-      if(!validReviewedPurchaseBasisDigits(submitted?.expectedPurchaseBasisBundleSize,parsed.data.expectedPurchaseBasis)){
-        return NextResponse.json({error:'Reviewed purchase pack count must preserve the recorded decimal amount.'},{status:400})
-      }
-      parsed.data.expectedPurchaseBasis=normalizeReviewedPurchaseBasis(parsed.data.expectedPurchaseBasis)
-    }
-    const { productId, variantId, shippingAddressId, shippingMethodId, paymentMethod, acceptSeparateShipping, expectedShippingPrice, expectedUnitPrice, expectedPurchaseBasis, expectedVariantIdentity } = parsed.data
-    if(expectedUnitPrice!==undefined&&!matchesReviewedOrdinaryPriceDigits(submitted?.expectedUnitPrice,expectedUnitPrice)){
-      return NextResponse.json({error:'Reviewed ordinary unit price must preserve the recorded decimal amount.'},{status:400})
-    }
-    if(expectedShippingPrice!==undefined&&(!shippingMethodId||!matchesExpectedShippingDigits(submitted?.expectedShippingPrice,expectedShippingPrice))) {
-      return NextResponse.json({error:'A reviewed shipping price requires a selected method and an exact nonnegative BDT amount.'},{status:400})
-    }
-
-    // t196 ZERO-PAYMENT GATE: cash on delivery ships goods before any money
-    // arrives, so an UNVERIFIED account must never be able to place one.
-    // The verification flags come from the session row (validateSession
-    // select) — editing the request body cannot bypass this.
-    if (
-      paymentMethod === 'cod' &&
-      !authResult.user.isEmailVerified &&
-      !authResult.user.isPhoneVerified
-    ) {
-      return NextResponse.json(
-        {
-          error: 'Cash on Delivery requires a verified account — verify your email or phone in your profile first.',
-          code: 'COD_VERIFICATION_REQUIRED',
-        },
-        { status: 403 },
-      )
-    }
-
-    // Keep original digits: coercing '1.23000000000000001' to Number hides the excess.
-    const qty = exactPurchaseQuantity(submitted?.quantity)
-    const invalidQuantity = () => NextResponse.json({ error: purchaseQuantityMessage }, { status: 400 })
-
-    const checkoutKey = request.headers.get('Idempotency-Key')
-    if (checkoutKey && !/^[A-Za-z0-9_-]{16,100}$/.test(checkoutKey)) {
-      return NextResponse.json({error:'Invalid checkout retry key'},{status:400})
-    }
-    const checkoutRequestHash = checkoutKey ? createHash('sha256').update(JSON.stringify({endpoint:'create-direct',...parsed.data})).digest('hex') : null
-    const replay = async () => {
-      if (!checkoutKey) return null
-      const existing = await db.orders.findUnique({where:{buyerId_checkoutKey:{buyerId,checkoutKey}},select:{checkoutRequestHash:true,checkoutReceipt:true,checkoutExactQuantity:true}})
-      if (!existing) return null
-      if (existing.checkoutRequestHash!==checkoutRequestHash || !existing.checkoutReceipt) return NextResponse.json({error:'This checkout retry key belongs to a different order intent.'},{status:409})
-      if (qty === null && existing.checkoutExactQuantity === true) return invalidQuantity()
-      return NextResponse.json(JSON.parse(existing.checkoutReceipt),{status:200})
-    }
+    const prepared=await prepareDirectIntent(request,buyerId)
+    if(prepared instanceof Response)return prepared
+    const {checkoutKey,checkoutRequestHash,replay,invalidQuantity,qty}=prepared
+    const {productId,variantId,shippingAddressId,shippingMethodId,paymentMethod,acceptSeparateShipping,expectedShippingPrice,expectedUnitPrice,expectedPurchaseBasis,expectedVariantIdentity}=prepared.data
     const previous = await replay()
     if (previous) return previous
     if (qty === null) return invalidQuantity()
@@ -193,10 +93,25 @@ export async function POST(request: NextRequest) {
     try {
       const queuedReplay = await replay()
       if (queuedReplay) return queuedReplay
+      // COD eligibility applies only to a NEW order. A matching committed receipt is historical.
+      if (
+        paymentMethod === 'cod' &&
+        !authResult.user.isEmailVerified &&
+        !authResult.user.isPhoneVerified
+      ) {
+        return NextResponse.json(
+          {
+            error: 'Cash on Delivery requires a verified account — verify your email or phone in your profile first.',
+            code: 'COD_VERIFICATION_REQUIRED',
+          },
+          { status: 403 },
+        )
+      }
+
       // Atomic creation — order + sub-order + item + tracking + pricing +
       // stock decrement all resolve inside ONE transaction.
       const order = await checkoutTransaction(Boolean(checkoutKey), async (tx) => {
-        const address=await selectedShippingAddress(tx,buyerId,shippingAddressId,parsed.data.expectedShippingAddressRevision)
+        const address=await selectedShippingAddress(tx,buyerId,shippingAddressId,prepared.data.expectedShippingAddressRevision)
         const shippingAddressSnapshot=buildAddressSnapshot(address),shippingDistrict=address.district
         // Load the real product — the only source of truth for price & supplier
         const product = await tx.products.findUnique({ where: { id: productId } })
