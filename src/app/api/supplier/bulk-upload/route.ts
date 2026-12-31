@@ -7,6 +7,7 @@ import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { resolveSupplierProfile, SUPPLIER_PROFILE_REQUIRED } from '@/lib/supplier-scope'
+import { importEvidence, InvalidImportArchive, supplierImportPage } from '@/lib/supplier-import-archive'
 import { acquireSellerUpload } from '@/lib/seller-upload-intent'
 
 /**
@@ -85,26 +86,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
     }
 
-    const uploads = await db.sellerBulkUploads.findMany({
-      where: { supplierId: profile.id },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    })
-
-    return NextResponse.json({
-      success: true,
-      data: uploads.map((u) => ({
-        id: u.id,
-        fileName: u.fileName,
-        status: u.status,
-        totalRows: u.totalRows,
-        successCount: u.successCount,
-        failureCount: u.failureCount,
-        errors: u.errors ? JSON.parse(u.errors) : [],
-        createdAt: u.createdAt,
-      })),
-    })
+    const result = await db.$transaction(tx => supplierImportPage(tx,profile.id,request.nextUrl.searchParams))
+    return NextResponse.json(result, {headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
+    if (error instanceof InvalidImportArchive) return NextResponse.json({error:error.message},{status:400})
     console.error('Supplier bulk-upload GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
@@ -112,8 +97,9 @@ export async function GET(request: NextRequest) {
 
 type Recovery={supplierId:string;key:string;hash:string}
 function receipt(row:sellerBulkUploads,replayed:boolean){
-  if(row.status!=='completed'&&row.status!=='failed')return NextResponse.json({error:'This upload outcome is not confirmed. Review upload history and retry the same intent.'},{status:409})
-  const data={uploadId:row.id,totalRows:row.totalRows,createdCount:row.successCount,successCount:row.successCount,failureCount:row.failureCount,errors:row.errors?JSON.parse(row.errors):[],replayed}
+  const proof=importEvidence(row)
+  if(proof.outcome==='processing'||proof.outcome==='unconfirmed')return NextResponse.json({error:'This upload outcome is not confirmed. Review upload history and retry the same intent.'},{status:409})
+  const data={uploadId:row.id,totalRows:row.totalRows,createdCount:row.successCount,successCount:row.successCount,failureCount:row.failureCount,errors:proof.errors,detailComplete:proof.detailComplete,replayed}
   if(row.status==='failed')return NextResponse.json({error:'All rows failed validation — no products were created',data},{status:422})
   return NextResponse.json({success:true,data},{status:replayed?200:201})
 }
