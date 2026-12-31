@@ -1,4 +1,4 @@
-// Existing compact buyer order history reads original address, no guessed legacy terms. Disposable loopback only.
+// Genuine cart and direct wallet debits, their original currency, recovery and read-only evidence. Disposable loopback only.
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 const base=new URL(process.env.QA_BASE??'http://127.0.0.1:3147')
@@ -49,8 +49,54 @@ try{
   for(let i=0;i<2;i++){const accepted=await send(i);assert.equal(accepted.s,201,JSON.stringify(accepted.j));receipts.push(accepted.d)}
   const posted=await state();assert.equal(posted.wallet.balance,35.01);assert.equal(posted.hold,'pending');assert.equal(posted.orders,2);assert.equal(posted.stock,18);assert.equal(posted.cart,0);assert.equal(posted.ledger,2);assert.equal(posted.payments,2)
   assert.deepEqual((await db.walletTransactions.findMany({orderBy:{createdAt:'asc'},select:{balanceAfter:true}})).map(x=>x.balanceAfter),[45.02,35.01])
+  const records=await db.payments.findMany({where:{method:'wallet'},orderBy:{paidAt:'asc'}})
+  assert.equal(records.length,2)
+  const evidence=async(record,session=buyer)=>{
+    const data=await session('/api/orders/'+record.orderId)
+    assert.equal(data.s,200)
+    return data.d.payments.find(x=>x.id===record.id)?.walletDebitEvidence??null
+  }
+  const postings=[]
+  for(const record of records){
+    const debit=await db.walletTransactions.findFirstOrThrow({where:{relatedEntityId:record.orderId,type:'payment'}})
+    const proof={source:'wallet_ledger',walletTransactionId:debit.id,orderId:record.orderId,paymentId:record.id,amount:10.01,currency:'BDT',recordedAt:debit.createdAt.toISOString()}
+    assert.equal(debit.orderDebitCurrency,'BDT');assert.equal(debit.amount,-10.01);assert.equal(debit.walletId,w.id)
+    assert.equal(JSON.parse(record.gatewayResponse).currencyAtDebit,'BDT')
+    const unchanged=await state();assert.deepEqual(await evidence(record),proof);assert.deepEqual(await state(),unchanged)
+    assert.equal(await evidence(record,admin),null)
+    const participating=await seller('/api/orders/'+record.orderId);assert.equal(participating.s,200);assert.deepEqual(participating.d.payments,[])
+    assert.equal((await secondSeller('/api/orders/'+record.orderId)).s,403)
+    postings.push({debit,proof})
+  }
+  // Each case represents a different restored-history state on this test DB. Viewing must not change it.
+  const record=records[0],{debit,proof}=postings[0],gateway=JSON.parse(record.gatewayResponse)
+  const restoreTx=data=>db.walletTransactions.update({where:{id:debit.id},data})
+  const restorePay=data=>db.payments.update({where:{id:record.id},data})
+  async function unknown(){
+    const before=await state();assert.equal(await evidence(record),null);assert.deepEqual(await state(),before)
+  }
+  for(const response of [null,'{truncated',JSON.stringify({...gateway,currencyAtDebit:undefined}),JSON.stringify({...gateway,currencyAtDebit:'USD'}),JSON.stringify({...gateway,walletTransactionId:postings[1].debit.id})]){
+    await restorePay({gatewayResponse:response});await unknown()
+  }
+  await restorePay({gatewayResponse:record.gatewayResponse})
+  for(const [delta,undo] of [[{orderDebitCurrency:null},{orderDebitCurrency:'BDT'}],[{orderDebitCurrency:'USD'},{orderDebitCurrency:'BDT'}],[{amount:-10.02},{amount:-10.01}],[{amount:10.01},{amount:-10.01}],[{relatedEntityId:records[1].orderId},{relatedEntityId:record.orderId}],[{type:'refund'},{type:'payment'}]]){
+    await restoreTx(delta);await unknown();await restoreTx(undo)
+  }
+  const supplierUser=await db.supplierProfiles.findUniqueOrThrow({where:{id:p.supplierId},select:{userId:true}})
+  const otherWallet=await db.wallets.upsert({where:{userId:supplierUser.userId},create:{userId:supplierUser.userId,balance:0,currency:'BDT'},update:{}})
+  await restoreTx({walletId:otherWallet.id});await unknown();await restoreTx({walletId:w.id})
+  const extra=await db.walletTransactions.create({data:{walletId:w.id,type:'payment',relatedEntityId:record.orderId,orderDebitCurrency:'BDT',amount:-10.01,balanceAfter:debit.balanceAfter}})
+  await unknown();await db.walletTransactions.delete({where:{id:extra.id}})
+  const second=await db.payments.create({data:{orderId:record.orderId,method:'wallet',amount:10.01,status:'pending'}})
+  await unknown();await db.payments.delete({where:{id:second.id}})
+  await restorePay({status:'pending'});await unknown();await restorePay({status:'success'})
+  // Even equal sub-poisha numbers are not an exact settled BDT amount.
+  await restoreTx({amount:-10.011});await restorePay({amount:10.011});await unknown()
+  await restoreTx({amount:-10.01});await restorePay({amount:10.01});assert.deepEqual(await evidence(record),proof)
+  console.log('PASS buyer-only exact wallet debit on both real checkout paths; no proof from absent/malformed history, wrong currency, amount, owner, order or debit, duplicate entries, unconfirmed payment or material sub-poisha.')
   await db.wallets.update({where:{id:w.id},data:{currency:'USD'}})
   const after=await state();for(let i=0;i<2;i++){const replay=await send(i);assert.equal(replay.s,200,JSON.stringify(replay.j));assert.deepEqual(replay.d,receipts[i])};assert.deepEqual(await state(),after)
+  for(let i=0;i<2;i++)assert.deepEqual(await evidence(records[i]),postings[i].proof)
   console.log('PASS actual selected cart and direct Buy Now rejected foreign/unknown wallet in full, with no ledger, escrow, order, payment, stock or cart change. BDT checkouts preserved the pending 35.01 hold and exact two 10.01 debits; historical same-key receipts remained unchanged after wallet denomination changed.')
  }
 }finally{await db.$disconnect()}

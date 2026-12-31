@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import { useWebLocale } from '@/lib/web-locale'
+import { useAuthStore } from '@/store/auth-store'
 import {
   Check, Truck, Package, AlertCircle, ShoppingBag
 } from 'lucide-react'
@@ -41,15 +42,22 @@ interface ApiOrder {
   totalAmount: number
   paymentStatus: string
   placedAt: string
+  payments?: {id:string;method:string;amount:number;walletDebitEvidence?:{source:string;orderId:string;paymentId:string;walletTransactionId:string;amount:number;currency:string;recordedAt:string}|null}[]
   subOrders: ApiSubOrder[]
 }
 
 export function OrderConfirmationPage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, pageParams: storeParams } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
-  const pageParams = _pageParams || storeParams || {}
-  const orderId = pageParams.orderId || pageParams.id || ''
-
+  const stored=useNavigationStore(s=>s.pageParams)
+  const owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null)
+  const params=_pageParams||stored||{}
+  const id=params.orderId||params.id||''
+  return <Confirmed key={JSON.stringify([owner,id])} orderId={id}/>
+}
+function Confirmed({orderId}:{orderId:string}){
+  const {navigate}=useNavigationStore(),{language}=useWebLocale()
+  const w=(en:string,bn:string)=>language==='bn'?bn:en
+  const bdt=new Intl.NumberFormat(language==='bn'?'bn-BD':'en-BD',{style:'currency',currency:'BDT',minimumFractionDigits:2,maximumFractionDigits:2})
+  const formatPrice=(n:number)=>bdt.format(n)
   const [order, setOrder] = useState<ApiOrder | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -62,9 +70,9 @@ export function OrderConfirmationPage({ pageParams: _pageParams }: { pageParams?
     setLoading(true)
     setError('')
     try {
-      const res = await fetch(`/api/orders/${orderId}`, { credentials: 'include' })
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, { credentials: 'include', cache:'no-store' })
       const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
+      if (!res.ok || !json?.success || json.data?.id!==orderId) {
         setError(json?.error || `Could not load the order (HTTP ${res.status})`)
         setOrder(null)
         return
@@ -150,7 +158,13 @@ export function OrderConfirmationPage({ pageParams: _pageParams }: { pageParams?
   const subtotal = subOrders.reduce((sum, so) => sum + (so.subtotal || 0), 0)
   const shipping = subOrders.reduce((sum, so) => sum + (so.shippingCost || 0), 0)
   const paymentStatus = (order.paymentStatus || '').toUpperCase()
-  const isPaid = paymentStatus === 'paid'
+  const isPaid=paymentStatus==='PAID'
+  const payments=order.payments??[]
+  const matched=payments.flatMap(p=>{
+    const d=p.walletDebitEvidence
+    return p.method==='wallet'&&d?.source==='wallet_ledger'&&d.orderId===order.id&&d.paymentId===p.id&&d.amount===p.amount&&d.currency==='BDT'&&d.walletTransactionId?[d]:[]
+  })
+  const hasWallet=payments.some(p=>p.method==='wallet')
   const realEstDeliveries = subOrders
     .map((so) => so.estimatedDelivery)
     .filter((d): d is string => typeof d === 'string' && d.length > 0)
@@ -176,10 +190,10 @@ export function OrderConfirmationPage({ pageParams: _pageParams }: { pageParams?
           </div>
 
           <div>
-            <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">Order Received</h1>
+            <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-neutral-100 tracking-tight">{w('Order recorded','অর্ডার নথিভুক্ত হয়েছে')}</h1>
             <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-xs mx-auto mt-1.5 leading-relaxed">
-              Order <span className="font-bold text-slate-700 dark:text-neutral-300">#{order.orderNumber}</span> was created
-              and sent to the supplier{allItems.length > 0 ? ` with ${allItems.length} item${allItems.length === 1 ? '' : 's'}` : ''}.
+              {w('Order reference: ','অর্ডার রেফারেন্স: ')}<span className="font-bold text-slate-700 dark:text-neutral-300">#{order.orderNumber}</span>
+
             </p>
           </div>
         </div>
@@ -205,13 +219,14 @@ export function OrderConfirmationPage({ pageParams: _pageParams }: { pageParams?
             <Package className="h-4 w-4 text-slate-600 dark:text-neutral-400 dark:text-neutral-500 shrink-0" />
             <div>
               <span className="text-xs font-bold text-slate-900 dark:text-neutral-100 block">
-                Payment status: <span className={isPaid ? 'text-emerald-600 uppercase' : 'text-amber-600 uppercase'}>{paymentStatus || 'UNKNOWN'}</span>
+                {w('Recorded payment status: ','নথিভুক্ত পেমেন্ট অবস্থা: ')}<span className={isPaid ? 'text-emerald-600 uppercase' : 'text-amber-600 uppercase'}>{paymentStatus || 'UNKNOWN'}</span>
               </span>
               <p className="text-[11px] text-slate-500 dark:text-neutral-400 dark:text-neutral-500 mt-0.5">
-                {isPaid
-                  ? 'Your payment has been verified.'
-                  : 'This order is not confirmed until payment is verified. Use the payment instructions on the order to pay.'}
+                {matched.length ? w('The original wallet debit is recorded below. It is not a bank transfer or proof of current net payment after refunds.','মূল ওয়ালেট কর্তনের নথি নিচে দেওয়া আছে। এটি ব্যাংক লেনদেন বা ফেরতের পর নিট পরিশোধের প্রমাণ নয়।')
+                  : hasWallet ? w('No matching original wallet debit can be confirmed from the saved records. Do not pay again based on this page.','সংরক্ষিত নথি থেকে মূল ওয়ালেট কর্তন নিশ্চিত করা যাচ্ছে না। এই পাতার ভিত্তিতে আবার পরিশোধ করবেন না।')
+                  : w('This is the order’s recorded payment status, not independent proof of a transfer. Check the payment record before taking action.','এটি অর্ডারের নথিভুক্ত পেমেন্ট অবস্থা, টাকা স্থানান্তরের আলাদা প্রমাণ নয়। পদক্ষেপের আগে পেমেন্টের নথি দেখুন।')}
               </p>
+              {matched.map(d=><p key={d.paymentId} className="mt-2 break-all text-xs font-semibold">{w('Original wallet debit: ','মূল ওয়ালেট কর্তন: ')}{formatPrice(d.amount)} · {d.walletTransactionId}</p>)}
             </div>
           </div>
 

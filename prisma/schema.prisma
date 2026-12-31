@@ -1730,12 +1730,15 @@ model walletTransactions {
   type            String
   amount          Float
   balanceAfter    Float
+  // Historical denomination recorded at the order debit, never inferred/backfilled from a mutable wallet.
+  orderDebitCurrency String?
   description     String?
   relatedEntityId String?
   createdAt       DateTime @default(now())
 
   wallet wallets @relation(fields: [walletId], references: [id], onDelete: Cascade)
 
+  @@index([relatedEntityId, type])
   @@index([walletId])
   @@index([type])
   @@index([createdAt])

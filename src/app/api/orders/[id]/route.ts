@@ -1,3 +1,4 @@
+import { readBuyerWalletDebitEvidence } from '@/lib/buyer-wallet-debit-evidence'
 import { originalPickingIdentity, recordedOrderPickingIndex } from '@/lib/order-picking-identity'
 import { recordedOrderPurchaseBases, purchaseBasisForOrderItem } from '@/lib/order-restoration-basis'
 import { readNegotiatedOrderSource } from '@/lib/rfq-order-provenance'
@@ -41,7 +42,10 @@ export async function GET(
       return NextResponse.json({ error: auth.error || 'Authentication required' }, { status: 401 })
     }
 
-    const order = await db.orders.findUnique({
+    const actor=auth.user
+    // Read the displayed payment and its matched debit from one committed snapshot.
+    const {order,debitEvidence}=await db.$transaction(async tx=>{
+      const order = await tx.orders.findUnique({
       where: { id },
       include: {
         shippingAddress: true,
@@ -62,7 +66,11 @@ export async function GET(
         },
         payments: { orderBy: { paidAt: 'desc' } },
       },
-    }) as OrderWithIncludes | null
+      }) as OrderWithIncludes | null
+      const debitEvidence=order && actor.userType==='buyer' && actor.id===order.buyerId
+        ? await readBuyerWalletDebitEvidence(tx,order.id,order.buyerId,order.payments) : null
+      return {order,debitEvidence}
+    })
 
     if (!order) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
@@ -155,6 +163,7 @@ export async function GET(
         amount: p.amount,
         status: p.status,
         transactionId: p.transactionId,
+        walletDebitEvidence: debitEvidence?.get(p.id) ?? null,
         paidAt: p.paidAt?.toISOString() || null,
       })),
       subOrders: visible.map(so => {
@@ -206,7 +215,7 @@ export async function GET(
       }),
     }
 
-    return NextResponse.json({ success: true, data })
+    return NextResponse.json({ success: true, data }, {headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Order detail error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

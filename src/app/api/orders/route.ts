@@ -558,7 +558,7 @@ export async function POST(request: NextRequest) {
         // carrying the real balance; the conditional updateMany makes an
         // overspend race impossible (balance >= total is re-checked AT the
         // write, not at the read).
-        let walletLeg: { walletId: string; balanceAfter: number } | null = null
+        let walletLeg: Awaited<ReturnType<typeof debitOrderWallet>> | null = null
         if (orderTotal <= 0) throw new WalletInsufficientError(0)
         if (wantsWallet) walletLeg = await debitOrderWallet(tx,buyerId,orderTotal)
 
@@ -595,6 +595,7 @@ export async function POST(request: NextRequest) {
             data: {
               walletId: walletLeg.walletId,
               type: 'payment',
+              orderDebitCurrency: walletLeg.currency,
               amount: -orderTotal,
               balanceAfter: walletLeg.balanceAfter,
               description: `Order ${orderNumber} paid from wallet balance`,
@@ -611,6 +612,7 @@ export async function POST(request: NextRequest) {
               gatewayResponse: JSON.stringify({
                 walletTransactionId: walletTx.id,
                 paidFrom: 'wallet_balance',
+                currencyAtDebit: walletLeg.currency,
                 balanceAfter: walletLeg.balanceAfter,
               }),
               paidAt: new Date(),

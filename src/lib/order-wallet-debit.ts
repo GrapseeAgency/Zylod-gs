@@ -31,5 +31,5 @@ export async function debitOrderWallet(tx:Prisma.TransactionClient,userId:string
   const balanceAfter=(balance-due)/100
   const posted=await tx.wallets.updateMany({where:{id:wallet.id,userId,currency:'BDT',balance:wallet.balance},data:{balance:balanceAfter}})
   if(posted.count!==1)throw new WalletReviewError('wallet_balance_changed','The wallet changed. Refresh and review your payment choice.')
-  return {walletId:wallet.id,balanceAfter}
+  return {walletId:wallet.id,balanceAfter,currency:wallet.currency}
 }
