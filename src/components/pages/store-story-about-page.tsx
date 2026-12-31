@@ -15,7 +15,7 @@ import {
   ArrowLeft, Building2, Factory, Users, Globe2, Award,
   ShieldCheck, Save, Check, Plus, Trash2, Camera
 } from 'lucide-react'
-import StorefrontCertifications, { StorefrontCertRollup } from '@/components/supplier/storefront-certifications'
+import StorefrontCertifications from '@/components/supplier/storefront-certifications'
 
 interface CompanyStoryData {
   companyName: string
@@ -58,10 +58,8 @@ function StoryEditor(){
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [savedSuccess, setSavedSuccess] = useState(false)
-  // Task 96: what the REAL certification rail serves on this supplier's
-  // storefront — shown in the editor so the supplier sees exactly what a
-  // buyer sees (server-computed statuses, expired rows badged).
-  const [liveCertRollup, setLiveCertRollup] = useState<StorefrontCertRollup | null>(null)
+  // The public filings API is keyed by supplier profile, not by login account.
+  const [supplierId, setSupplierId] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [sessionExpired, setSessionExpired] = useState(false)
@@ -72,8 +70,9 @@ function StoryEditor(){
     async function loadStory() {
       try {
         setLoading(true)
+        setSupplierId(null)
         setLoadError(null);setOriginal(null);setChangedElsewhere(false);setSaveError(null)
-        const res = await fetch('/api/supplier/storefront')
+        const res = await fetch('/api/supplier/storefront', { cache: 'no-store' })
         if(!active)return
         if (res.status === 401 || res.status === 403) {
           setSessionExpired(true)
@@ -83,16 +82,20 @@ function StoryEditor(){
           setLoadError('Could not load your company story. Please try again later.');return
         }
         const data = await res.json()
-        if (data.success && data.data) {
+        if (!active) return
+        if (data.success && typeof data.data?.id === 'string' && data.data.id.trim()) {
           const supplier = data.data
           if(!active)return
           const original=sectionObject(supplier.storeCustomization?.customSections)
           const story=readStoreStory(supplier.storeCustomization?.customSections)
           if(!original||!story){setLoadError('Stored company profile could not be read. No change was made.');return}
           setOriginal(original);setFormData({...story,companyName:supplier.companyName||''})
-          setLiveCertRollup(supplier.certificationRollup ?? null)
+          setSupplierId(supplier.id)
+        } else {
+          setLoadError('Could not identify your storefront. Please retry loading your profile.')
         }
       } catch (err) {
+        if (!active) return
         console.error('Failed to load story:', err)
         setLoadError('Could not load your company story. Please try again later.')
       } finally {
@@ -378,17 +381,11 @@ function StoryEditor(){
               ))}
             </div>
 
-            {/* Task 96: the SERVER-VERIFIED side of the trust story. These are
-                NOT the free-text badges above — they are documents the
-                supplier filed per product through the guarded rail, exactly
-                as buyers see them on the public storefront. */}
-            <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800">
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-medium mb-3 flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
-                Verified product certifications — live on your public storefront
-              </p>
-              <StorefrontCertifications rollup={liveCertRollup} />
-            </div>
+            {supplierId && (
+              <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800">
+                <StorefrontCertifications key={supplierId} supplierId={supplierId} />
+              </div>
+            )}
           </CardContent>
         </Card>
 

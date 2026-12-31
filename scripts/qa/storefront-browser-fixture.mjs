@@ -26,6 +26,10 @@ try{
   const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email'}})
   const second=await db.users.create({data:{userType:'supplier',authProvider:'email'}})
   const secondProfile=await db.supplierProfiles.create({data:{userId:second.id,companyName:'Synthetic Sylhet Jute',nidNumber:'fixture',nidFrontImageUrl:'fixture',nidBackImageUrl:'fixture',tradeLicenseNumber:'fixture',tradeLicenseImageUrl:'fixture',tinNumber:'fixture',bankAccountName:'fixture',bankAccountNumber:'fixture',bankName:'fixture',branch:'fixture'}})
+  if(process.env.ZYLOD_STORY_FILINGS==='1'){
+   await db.productCertifications.createMany({data:[{productId:rows[0].id,certName:'Fixture cotton filing'},{productId:'storefront-fixture-031',certName:'Unpublished fixture filing'}].map(row=>({...row,issuedBy:'Fixture mill',issuedAt:new Date('2026-01-10T00:00:00Z')}))})
+   fixture.storyFilings=true
+  }
   Object.assign(fixture,{buyer:{id:buyer.id,token:await createSession(buyer.id)},sellers:[{id:sp.id,name:sp.companyName,token:await createSession(seller.id)},{id:secondProfile.id,name:secondProfile.companyName,token:await createSession(second.id)}]})
  }
  writeFileSync(dir+'/fixture.json',JSON.stringify(fixture),{mode:0o600})
