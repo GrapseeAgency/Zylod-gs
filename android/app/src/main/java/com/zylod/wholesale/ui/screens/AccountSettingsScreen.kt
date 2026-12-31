@@ -51,5 +51,5 @@ fun AccountSettingsScreen(
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
-    SharedAccountSettingsScreen(onBack = onBack, openPage = openPage)
+    com.zylod.wholesale.ui.profile.OwnerAccountScreen(onBack,openPage,query)
 }

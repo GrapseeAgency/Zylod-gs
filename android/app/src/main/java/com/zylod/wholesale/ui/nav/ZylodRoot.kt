@@ -225,7 +225,7 @@ fun ZylodRoot() {
     val showBottomBar = route !in FULLSCREEN_ROUTES && !(route?.startsWith("native/")==true && webPageId in setOf(
         "onboarding-guide", "product-quick-view",
         // ZIP 074/077 fixed action footers are not combined with the Home tab bar.
-        "order-feedback", "delivery-confirmation", "warehouse-locator", "shipping-policies", "pickup-point", "pickup-points", "pickup-point-selection", "import-export-tracker", "customs-clearance", "freight-tracking",
+        "order-feedback", "delivery-confirmation", "warehouse-locator", "shipping-policies", "my-profile", "account-settings", "pickup-point", "pickup-points", "pickup-point-selection", "import-export-tracker", "customs-clearance", "freight-tracking",
         "shipping-address", "delivery-method", "add-address", "edit-address",
         // 027, 029 and 030 have their own fixed, product-scoped action instead of the Home tabs.
         "all-reviews", "product-reviews-list", "write-review", "rate-products", "upload-review-photos",

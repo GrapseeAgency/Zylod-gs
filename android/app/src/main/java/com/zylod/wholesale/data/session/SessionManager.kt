@@ -63,6 +63,7 @@ object SessionManager {
      *  through the WebView bridge never passes here — the bridge writes the
      *  raw pref, the old pairing stamp stays, and userJson() hides the stale
      *  profile until ProfileHydrator re-hydrates against the new token. */
+    @Synchronized
     fun setToken(token: String) {
         runCatching {
             val prefs = ZylodApp.instance.securePrefs
@@ -85,6 +86,7 @@ object SessionManager {
 
     /** Full session write after login / registration / OTP login / 2FA login.
      *  t206 B2: writes the profile↔token pairing stamp atomically with both. */
+    @Synchronized
     fun setSession(token: String, userJson: String?) {
         runCatching {
             val editor = ZylodApp.instance.securePrefs.edit()
@@ -97,6 +99,7 @@ object SessionManager {
 
     /** Updates only the cached profile (post-login /profile/me hydration).
      *  t206 B2: re-stamps the pairing to the current token. */
+    @Synchronized
     fun setUserJson(userJson: String?) {
         runCatching {
             val editor = ZylodApp.instance.securePrefs.edit()
@@ -116,6 +119,15 @@ object SessionManager {
      *  include fetches (max-age 7 days server-side), so a native sign-out that
      *  left it in place kept the PREVIOUS user logged in on checkout/receipt
      *  pages the shell renders. Same store the debug receiver bridges into. */
+    /** Only clear the login that was reviewed, even if another account logged in while a
+     * network reply or device prompt was outstanding. All token writers use this same monitor. */
+    @Synchronized fun clearIfCurrent(reviewed:String):Boolean{
+        if(reviewed.isBlank()||token()!=reviewed)return false
+        clear()
+        return token()==null
+    }
+
+    @Synchronized
     fun clear() {
         runCatching {
             ZylodApp.instance.securePrefs.edit()

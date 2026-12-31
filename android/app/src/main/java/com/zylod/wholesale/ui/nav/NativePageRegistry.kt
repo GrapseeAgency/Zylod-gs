@@ -526,7 +526,7 @@ object NativePageRegistry {
         "my-orders" to entry(MyOrdersPageMeta, tabLike = true) { onBack, openPage, _ -> com.zylod.wholesale.ui.orders.OrdersScreen(onBack = onBack, openPage = openPage, openAuth = { openPage("login", "") }) },
         // t292: my-profile joins the typed profile row — the web's my-profile
         // page IS the profile page; the curated stub rendered bullets instead.
-        "my-profile" to entry(MyProfilePageMeta) { onBack, openPage, _ -> com.zylod.wholesale.ui.profile.ProfileScreen(onBack = onBack, openPage = openPage) },
+        "my-profile" to entry(MyProfilePageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.profile.ProfileScreen(onBack = onBack, openPage = openPage, query = query) },
         "my-queries" to entry(MyQueriesPageMeta) { onBack, openPage, query -> MyQueriesScreen(onBack = onBack, openPage = openPage, query = query) },
         "my-samples" to entry(MySamplesPageMeta) { onBack, openPage, query -> MySamplesScreen(onBack = onBack, openPage = openPage, query = query) },
         "my-wallet" to entry(MyWalletPageMeta) { onBack, openPage, query -> MyWalletScreen(onBack = onBack, openPage = openPage, query = query) },
