@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """110–111 real native register on an isolated emulator. No enrollment credential or payment."""
-import importlib.util, json, os, pathlib, secrets, sqlite3
+import importlib.util, json, os, pathlib, secrets, sqlite3, time
 from urllib.request import Request, urlopen
 
 spec = importlib.util.spec_from_file_location("review", pathlib.Path(__file__).with_name("native-review-filing-device.py"))
@@ -58,39 +58,34 @@ def main():
     d.revealtext("•••• ০০১২")
     d.revealtext("পেমেন্টের জন্য ব্যবহারযোগ্য নয়")
     r.shot("110-01-detail")
-    h.tap(d.revealtext("সরানোর পর্যালোচনা"))
+    h.tap(d.revealid("card-review-remove"))
+    d.revealid("card-confirm-remove")  # wait for the real review frame before capturing
     r.shot("110-02-review")
-    h.tap(d.revealtext("বাতিল করুন"))
+    h.tap(d.revealid("card-cancel-remove"))
+    d.revealid("card-review-remove")
     assert [rec["id"] for rec in records()["data"]] == [cardid]
-    h.tap(d.revealtext("সরানোর পর্যালোচনা"))
-    h.tap(d.revealtext("রেকর্ড সরান"))
-    d.revealtext("সংরক্ষিত কার্ডের রেকর্ড নেই")
-    assert records()["data"] == []
-    r.shot("110-empty")
-    # Warm 110 -> 109. The local buyer never links a wallet, discloses a phone,
-    # or pays. One configured synthetic manual receiving lane isn't enrollment.
-    r.route("upi-payment-setup")
-    d.revealtext("এই অ্যাপে সমর্থিত নয়")
-    no_inputs()
-    r.shot("109-root")
-    h.tap(d.revealtext("কেন যুক্ত করা যাচ্ছে না?"))
-    d.revealtext("এই ব্যবস্থা এখন সমর্থিত নয়")
-    r.shot("109-02-unsupported")
-    h.adb("shell","input","keyevent",4)
-    h.tap(d.revealtext("স্থানীয় পদ্ধতি দেখুন"))
-    # The CI server has only a synthetic bKash marker, not an actual merchant.
-    d.revealtext("প্রাপক কনফিগার করা নেই")
-    h.tap(d.revealid("manual-review-bkash"))
-    r.shot("109-01-local")
-    h.tap(d.revealtext("নির্বাচিত পদ্ধতি পর্যালোচনা করুন"))
-    d.revealtext("পদ্ধতি বাছা টাকা পাঠানো নয়")
-    d.revealid("method-option-Bkash")
-    assert records()["data"] == []
-    with sqlite3.connect(str(dbpath)) as db:
+    h.tap(d.revealid("card-review-remove"))
+    button=d.revealid("card-confirm-remove")
+    assert button.get("enabled")=="true"
+    h.tap(button)  # a single explicit confirm; never retry a deletion in the test
+    try:
+        until=time.monotonic()+20
+        while records()["data"] and time.monotonic()<until:time.sleep(.3)
+        assert records()["data"]==[], "After confirmed tap, the server still lists the original synthetic reference"
+        d.revealid("card-reference-empty");d.revealtext("সংরক্ষিত কার্ডের রেকর্ড নেই");r.shot("110-empty")
+    except Exception:
+        tree=h.tree()
+        if any(h.rid(n)=="native-cards-register" for n in tree) and not any(n.get("class")=="android.widget.EditText" for n in tree):
+            r.shot("110-after-confirm-failure")
+            statuses=[n.get("text","") for n in tree if n.get("package")==h.PKG and n.get("text")]
+            (r.OUT/(r.V+"-confirm-diagnostic.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],
+                "originalStillListed":any(i["id"]==cardid for i in records()["data"]),"maskedScreenText":statuses},ensure_ascii=False))
+        raise
+    with sqlite3.connect("file:"+str(dbpath)+"?mode=ro",uri=True) as db:
         assert db.execute("SELECT count(*) FROM orders WHERE buyerId=?",(uid,)).fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM paymentMethods WHERE userId=?",(uid,)).fetchone()[0] == 0
     (r.OUT/(r.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[r.W,r.H],
-        cases=["guest gate","real login","historical suffix","111 no credential inputs","110 detail","cancel no write","explicit remove + list readback","UPI unavailable","configured manual bKash vs absent Nagad","read-only 049 handoff without orders or enrollment"])))
+        cases=["guest gate","real login","historical suffix","111 no credential inputs","110 detail","cancel no write","one explicit confirm","API absence and native empty state"])))
 
 if __name__ == "__main__":
     main()

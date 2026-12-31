@@ -78,7 +78,7 @@ fun CardsScreen(pageId: String, onBack: (() -> Unit)?, openPage: (String, String
                         Text(l.t("সংরক্ষিত কার্ডসমূহ","Saved card references"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         StatementNotice(l.t("এগুলো আগের নথি, পেমেন্টের মাধ্যম নয়।","These are historical references, not payment instruments."))
                     }
-                    if (state.rows.isEmpty()) item { StatementNotice(l.t("সংরক্ষিত কার্ডের রেকর্ড নেই।","No saved card references.")) }
+                    if (state.rows.isEmpty()) item { Box(Modifier.testTag("card-reference-empty")){StatementNotice(l.t("সংরক্ষিত কার্ডের রেকর্ড নেই।","No saved card references."))} }
                     items(state.rows,key={ it.id!! }) { row ->
                         OutlinedCard(onClick = { detail = row.id }, modifier = Modifier.fillMaxWidth().heightIn(min=56.dp).testTag("card-reference-"+row.id)) {
                             Column(Modifier.padding(14.dp)) {
@@ -100,7 +100,7 @@ fun CardsScreen(pageId: String, onBack: (() -> Unit)?, openPage: (String, String
                         }
                         StatementFact(l.t("অবস্থা","Status"),l.t("পেমেন্টের জন্য ব্যবহারযোগ্য নয়","Not usable for checkout"))
                     } }
-                    item { OutlinedButton(onClick = { review = selected },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(l.t("সরানোর পর্যালোচনা","Review removal")) } }
+                    item { OutlinedButton(onClick = { review = selected },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("card-review-remove")) { Text(l.t("সরানোর পর্যালোচনা","Review removal")) } }
                 }
                 else -> {
                     item { Text(l.t("কার্ড সরানোর পর্যালোচনা","Review card removal"), style=MaterialTheme.typography.titleLarge) }
@@ -109,9 +109,9 @@ fun CardsScreen(pageId: String, onBack: (() -> Unit)?, openPage: (String, String
                         StatementFact(l.t("পেমেন্টের ওপর প্রভাব","Effect on payments"),l.t("কোনো পেমেন্ট বদলাবে না","No payments will change"))
                     } }
                     item { StatementNotice(l.t("শুধু এই সংরক্ষিত রেকর্ডটি সরানো হবে। ব্যাংকের কার্ড বন্ধ হবে না।","Only this saved reference will be removed. The bank card will not be cancelled.")) }
-                    item { Button(onClick={review?.let(vm::remove);review=null},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),
+                    item { Button(onClick={review?.let(vm::remove);review=null},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("card-confirm-remove"),
                         colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error)) { Text(l.t("রেকর্ড সরান","Remove reference")) } }
-                    item { OutlinedButton(onClick={review=null},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(l.t("বাতিল করুন","Cancel")) } }
+                    item { OutlinedButton(onClick={review=null},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("card-cancel-remove")) { Text(l.t("বাতিল করুন","Cancel")) } }
                 }
             }
         }
