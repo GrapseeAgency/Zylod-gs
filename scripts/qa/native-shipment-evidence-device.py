@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Selected real native 075/076/078/079, fresh isolated fixture only."""
+import importlib.util,json,os,pathlib,secrets,sqlite3,subprocess
+sp=importlib.util.spec_from_file_location("review",pathlib.Path(__file__).with_name("native-review-filing-device.py"))
+r=importlib.util.module_from_spec(sp);sp.loader.exec_module(r);h,d=r.h,r.d
+r.OUT=pathlib.Path("shipment-read-evidence")
+def main():
+    assert os.environ["DATABASE_URL"]=="file:../db/native-discovery.db" and os.environ["ZYLOD_QA_DISPOSABLE_DB"]=="1" and not os.environ.get("OSRM_BASE_URL")
+    assert h.adb("shell","getprop","ro.kernel.qemu").strip()==b"1"
+    r.OUT.mkdir(exist_ok=True)
+    em="shipproof-"+secrets.token_hex(6)+"@example.invalid";pw="Local72"+secrets.token_hex(7)
+    assert r.post("/api/auth/register",dict(email=em,password=pw,fullName="Synthetic buyer",userType="buyer",authProvider="email"))["success"]
+    x=json.loads(subprocess.check_output(["node","scripts/qa/native-shipment-emulator-seed.mjs",em]))
+    def snap(name):r.shot(name)
+    def route(page,leg=None):
+        if not any(h.rid(n)=="zylod-home" for n in h.tree()):
+            h.tap(h.by_id("tab-home"));h.by_id("zylod-home")
+        r.route(page,{"orderId":x["order"]}|({"subOrderId":leg} if leg else {}))
+    h.adb("shell","am","start","-W","-n",h.ACTIVITY);d.consume_welcome();h.by_id("zylod-home")
+    r.route("login");h.by_id("login-identity");h.tap(h.by_text("অন্য বিকল্প ও সহায়তা"));h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"))
+    r.textin("login-identity",em);r.textin("login-password",pw);h.tap(h.by_id("auth-primary-action"));h.by_id("zylod-home")
+    route("shipping-tracker");d.revealtext("চালান বেছে নিন");h.tap(d.revealid("shipment-choose-"+x["active"]))
+    d.revealid("shipment-position-fresh");h.tap(d.revealid("shipment-map"));d.revealtext("২৩.৮১২৩");snap("075-01-real-selected-position")
+    h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-timeline"));d.revealtext("QA packed cartons");snap("075-selected-recorded-event")
+    route("shipping-tracker",x["delivered"]);d.revealid("shipment-position-inactive");snap("075-02-no-carrier-map")
+    route("delivery-proof",x["delivered"]);h.tap(d.revealid("shipment-view-proof"));d.revealtext("প্রাপকের স্বাক্ষর");snap("078-01-buyer-record-not-signature")
+    h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-proof-upload"));d.revealtext("কোনো ছবি");snap("078-02-no-unapproved-image")
+    route("missed-delivery",x["active"]);h.tap(d.revealid("shipment-attempt"));d.revealtext("মিসের কারণ");snap("079-01-no-invented-attempt")
+    h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-redelivery"));d.revealtext("সম্পূর্ণ অর্ডার");snap("079-02-no-fake-slot")
+    route("delivery-chat",x["active"]);h.tap(d.revealid("shipment-attachment"));d.revealtext("কোনো ক্যামেরা");snap("076-01-no-private-upload")
+    h.adb("shell","input","keyevent",4);h.tap(d.revealid("shipment-room"));d.revealtext(x["active"]);snap("076-02-scoped-chat-availability")
+    path=pathlib.Path("db/native-discovery.db").resolve(strict=True)
+    with sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)as db:
+        assert db.execute("select count(*) from orders where buyerId=?",(x["buyer"],)).fetchone()==(1,)
+        assert db.execute("select count(*) from payments where orderId=?",(x["order"],)).fetchone()==(0,)
+        assert db.execute("select count(*) from orderTracking where subOrderId=?",(x["active"],)).fetchone()==(2,)
+        assert db.execute("select count(*) from orderReschedules where orderId=?",(x["order"],)).fetchone()==(0,)
+    (r.OUT/(r.V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"steps":["same three identifiers throughout","fresh/absent selected position","actual event","receipt distinct from signature/photo","no fake missed reason or slot","private chat availability only"]}))
+if __name__=="__main__":
+    try:main()
+    except Exception:
+        try:r.shot("failure");h.tree();(r.OUT/(r.V+"-failure.xml")).write_bytes(h.adb("exec-out","cat","/sdcard/zylod-design-ui.xml"))
+        except Exception:pass
+        raise

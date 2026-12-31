@@ -406,6 +406,11 @@ private fun OrderDetailStatusCard(
             }
         }
 
+        OutlinedButton(onClick={openPage("shipping-tracker","orderId="+android.net.Uri.encode(order.id))},
+            modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("order-shipment-evidence")){
+            Text(com.zylod.wholesale.ui.theme.zText("চালানের অবস্থান ও প্রমাণ","Shipment position and evidence"))
+        }
+
         Spacer(Modifier.height(10.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

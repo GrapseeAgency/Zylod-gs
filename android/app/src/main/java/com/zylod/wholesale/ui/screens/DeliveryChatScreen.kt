@@ -45,11 +45,6 @@ data object DeliveryChatPageMeta : NativePageMeta() {
  * import is what makes the delegation land on ui/chat, not on this file's
  * own same-named composable).
  */
-@Composable
-fun DeliveryChatScreen(
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    SharedDeliveryChatScreen(pageId = "delivery-chat", onBack = onBack, openPage = openPage, query = query)
+@Composable fun DeliveryChatScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
+    com.zylod.wholesale.ui.delivery.ShipmentReadScreen("delivery-chat",query,onBack,openPage)
 }

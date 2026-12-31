@@ -326,8 +326,7 @@ object NativePageRegistry {
         "delivery-partner-chat" to entry(DeliveryPartnerChatPageMeta) { onBack, openPage, query -> DeliveryPartnerChatScreen(onBack = onBack, openPage = openPage, query = query) },
         "delivery-photo-proof" to entry(DeliveryPhotoProofPageMeta) { onBack, openPage, query -> DeliveryPhotoProofScreen(onBack = onBack, openPage = openPage, query = query) },
         "delivery-policy" to entry(DeliveryPolicyPageMeta) { onBack, openPage, query -> DeliveryPolicyScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "delivery-proof" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real delivery proof page.
+        "delivery-proof" to entry(DeliveryProofPageMeta) { onBack, openPage, query -> DeliveryProofScreen(onBack = onBack, openPage = openPage, query = query) },
         "delivery-tracking-alerts" to entry(DeliveryTrackingAlertsPageMeta) { onBack, openPage, query -> DeliveryTrackingAlertsScreen(onBack = onBack, openPage = openPage, query = query) },
         "delivery-update-detail" to entry(DeliveryUpdateDetailPageMeta) { onBack, openPage, query -> DeliveryUpdateDetailScreen(onBack = onBack, openPage = openPage, query = query) },
         "delivery-updates" to entry(DeliveryUpdatesPageMeta) { onBack, openPage, query -> DeliveryUpdatesScreen(onBack = onBack, openPage = openPage, query = query) },
@@ -522,8 +521,7 @@ object NativePageRegistry {
         "messaging-center" to entry(MessagingCenterPageMeta) { onBack, openPage, query -> MessagingCenterScreen(onBack = onBack, openPage = openPage, query = query) },
         "mini-games" to entry(MiniGamesPageMeta) { onBack, openPage, query -> MiniGamesScreen(onBack = onBack, openPage = openPage, query = query) },
         "misc" to entry(MiscPageMeta) { onBack, openPage, query -> MiscScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "missed-delivery" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real missed-delivery page.
+        "missed-delivery" to entry(MissedDeliveryPageMeta) { onBack, openPage, query -> MissedDeliveryScreen(onBack = onBack, openPage = openPage, query = query) },
         "mobile-accessories" to entry(MobileAccessoriesPageMeta) { onBack, openPage, query -> MobileAccessoriesScreen(onBack = onBack, openPage = openPage, query = query) },
         "mobile-app" to entry(MobileAppPageMeta) { onBack, openPage, query -> MobileAppScreen(onBack = onBack, openPage = openPage, query = query) },
         "my-coupons" to entry(MyCouponsPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.coupons.CouponsScreen(onBack = onBack, openPage = openPage, query = query) },

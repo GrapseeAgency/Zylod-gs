@@ -42,7 +42,7 @@ data object DeliveryPhotoProofPageMeta : NativePageMeta() {
     override val category = "Orders & Logistics"
     override val kind = NativePageKind.CONTENT
     override val endpoint: String? = null
-    override val summary = "Delivery photo proof — the real proof-of-delivery photos captured by the driver for the requested sub-order."
+    override val summary = "Delivery photo proof — authorized delivery-evidence availability for the selected shipment; a signature or driver photo is never inferred."
     override val tabHint = ""
     override val bullets = listOf(
         "Photos stream from the order tracking data when the delivery has proof attached.",
@@ -63,53 +63,6 @@ data object DeliveryPhotoProofPageMeta : NativePageMeta() {
  * working retry state. Stable keys inside the shared renderer.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun DeliveryPhotoProofScreen(
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    val context = LocalContext.current
-    val vm: NativePageViewModel = viewModel(key = "native-page-delivery-photo-proof") {
-        NativePageViewModel(context.applicationContext, DeliveryPhotoProofPageMeta)
-    }
-    val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refresh(query) }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "Delivery Photo Proof",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.ArrowBack,
-                                "Go back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            NativePageBody(
-                meta = DeliveryPhotoProofPageMeta,
-                state = state,
-                onRetry = { vm.refresh() },
-                openPage = openPage,
-            )
-        }
-    }
+@Composable fun DeliveryPhotoProofScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
+    com.zylod.wholesale.ui.delivery.ShipmentReadScreen("delivery-proof",query,onBack,openPage)
 }
