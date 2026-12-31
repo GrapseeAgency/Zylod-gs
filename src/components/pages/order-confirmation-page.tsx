@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { useNavigationStore } from '@/store/navigation-store'
+import type {RecordedPurchaseBasis} from '@/lib/recorded-purchase-basis'
 import { useWebLocale } from '@/lib/web-locale'
 import { useAuthStore } from '@/store/auth-store'
 import {
@@ -23,13 +24,16 @@ interface ApiItem {
   quantity: number
   unitPrice: number
   totalPrice: number
+  pickingIdentity?:{evidence:string;productName:string;variantLabel:string|null;recordedSku:string|null}|null
+  purchaseBasis?:RecordedPurchaseBasis|null
   product?: { id: string; name: string; thumbnailUrl?: string | null; unit?: string | null } | null
 }
 
 interface ApiSubOrder {
   id: string
   subtotal: number
-  shippingCost: number
+  shippingCost: number|null
+  shippingMethodName?:string|null
   status: string
   estimatedDelivery?: string | null
   supplier?: { companyName?: string } | null
@@ -114,7 +118,7 @@ function Confirmed({orderId}:{orderId:string}){
             onClick={() => navigate('home')}
             className="w-full bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold text-xs h-11 rounded-2xl"
           >
-            Continue Sourcing
+            {w('Continue sourcing','কেনাকাটা চালিয়ে যান')}
           </Button>
         </div>
       </div>
@@ -154,9 +158,6 @@ function Confirmed({orderId}:{orderId:string}){
   }
 
   const subOrders = Array.isArray(order.subOrders) ? order.subOrders : []
-  const allItems = subOrders.flatMap((so) => (Array.isArray(so.items) ? so.items : []))
-  const subtotal = subOrders.reduce((sum, so) => sum + (so.subtotal || 0), 0)
-  const shipping = subOrders.reduce((sum, so) => sum + (so.shippingCost || 0), 0)
   const paymentStatus = (order.paymentStatus || '').toUpperCase()
   const isPaid=paymentStatus==='PAID'
   const payments=order.payments??[]
@@ -165,13 +166,19 @@ function Confirmed({orderId}:{orderId:string}){
     return p.method==='wallet'&&d?.source==='wallet_ledger'&&d.orderId===order.id&&d.paymentId===p.id&&d.amount===p.amount&&d.currency==='BDT'&&d.walletTransactionId?[d]:[]
   })
   const hasWallet=payments.some(p=>p.method==='wallet')
-  const realEstDeliveries = subOrders
-    .map((so) => so.estimatedDelivery)
-    .filter((d): d is string => typeof d === 'string' && d.length > 0)
-    .sort()
-  const estDelivery = realEstDeliveries[0]
-    ? new Date(realEstDeliveries[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-    : null
+  const number=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-BD',{maximumFractionDigits:6})
+  const date=(raw:string|null|undefined)=>{
+    if(!raw)return null
+    const d=new Date(raw);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat(language==='bn'?'bn-BD':'en-GB',{dateStyle:'medium',timeZone:'Asia/Dhaka'}).format(d):null
+  }
+  function unit(value:string){
+    const words:Record<string,[string,string]>={pcs:['pcs','পিস'],dozen:['dozen','ডজন'],kg:['kg','কেজি'],carton:['cartons','কার্টন'],box:['boxes','বাক্স'],set:['sets','সেট'],bundle:['bundles','বান্ডিল']}
+    return words[value]?w(...words[value]):value
+  }
+  function statusLabel(s:string){
+    const names:Record<string,[string,string]>={pending:['Pending','অপেক্ষমাণ'],confirmed:['Confirmed','নিশ্চিত'],processing:['Processing','প্রক্রিয়াধীন'],shipped:['Shipped','পাঠানো হয়েছে'],delivered:['Delivered','পৌঁছে দেওয়া হয়েছে'],cancelled:['Cancelled','বাতিল']}
+    return names[s]?w(...names[s]):s||w('Not recorded','নথিভুক্ত নেই')
+  }
 
   return (
     <div className="min-h-screen bg-background pb-20 md:pb-10 text-slate-900 dark:text-neutral-100">
@@ -203,15 +210,10 @@ function Confirmed({orderId}:{orderId:string}){
           {/* Header Strip */}
           <div className="p-4 bg-slate-50 dark:bg-background/70 flex justify-between items-center">
             <div>
-              <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">Order Number</span>
-              <span className="text-xs font-black text-slate-900 dark:text-neutral-100">{order.orderNumber}</span>
+              <span className="block text-xs text-muted-foreground">{w('Order number','অর্ডার নম্বর')}</span>
+              <span className="break-all text-sm font-bold">{order.orderNumber}</span>
             </div>
-            <div className="text-right">
-              <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block">Est. Delivery</span>
-              <span className="text-xs font-black text-primary">
-                {estDelivery || 'To be scheduled by the supplier'}
-              </span>
-            </div>
+            <div className="text-end"><span className="block text-xs text-muted-foreground">{w('Recorded shipments','নথিভুক্ত চালান')}</span><strong>{number(subOrders.length)}</strong></div>
           </div>
 
           {/* Payment Status — real, never faked as paid */}
@@ -230,61 +232,33 @@ function Confirmed({orderId}:{orderId:string}){
             </div>
           </div>
 
-          {/* Items Ordered List */}
-          <div className="p-4 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-neutral-100">
-              <Package className="h-4 w-4 text-slate-600 dark:text-neutral-400 dark:text-neutral-500" />
-              <span>Items Ordered ({allItems.length})</span>
-            </div>
-
-            {allItems.length === 0 ? (
-              <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 py-3 text-center">
-                This order has no line items recorded.
-              </p>
-            ) : (
-              <div className="space-y-3 pt-1 md:grid md:grid-cols-2 md:gap-3 md:space-y-0">
-                {allItems.map((item) => (
-                  <div key={item.id} className="flex gap-3 items-center">
-                    <div className="w-14 h-14 rounded-2xl bg-gray-100 dark:bg-gray-900 dark:bg-gray-800 border border-slate-200 dark:border-neutral-800 overflow-hidden shrink-0 flex items-center justify-center">
-                      {item.product?.thumbnailUrl ? (
-                        <img src={item.product.thumbnailUrl} alt={item.product?.name || 'Product'} className="w-full h-full object-cover" />
-                      ) : (
-                        <Package className="h-5 w-5 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100 line-clamp-1 leading-snug">
-                        {item.product?.name || '--'}
-                      </h3>
-                      <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-0.5">
-                        Qty: {item.quantity}{item.product?.unit ? ` ${item.product.unit}` : ''}
-                      </p>
-                      <p className="text-xs font-black text-primary mt-1">
-                        {formatPrice(item.totalPrice || 0)}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Financial Breakdown — only real numbers */}
-          <div className="p-4 space-y-2 text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">
-            <div className="flex justify-between">
-              <span>Subtotal</span>
-              <span className="font-semibold text-slate-800 dark:text-neutral-200">{formatPrice(subtotal)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Freight Shipping</span>
-              <span className="font-semibold text-slate-800 dark:text-neutral-200">
-                {shipping > 0 ? formatPrice(shipping) : 'Set by supplier'}
-              </span>
-            </div>
-            <div className="pt-2 border-t border-slate-100 dark:border-neutral-800 flex justify-between items-baseline">
-              <span className="text-sm font-bold text-slate-900 dark:text-neutral-100">Total</span>
-              <span className="text-xl font-black text-primary">{formatPrice(order.totalAmount)}</span>
-            </div>
+          <section className="min-w-0 space-y-3 p-4"><h2 className="font-semibold">{w('Shipments and original items','চালান ও অর্ডারকালীন পণ্য')}</h2>
+            {!subOrders.length&&<p className="text-sm text-muted-foreground">{w('No shipment recorded.','কোনো চালান নথিভুক্ত নেই।')}</p>}
+            {subOrders.map(so=><article key={so.id} className="grid min-w-0 gap-2 rounded-xl border p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><h3 className="break-words font-semibold">{so.supplier?.companyName||w('Supplier name unavailable','সরবরাহকারীর নাম পাওয়া যায়নি')}</h3>
+              <p className="break-all text-xs text-muted-foreground">{w('Shipment: ','চালান: ')+so.id}</p></div>
+              <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold">{statusLabel(so.status)}</span></div>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                <dt>{w('Freight recorded','নথিভুক্ত পরিবহন ভাড়া')}</dt><dd>{typeof so.shippingCost==='number'?formatPrice(so.shippingCost):w('Not quoted separately on this record','এই নথিতে ভাড়া উল্লেখ নেই')}</dd>
+                {so.shippingMethodName&&<><dt>{w('Method','পদ্ধতি')}</dt><dd className="break-words">{so.shippingMethodName}</dd></>}
+                <dt>{w('Delivery estimate','পৌঁছানোর আনুমানিক তারিখ')}</dt><dd>{date(so.estimatedDelivery)||w('Not recorded','নথিভুক্ত নেই')}</dd>
+              </dl>
+              <ul className="grid gap-2">{(so.items??[]).map(item=>{
+                const identity=item.pickingIdentity?.evidence==='order_time'?item.pickingIdentity:null,basis=item.purchaseBasis
+                const qty=number(item.quantity)
+                const units=!basis?null:(basis.bundleSize!==null&&basis.bundleSize>1
+                  ?unit('bundle')+' ('+number(basis.bundleSize)+' '+unit(basis.baseUnit)+')':unit(basis.unit))
+                return <li key={item.id} className="grid min-w-0 gap-1 border-t pt-2 text-sm">
+                  <strong className="[overflow-wrap:anywhere]">{identity?.productName||w('Original product name not recorded','অর্ডারকালীন পণ্যের নাম নথিভুক্ত নেই')}</strong>
+                  {identity?.variantLabel&&<span>{identity.variantLabel}</span>}{identity?.recordedSku&&<span className="break-all text-xs">SKU: {identity.recordedSku}</span>}
+                  <span>{w('Quantity: ','পরিমাণ: ')+qty+(units?' '+units:' · '+w('Original unit not recorded','অর্ডারকালীন একক নথিভুক্ত নেই'))}</span>
+                  <span>{w('Recorded line value: ','নথিভুক্ত সারিমূল্য: ')+formatPrice(item.totalPrice)}</span>
+                </li>
+              })}</ul>
+            </article>)}
+          </section>
+          <div className="space-y-2 p-4"><div className="flex flex-wrap items-baseline justify-between gap-2"><span className="font-semibold">{w('Recorded order total','নথিভুক্ত অর্ডারের মোট')}</span><strong className="text-xl text-primary">{formatPrice(order.totalAmount)}</strong></div>
+            <Button variant="link" onClick={()=>navigate('order-receipt',{orderId:order.id})}>{w('Open order statement','অর্ডারের হিসাব দেখুন')}</Button>
           </div>
         </div>
 
@@ -295,7 +269,7 @@ function Confirmed({orderId}:{orderId:string}){
             className="w-full md:w-auto md:px-8 bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
           >
             <Truck className="h-4 w-4" />
-            Track Order
+            {w('Track order','অর্ডার অনুসরণ করুন')}
           </Button>
 
           <Button
@@ -303,7 +277,7 @@ function Confirmed({orderId}:{orderId:string}){
             onClick={() => navigate('home')}
             className="w-full md:w-auto md:px-8 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:bg-background dark:hover:bg-card text-slate-700 dark:text-neutral-300 border-slate-200 dark:border-neutral-800 font-bold h-11 md:h-12 rounded-2xl text-xs"
           >
-            Continue Sourcing
+            {w('Continue sourcing','কেনাকাটা চালিয়ে যান')}
           </Button>
         </div>
       </main>
