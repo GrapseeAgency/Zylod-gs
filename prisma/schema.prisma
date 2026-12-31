@@ -3413,3 +3413,21 @@ model driverShipmentPhotos {
   @@unique([subOrderId, ordinal])
   @@index([orderId, subOrderId, buyerId, filedAt])
 }
+
+// A driver's own report about one unsuccessful physical delivery attempt is not a
+// carrier-certified status, buyer admission, fee, return instruction or booked slot.
+model driverShipmentAttempts {
+  id String @id @default(cuid())
+  orderId String
+  subOrderId String
+  buyerId String
+  assignmentId String
+  driverId String
+  requestKey String
+  reason String
+  attemptedAt DateTime
+  filedAt DateTime @default(now())
+  @@unique([driverId, requestKey])
+  @@unique([assignmentId, attemptedAt])
+  @@index([orderId, subOrderId, buyerId, filedAt])
+}
