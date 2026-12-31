@@ -42,11 +42,7 @@ data object ShippingPoliciesPageMeta:NativePageMeta(){
     BackHandler(section!="home"){section="home"}
     AuthReferenceFrame(zText("ডেলিভারি নীতিমালা","Delivery policy"),if(section!="home")({section="home"})else onBack,
         if(section=="home")zText("সহায়তা","Help")else zText("ফিরে যান","Back"),{if(section=="home")openPage("help-center","")else section="home"}){
-        Text(when(section){"detail"->zText("স্থানীয় ডেলিভারি নীতি","Local delivery policy");"faq"->zText("ডেলিভারি নীতির সাধারণ প্রশ্ন","Delivery policy questions");else->zText("ডেলিভারি সংক্রান্ত তথ্য","Delivery information")},style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-        if(section=="home"){
-            AuthReferenceLink(zText("স্থানীয় ডেলিভারি নীতি","Local delivery policy"),{section="detail"},Modifier.testTag("delivery-policy-detail"))
-            AuthReferenceLink(zText("ডেলিভারি নীতির সাধারণ প্রশ্ন","Delivery policy questions"),{section="faq"},Modifier.testTag("delivery-policy-faq"))
-        }
+        Text(when(section){"detail"->zText("স্থানীয় ডেলিভারি নীতি","Local delivery policy");"faq"->zText("ডেলিভারি নীতির সাধারণ প্রশ্ন","Delivery policy questions");else->zText("ডেলিভারি সংক্রান্ত তথ্য","Delivery information")},style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
         if(section!="faq")when(s.docState){
             MarketReadState.LOADING->LinearProgressIndicator(Modifier.fillMaxWidth())
             MarketReadState.ERROR->{AuthReferenceStatus(zText("নীতি লোড করা যায়নি।","Could not load the policy."));AuthReferenceLink(zText("আবার চেষ্টা","Retry"),vm::load)}
@@ -63,6 +59,12 @@ data object ShippingPoliciesPageMeta:NativePageMeta(){
                 }
             }
         }
+        if(section=="home"){
+            PolicyChoice(zText("ডেলিভারি সময়","Delivery timing"),zText("স্থানীয় ডেলিভারির প্রকাশিত নিয়ম দেখুন","Read the published delivery rules"),"delivery-policy-detail"){section="detail"}
+            PolicyChoice(zText("খরচ","Cost"),zText("চালানের ভাড়া যাচাই করুন","Check a shipment quote"),"delivery-policy-quote"){openPage("shipping-calculator","")}
+            PolicyChoice(zText("পণ্য গ্রহণ","Receiving goods"),zText("নিজের অর্ডার থেকে চালান বাছুন","Choose the shipment from your orders"),"delivery-policy-order"){openPage("buyer-orders","")}
+            PolicyChoice(zText("ডেলিভারি নীতির সাধারণ প্রশ্ন","Delivery policy questions"),zText("শুধু এই নীতির প্রকাশিত উত্তর","Published answers for this policy"),"delivery-policy-faq"){section="faq"}
+        }
         if(section=="detail"){
             Text(zText("কোনো নির্দিষ্ট চালানের ভাড়া বা সময় এই পাতায় হিসাব করা হয় না।","This page does not calculate a shipment-specific charge or date."))
             AuthReferenceLink(zText("শিপিং খরচ যাচাই","Check shipping costs"),{openPage("shipping-calculator","")})
@@ -71,9 +73,15 @@ data object ShippingPoliciesPageMeta:NativePageMeta(){
             MarketReadState.LOADING->LinearProgressIndicator(Modifier.fillMaxWidth())
             MarketReadState.ERROR->{AuthReferenceStatus(zText("সাধারণ প্রশ্ন লোড করা যায়নি।","Could not load the published questions."));AuthReferenceLink(zText("আবার চেষ্টা","Retry"),vm::load)}
             else->{if(s.faqs.isEmpty())Text(zText("এই নীতির জন্য কোনো প্রশ্ন প্রকাশিত নেই।","No questions are published for this policy."));s.faqs.forEach{faq->key(faq.id){
-                OutlinedButton({expanded=if(expanded==faq.id)null else faq.id},Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("delivery-faq-"+faq.id)){Text(faq.question(bn))}
+                PolicyChoice(faq.question(bn),if(expanded==faq.id)zText("উত্তর বন্ধ করুন","Hide answer")else zText("উত্তর দেখুন","Read answer"),"delivery-faq-"+faq.id){expanded=if(expanded==faq.id)null else faq.id}
                 if(expanded==faq.id){if(bn&&!faq.hasBengali())Text("প্রকাশিত ইংরেজি উত্তর।")else if(!bn&&!faq.hasEnglish())Text("Published Bengali answer.");Text(faq.answer(bn),Modifier.testTag("delivery-faq-answer"))}
             }}}
         }
     }
+}
+
+@Composable private fun PolicyChoice(label:String,desc:String,tag:String,go:()->Unit){
+ Surface(onClick=go,shape=RoundedCornerShape(10.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag(tag)){
+  Column(Modifier.padding(horizontal=12.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(label,fontWeight=FontWeight.Bold);Text(desc,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+ }
 }

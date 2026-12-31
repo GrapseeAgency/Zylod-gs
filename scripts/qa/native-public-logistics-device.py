@@ -13,7 +13,7 @@ def main():
  h.adb("shell","wm","size",str(d.W)+"x"+str(d.H));h.adb("shell","wm","density",str(d.D));h.adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk")
  h.adb("shell","am","start","-W","-n",h.ACTIVITY);d.consume_welcome();h.by_id("zylod-home");d.route("warehouse-locator")
  d.revealtext("গাজীপুর পরীক্ষার গুদাম");pic("082-directory");h.tap(d.revealid("warehouse-filter"));h.tap(d.revealtext("গাজীপুর"));pic("082-02-district");h.tap(h.by_id("auth-primary-action"))
- h.tap(d.revealid("warehouse-open-qa-public-gazipur"));h.by_id("warehouse-detail-name");d.revealtext("প্রকাশিত পরীক্ষার ঠিকানা");pic("082-01-real-address")
+ h.tap(d.revealid("warehouse-open-qa-public-gazipur"));h.tap(h.by_id("auth-primary-action"));h.by_id("warehouse-detail-name");d.revealtext("প্রকাশিত পরীক্ষার ঠিকানা");pic("082-01-real-address")
  h.adb("shell","input","keyevent",4);d.revealid("warehouse-search")
  d.route("shipping-policies");d.revealtext("পরীক্ষামূলক ডেলিভারি নীতি");pic("084-published");h.tap(d.revealid("delivery-policy-detail"));d.revealtext("শুধু প্রকাশিত পরীক্ষার শর্ত প্রযোজ্য");pic("084-01-local-policy")
  h.adb("shell","input","keyevent",4);h.tap(d.revealid("delivery-policy-faq"));h.tap(d.revealid("delivery-faq-qa-public-faq"));d.revealtext("প্রকাশিত পরীক্ষার উত্তর");assert "delivery-faq-qa-other-faq" not in ids();pic("084-02-real-faq")
