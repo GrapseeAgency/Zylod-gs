@@ -11,7 +11,7 @@ try{
   for(const role of ['buyer','driver']){const id=role+'-'+width;await db.users.create({data:{id,userType:role,authProvider:'email'}});actors[width][role]={id,token:await createSession(id)}}
   await db.orders.create({data:{id:'o-'+width,orderNumber:'QA-chat-'+width,buyerId:actors[width].buyer.id,totalAmount:1,paymentStatus:'unpaid'}})
   await db.subOrders.create({data:{id:'s-'+width,orderId:'o-'+width,supplierId:'mill',status:'shipped',subtotal:1}})
-  await db.deliveryAssignments.create({data:{id:'a-'+width,subOrderId:'s-'+width,driverId:actors[width].driver.id,status:'active'}})
+  await db.deliveryAssignments.create({data:{id:'a-'+width,subOrderId:'s-'+width,driverId:actors[width].driver.id,status:'active',assignedAt:new Date(Date.now()-86400000)}})
  }
  writeFileSync(out,JSON.stringify(actors),{mode:0o600})
 }finally{await db.$disconnect()}
