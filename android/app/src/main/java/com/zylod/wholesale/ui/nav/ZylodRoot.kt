@@ -325,9 +325,12 @@ fun ZylodRoot() {
                     "native/${Uri.encode(destination.pageId)}?params=${Uri.encode(destination.query)}",
                 ) {
                     if (tabLike) {
-                        popUpTo(HOME_ROUTE) { saveState = true }
+                        // Every registry page uses native/{pageId}. Restoring this generic
+                        // destination resurrected the freight editor when Categories was tapped.
+                        // Never restore an unrelated page's arguments or private draft.
+                        popUpTo(HOME_ROUTE) { saveState = false }
                         launchSingleTop = true
-                        restoreState = true
+                        restoreState = false
                     } else {
                         // These detail views are children, not sibling pages. Keep their
                         // parent on the stack so system Back returns to the actual review.

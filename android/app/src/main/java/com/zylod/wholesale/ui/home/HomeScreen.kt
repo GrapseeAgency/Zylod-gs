@@ -294,9 +294,10 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
                 val active = tile.kind == CategoryArtKind.All
                 // Scroll wider tiles rather than neutralizing the system font scale.
                 val weight = if (active) FontWeight.Bold else FontWeight.Medium
-                val required = tile.name.split(' ').maxOf { word ->
-                    with(density) { measurer.measure(AnnotatedString(word),TextStyle(fontSize=10.sp,fontWeight=weight),softWrap=false,maxLines=1).size.width.toDp() }
-                } + 6.dp
+                val textStyle=LocalTextStyle.current.copy(fontSize=10.sp,lineHeight=14.sp,letterSpacing=0.sp,fontWeight=weight)
+                // Measure the full localized label with the same effective font style as
+                // the displayed Text, including Bangla conjuncts, spaces and glyph bearings.
+                val required=with(density){measurer.measure(AnnotatedString(tile.name),style=textStyle,softWrap=false,maxLines=1).size.width.toDp()}+8.dp
                 val tileWidth = maxOf(width,required).coerceAtMost(railWidth)
                 Surface(shape = RoundedCornerShape(13.dp), color = if (active) p.pink else p.card,
                     shadowElevation = 1.dp, border = BorderStroke(.7.dp, if (active) p.red.copy(alpha = .10f) else p.border),
@@ -325,8 +326,8 @@ private fun HomeCategoryRail(categories: List<CategoryDto>, openPage: (String, S
 @Composable
 private fun CategoryRailLabel(name: String, tag:String, color: Color, weight: FontWeight) {
     Box(Modifier.heightIn(min = 22.dp), contentAlignment = Alignment.Center) {
-        Text(name, modifier=Modifier.testTag(tag), color=color, fontSize=10.sp, lineHeight=12.sp, letterSpacing=0.sp,
-            fontWeight=weight, maxLines=if(LocalDensity.current.fontScale>=1.45f)Int.MAX_VALUE else 2, overflow=TextOverflow.Ellipsis, textAlign=TextAlign.Center)
+        Text(name, modifier=Modifier.testTag(tag), color=color, fontSize=10.sp, lineHeight=14.sp, letterSpacing=0.sp,
+            fontWeight=weight, softWrap=true, overflow=TextOverflow.Clip, textAlign=TextAlign.Center)
     }
 }
 
@@ -455,16 +456,19 @@ private fun FeaturedCard(product: ProductDto, catalogOrigin: String?, wished: Bo
                     Text(product.name, fontSize = if (narrow) 11.sp else 11.5.sp, lineHeight = if (narrow) 13.sp else 14.sp, fontWeight = FontWeight.Bold, color = p.ink, minLines = 1, maxLines = if(largeType)Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                     val details = listOfNotNull(display.contents, product.category?.name?.takeIf(String::isNotBlank), product.supplier?.companyName?.takeIf(String::isNotBlank)).distinct().joinToString(" · ")
                     Text(details, fontSize = if (narrow) 8.sp else 8.5.sp, lineHeight = 11.sp, color = p.muted, maxLines = if(largeType)Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis, modifier=Modifier.testTag("home-contents-"+product.id))
-                    Column(Modifier.fillMaxWidth().padding(top = 2.dp, end = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(top = 2.dp, end = if(largeType)0.dp else 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(buildAnnotatedString {
                             append(display.price)
                             display.each?.let { unit -> withStyle(SpanStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold)) { append(" / "); append(unit) } }
                         }, fontSize = if (narrow) 13.5.sp else 14.5.sp, lineHeight = 16.sp, letterSpacing = 0.sp, color = p.red, fontWeight = FontWeight.Black,
                             modifier = Modifier.testTag("home-price-" + product.id))
-                        if (display.minimum != null) Text(display.minimum, fontSize = 8.5.sp, lineHeight = 10.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink,
-                            modifier = Modifier.clip(RoundedCornerShape(30.dp)).background(p.pink).padding(horizontal = 5.dp, vertical = 1.5.dp).testTag("home-moq-" + product.id))
+                        if(display.minimum!=null) Box(Modifier.clip(RoundedCornerShape(12.dp)).background(p.pink).padding(horizontal=5.dp,vertical=2.dp)){
+                            Text(display.minimum,fontSize=8.5.sp,lineHeight=13.sp,letterSpacing=0.sp,fontWeight=FontWeight.SemiBold,color=p.ink,
+                                modifier=Modifier.testTag("home-moq-"+product.id))
+                        }
                     }
                 }
+                if(largeType)Spacer(Modifier.height(48.dp))
             }
             // Reference-sized visible control, a distinct full 44dp target.
             // Its overlay on the full card preserves dense real price/MOQ.

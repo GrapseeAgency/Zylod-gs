@@ -19,7 +19,7 @@ class HomeCommercialTypeDeviceTest{
         val results=mutableListOf<TextLayoutResult>()
         node(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult){action->assertTrue(action(results))}
         return results.single().also { r->
-            assertFalse("$tag overflows",r.hasVisualOverflow)
+            assertFalse("$tag overflows: width=${r.didOverflowWidth} height=${r.didOverflowHeight} size=${r.size} constraints=${r.layoutInput.constraints} lines=${r.lineCount} text=${r.layoutInput.text.text}",r.hasVisualOverflow)
             for(i in 0 until r.lineCount) assertFalse("$tag line $i ellipsized",r.isLineEllipsized(i))
             assertTrue("$tag has no pixels",r.size.width>0&&r.size.height>0)
         }
