@@ -1,3 +1,4 @@
+import {readReviewedWalletAmount} from '@/lib/reviewed-wallet-amount'
 import { accountWithdrawalHolds } from '@/lib/account-wallet-holds'
 import { withdrawalProjection, reviewedWithdrawalFunds, WithdrawalFundsConflict } from '@/lib/account-withdrawal-availability'
 import { PayoutConflict } from '@/lib/payouts'
@@ -37,7 +38,7 @@ export async function POST(request: NextRequest) {
     if (!profile) {
       return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
     }
-    const parsed = withdrawSchema.safeParse(await request.json().catch(() => null))
+    const parsed = withdrawSchema.safeParse(await readReviewedWalletAmount(request).catch(() => null))
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'Invalid request body' },

@@ -1,3 +1,4 @@
+import {readReviewedWalletAmount} from '@/lib/reviewed-wallet-amount'
 import { accountWithdrawalHolds } from '@/lib/account-wallet-holds'
 import { withdrawalProjection, reviewedWithdrawalFunds, WithdrawalFundsConflict } from '@/lib/account-withdrawal-availability'
 import { PayoutConflict } from '@/lib/payouts'
@@ -57,7 +58,7 @@ export async function POST(request: NextRequest) {
 
   try {
     // 3) Zod strict — verbatim issue on failure.
-    const parsed = buyerWithdrawSchema.safeParse(await request.json().catch(() => null))
+    const parsed = buyerWithdrawSchema.safeParse(await readReviewedWalletAmount(request).catch(() => null))
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'Invalid request body' },

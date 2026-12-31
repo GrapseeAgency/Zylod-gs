@@ -1,3 +1,4 @@
+import {readReviewedWalletAmount} from '@/lib/reviewed-wallet-amount'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
@@ -88,7 +89,7 @@ export async function POST(request: NextRequest) {
     // 3) Zod strict — verbatim issue on failure.
     let rawBody: unknown
     try {
-      rawBody = await request.json()
+      rawBody = await readReviewedWalletAmount(request)
     } catch {
       return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
     }
