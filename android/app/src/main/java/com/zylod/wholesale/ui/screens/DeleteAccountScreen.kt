@@ -23,7 +23,7 @@ data object DeleteAccountPageMeta : NativePageMeta() {
     override val category = "Settings & App"
     override val kind = NativePageKind.CONTENT
     override val endpoint: String? = null
-    override val summary = "Delete Account — GET/DELETE api/profile/account with the typed DELETE confirmation; the real orders/products summary shows honest dashes when unavailable, and success signs the session out."
+    override val summary = "Review a request for erasure and read the original private support filing. Filing does not erase, deactivate or sign out the account."
     override val tabHint = "profile"
     override val bullets = listOf(
         "Real wire — the same endpoints the web page calls, rendered natively.",
@@ -48,5 +48,5 @@ fun DeleteAccountScreen(
     onBack: (() -> Unit)?,
     openPage: (pageId: String, query: String) -> Unit,
 ) {
-    com.zylod.wholesale.ui.account.DeleteAccountScreen(onBack = onBack, openPage = openPage, onDeleted = { com.zylod.wholesale.data.session.SessionManager.clear(); openPage("login", "") })
+    TypedDeleteAccountScreen(onBack = onBack, openPage = openPage)
 }

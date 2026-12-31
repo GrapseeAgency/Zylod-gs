@@ -5,6 +5,7 @@ on:
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/Privacy*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/DeleteAccountScreen.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/DeleteAccountScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/DisplayPrivacy*.kt'
       - 'scripts/qa/native-display-privacy-*'
       - 'scripts/qa/native-rights-*'
