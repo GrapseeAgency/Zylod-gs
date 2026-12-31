@@ -11,7 +11,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.UUID
@@ -45,8 +44,7 @@ internal class AddressEditorViewModel(private val ctx:Context,private val target
   task=viewModelScope.launch{
    try{
     val base=ServerConfig.resolve(ctx)
-    val transport=Retrofit.Builder().baseUrl(base.trimEnd('/')+"/").client(OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-     .addInterceptor{ch->check(SessionManager.token()==t);ch.proceed(ch.request().newBuilder().header("Authorization","Bearer "+t).build())}.build())
+    val transport=Retrofit.Builder().baseUrl(base.trimEnd('/')+"/").client(reviewedOwnerHttp(t){SessionManager.token()==t&&ServerConfig.cached(ctx)?.trimEnd('/')==base.trimEnd('/')})
      .addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType())).build()
     val r=transport.create(ProfileApi::class.java).me()
     if(!active(g))return@launch

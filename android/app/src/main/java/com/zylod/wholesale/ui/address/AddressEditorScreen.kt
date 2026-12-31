@@ -82,7 +82,8 @@ private val paper=Color(0xfffbfaf9);private val card=Color(0xfffefdfc);private v
    when{
     result!=null->{
      item("receipt"){Header(t("ঠিকানা সংরক্ষণ ফল","Address operation receipt"));Text(when(result.action){"delete"->t("মুছে ফেলার রসিদ পাওয়া গেছে।","Deletion was recorded.");"default"->t("ডিফল্ট নির্বাচনের রসিদ পাওয়া গেছে।","The default selection was recorded.");else->t("ঠিকানার সার্ভার রসিদ পাওয়া গেছে।","An address receipt was received from the server.")})
-      Text(if(s.currentConfirmed)t("বর্তমান তালিকাতেও ফল মিলে গেছে।","The current address book matches the receipt.")else t("এটি আগের কাজের রসিদ। বর্তমান অবস্থার সঙ্গে মিল নিশ্চিত হয়নি।","This is the original receipt. The current record has not been confirmed to match."))}
+      Text(if(s.currentConfirmed)t("বর্তমান তালিকাতেও ফল মিলে গেছে।","The current address book matches the receipt.")else t("এটি আগের কাজের রসিদ। বর্তমান অবস্থার সঙ্গে মিল নিশ্চিত হয়নি।","This is the original receipt. The current record has not been confirmed to match."),modifier=Modifier.testTag(if(s.currentConfirmed)"address-current-match" else "address-current-unknown"))
+      if(!s.currentConfirmed)TextButton(onClick=vm::load,modifier=Modifier.heightIn(min=48.dp).testTag("address-refresh-receipt")){Text(t("মূল রসিদ রেখে বর্তমান তালিকা পড়ুন","Read current list without re-filing"))}}
      if(s.currentConfirmed && result.deleted!=true)s.book.singleOrNull{it.id==result.addressId}?.let{a->item("actual"){RowSummary(a,l)}}
      if(target.kind=="create")item("new"){TextButton(onClick=vm::resetSaved){Text(t("আরেকটি নতুন ঠিকানা","Start another address"))}}
      else if(target.kind=="edit"&&result.deleted!=true)item("again"){TextButton(onClick=vm::resetSaved){Text(t("বর্তমান ঠিকানা সম্পাদনা করুন","Edit the current address"))}}

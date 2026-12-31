@@ -12,6 +12,14 @@ def main():
     def own():
         with urlopen(Request("http://127.0.0.1:3000/api/addresses",headers={"Authorization":"Bearer "+token}),timeout=15) as f:return json.load(f)["data"]
     def primary():h.tap(h.by_id("address-primary"))
+    def matched():
+        # The receipt and current record have separate evidence. Only re-read;
+        # never send the address mutation again when checking an acknowledgement.
+        state=h.get(lambda n:h.rid(n) in ("address-current-match","address-current-unknown"),"original address receipt, current read")
+        if h.rid(state)=="address-current-unknown":
+            r.shot("current-read-unconfirmed")
+            h.tap(d.revealid("address-refresh-receipt"))
+        h.by_id("address-current-match")
     def home_route(name,params=None):
         h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY)
         d.consume_welcome();h.by_id("zylod-home");r.route(name,params)
@@ -26,7 +34,7 @@ def main():
     r.shot("046-01-geography");primary()
     for k,v in [("addressLine1","Synthetic%sstreet"),("label","Fixture%sshop")]:r.textin("address-field-"+k,v)
     primary();d.revealtext("ঠিকানা যাচাই");assert own()==[];r.shot("046-02-before-write")
-    primary();d.revealtext("বর্তমান তালিকাতেও ফল মিলে গেছে");r.shot("046-03-receipt")
+    primary();matched();r.shot("046-03-receipt")
     rows=own();assert len(rows)==1 and rows[0]["upazila"]=="Savar" and rows[0]["label"]=="Fixture shop" and rows[0]["isDefault"] is True
     key=rows[0]["id"];primary()
     home_route("address-book");h.tap(d.revealid("address-edit-"+key));h.by_id("native-address-edit")
@@ -34,7 +42,7 @@ def main():
     h.tap(d.revealid("address-field-label"));h.adb("shell","input","keyevent",123);h.adb("shell","input","text","%supdated");
     if b"mInputShown=true" in h.adb("shell","dumpsys","input_method"):h.adb("shell","input","keyevent",4)
     primary();d.revealtext("পরিবর্তিত ঠিকানার পর্যালোচনা");assert own()[0]["label"]=="Fixture shop";r.shot("047-01-patch-preview")
-    primary();d.revealtext("বর্তমান তালিকাতেও ফল মিলে গেছে");assert own()[0]["label"]=="Fixture shop updated";primary()
+    primary();matched();assert own()[0]["label"]=="Fixture shop updated";primary()
     home_route("edit-address",{"addressId":key});h.tap(d.revealid("address-delete"));d.revealtext("শুধু এই সংরক্ষিত ঠিকানাটি মুছবেন");assert len(own())==1;r.shot("047-02-delete-preview")
     primary();d.revealtext("মুছে ফেলার রসিদ পাওয়া গেছে");assert not own()
     (r.OUT/(r.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],physical=[r.W,r.H],cases=["guest login","missing contact","separate district and upazila","preview no writes","created one","edit preview unchanged","edited exact row","confirmed deletion"])))
