@@ -56,7 +56,7 @@ import java.util.UUID
  * POST /api/cart/bulk, and fresh server CartStore projection when authenticated. Buy Now places NO inline order: the t190
  * server contract makes /api/orders/create-direct REQUIRE a buyer-owned
  * shippingAddressId (400 otherwise), so authed buyers are routed to the
- * WebView buy-now flow (auth + shipping address + payment enforced there) —
+ * native buy-now flow (account, reviewed address and payment enforced there) —
  * exactly the web PDP's handleBuyNow split (product-detail-page.tsx:621-631).
  */
 data class PdpUiState(
@@ -654,11 +654,13 @@ class ProductDetailViewModel(private val appContext: Context) : ViewModel() {
             _state.update { it.copy(toast = "This selection has no valid price") }
             return
         }
-        if(reviewedPdpLine(product,state.catalogWire,state.quantityInput,state.selectedVariantId)==null){
-            _state.update{it.copy(toast="Review the current exact product and price before buying.")};return
+        val line=reviewedPdpLine(product,state.catalogWire,state.quantityInput,state.selectedVariantId)
+        val scope=baseUrl?.let(::pdpCartScope)
+        if(line==null ||scope==null || !pdpCartScopeCurrent(appContext,scope)){
+            _state.update{it.copy(toast="ক্রেতা অ্যাকাউন্ট ও পণ্যের বর্তমান শর্ত আবার যাচাই করুন।")};return
         }
-        val query = "productId=" + product.id + "&quantity=" + exactQuantityText(quantity) +
-            (variant?.let { "&variantId=" + it.id } ?: "")
+        val handoff=com.zylod.wholesale.ui.direct.DirectHandoffs.put(com.zylod.wholesale.ui.checkout.checkoutAttemptScope(scope.base,scope.buyer),line)
+        val query=com.zylod.wholesale.ui.direct.DirectEntry(product.id,variant?.id,exactQuantityText(quantity),handoff).query()
         _state.update { it.copy(buyNowRequested = true, buyNowQuery = query) }
     }
 }

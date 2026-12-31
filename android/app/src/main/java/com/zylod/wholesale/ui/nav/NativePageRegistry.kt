@@ -191,11 +191,7 @@ object NativePageRegistry {
         "bulk-upload-products" to entry(BulkUploadProductsPageMeta) { onBack, openPage, query -> BulkUploadProductsScreen(onBack = onBack, openPage = openPage, query = query) },
         "bulk-upload-template" to entry(BulkUploadTemplatePageMeta) { onBack, openPage, query -> BulkUploadTemplateScreen(onBack = onBack, openPage = openPage, query = query) },
         "business-directory" to entry(BusinessDirectoryPageMeta) { onBack, openPage, query -> BusinessDirectoryScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t277-1c P0: the "buy-now" row REMOVED — it rendered a curated marketing
-        // stub that dropped productId/quantity entirely (the PDP Buy Now button
-        // landed on marketing bullets). The id now falls through to WebScreen →
-        // the SPA's REAL buy-now flow (chunk-cart.ts:34, reads productId +
-        // quantity from the page params).
+        "buy-now" to entry(BuyNowPageMeta){ back,open,query -> com.zylod.wholesale.ui.direct.DirectOrderScreen(back,open,query) },
         "buyer" to entry(BuyerPageMeta) { onBack, openPage, query -> BuyerDashboardScreen(onBack = onBack, openPage = openPage, query = query) },
         // t292: the buyer-/seller- alias rows render the typed dashboards like
         // their canonical ids (the web's getGenericType prefix branches do the same).

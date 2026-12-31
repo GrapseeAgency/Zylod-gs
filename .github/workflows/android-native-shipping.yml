@@ -8,6 +8,8 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/paychoice/**'
       - 'scripts/qa/native-payment-method-device.py'
       - 'scripts/qa/native-card-reference-device.py'
+      - 'scripts/qa/native-direct-order-device.py'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/direct/**'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/*Card*.kt'
       - 'scripts/qa/native-address-editor-device.py'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/checkout/CheckoutViewModel.kt'
@@ -106,6 +108,7 @@ jobs:
             address-evidence/
             method-evidence/
             card-reference-evidence/
+            direct-order-evidence/
             android/app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 21

@@ -364,7 +364,7 @@ private fun CheckoutEmptyCartWall(openPage: (pageId: String, query: String) -> U
 /* ─── success panel (inline — orderPlaced replaces the form) ─────────────── */
 
 @Composable
-private fun CheckoutPlacedPanel(order: CheckoutCreatedOrder, openPage: (String,String)->Unit) {
+internal fun CheckoutPlacedPanel(order: CheckoutCreatedOrder, openPage: (String,String)->Unit) {
     val lang=LocalZylodLanguage.current
     fun cash(v:Double)=lang.digits(formatBdt(v))
     val id=order.orderId ?: return

@@ -142,7 +142,7 @@ import java.util.Locale
  * constructed social-URL dialog) and the QR dialog (qrcode.react → zxing).
  * Cart / wishlist actions run through [ProductDetailViewModel]; MOQ + stock
  * validation lives there and surfaces through toasts. Buy Now places NO
- * inline order — the VM validates and the screen routes to the WebView
+ * inline order — the VM validates and the screen routes to the native 043
  * buy-now flow (auth + shipping address enforced, t190 server contract).
  *
  * t214 GUEST WALL: every login-gated action (add-to-cart, buy-now, wishlist,
@@ -205,29 +205,9 @@ fun ProductDetailScreen(
             openPage("login", "")
         }
     }
-    // t190: Buy Now places NO inline order — the one-click createDirect COD
-    // order is gone (the server now REQUIRES a buyer-owned shippingAddressId
-    // on /api/orders/create-direct and 400s without it). [ProductDetailViewModel.buyNow]
-    // validates (guest wall / stock / MOQ) and raises buyNowRequested; the
-    // request is consumed BEFORE navigating so Back into the PDP can never
-    // re-fire it. pageId "buy-now" is not in the native ownership set, so
-    // RouteOwnership.resolve sends it to Destination.Web → WebScreen renders
-    // the SPA buy-now page, which enforces the buyer session, a real shipping
-    // address and payment. Query contract = web handleBuyNow
-    // (product-detail-page.tsx:627): productId + exact quantity + variantId — values are passed
-    // RAW (SupplierCard convention); WebScreen.encodeQueryValues does the
-    // wire encoding.
-    //
-    // SESSION BRIDGE (verified, reused — nothing new built): the buy-now page
-    // inherits the native login through the existing seed path —
-    // NativeWebViewPool.checkOut() builds WebAuthSeeder.buildScript() (the
-    // b2b-auth-storage zustand-persist seed carrying the native token +
-    // profile) and installs it document-start before the SPA boots;
-    // WebScreen.navigateShell() re-seeds before full deep-link fallbacks and
-    // the pool destroys (never re-seeds in place) shells whose token rotated.
-    // If a session ever does lapse in the WebView, the buy-now page shows its
-    // own honest Sign In, whose openPage("login") resolves to the NATIVE
-    // login route via RouteOwnership.
+    // This action only opens the native 043 review. Its opaque account/origin-bound
+    // selection retains the exact product option, unit/pack, quantity and price.
+    // Navigating back never refires the action or submits checkout.
     LaunchedEffect(state.buyNowRequested) {
         if (!state.buyNowRequested) return@LaunchedEffect
         val query = state.buyNowQuery
