@@ -5,7 +5,7 @@ const file=process.env.DATABASE_URL?.slice(5);if(process.env.ZYLOD_QA_DISPOSABLE
 try{
  if(await db.users.count())throw Error('New database only')
  const admin=await db.users.create({data:{userType:'admin',authProvider:'email'}}),buyer=await db.users.create({data:{userType:'buyer',authProvider:'email'}})
- for(const type of ['wholesale_terms','buyer_terms','supplier_terms','wholesale_agreement','return_policy','refund_policy']){
+ for(const type of ['shipping_policy','wholesale_terms','buyer_terms','supplier_terms','wholesale_agreement','return_policy','refund_policy']){
   await db.faqItems.create({data:{category:type,questionEn:'Fixture question '+type,answerEn:'Published answer '+type,questionBn:'পরীক্ষার প্রশ্ন '+type,answerBn:'প্রকাশিত উত্তর '+type}})
   await db.faqItems.create({data:{category:type,questionEn:'Hidden question '+type,answerEn:'Hidden answer '+type,isActive:false}})
  }

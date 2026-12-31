@@ -5,7 +5,7 @@ import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useWebLocale } from '@/lib/web-locale'
 
-export type PolicyType = 'return_policy' | 'refund_policy' | 'wholesale_terms' | 'buyer_terms' | 'supplier_terms' | 'wholesale_agreement'
+export type PolicyType = 'shipping_policy' | 'return_policy' | 'refund_policy' | 'wholesale_terms' | 'buyer_terms' | 'supplier_terms' | 'wholesale_agreement'
 type Doc = { docType: PolicyType; titleEn: string; titleBn?: string | null; contentEn: string; contentBn?: string | null; version: string; effectiveDate: string }
 type Faq = { id: string; category: string; questionEn: string; answerEn: string; questionBn?: string | null; answerBn?: string | null }
 type Read<T> = { state: 'loading' | 'failed' | 'missing' } | { state: 'ready'; data: T }
@@ -27,7 +27,7 @@ function DocumentText({ doc, bn }: { doc: Doc; bn: boolean }) {
   </article>
 }
 
-export function PublishedPolicy({ type }: { type: PolicyType }) {
+export function PublishedPolicy({ type, focusFaq=false }: { type: PolicyType; focusFaq?: boolean }) {
   const { language } = useWebLocale()
   const bn = language === 'bn', refund = type === 'refund_policy', returns=refund||type==='return_policy'
   const pick = (en: string, bangla: string) => bn ? bangla : en
@@ -60,25 +60,29 @@ export function PublishedPolicy({ type }: { type: PolicyType }) {
         if (!signal.aborted) setFaq({state: 'ready', data: rows})
       } catch { if (!signal.aborted) setFaq({ state: 'failed' }) }
     }
-    void read(); void questions()
+    if(!focusFaq)void read(); void questions()
     return () => control.abort()
-  }, [type, attempt])
+  }, [type, attempt, focusFaq])
 
   const labels:Record<PolicyType,[string,string]>={
-    return_policy:['Return policy','পণ্য ফেরত নীতি'],refund_policy:['Refund policy','অর্থ ফেরত নীতি'],
+    shipping_policy:['Shipping policy','পরিবহন নীতি'], return_policy:['Return policy','পণ্য ফেরত নীতি'],refund_policy:['Refund policy','অর্থ ফেরত নীতি'],
     wholesale_terms:['Wholesale terms','পাইকারি বাণিজ্যের শর্ত'],buyer_terms:['Buyer terms','ক্রেতার শর্ত'],
     supplier_terms:['Supplier terms','সরবরাহকারীর শর্ত'],wholesale_agreement:['Wholesale agreement','পাইকারি বাণিজ্যের চুক্তিপত্র']
   }
-  const title=pick(...labels[type])
+  const title=focusFaq ? pick('Shipping questions','পরিবহন বিষয়ে প্রশ্ন') : pick(...labels[type])
   const missing:Record<PolicyType,[string,string]>={
-    return_policy:['No return policy document is published here.','এখানে কোনো পণ্য ফেরত নীতির নথি প্রকাশিত নেই।'],
+    shipping_policy:['No shipping policy document is published here.','এখানে কোনো পরিবহন নীতির নথি প্রকাশিত নেই।'], return_policy:['No return policy document is published here.','এখানে কোনো পণ্য ফেরত নীতির নথি প্রকাশিত নেই।'],
     refund_policy:['No refund policy document is published here.','এখানে কোনো অর্থ ফেরত নীতির নথি প্রকাশিত নেই।'],
     wholesale_terms:['No wholesale terms document is published here.','এখানে পাইকারি বাণিজ্যের কোনো শর্ত প্রকাশিত নেই।'],
     buyer_terms:['No separate buyer terms are published here.','এখানে ক্রেতার জন্য পৃথক কোনো শর্ত প্রকাশিত নেই।'],
     supplier_terms:['No separate supplier terms are published here.','এখানে সরবরাহকারীর জন্য পৃথক কোনো শর্ত প্রকাশিত নেই।'],
     wholesale_agreement:['No wholesale agreement document is published here.','এখানে পাইকারি বাণিজ্যের কোনো চুক্তিপত্র প্রকাশিত নেই।']
   }
-  const links=returns?[
+  const links=type==='shipping_policy'?[
+    [focusFaq?'shipping-policy':'shipping-faq',focusFaq?pick('Read the shipping policy','পরিবহন নীতি পড়ুন'):pick('Shipping questions','পরিবহন বিষয়ে প্রশ্ন')],
+    ['domestic-shipping',pick('Domestic delivery','দেশের ভেতরে ডেলিভারি')],['international-shipping',pick('International inquiries','আন্তর্জাতিক পরিবহন সম্পর্কে জিজ্ঞাসা')],
+    ['shipping-calculator',pick('Freight calculator','পরিবহন খরচের হিসাব')],['orders',pick('View my orders','আমার অর্ডার দেখুন')],['help-center',pick('Help center','সহায়তা কেন্দ্র')]
+  ]:returns?[
     [refund?'return-policy':'refund-policy',refund?pick('Read the return policy','পণ্য ফেরত নীতি পড়ুন'):pick('Read the refund policy','অর্থ ফেরত নীতি পড়ুন')],
     ['orders',pick('View my orders','আমার অর্ডার দেখুন')],['help-center',pick('Help center','সহায়তা কেন্দ্র')]
   ]:[
@@ -92,13 +96,14 @@ export function PublishedPolicy({ type }: { type: PolicyType }) {
       <button className={button} aria-label={pick('Back', 'পেছনে যান')} onClick={goBack}><ArrowLeft size={18} aria-hidden="true"/></button>
       <h1 className="text-2xl font-semibold">{title}</h1>
     </header>
-    {!returns&&<p className="text-sm text-muted-foreground">{pick('Reading this published information does not sign an agreement or record your acceptance.','প্রকাশিত তথ্য পড়লে কোনো চুক্তিতে স্বাক্ষর বা আপনার সম্মতি নথিভুক্ত হয় না।')}</p>}
-    <section className={card} aria-label={pick('Published document', 'প্রকাশিত নথি')}>
+    {type==='shipping_policy'&&<p className="text-sm text-muted-foreground">{pick('This page shows published information. It does not select a carrier, quote freight, confirm insurance or file a claim.','এখানে প্রকাশিত তথ্য দেখানো হয়। এটি পরিবহনকারী নির্বাচন, ভাড়া নির্ধারণ, বিমা নিশ্চিত বা দাবি দাখিল করে না।')}</p>}
+    {!returns&&type!=='shipping_policy'&&<p className="text-sm text-muted-foreground">{pick('Reading this published information does not sign an agreement or record your acceptance.','প্রকাশিত তথ্য পড়লে কোনো চুক্তিতে স্বাক্ষর বা আপনার সম্মতি নথিভুক্ত হয় না।')}</p>}
+    {!focusFaq&&<section className={card} aria-label={pick('Published document', 'প্রকাশিত নথি')}>
       {doc.state === 'loading' ? <p role="status">{pick('Loading published terms…', 'প্রকাশিত শর্ত লোড হচ্ছে…')}</p>
        : doc.state === 'missing' ? <p role="status">{pick(...missing[type])}</p>
        : doc.state === 'ready' ? <DocumentText doc={doc.data} bn={bn}/>
        : <><p role="alert">{pick('The policy could not be loaded.', 'নীতির নথি লোড করা যায়নি।')}</p>{retry}</>}
-    </section>
+    </section>}
     <section className={card}>
       <h2 className="font-semibold">{pick('Published questions and answers', 'প্রকাশিত প্রশ্ন ও উত্তর')}</h2>
       {faq.state === 'loading' ? <p role="status">{pick('Loading questions…', 'প্রশ্ন লোড হচ্ছে…')}</p>
