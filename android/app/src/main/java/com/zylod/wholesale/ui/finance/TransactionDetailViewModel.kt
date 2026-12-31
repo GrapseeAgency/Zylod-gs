@@ -46,9 +46,10 @@ internal class TransactionDetailViewModel(private val context:Context):ViewModel
                 val res=ApiClient.walletApi(base).transaction(id)
                 if(SessionManager.token()!=token || ServerConfig.cached(context)?.let{it!=base}==true){load(id);return@launch}
                 val e=res.body()
-                val row=e?.data?.takeIf{res.isSuccessful && e.success && it.id==id && it.referenceNumber==id && !it.currency.isNullOrBlank() && it.status=="recorded"}
+                val row=e?.data?.takeIf{res.isSuccessful && e.success && it.id==id && it.referenceNumber==id && validPostingCurrency(it.currency) && it.status=="recorded"}
                 if(row==null){mutable.value=LedgerDetail(code=if(res.isSuccessful)502 else res.code());return@launch}
-                owner=token;origin=base;mutable.value=LedgerDetail(row=row)
+                val stamped=originalPostingCurrency(row.currency,row.currencySource);val safe=if(stamped==null)row.copy(currency=null,paymentMethod=null,fee=null,evidence=null)else row.copy(currency=stamped)
+                owner=token;origin=base;mutable.value=LedgerDetail(row=safe)
             }catch(e:CancellationException){throw e}catch(_:Exception){mutable.value=LedgerDetail(code=0)}
         }
     }

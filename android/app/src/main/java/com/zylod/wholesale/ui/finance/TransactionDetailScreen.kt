@@ -71,8 +71,9 @@ import com.zylod.wholesale.ui.home.ZylodMark
                 val facts=buildList{
                     if(ref)add(l.t("আইডি","ID") to row.id!!)
                     add(l.t("পরিমাণ","Amount") to l.ledgerMoney(row.amount,row.currency,true))
+                    if(row.currency==null)add(l.t("লেনদেনের মুদ্রা","Posting currency") to l.t("মূল লেনদেনে নথিভুক্ত নেই","Not recorded on the original posting"))
                     add(l.t("ধরন","Type") to l.entryType(row.type))
-                    if(!ref){add(l.t("তারিখ (ঢাকা)","Date (Dhaka)") to (l.orderDate(row.createdAt)?:unknown));add(l.t("মাধ্যম","Method") to (l.paymentMethod(row.paymentMethod)?:unknown))}
+                    if(!ref){add(l.t("তারিখ (ঢাকা)","Date (Dhaka)") to (l.orderDate(row.createdAt)?:unknown));add(l.t("মাধ্যম","Method") to (l.paymentMethod(row.paymentMethod?.takeIf{row.currency!=null})?:unknown))}
                     add(l.t("অবস্থা","Wallet posting") to status)
                     if(!ref)add(l.t("রেফারেন্স","Reference") to row.referenceNumber!!)
                     add(l.t("পরের ব্যালান্স","Balance after entry") to l.ledgerMoney(row.balanceAfter,row.currency))
@@ -86,7 +87,7 @@ import com.zylod.wholesale.ui.home.ZylodMark
                 }
                 if(!ref){
                     val evidence=row.evidence
-                    val attested=evidence?.basis=="operator_attested_payout"
+                    val attested=row.currency=="BDT"&&evidence?.basis=="operator_attested_payout"
                     StatementNotice(if(attested)l.t("অপারেটরের নথিতে বাহ্যিক নিষ্পত্তি নিশ্চিত।","External payout attested in an operator record.")else l.t("ওয়ালেটের হিসাব নিজে থেকে ব্যাংকে টাকা পৌঁছানোর প্রমাণ নয়।","A wallet posting alone does not prove an external bank transfer arrived."))
                     StatementSection{
                         CompactStatementFact(l.t("ফি","Fee"),l.ledgerMoney(row.fee,row.currency))

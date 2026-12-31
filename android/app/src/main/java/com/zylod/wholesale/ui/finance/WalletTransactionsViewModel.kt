@@ -16,14 +16,14 @@ internal data class LedgerPosition(val id:String,val before:String)
 internal data class LedgerState(val rows:List<WalletTransactionDto> = emptyList(),val next:LedgerPosition?=null,
     val filters:LedgerFilters=LedgerFilters(),val total:Int=0,val loading:Boolean=true,val code:Int?=null,val retryAppend:Boolean=false)
 internal fun ledgerPageResult(before:List<WalletTransactionDto>,page:WalletTransactionsDataDto):Pair<List<WalletTransactionDto>,LedgerPosition?>?{
-    if(page.transactions.any{it.id.isNullOrBlank() || it.currency.isNullOrBlank() || it.status!="recorded"} || page.total<0)return null
+    if(page.transactions.any{it.id.isNullOrBlank() || !validPostingCurrency(it.currency) || it.status!="recorded"} || page.total<0)return null
     val next=if(page.hasMore) {
         val id=page.nextCursor?.takeIf{it.isNotBlank()}?:return null
         val time=page.nextBefore?.takeIf{it.isNotBlank()}?:return null
         if(page.transactions.lastOrNull()?.id!=id)return null
         LedgerPosition(id,time)
     }else null
-    return (before+page.transactions).distinctBy{it.id} to next
+    return (before+page.transactions.map{it.copy(currency=originalPostingCurrency(it.currency,it.currencySource))}).distinctBy{it.id} to next
 }
 /** Active 105 never loads a device-wide financial cache. Entries are retained
  * on a failed next read only while they belong to the same origin and session. */

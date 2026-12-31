@@ -36,7 +36,7 @@ interface WalletApi {
     ):Response<ApiEnvelope<WalletTransactionsDataDto>>
 
 
-    /** GET /api/wallet — find-or-create wallet with its 5 most recent transactions. */
+    /** GET /api/wallet — read-only current wallet with its 5 most recent transactions. */
     @GET("api/wallet")
     suspend fun overview(): Response<ApiEnvelope<WalletOverviewDto>>
 
@@ -138,6 +138,7 @@ data class WalletTransactionDto(
     val createdAt: String? = null,
     val status: String? = null,
     val currency:String?=null,
+    val currencySource:String?=null,
 ) {
     /**
      * Stable identity for LazyColumn keys and append-dedup: the transaction
@@ -162,6 +163,7 @@ data class WalletTransactionDetailDto(
     val status: String? = null,
     val fee: Double? = null,
     val currency: String? = null,
+    val currencySource: String? = null,
     val referenceNumber: String? = null,
     val paymentMethod: String? = null,
     val evidence:WalletLedgerEvidence?=null,

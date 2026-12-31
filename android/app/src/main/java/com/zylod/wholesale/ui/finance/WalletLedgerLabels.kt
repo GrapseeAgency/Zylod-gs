@@ -6,8 +6,12 @@ import java.util.TimeZone
 import java.text.SimpleDateFormat
 import kotlin.math.abs
 
+internal fun validPostingCurrency(value:String?)=value==null||Regex("[A-Z]{3}").matches(value)
+
+internal fun originalPostingCurrency(value:String?,source:String?):String?=value?.takeIf{validPostingCurrency(it)&&source in setOf("posting","order_debit")}
+
 internal fun StatementLabels.ledgerMoney(value:Double?,currency:String?,signed:Boolean=false):String{
-    if(value==null || !value.isFinite() || currency.isNullOrBlank())return t("নথিভুক্ত নেই","Not recorded")
+    if(value==null || !value.isFinite() || currency==null || !validPostingCurrency(currency) || runCatching{java.math.BigDecimal.valueOf(value).movePointRight(2).longValueExact()}.getOrNull()?.takeIf{it in -9007199254740991L..9007199254740991L}==null)return t("নথিভুক্ত নেই","Not recorded")
     val amount=money(abs(value)).removePrefix("৳")
     return (if(value<0)"−"else if(signed&&value>0)"+"else "")+(if(currency=="BDT")"৳" else "$currency ")+amount
 }
