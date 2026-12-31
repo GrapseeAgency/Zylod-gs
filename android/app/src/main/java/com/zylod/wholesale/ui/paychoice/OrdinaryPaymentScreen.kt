@@ -97,6 +97,7 @@ private val bg=Color(0xfffbfaf9);private val card=Color(0xfffefdfc);private val 
    registration->item("setup-types"){Head(t("পেমেন্ট মাধ্যম যোগের ধরন","Payment setup types"))
     listOf(t("কার্ড","Card"),t("ব্যাংক হিসাব","Bank account"),t("মোবাইল ওয়ালেট","Mobile wallet")).forEach{Text(it+" · "+t("অনুমোদিত সংযোগ নেই","no approved enrollment"))}
     Text(t("অনুমোদিত সেবা সংযুক্ত না থাকায় অ্যাকাউন্ট নম্বর, কার্ড, সিভিভি বা পিন চাওয়া বা সংরক্ষণ করা হয় না। ওয়ালেটের অর্থায়ন অর্ডারের পেমেন্ট নয়।","Without an approved setup service, no account number, card data, CVV or PIN is requested or stored. Wallet funding is not an order payment."))
+    OutlinedButton(onClick={open("credit-debit-cards","")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("open-card-register")){Text(t("সংরক্ষিত কার্ডসমূহ","Saved card references"))}
    }
    pickedRef!=null->item("saved-review"){val ref=s.saved.singleOrNull{it.id==pickedRef}
     Head(t("সংরক্ষিত মাধ্যমের পর্যালোচনা","Review saved reference"))

@@ -99,13 +99,9 @@ interface FinanceApi : CommercialStatementReads, PaymentRegisterReads {
 
     /* ─── cards (api/cards) ──────────────────────────────────────────────── */
 
-    /** GET api/cards — the session user's card rows (tokenized last4). */
+    /** Owner's historical display references. No card enrollment / charge operation. */
     @GET("api/cards")
-    suspend fun cards(): Response<ApiEnvelope<List<CardDto>>>
-
-    /** POST api/cards — create; FULL cardNumber sent, server tokenizes. */
-    @POST("api/cards")
-    suspend fun createCard(@Body body: CardCreateBody): Response<FinanceMutationEnvelope<CardDto>>
+    suspend fun cards(): Response<CardArchiveEnvelope>
 
     /** DELETE api/cards/{id} — remove (only your own card row). */
     @DELETE("api/cards/{id}")
@@ -319,21 +315,14 @@ data class CardDto(
         get() = id?.takeIf(String::isNotBlank) ?: "card-${hashCode()}"
 }
 
-/**
- * Outgoing POST api/cards body — the route's exact field set
- * (cards/route.ts:55). cardNumber/holderName/expiry have NO default
- * (server-required, always serialized); cardNumber is the FULL PAN — the
- * server tokenizes to last4 before storing.
- */
-@Immutable
 @Serializable
-data class CardCreateBody(
-    val cardNumber: String,
-    val holderName: String,
-    val expiry: String,
-    val cardType: String? = null,
-    val brand: String? = null,
-    val isDefault: Boolean? = null,
+data class CardEnrollmentStatus(val available: Boolean? = null)
+
+@Serializable
+data class CardArchiveEnvelope(
+    val success: Boolean = false,
+    val data: List<CardDto>? = null,
+    val enrollment: CardEnrollmentStatus? = null,
 )
 
 /* ─── payment methods ────────────────────────────────────────────────────── */

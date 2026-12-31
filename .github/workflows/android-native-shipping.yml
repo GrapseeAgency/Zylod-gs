@@ -7,6 +7,8 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/address/**'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/paychoice/**'
       - 'scripts/qa/native-payment-method-device.py'
+      - 'scripts/qa/native-card-reference-device.py'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/*Card*.kt'
       - 'scripts/qa/native-address-editor-device.py'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/checkout/CheckoutViewModel.kt'
       - 'scripts/qa/native-shipping-seed.mjs'
@@ -100,6 +102,7 @@ jobs:
             shipping-evidence/
             address-evidence/
             method-evidence/
+            card-reference-evidence/
             android/app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 21
