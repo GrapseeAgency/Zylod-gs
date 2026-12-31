@@ -36,6 +36,7 @@ model users {
   managedAvatar      profileAvatarState?
   avatarChanges      profileAvatarFilings[]
   identityChanges    profileIdentityFilings[]
+  licenseChanges     supplierLicenseFilings[]
   // Suspension metadata (set when accountStatus != active)
   suspensionReason   String?
   suspensionRef      String?
@@ -257,6 +258,7 @@ model supplierProfiles {
   nidFrontImageUrl     String
   nidBackImageUrl      String
   tradeLicenseNumber   String
+  tradeLicenseRevision Int @default(0)
   tradeLicenseImageUrl String
   tinNumber            String
   bankAccountName      String
@@ -3623,4 +3625,22 @@ model profileIdentityFilings {
   verificationAfter String?
   filedAt DateTime @default(now())
   @@unique([userId,requestKey])
+}
+
+// Owner receipt only: no raw previous/new license, tax ID, bank, document, or issuer decision.
+model supplierLicenseFilings {
+  id String @id @default(cuid())
+  userId String
+  owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
+  supplierProfileId String
+  requestKey String
+  previousRevision Int
+  resultingRevision Int
+  previousMasked String
+  resultingMasked String
+  verificationBefore String
+  verificationAfter String
+  filedAt DateTime @default(now())
+  @@unique([userId,requestKey])
+  @@unique([supplierProfileId,resultingRevision])
 }

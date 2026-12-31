@@ -36,7 +36,7 @@ export async function updateSupplierIdentity(tx:Prisma.TransactionClient,userId:
   if(!profile)throw new ProfileIntegrityError('Supplier profile is required',403)
   const changed=identityFields.filter(key=>changes[key]!==undefined&&changes[key]!==profile[key])
   if(!changed.length)return {profile,changed:false}
-  const data=Object.fromEntries(changed.map(key=>[key,changes[key]]))
+  const data={...Object.fromEntries(changed.map(key=>[key,changes[key]])),...(changed.includes('tradeLicenseNumber')?{tradeLicenseRevision:{increment:1}}:{})}
   await tx.supplierProfiles.update({where:{id:profile.id},data})
   await revokeApproval(tx,profile.id)
   const affected=[...new Set(changed.flatMap(key=>documentsFor[key]))]

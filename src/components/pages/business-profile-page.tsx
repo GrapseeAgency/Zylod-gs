@@ -1,334 +1,54 @@
 'use client'
-
-import React, { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { AccountGate } from '@/components/shared/account-gate'
-import {
-  ArrowLeft, Building2, ShieldCheck, CheckCircle2,
-  Edit3, Check, Loader2, Landmark, MapPin, Phone,
-  Mail, FileText, Globe, Factory, Upload, Award, AlertCircle
-} from 'lucide-react'
-
-export function BusinessProfilePage() {
-  const { goBack, navigate } = useNavigationStore()
-  const { user, token } = useAuthStore()
-
-  const [legalEntityName, setLegalEntityName] = useState('')
-  const [tradeLicenseNumber, setTradeLicenseNumber] = useState('')
-  const [industryCategory, setIndustryCategory] = useState('Wholesale & Manufacturing')
-  const [streetAddress, setStreetAddress] = useState('')
-  const [city, setCity] = useState('')
-  const [postalCode, setPostalCode] = useState('')
-  const [documents, setDocuments] = useState<Array<{ id: string; name: string; status: string }>>([])
-
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [saveError, setSaveError] = useState('')
-  const [notPersisted, setNotPersisted] = useState<string[]>([])
-  const [sessionExpired, setSessionExpired] = useState(false)
-  const [loadError, setLoadError] = useState('')
-
-  useEffect(() => {
-    async function loadBiz() {
-      if (!token) {
-        // Deep links can mount before the boot session probe settles.
-        setTimeout(() => setLoading(false), 1500)
-        return
-      }
-      try {
-        const res = await fetch('/api/profile/business', {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (res.status === 401 || res.status === 403) {
-          setSessionExpired(true)
-          return
-        }
-        if (res.ok) {
-          const json = await res.json()
-          if (json.data) {
-            setLegalEntityName(json.data.legalEntityName || user?.fullName || '')
-            setTradeLicenseNumber(json.data.tradeLicenseNumber || '')
-            setIndustryCategory(json.data.industryCategory || 'Wholesale & Manufacturing')
-            // The schema has NO address columns — the API returns null here.
-            // Previous defaults ('Dhaka', '1208') were fabricated; empty is honest.
-            setStreetAddress('')
-            setCity('')
-            setPostalCode('')
-            if (Array.isArray(json.data.documents)) {
-              setDocuments(json.data.documents)
-            }
-          }
-        } else {
-          setLoadError(`Could not load your business profile (HTTP ${res.status}).`)
-        }
-      } catch {
-        setLoadError('Network error while loading your business profile. Check your connection and retry.')
-      } finally {
-        setLoading(false)
-      }
-    }
-    loadBiz()
-  }, [token, user])
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
-    setSaveError('')
-    setNotPersisted([])
-    try {
-      const res = await fetch('/api/profile/business', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          legalEntityName,
-          tradeLicenseNumber,
-          industryCategory,
-          streetAddress,
-          city,
-          postalCode,
-        }),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        setSaveError(json?.error || `Saving your business profile failed (HTTP ${res.status}).`)
-        return
-      }
-      // The server reports fields it accepted but could NOT store (the schema
-      // has no address columns) so nothing pretends to be persisted.
-      if (Array.isArray(json.notPersisted)) setNotPersisted(json.notPersisted)
-      setSaved(true)
-      setTimeout(() => setSaved(false), 2500)
-    } catch {
-      setSaveError('Network error while saving your business profile. Check your connection and retry.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <PageLoader label="Loading Business Profile…" className="min-h-0" />
-      </div>
-    )
-  }
-
-  if (sessionExpired) {
-    return <AccountGate title="Session expired" message="Your session has ended. Sign in again to view your business profile." />
-  }
-  if (!loading && !token) {
-    return (
-      <AccountGate
-        title="Sign in to view your business profile"
-        message="Your business profile shows your company's real registration data. Sign in to continue."
-      />
-    )
-  }
-
-  return (
-    <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-8">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <span className="text-base font-black tracking-tight text-primary">Business Profile</span>
-        <button
-          onClick={() => navigate('profile')}
-          className="w-8 h-8 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center text-slate-700 dark:text-neutral-300 hover:bg-slate-200"
-          title="Profile"
-        >
-          <Building2 className="h-4 w-4" />
-        </button>
-      </header>
-
-      <main className="max-w-lg mx-auto px-4 py-5 md:px-6 md:py-6 space-y-4 md:space-y-6 lg:max-w-3xl">
-        {/* Banner */}
-        <div className="bg-gradient-to-br from-slate-100 to-rose-100 dark:from-neutral-900 dark:to-rose-950 rounded-3xl p-5 text-gray-900 dark:text-white shadow-xl space-y-2">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-black/5 dark:bg-gray-900/10 border border-black/10 dark:border-white/20 flex items-center justify-center">
-              <Building2 className="h-5 w-5 text-rose-600 dark:text-rose-300" />
-            </div>
-            <div>
-              <h1 className="text-base font-black">Registered Business Entity</h1>
-              <p className="text-xs text-slate-600 dark:text-neutral-300">
-                Official commercial registration and trade license credentials.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {loadError && (
-          <div className="bg-red-50 border border-red-200 rounded-3xl px-4 py-3 flex items-start gap-2">
-            <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-            <p className="text-xs font-bold text-red-600">{loadError}</p>
-          </div>
-        )}
-
-        <form onSubmit={handleSave} className="space-y-4">
-          {/* Corporate Entity Details */}
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-4">
-            <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-              Commercial Entity Details
-            </h2>
-
-            <div className="space-y-3 md:grid md:grid-cols-2 md:gap-4 md:space-y-0">
-              <div>
-                <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                  Legal Entity / Company Name
-                </label>
-                <Input
-                  value={legalEntityName}
-                  onChange={(e) => setLegalEntityName(e.target.value)}
-                  placeholder="Official registered company name"
-                  className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                  Trade License / Registration Number (BIN)
-                </label>
-                <Input
-                  value={tradeLicenseNumber}
-                  onChange={(e) => setTradeLicenseNumber(e.target.value)}
-                  placeholder="TRD-XXXXX-BD"
-                  className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-mono font-bold"
-                />
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                  Primary Wholesale Business Model
-                </label>
-                <select
-                  value={industryCategory}
-                  onChange={(e) => setIndustryCategory(e.target.value)}
-                  className="w-full h-11 rounded-2xl bg-slate-50 dark:bg-background border border-slate-200 dark:border-neutral-800 text-xs font-semibold px-3.5 text-slate-900 dark:text-neutral-100 focus:outline-none focus:border-primary"
-                >
-                  <option value="Wholesale & Manufacturing">Wholesale &amp; Manufacturing</option>
-                  <option value="OEM / ODM Custom Producer">OEM / ODM Custom Producer</option>
-                  <option value="Import & Export Trading">Import &amp; Export Trading</option>
-                  <option value="Raw Material Distributor">Raw Material Distributor</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Registered Address — honestly labelled: no backend storage exists yet */}
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-4">
-            <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-center gap-1.5">
-              <MapPin className="h-4 w-4 text-primary" />
-              Registered Commercial Address
-            </h2>
-            <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-xl px-3 py-2">
-              Address fields are not implemented yet — the platform has no storage for them, so what you
-              type here is not saved. Only the business name, trade license, and category persist.
-            </p>
-
-            <div className="space-y-3 md:grid md:grid-cols-2 md:gap-4 md:space-y-0">
-              <div className="md:col-span-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                  Street Address / Industrial Zone
-                </label>
-                <Input
-                  value={streetAddress}
-                  onChange={(e) => setStreetAddress(e.target.value)}
-                  placeholder="e.g. Tejgaon Industrial Area, Plot 42"
-                  className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 md:contents">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">City</label>
-                  <Input
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="City"
-                    className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 dark:text-neutral-300 block mb-1">Postal Code</label>
-                  <Input
-                    value={postalCode}
-                    onChange={(e) => setPostalCode(e.target.value)}
-                    placeholder="Postal Code"
-                    className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold font-mono"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Verified Documents */}
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
-            <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400 flex items-center gap-1.5">
-              <FileText className="h-4 w-4 text-primary" />
-              Commercial Document Archive
-            </h2>
-            {documents.length > 0 ? (
-              <div className="space-y-2">
-                {documents.map((doc) => (
-                  <div key={doc.id} className="p-3 bg-slate-50 dark:bg-background rounded-2xl border border-slate-100 dark:border-neutral-800 flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-900 dark:text-neutral-100">{doc.name}</span>
-                    <span className="text-[10px] font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
-                      {doc.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-slate-400 dark:text-neutral-500 dark:text-neutral-400 py-2">Trade License verified through Zylod Merchant KYC.</p>
-            )}
-          </div>
-
-          {/* Real save error / honest not-persisted note — verbatim from the server */}
-          {saveError && (
-            <div className="bg-red-50 border border-red-200 rounded-3xl px-4 py-3 flex items-start gap-2">
-              <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-              <p className="text-xs font-bold text-red-600">{saveError}</p>
-            </div>
-          )}
-          {notPersisted.length > 0 && (
-            <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-3xl px-4 py-3 flex items-start gap-2">
-              <AlertCircle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
-              <p className="text-xs font-bold text-amber-700">
-                Not saved (no backend storage yet): {notPersisted.join(', ')}.
-              </p>
-            </div>
-          )}
-
-          {/* Save Button */}
-          <Button
-            type="submit"
-            disabled={saving}
-            className={`w-full font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2 ${
-              saved ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-primary hover:bg-primary/90'
-            } text-white`}
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : saved ? (
-              <><Check className="h-4 w-4" /> Business Profile Saved!</>
-            ) : (
-              'Save Business Profile'
-            )}
-          </Button>
-        </form>
-      </main>
-    </div>
-  )
+import {useEffect,useRef,useState} from 'react'
+import {ArrowLeft,Building2,FileText} from 'lucide-react'
+import {AccountGate} from '@/components/shared/account-gate'
+import {useAuthStore} from '@/store/auth-store'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+type Business={ownerId:string;role:'buyer'|'supplier';legalEntityName:string;industryCategory:string|null;documents:{id:string;type:string;size:string|null;status:string;url:string|null}[]}
+type Basis={ownerId:string;supplierProfileId:string;revision:number;tradeLicenseNumber:string;verificationStatus:string}
+type Pending={key:string;revision:number}
+type Receipt={id:string;ownerId:string;supplierProfileId:string;source:string;previous:{masked:string;revision:number};result:{masked:string;revision:number};verificationBefore:string;verificationAfter:string;issuerVerified:boolean}
+const api='/api/profile/business/license',btn='min-h-12 rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50',primary=btn+' bg-primary text-white'
+function local(slot:string):Pending|null{const s=localStorage.getItem(slot);if(!s)return null;const p=JSON.parse(s);if(!/^[\w-]{16,100}$/.test(p?.key)||!Number.isSafeInteger(p.revision)||p.revision<0)throw Error('read');return p}
+export function BusinessProfilePage(){const {isAuthenticated,user,token}=useAuthStore(),{language}=useWebLocale()
+ if(!isAuthenticated||!user)return <AccountGate title={language==='bn'?'ব্যবসায়িক প্রোফাইল দেখতে সাইন ইন করুন':'Sign in to view your business profile'} message={language==='bn'?'ব্যবসার নিবন্ধন তথ্য অ্যাকাউন্টের মালিকের জন্য।':'Business registration details belong to the account owner.'}/>
+ return <Business key={user.id+':'+(token??'cookie')} owner={user.id} token={token}/>
 }
-
+function Business({owner,token}:{owner:string;token:string|null}){
+ const {navigate,goBack}=useNavigationStore(),{language}=useWebLocale(),l=(en:string,bn:string)=>language==='bn'?bn:en
+ const [biz,setBiz]=useState<Business|null>(null),[basis,setBasis]=useState<Basis|null>(null),[value,setValue]=useState(''),[review,setReview]=useState<{basis:Basis;value:string}|null>(null),[agree,setAgree]=useState(false),[pending,setPending]=useState<Pending|null>(null),[missing,setMissing]=useState(false),[last,setLast]=useState<Receipt|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[refresh,setRefresh]=useState(0)
+ const slot='zylod:trade-registration:1:'+owner,live=useRef(true),lock=useRef(false),generation=useRef(0),active=()=>live.current&&useAuthStore.getState().user?.id===owner
+ const request=(url:string,options:RequestInit={})=>fetch(url,{...options,credentials:'include',cache:'no-store',headers:{...token&&{Authorization:'Bearer '+token},...options.headers}})
+ async function reloadBusiness(){const r=await request('/api/profile/business'),j=await r.json();if(!r.ok||j.data?.ownerId!==owner){if(active())setBiz(null);throw Error('read')}if(active())setBiz(j.data);return j.data as Business}
+ async function current(){const res=await request(api),j=await res.json();if(!res.ok||j.data?.ownerId!==owner||!Number.isInteger(j.data.revision))throw Error('read');if(active())setBasis(j.data)}
+ function clear(p:Pending){if(local(slot)?.key===p.key)localStorage.removeItem(slot);setPending(null);setMissing(false)}
+ async function accepted(p:Pending,x:Receipt){if(!x?.id||x.ownerId!==owner||x.source!=='owner_reported_trade_license_change'||x.previous?.revision!==p.revision||x.result?.revision!==p.revision+1||x.issuerVerified!==false)throw Error('read');if(active()){setLast(x);clear(p);setReview(null);setAgree(false);setValue('');await Promise.all([current(),reloadBusiness()])}}
+ async function original(p:Pending){const r=await request(api,{headers:{'Idempotency-Key':p.key}}),j=await r.json();if(!active())return;if(r.status===404&&j.code==='LICENSE_FILING_NOT_FOUND'){setMissing(true);return}if(!r.ok)throw Error('read');await accepted(p,j.data)}
+ useEffect(()=>{live.current=true;const g=++generation.current;setBusy(true);setError('');(async()=>{try{const r=await request('/api/profile/business'),j=await r.json();if(!r.ok||j.data?.ownerId!==owner)throw Error('read')
+  if(!active()||g!==generation.current)return;setBiz(j.data);if(j.data.role==='supplier'){await current();if(!active()||g!==generation.current)return;const p=local(slot);setPending(p);if(p)await original(p)}
+ }catch{if(active()&&g===generation.current)setError('read')}finally{if(active()&&g===generation.current)setBusy(false)}})()
+ return()=>{live.current=false;generation.current++}},[owner,token,refresh]) // eslint-disable-line react-hooks/exhaustive-deps
+ async function send(){if(!review||!agree||busy||lock.current)return;lock.current=true;setBusy(true);setError('');let p:Pending|null=null
+  try{const other=local(slot);if(other){setPending(other);setReview(null);await original(other);return}
+   p={key:crypto.randomUUID(),revision:review.basis.revision};try{localStorage.setItem(slot,JSON.stringify(p))}catch{setError('store');return}setPending(p);setMissing(false)
+   const r=await request(api,{method:'PATCH',headers:{'Content-Type':'application/json','Idempotency-Key':p.key},body:JSON.stringify({ownerId:owner,supplierProfileId:review.basis.supplierProfileId,expectedRevision:review.basis.revision,expectedTradeLicenseNumber:review.basis.tradeLicenseNumber,tradeLicenseNumber:review.value,acceptVerificationReview:true})}),j=await r.json();if(!active())return
+   if(r.ok){await accepted(p,j.data);return}if(r.status===409&&j.code==='REVIEWED_LICENSE_CHANGED'){clear(p);setReview(null);setAgree(false);await Promise.all([current(),reloadBusiness()]);setError('stale');return}
+   if(r.status===422){clear(p);setReview(null);setAgree(false);setError('invalid');return}throw Error('uncertain')
+  }catch{if(active()){setReview(null);setAgree(false);setError(p?'uncertain':'read')}}finally{lock.current=false;if(active())setBusy(false)}}
+ const labels:Record<string,string>={approved:'অনুমোদিত',under_review:'পর্যালোচনাধীন',pending:'অপেক্ষমাণ',rejected:'প্রত্যাখ্যাত',verified:'যাচাইকৃত',trade_license:'ট্রেড লাইসেন্স',bank_statement:'ব্যাংকের বিবরণী',tin_certificate:'টিআইএন সনদ',nid_front:'জাতীয় পরিচয়পত্রের সামনের পৃষ্ঠা',nid_back:'জাতীয় পরিচয়পত্রের পেছনের পৃষ্ঠা',individual:'ব্যক্তি',retailer:'খুচরা বিক্রেতা',distributor:'পরিবেশক',wholesaler:'পাইকার',manufacturer:'উৎপাদনকারী'}
+ const translated=(s:string|null|undefined)=>s?language==='bn'?(labels[s]??s):s.replaceAll('_',' '):l('Not recorded','নথিভুক্ত নেই')
+ const err=({stale:l('The reviewed license changed. Your new entry is still here. Review it against the latest recorded number.','পর্যালোচিত লাইসেন্স বদলেছে। আপনার নতুন তথ্য আছে। সর্বশেষ নথিভুক্ত নম্বরের সাথে আবার মিলিয়ে দেখুন।'),invalid:l('Enter a different license number, up to 60 characters.','৬০ অক্ষরের মধ্যে ভিন্ন লাইসেন্স নম্বর লিখুন।'),uncertain:l('Change unconfirmed. Check the original record without resending the number.','পরিবর্তন নিশ্চিত নয়। নম্বর আবার না পাঠিয়ে মূল রেকর্ড দেখুন।'),store:l('Recovery reference could not be saved. Nothing was sent.','রেফারেন্স রাখা যায়নি। কিছু পাঠানো হয়নি।')} as Record<string,string>)[error]??l('Could not confirm this business record. Retry the read.','ব্যবসার রেকর্ড নিশ্চিত করা যায়নি। আবার দেখুন।')
+ return <main lang={language} data-testid="registration-main" className="mx-auto min-h-screen max-w-2xl space-y-4 p-4 pb-24"><button className="min-h-12 inline-flex items-center gap-2" onClick={goBack}><ArrowLeft size={17}/>{l('Back','ফিরুন')}</button><h1 className="text-2xl font-bold">{l('Business registration details','ব্যবসার নিবন্ধন তথ্য')}</h1>
+ {error&&<p data-testid="registration-error" role="alert" className="rounded-xl border p-3 text-destructive">{err}</p>}
+ {biz&&<section className="space-y-3 rounded-2xl border p-4"><h2 className="flex items-center gap-2 font-bold"><Building2 size={18}/>{l('Recorded business identity','নথিভুক্ত ব্যবসায়িক পরিচয়')}</h2><dl className="space-y-2 text-sm"><div><dt>{l('Business name','ব্যবসার নাম')}</dt><dd className="break-words font-semibold">{biz.legalEntityName||l('Not recorded','নথিভুক্ত নেই')}</dd></div><div><dt>{biz.role==='supplier'?l('Supplier industry','সরবরাহকারীর শিল্পখাত'):l('Business type','ব্যবসার ধরন')}</dt><dd data-testid="registration-industry">{translated(biz.industryCategory)}</dd></div></dl>
+ <button className={btn} onClick={()=>navigate('edit-profile')}>{l('Review identity changes','পরিচয়ের পরিবর্তন পর্যালোচনা করুন')}</button><p className="text-sm">{l('A business address is not stored in this record. Your address book is separate.','এই রেকর্ডে ব্যবসার ঠিকানা সংরক্ষিত নেই। আপনার ঠিকানা বই আলাদা।')}</p><button className={btn} onClick={()=>navigate('address-book')}>{l('Open address book','ঠিকানা বই খুলুন')}</button></section>}
+ {biz?.role==='supplier'&&basis&&<section className="space-y-3 rounded-2xl border p-4"><h2 className="font-bold">{l('Owner-reported trade license','মালিকের দাখিল করা ট্রেড লাইসেন্স')}</h2><p data-testid="registration-current" className="break-words text-sm">{l('Recorded number: ','নথিভুক্ত নম্বর: ')}<strong>{basis.tradeLicenseNumber||l('Not recorded','নথিভুক্ত নেই')}</strong></p><p className="text-sm">{l('Supplier review status: ','সরবরাহকারীর পর্যালোচনার অবস্থা: ')+translated(basis.verificationStatus)}. {l('This is not a licensing authority lookup.','এটি লাইসেন্স প্রদানকারী কর্তৃপক্ষের যাচাই নয়।')}</p>
+ {!pending&&!review&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();if(!value.trim()||value.trim()===basis.tradeLicenseNumber){setError('invalid');return}setReview({basis,value:value.trim()});setAgree(false);setLast(null);setError('')}}><label className="block text-sm font-medium">{l('New license number','নতুন লাইসেন্স নম্বর')}<input data-testid="registration-number" autoComplete="off" className="mt-1 w-full min-h-12 rounded-xl border bg-background px-3" maxLength={60} required value={value} onChange={e=>setValue(e.target.value)}/></label><button className={btn} data-testid="registration-review" disabled={busy}>{l('Review number change','নম্বর পরিবর্তন পর্যালোচনা করুন')}</button></form>}
+ {review&&<div data-testid="registration-terms" className="space-y-3 border-l-2 border-primary ps-3 text-sm"><p className="break-words">{l('Before: ','আগে: ')+review.basis.tradeLicenseNumber}</p><p className="break-words">{l('After: ','পরে: ')+review.value}</p><label className="flex min-h-12 items-center gap-2"><input type="checkbox" data-testid="registration-agree" checked={agree} onChange={e=>setAgree(e.target.checked)}/>{l('I understand that an approved account and its verified trade-license document will require review again.','অনুমোদিত অ্যাকাউন্ট ও যাচাইকৃত ট্রেড লাইসেন্সের নথি আবার পর্যালোচনা করতে হবে, আমি বুঝেছি।')}</label><div className="flex flex-wrap gap-2"><button data-testid="registration-submit" className={primary} disabled={busy||!agree} onClick={()=>void send()}>{l('Confirm license change','লাইসেন্স পরিবর্তন নিশ্চিত করুন')}</button><button data-testid="registration-cancel" className={btn} disabled={busy} onClick={()=>setReview(null)}>{l('Back to draft','খসড়ায় ফিরুন')}</button></div></div>}</section>}
+ {pending&&!review&&<section data-testid="registration-pending" className="space-y-3 rounded-xl border p-3 text-sm"><p>{missing?l('No original was found for this reference. A fresh review is required before filing again.','এই রেফারেন্সে মূল রেকর্ড পাওয়া যায়নি। আবার দাখিলের আগে নতুন পর্যালোচনা প্রয়োজন।'):l('Only the reference is needed to check the original filing.','মূল দাখিল যাচাই করতে শুধু রেফারেন্স লাগে।')}</p><button className={btn} data-testid="registration-check" disabled={busy} onClick={()=>setRefresh(v=>v+1)}>{l('Check original','মূল রেকর্ড দেখুন')}</button>{missing&&<button className={btn} data-testid="registration-fresh" disabled={busy} onClick={()=>{clear(pending);setValue('');setError('')}}>{l('Forget local reference and start a new review','স্থানীয় রেফারেন্স সরিয়ে নতুন পর্যালোচনা শুরু করুন')}</button>}</section>}
+ {last&&<p data-testid="registration-receipt" role="status" className="rounded-xl border p-3 text-sm break-words">{l('Original masked filing: ','মূল আংশিক গোপন দাখিল: ')+last.previous.masked+' → '+last.result.masked+' · '+translated(last.verificationAfter)}</p>}
+ {biz?.role==='supplier'&&<section className="space-y-2 rounded-xl border p-4"><h2 className="inline-flex gap-2 items-center font-bold"><FileText size={17}/>{l('Recorded verification documents','নথিভুক্ত যাচাইয়ের নথি')}</h2>{biz.documents.length?<ul className="space-y-1 text-sm">{biz.documents.map(d=><li key={d.id}>{translated(d.type)} · {translated(d.status)}</li>)}</ul>:<p>{l('No documents recorded','কোনো নথি নেই')}</p>}<button className={btn} onClick={()=>navigate('seller-verification')}>{l('Manage verification documents','যাচাইয়ের নথি পরিচালনা করুন')}</button></section>}
+ {(!biz||biz.role==='supplier'&&!basis)&&!busy&&<button className={btn} onClick={()=>setRefresh(v=>v+1)}>{l('Retry','আবার চেষ্টা করুন')}</button>}</main>
+}
 export default BusinessProfilePage
-import { PageLoader } from '@/components/ui/page-loader'
