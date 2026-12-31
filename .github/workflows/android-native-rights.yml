@@ -5,6 +5,8 @@ on:
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/Privacy*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/DeleteAccountScreen.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/account/DisplayPrivacy*.kt'
+      - 'scripts/qa/native-display-privacy-*'
       - 'scripts/qa/native-rights-*'
       - '.github/workflows/android-native-rights.yml'
   workflow_dispatch:
@@ -81,7 +83,7 @@ jobs:
             sed -i -e '/^disk.dataPartition.size=/d' -e '/^hw.lcd.density=/d' "$CONFIG" &&
             printf 'disk.dataPartition.size=2048MB\nhw.lcd.density=${{ matrix.density }}\n' >> "$CONFIG"
           script: |
-            python3 scripts/qa/native-rights-intake-device.py
+            bash scripts/qa/native-rights-device-suite.sh
       - name: Keep actual screenshots and native unit reports
         if: always()
         uses: actions/upload-artifact@v4
