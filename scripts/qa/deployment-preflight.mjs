@@ -1,6 +1,7 @@
 // Read-only preflight of a deliberately isolated staging/restore copy.
 // Does not migrate, write stock, contact providers or deploy anything.
 import assert from 'node:assert/strict'
+import {restoredWithdrawalCoverage,requiresWithdrawalReview} from './restored-withdrawal-coverage.mjs'
 import { realpathSync, statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { Prisma } from '@prisma/client'
@@ -63,6 +64,9 @@ try {
     rows.every(r=>precise(r.quantity)&&byLocation.get(r.warehouseId)?.isActive&&byLocation.get(r.warehouseId).supplierId===s.supplierId)
   if(!valid)badCurrentWarehouseSnapshots++
  }
+ const withdrawalCoverage=restoredWithdrawalCoverage(db)
+ console.log(JSON.stringify({withdrawalCoverage}))
+ assert(!requiresWithdrawalReview(withdrawalCoverage),'Reconcile open withdrawal holds with their owners and recorded BDT balances before release; this check does not change them')
  const mediaManifest=await recordMedia(media)
  assert.equal(statSync(media).mode&0o077,0,'Private media directory must be owner-only')
  const mediaRefs=checkPrivateMediaReferences(db,mediaManifest)
@@ -71,5 +75,5 @@ try {
     missingPrivateKycReferences:mediaRefs.missing,legacyKycReferences:mediaRefs.legacy}))
  assert.equal(badProduct+badVariant+aggregateMismatch+badCurrentWarehouseSnapshots,0,'Inventory conservation needs reconciliation before release')
  assert.equal(mediaRefs.missing,0,'Associated private document media is incomplete')
- console.log('PASS copied candidate schema/primary+unique constraints/integrity/stock and private reference preflight; durable deployment, real stock, finance reconciliation and provider acceptance remain unverified')
+ console.log('PASS copied candidate schema/primary+unique constraints/integrity/stock, open BDT withdrawal coverage and private reference preflight; durable deployment, real stock, finance reconciliation and provider acceptance remain unverified')
 }finally{db.close()}

@@ -52,6 +52,7 @@ run() {
 }
 node scripts/qa/registry-doctor.mjs
 node scripts/qa/order-overall-status-smoke.mjs
+node scripts/qa/restored-withdrawal-coverage.test.mjs
 node scripts/qa/wholesale-search-query-smoke.mjs
 bun scripts/qa/search-listing-terms-smoke.ts
 bun scripts/qa/bulk-wishlist-receipt-smoke.ts

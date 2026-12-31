@@ -1,0 +1,7 @@
+# Restored withdrawal holds: pre-deployment check
+
+Run the established read-only `scripts/qa/deployment-preflight.mjs` on a deliberately isolated restore copy and its owner-only private media directory. Its `withdrawalCoverage` counters link open buyer and supplier filings to the same user's wallet. Completed and failed filings do not reserve funds. An account with foreign currency and no open BDT withdrawal is not itself a mismatch.
+
+Missing owners/wallets, incompatible denominations, off-grid BDT balances or holds, and commitments exceeding the single wallet balance block the preflight. Counts are aggregate: account identifiers, values and destinations are not printed. The check never creates a wallet, releases a hold, moves money, or first decides which filing is correct. Operators should reconcile the underlying records before repeating the check.
+
+**Disposable evidence:** The complete preflight passed a 146-model SQLite copy with eight pending filings across two funded BDT wallets. An otherwise identical copy one poisha short was rejected; both database files were byte-identical before and after the checker. The separate test `node scripts/qa/restored-withdrawal-coverage.test.mjs` exercises a dual-role user holding buyer and supplier amounts against one wallet, terminal history, and seven isolated fail-closed cases. This is not a check of a production balance, hosting configuration, provider, backup or deployment.
