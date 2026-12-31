@@ -14,7 +14,7 @@ def main():
   with urlopen(Request("http://127.0.0.1:3000/api/profile/privacy",headers={"Authorization":"Bearer "+token}),timeout=15) as res:return json.load(res)["data"]
  assert not read()["configured"];h.adb("shell","wm","size",str(d.W)+"x"+str(d.H));h.adb("shell","wm","density",str(d.D));h.adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk");assert h.adb("shell","pm","clear",h.PKG).strip()==b"Success"
  h.adb("shell","am","start","-W","-n",h.ACTIVITY);d.consume_welcome();h.by_id("zylod-home");d.route("login")
- h.by_id("login-identity");h.tap(h.by_text("অন্য বিকল্প ও সহায়তা"));h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);h.tap(h.by_id("auth-primary-action"));h.by_id("zylod-home");d.route("privacy-settings")
+ h.by_id("login-identity");h.tap(h.by_id("reference-more"));h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);h.tap(h.by_id("auth-primary-action"));h.by_id("zylod-home");d.route("privacy-settings")
  h.by_id("privacy-visibility");shot("093-default-real-controls");tap("privacy-visibility");tap("privacy-choice-private");tap("auth-primary-action");d.revealtext("ব্যক্তিগত যোগাযোগও প্রকাশ করা হবে না");assert read()["fields"]["profileVisibility"]["value"]=="public";shot("093-review-preference-only");tap("auth-primary-action");h.by_id("privacy-original")
  v=read();assert v["fields"]["profileVisibility"]==dict(value="private",source="owner_selected",revision=1) and v["fields"]["showPhone"]["source"]=="platform_default" and not v["effects"]["storefrontDirectorySuppression"];shot("093-original-no-publicity-change")
  h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("privacy-settings");h.by_id("privacy-original");tap("auth-primary-action");h.by_id("privacy-cookie");tap("privacy-cookie");d.revealtext("ওয়েব কুকি");shot("093-01-web-cookie-scope")
@@ -23,4 +23,7 @@ def main():
 if __name__=="__main__":
  try:main()
  except Exception:
+  # Only class/method frames from our app, never exception messages or field contents.
+  frames=[v.strip() for v in h.adb("shell","logcat","-b","crash","-d","-v","raw").decode(errors="replace").splitlines() if v.strip().startswith("at com.zylod.wholesale.")]
+  (out/(d.V+"-display-frames.txt")).write_text("\n".join(frames[-64:]))
   shot("093-failure");(out/(d.V+"-093-failure.xml")).write_bytes(h.adb("exec-out","uiautomator","dump","/dev/tty"));raise

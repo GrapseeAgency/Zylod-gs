@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/Privacy*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/icons/*Glyph*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/DeleteAccountScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/DeleteAccountScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/account/DisplayPrivacy*.kt'

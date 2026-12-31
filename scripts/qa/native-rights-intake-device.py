@@ -15,7 +15,7 @@ def main():
  def hist():return api("/api/legal/data-rights?view=history&source=reviewed")["items"]
  assert not api("/api/legal/data-rights")["reauthentication"]["recent"] and hist()==[]
  h.adb("shell","wm","size",str(d.W)+"x"+str(d.H));h.adb("shell","wm","density",str(d.D));h.adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk");h.adb("shell","am","start","-W","-n",h.ACTIVITY);d.consume_welcome();h.by_id("zylod-home");d.route("login")
- h.by_id("login-identity");h.tap(h.by_text("অন্য বিকল্প ও সহায়তা"));h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);h.tap(h.by_id("auth-primary-action"));h.by_id("zylod-home");d.route("delete-account")
+ h.by_id("login-identity");h.tap(h.by_id("reference-more"));h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);h.tap(h.by_id("auth-primary-action"));h.by_id("zylod-home");d.route("delete-account")
  h.by_text("মুছে ফেলার আগে যা জানা দরকার");shot("097-request-not-deactivation");tap("rights-effects");d.revealtext("এখনই বন্ধ বা মুছে যাবে না");shot("097-01-effects");h.adb("shell","input","keyevent",4)
  tap("auth-primary-action");assert h.by_id("auth-primary-action").get("enabled")=="false";tap("rights-consent");assert hist()==[];shot("097-reviewed-before-filing");tap("auth-primary-action");h.by_id("rights-original");rows=hist();assert len(rows)==1 and rows[0]["requestType"]=="deletion" and not any(rows[0][k] for k in ("exportGenerated","accountDeactivated","erasurePerformed"));shot("097-03-immutable-original")
  tap("rights-ticket-status");d.revealtext("সহায়তা টিকিট (বর্তমান)");shot("097-03-separate-current-ticket");assert api("/api/profile/me")["accountStatus"]=="active"
@@ -25,4 +25,7 @@ def main():
 if __name__=="__main__":
  try:main()
  except Exception:
+  # Only class/method frames from our app, never exception messages or field contents.
+  frames=[v.strip() for v in h.adb("shell","logcat","-b","crash","-d","-v","raw").decode(errors="replace").splitlines() if v.strip().startswith("at com.zylod.wholesale.")]
+  (out/(d.V+"-rights-frames.txt")).write_text("\n".join(frames[-64:]))
   shot("failure");(out/(d.V+"-failure.xml")).write_bytes(h.adb("exec-out","uiautomator","dump","/dev/tty"));raise
