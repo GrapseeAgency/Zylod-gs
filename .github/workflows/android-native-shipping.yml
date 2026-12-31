@@ -12,6 +12,7 @@ on:
       - 'scripts/qa/native-address-editor-device.py'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/checkout/CheckoutViewModel.kt'
       - 'scripts/qa/native-shipping-seed.mjs'
+      - 'scripts/qa/native-discovery-fixture-identity*.mjs'
       - 'scripts/qa/native-shipping-device.py'
       - 'scripts/qa/native-commerce-lanes.py'
       - '.github/workflows/android-native-shipping.yml'
@@ -62,6 +63,7 @@ jobs:
           bunx prisma db push
           bunx prisma generate
           node scripts/qa/native-discovery-seed.mjs
+          node --test scripts/qa/native-discovery-fixture-identity.test.mjs
           node scripts/qa/native-shipping-seed.mjs
           node scripts/generate-bundle-identity.mjs
           bun run build
