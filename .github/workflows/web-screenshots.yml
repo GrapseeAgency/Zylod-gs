@@ -16,7 +16,10 @@ on:
 
 concurrency:
   group: web-screenshots-${{ github.ref }}
-  cancel-in-progress: true
+  # Finish one exact-source sweep. Repeated main pushes otherwise cancel the
+  # browser before its acceptance report can be produced. GitHub keeps at most
+  # the newest pending run per group; do not queue every intermediate revision.
+  cancel-in-progress: false
 
 jobs:
   sweep:
