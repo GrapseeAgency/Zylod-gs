@@ -154,8 +154,7 @@ object NativePageRegistry {
         "back-in-stock-detail" to entry(BackInStockDetailPageMeta) { onBack, openPage, query -> BackInStockDetailScreen(onBack = onBack, openPage = openPage, query = query) },
         "backup-codes" to entry(BackupCodesPageMeta) { onBack, openPage, query -> BackupCodesScreen(onBack = onBack, openPage = openPage, query = query) },
         "balance" to entry(BalancePageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.wallet.WalletScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "balance-overview" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real balance overview page.
+        "balance-overview" to entry(BalanceOverviewPageMeta) { onBack, openPage, query -> BalanceOverviewScreen(onBack = onBack, openPage = openPage, query = query) },
         "bank" to entry(BankPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.wallet.WalletScreen(onBack = onBack, openPage = openPage, query = query) },
         "bank-accounts" to entry(BankAccountsPageMeta) { onBack, openPage, query -> BankAccountsScreen(onBack = onBack, openPage = openPage, query = query) },
         "barcode-result" to entry(BarcodeResultPageMeta) { onBack, openPage, query -> BarcodeResultScreen(onBack = onBack, openPage = openPage, query = query) },
