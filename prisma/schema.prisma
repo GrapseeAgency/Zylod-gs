@@ -3390,3 +3390,26 @@ model deliveryThreadMessages {
   @@unique([senderId,requestKey])
   @@index([threadId,sentAt,id])
 }
+
+// Private normalized driver-filed photo stored with this deployment's relational backups.
+// A driver filing is not a buyer signature, carrier certification, physical-count receipt or status update.
+model driverShipmentPhotos {
+  id String @id @default(cuid())
+  orderId String
+  subOrderId String
+  assignmentId String
+  driverId String
+  buyerId String
+  requestKey String
+  inputMarker String
+  ordinal Int
+  note String
+  byteLength Int
+  width Int
+  height Int
+  jpeg Bytes
+  filedAt DateTime @default(now())
+  @@unique([driverId, requestKey])
+  @@unique([subOrderId, ordinal])
+  @@index([orderId, subOrderId, buyerId, filedAt])
+}
