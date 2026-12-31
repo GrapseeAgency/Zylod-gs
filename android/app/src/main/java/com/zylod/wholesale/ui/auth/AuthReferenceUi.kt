@@ -55,7 +55,7 @@ internal fun AuthReferenceFrame(
                     if(onBack!=null) IconButton(onClick=onBack,modifier=Modifier.size(48.dp)){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"ফিরে যান")}
                     else Spacer(Modifier.width(12.dp))
                     Text(title,Modifier.weight(1f).padding(vertical=8.dp),fontSize=17.sp,fontWeight=FontWeight.Bold)
-                    if(onMore!=null)IconButton(onClick=onMore,modifier=Modifier.size(48.dp)){Icon(Icons.Outlined.MoreVert,"অন্য বিকল্প ও সহায়তা")}
+                    if(onMore!=null)IconButton(onClick=onMore,modifier=Modifier.size(48.dp).testTag("reference-more")){Icon(Icons.Outlined.MoreVert,"অন্য বিকল্প ও সহায়তা")}
                     else Spacer(Modifier.width(12.dp))
                 }
                 HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
