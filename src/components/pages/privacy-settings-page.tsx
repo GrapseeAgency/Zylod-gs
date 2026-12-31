@@ -1,341 +1,48 @@
 'use client'
-
-import React, { useState, useEffect, useRef } from 'react'
-import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
-import { useNavigationStore } from '@/store/navigation-store'
-import {
-  ArrowLeft, Eye, Shield, Lock, Globe, Building2,
-  Mail, Phone, Loader2, AlertCircle, Check, Users, UserX
-} from 'lucide-react'
-import { PageLoader } from '@/components/ui/page-loader'
-
-type ProfileVisibility = 'public' | 'buyers' | 'private'
-
-/**
- * Real privacy settings, persisted on the userSettings row via
- * GET/PATCH /api/profile/privacy (cookies, credentials:'include').
- *
- * REAL controls (backed by schema columns):
- *  - profileVisibility: 'public' | 'buyers' | 'private'
- *  - showEmail / showPhone switches
- *
- * The previous six fabricated toggles are gone: three are replaced by the
- * real controls above; the rest (RFQ/chat gating, data sharing, search-engine
- * indexing, analytics) have no backend backing and are shown as honestly not
- * implemented. The old "data archive" button downloaded a fabricated JSON
- * file — a data-export feature does not exist and is no longer faked.
- * No optimistic writes: every change PATCHes first, applies on 2xx, and
- * reverts with the verbatim server error otherwise.
- */
-export function PrivacySettingsPage() {
-  const { navigate, goBack } = useNavigationStore()
-
-  const [profileVisibility, setProfileVisibility] = useState<ProfileVisibility>('public')
-  const [showEmail, setShowEmail] = useState(false)
-  const [showPhone, setShowPhone] = useState(false)
-  const [configured, setConfigured] = useState(false)
-
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
-  const [needsAuth, setNeedsAuth] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState('')
-  const [savedFlash, setSavedFlash] = useState(false)
-  const serverStateRef = useRef<{ profileVisibility: ProfileVisibility; showEmail: boolean; showPhone: boolean }>({
-    profileVisibility: 'public',
-    showEmail: false,
-    showPhone: false,
-  })
-
-  useEffect(() => {
-    async function loadPrivacy() {
-      setLoading(true)
-      setLoadError('')
-      setNeedsAuth(false)
-      try {
-        const res = await fetch('/api/profile/privacy', { credentials: 'include' })
-        if (res.status === 401 || res.status === 403) {
-          setNeedsAuth(true)
-          return
-        }
-        const json = await res.json().catch(() => null)
-        if (!res.ok || !json?.success) {
-          setLoadError(json?.error || `Failed to load your privacy settings (HTTP ${res.status}).`)
-          return
-        }
-        const visibility: ProfileVisibility =
-          json.data?.profileVisibility === 'buyers' ? 'buyers'
-          : json.data?.profileVisibility === 'private' ? 'private'
-          : 'public'
-        const state = {
-          profileVisibility: visibility,
-          showEmail: Boolean(json.data?.showEmail),
-          showPhone: Boolean(json.data?.showPhone),
-        }
-        serverStateRef.current = state
-        setProfileVisibility(state.profileVisibility)
-        setShowEmail(state.showEmail)
-        setShowPhone(state.showPhone)
-        setConfigured(Boolean(json.data?.configured))
-      } catch {
-        setLoadError('Network error while loading your privacy settings. Check your connection and retry.')
-      } finally {
-        setLoading(false)
-      }
-    }
-    loadPrivacy()
-  }, [])
-
-  const patchPrivacy = async (patch: {
-    profileVisibility?: ProfileVisibility
-    showEmail?: boolean
-    showPhone?: boolean
-  }) => {
-    if (saving || Object.keys(patch).length === 0) return
-    setSaveError('')
-    setSaving(true)
-    try {
-      const res = await fetch('/api/profile/privacy', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(patch),
-      })
-      const json = await res.json().catch(() => null)
-      if (res.status === 401 || res.status === 403) {
-        setNeedsAuth(true)
-        setSaveError(json?.error || 'Your session ended — sign in to save your privacy settings.')
-        return
-      }
-      if (!res.ok || !json?.success) {
-        setSaveError(json?.error || `Saving your privacy settings failed (HTTP ${res.status}).`)
-        return
-      }
-      // Server-confirmed state only — never optimistic.
-      const state = {
-        profileVisibility: (json.data?.profileVisibility === 'buyers' ? 'buyers' : json.data?.profileVisibility === 'private' ? 'private' : 'public') as ProfileVisibility,
-        showEmail: Boolean(json.data?.showEmail),
-        showPhone: Boolean(json.data?.showPhone),
-      }
-      serverStateRef.current = state
-      setProfileVisibility(state.profileVisibility)
-      setShowEmail(state.showEmail)
-      setShowPhone(state.showPhone)
-      setConfigured(true)
-      setSavedFlash(true)
-      setTimeout(() => setSavedFlash(false), 2500)
-    } catch {
-      setSaveError('Network error while saving your privacy settings. Check your connection and retry.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const revertToLocalServerState = () => {
-    setProfileVisibility(serverStateRef.current.profileVisibility)
-    setShowEmail(serverStateRef.current.showEmail)
-    setShowPhone(serverStateRef.current.showPhone)
-  }
-
-  const visibilityOptions: { key: ProfileVisibility; label: string; desc: string; icon: React.ElementType }[] = [
-    { key: 'public', label: 'Public', desc: 'Any visitor can see your basic business profile in the wholesale directory.', icon: Globe },
-    { key: 'buyers', label: 'Verified buyers only', desc: 'Only signed-in buyers can view your business profile.', icon: Users },
-    { key: 'private', label: 'Private', desc: 'Your business profile is hidden from the directory entirely.', icon: UserX },
-  ]
-
-  return (
-    <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-10">
-      {/* Top Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <span className="text-base font-black tracking-tight text-primary">Privacy &amp; Data Controls</span>
-        <button
-          onClick={() => navigate('account-settings')}
-          className="w-8 h-8 rounded-full bg-slate-100 dark:bg-card flex items-center justify-center text-slate-700 dark:text-neutral-300 hover:bg-slate-200"
-          title="Settings"
-        >
-          <Shield className="h-4 w-4" />
-        </button>
-      </header>
-
-      <main className="max-w-lg mx-auto px-4 py-5 space-y-4 md:max-w-3xl md:px-6 md:py-8 md:space-y-6">
-        <div className="hidden md:flex items-center justify-between">
-          <h1 className="text-2xl font-black tracking-tight text-slate-900 dark:text-neutral-100">Privacy &amp; Data Controls</h1>
-          <Button
-            variant="outline"
-            size="sm"
-            className="border-slate-200 dark:border-neutral-800 text-slate-700 dark:text-neutral-300"
-            onClick={() => navigate('account-settings')}
-          >
-            <Shield className="h-4 w-4 mr-2" />
-            Account Settings
-          </Button>
-        </div>
-        {/* Banner */}
-        <div className="bg-gradient-to-br from-slate-100 to-rose-100 dark:from-neutral-900 dark:to-rose-950 rounded-3xl p-5 md:p-7 text-gray-900 dark:text-white shadow-xl space-y-2">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-black/5 dark:bg-gray-900/10 border border-black/10 dark:border-white/20 flex items-center justify-center">
-              <Eye className="h-5 w-5 text-rose-600 dark:text-rose-300" />
-            </div>
-            <div>
-              <h1 className="text-base md:text-xl font-black">Privacy Settings</h1>
-              <p className="text-xs text-slate-600 dark:text-neutral-300">
-                Control who can see your business profile and contact details. Changes save to your account immediately.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {needsAuth ? (
-          <div className="bg-white dark:bg-gray-900 rounded-3xl p-8 border border-slate-200 dark:border-neutral-800 shadow-2xs text-center space-y-3">
-            <AlertCircle className="h-8 w-8 text-amber-500 mx-auto" />
-            <h2 className="text-sm font-black">Sign in to manage your privacy settings</h2>
-            <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500">Privacy preferences are stored on your account.</p>
-            <Button onClick={() => navigate('login')} className="h-11 px-6 rounded-xl text-xs font-bold">Sign In</Button>
-          </div>
-        ) : (
-          <>
-            {/* Real load error */}
-            {loadError && (
-              <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 flex items-start gap-2">
-                <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-                <p className="text-xs font-bold text-red-600">{loadError}</p>
-              </div>
-            )}
-
-            {/* Profile Visibility */}
-            <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
-              <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Globe className="h-4 w-4 text-primary" />
-                  <span className="text-[10px] font-black uppercase tracking-widest text-primary">Profile Visibility</span>
-                </div>
-                {!loading && (
-                  <span className="text-[10px] font-bold text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                    {configured ? 'Customized for your account' : 'Platform default — not customized yet'}
-                  </span>
-                )}
-              </div>
-
-              {loading ? (
-                <PageLoader label="Loading your privacy settings…" />
-              ) : (
-                <div className="p-4 grid grid-cols-1 gap-2">
-                  {visibilityOptions.map(({ key, label, desc, icon: Icon }) => {
-                    const isSelected = profileVisibility === key
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => { if (!isSelected) { revertToLocalServerState(); patchPrivacy({ profileVisibility: key }) } }}
-                        disabled={saving}
-                        className={`p-3.5 rounded-2xl border text-left transition-all disabled:opacity-70 ${
-                          isSelected
-                            ? 'border-primary bg-rose-50/60 ring-2 ring-primary/20 shadow-xs'
-                            : 'border-slate-200 dark:border-neutral-800 bg-white dark:bg-gray-900 hover:bg-slate-50 dark:hover:bg-card'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${isSelected ? 'bg-rose-50 border border-rose-100 text-primary' : 'bg-slate-100 dark:bg-card border border-slate-200 dark:border-neutral-800 text-slate-400 dark:text-neutral-500'}`}>
-                            <Icon className="h-4 w-4" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <span className={`text-xs font-bold block ${isSelected ? 'text-primary' : 'text-slate-900 dark:text-neutral-100'}`}>{label}</span>
-                            <span className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 block mt-0.5">{desc}</span>
-                          </div>
-                          {isSelected && (
-                            saving ? <Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" /> : <Check className="h-4 w-4 text-primary stroke-[3] shrink-0" />
-                          )}
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Contact visibility — real switches */}
-            <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
-              <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center gap-2">
-                <Building2 className="h-4 w-4 text-primary" />
-                <span className="text-[10px] font-black uppercase tracking-widest text-primary">Contact Details on Your Profile</span>
-              </div>
-
-              <div className="divide-y divide-slate-50">
-                <div className="p-4 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-primary shrink-0">
-                      <Mail className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Show my email address</h3>
-                      <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Display your email on your business profile.</p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={showEmail}
-                    disabled={saving || loading}
-                    onCheckedChange={(val) => { if (val !== showEmail) { revertToLocalServerState(); patchPrivacy({ showEmail: val }) } }}
-                    className="data-[state=checked]:bg-primary shrink-0"
-                    aria-label="Show my email address"
-                  />
-                </div>
-
-                <div className="p-4 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-primary shrink-0">
-                      <Phone className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100">Show my phone number</h3>
-                      <p className="text-[11px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Display your phone on your business profile.</p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={showPhone}
-                    disabled={saving || loading}
-                    onCheckedChange={(val) => { if (val !== showPhone) { revertToLocalServerState(); patchPrivacy({ showPhone: val }) } }}
-                    className="data-[state=checked]:bg-primary shrink-0"
-                    aria-label="Show my phone number"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Real save error — verbatim from the server */}
-            {saveError && (
-              <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 flex items-start gap-2">
-                <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-                <p className="text-xs font-bold text-red-600">{saveError}</p>
-              </div>
-            )}
-            {savedFlash && !saveError && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex items-start gap-2">
-                <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                <p className="text-xs font-bold text-emerald-700">Privacy settings saved to your account.</p>
-              </div>
-            )}
-
-            {/* Honest limitation note */}
-            <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-2">
-              <div className="flex items-center gap-2">
-                <Lock className="h-4 w-4 text-slate-700 dark:text-neutral-300" />
-                <h2 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-neutral-300">More Privacy Controls</h2>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 leading-relaxed">
-                Additional controls (direct RFQ &amp; chat gating, aggregated trade-trend sharing, public
-                search-engine indexing, and platform analytics opt-out) are <b>not implemented yet — they
-                require backend support</b> and are not shown as active switches until they can really persist.
-                A certified data-archive export does not exist yet either, so no download is offered here.
-              </p>
-            </div>
-          </>
-        )}
-      </main>
-    </div>
-  )
+import {useEffect,useRef,useState} from 'react'
+import {useAuthStore} from '@/store/auth-store'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {AccountGate} from '@/components/shared/account-gate'
+const keys=['profileVisibility','showEmail','showPhone'] as const
+type Key=typeof keys[number]
+type Value=string|boolean
+type State={value:Value;source:'platform_default'|'legacy_unattributed'|'legacy_explicit'|'owner_selected';revision:number}
+type Cmd={ownerId:string;field:Key;expected:State;value:Value;acknowledgePreferenceOnly:true}
+type Pointer={key:string;digest:string}
+type Receipt={id:string;ownerId:string;field:Key;expected:State;result:State;source:string;effects:{settingsOnly:boolean;publicContactPublication:boolean;storefrontDirectorySuppression:boolean}}
+const api='/api/profile/privacy',btn='min-h-12 rounded-xl border border-border px-4 py-2 font-semibold text-sm disabled:opacity-50'
+const hash=async(c:Cmd)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([c.ownerId,c.field,c.expected.value,c.expected.source,c.expected.revision,c.value,true])))),x=>x.toString(16).padStart(2,'0')).join('')
+const valid=(s:State)=>s&&['boolean','string'].includes(typeof s.value)&&['platform_default','legacy_unattributed','legacy_explicit','owner_selected'].includes(s.source)&&Number.isSafeInteger(s.revision)&&s.revision>=0
+export function PrivacySettingsPage(){const {user,isAuthenticated,token}=useAuthStore(),{language}=useWebLocale();if(!isAuthenticated||!user)return <AccountGate title={language==='bn'?'গোপনীয়তার পছন্দ দেখতে সাইন ইন করুন':'Sign in to see privacy preferences'} message={language==='bn'?'শুধু নিজের অ্যাকাউন্টের সেটিংস দেখা যায়।':'Only your own settings are available here.'}/>
+ return <Editor key={user.id+':'+(token??'cookie')} owner={user.id} token={token}/>}
+function Editor({owner,token}:{owner:string;token:string|null}){const {language}=useWebLocale(),{goBack,navigate}=useNavigationStore(),l=(e:string,b:string)=>language==='bn'?b:e
+ const [fields,setFields]=useState<Record<Key,State>|null>(null),[draft,setDraft]=useState<Cmd|null>(null),[review,setReview]=useState(false),[checked,setChecked]=useState(false),[pending,setPending]=useState<Pointer|null>(null),[missing,setMissing]=useState(false),[receipt,setReceipt]=useState<Receipt|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState(''),[seq,reload]=useState(0)
+ const alive=useRef(true),lock=useRef(false),active=()=>alive.current&&useAuthStore.getState().user?.id===owner,slot='zylod:privacy-display:1:'+owner
+ const readRef=():Pointer|null=>{const raw=localStorage.getItem(slot);if(!raw)return null;const p=JSON.parse(raw);if(!/^[\w-]{16,100}$/.test(p.key)||!/^[a-f0-9]{64}$/.test(p.digest)||Object.keys(p).length!==2)throw Error();return p}
+ function clear(p:Pointer){if(readRef()?.key===p.key)localStorage.removeItem(slot);setPending(null);setMissing(false)}
+ const req=(init:RequestInit={})=>fetch(api,{...init,cache:'no-store',credentials:'include',headers:{...token&&{Authorization:'Bearer '+token},...init.headers}})
+ async function refresh(){const r=await req(),j=await r.json();if(!r.ok||j.data?.ownerId!==owner||!j.data.effects?.settingsOnly||j.data.effects?.publicContactPublication!==false||j.data.effects?.storefrontDirectorySuppression!==false||!keys.every(k=>valid(j.data.fields?.[k])))throw Error();if(active())setFields(j.data.fields)}
+ async function accept(p:Pointer,x:Receipt){if(!x?.id||x.ownerId!==owner||x.source!=='owner_display_privacy_preference'||!keys.includes(x.field)||!valid(x.expected)||!valid(x.result)||x.result.revision!==x.expected.revision+1||x.result.source!=='owner_selected'||x.effects?.publicContactPublication!==false||x.effects?.storefrontDirectorySuppression!==false||await hash({ownerId:owner,field:x.field,expected:x.expected,value:x.result.value,acknowledgePreferenceOnly:true})!==p.digest)throw Error()
+  if(active()){clear(p);setReceipt(x);setDraft(null);setReview(false);await refresh()}}
+ async function recover(p:Pointer){const r=await req({headers:{'Idempotency-Key':p.key}}),j=await r.json();if(!active())return;if(r.status===404&&j.code==='DISPLAY_PRIVACY_ORIGINAL_NOT_FOUND'){setMissing(true);return}if(!r.ok)throw Error();await accept(p,j.data)}
+ useEffect(()=>{alive.current=true;let done=false;setBusy(true);setError('');(async()=>{try{await refresh();if(!active()||done)return;const p=readRef();setPending(p);if(p)await recover(p)}catch{if(!done&&active())setError('read')}finally{if(!done&&active())setBusy(false)}})();return()=>{done=true;alive.current=false}},[seq,owner,token]) // eslint-disable-line react-hooks/exhaustive-deps
+ async function submit(){if(!draft||!review||!checked||busy||lock.current)return;lock.current=true;setBusy(true);setError('');let saved=false
+  try{const p=readRef();if(p&&p.key!==pending?.key){setPending(p);setDraft(null);setReview(false);await recover(p);return}
+   const digest=await hash(draft);if(p&&p.digest!==digest){setError('different');setReview(false);return}const ref=p??{key:crypto.randomUUID(),digest};localStorage.setItem(slot,JSON.stringify(ref));saved=true;setPending(ref);setMissing(false)
+   const r=await req({method:'PATCH',headers:{'Content-Type':'application/json','Idempotency-Key':ref.key},body:JSON.stringify(draft)}),j=await r.json();if(!active())return
+   if(r.ok){await accept(ref,j.data);return}if(r.status===409&&j.code==='REVIEWED_DISPLAY_PRIVACY_CHANGED'){clear(ref);setDraft(null);setReview(false);await refresh();setError('stale');return}throw Error()
+  }catch{if(active()){setDraft(null);setReview(false);setError(saved?'uncertain':'read')}}finally{lock.current=false;if(active())setBusy(false)}}
+ const label=(k:Key)=>({profileVisibility:l('Profile visibility preference','প্রোফাইল দৃশ্যমানতার পছন্দ'),showEmail:l('Email display preference','ইমেইল দেখানোর পছন্দ'),showPhone:l('Phone display preference','ফোন দেখানোর পছন্দ')}[k])
+ const value=(v:Value)=>typeof v==='boolean'?(v?l('On','চালু'):l('Off','বন্ধ')):({public:l('Public','প্রকাশ্য'),buyers:l('Buyers','ক্রেতা'),private:l('Private','ব্যক্তিগত')}[v]??v)
+ const origin=(s:State['source'])=>({platform_default:l('Platform default, not personal consent','প্ল্যাটফর্মের ডিফল্ট, ব্যক্তিগত সম্মতি নয়'),legacy_unattributed:l('Older setting; personal choice unconfirmed','আগের সেটিং; ব্যক্তিগত পছন্দ নিশ্চিত নয়'),legacy_explicit:l('Earlier recorded personal choice','আগে নথিভুক্ত ব্যক্তিগত পছন্দ'),owner_selected:l('Your recorded preference','আপনার নথিভুক্ত পছন্দ')}[s])
+ const scope=l('These settings record preferences only. They do not publish your sign-in email or phone, hide a published business or product, or remove trade records.','এখানে শুধু পছন্দ নথিভুক্ত হয়। সাইন-ইনের ইমেইল বা ফোন প্রকাশ হয় না, প্রকাশিত প্রতিষ্ঠান বা পণ্য লুকানো হয় না এবং বাণিজ্যিক রেকর্ড মোছে না।')
+ return <main className="mx-auto min-h-screen max-w-2xl p-4 pb-24 space-y-4" data-testid="display-privacy"><button className={btn} onClick={goBack}>{l('Back','ফিরুন')}</button><h1 className="text-2xl font-bold">{l('Privacy preferences','গোপনীয়তার পছন্দ')}</h1><p>{scope}</p>
+ {error&&<p role="alert" data-testid="display-error">{error==='stale'?l('This setting changed elsewhere. Review the current field again.','এই সেটিং অন্যত্র বদলেছে। বর্তমান মান আবার পর্যালোচনা করুন।'):error==='different'?l('This is not the original change. Nothing was sent.','এটি মূল পরিবর্তন নয়। কিছু পাঠানো হয়নি।'):error==='uncertain'?l('Save unconfirmed. Read the original before retrying.','সংরক্ষণ নিশ্চিত নয়। আবার চেষ্টা করার আগে মূল রেকর্ড দেখুন।'):l('The record could not be confirmed.','রেকর্ড নিশ্চিত করা যায়নি।')}</p>}
+ {pending&&!draft&&<section data-testid="display-pending" className="rounded-xl border p-3"><p>{missing?l('No original found. Rebuild the same review, or discard its local reference.','মূল রেকর্ড পাওয়া যায়নি। একই পছন্দ পর্যালোচনা করুন অথবা স্থানীয় রেফারেন্স সরান।'):l('Check the original without a new write.','আবার না লিখে মূল রেকর্ড দেখুন।')}</p><button className={btn} disabled={busy} onClick={()=>reload(v=>v+1)}>{l('Check original','মূল রেকর্ড দেখুন')}</button>{missing&&<button data-testid="display-forget" className={btn} onClick={()=>{clear(pending);setError('')}}>{l('Discard local reference','স্থানীয় রেফারেন্স সরান')}</button>}</section>}
+ {fields&&!draft&&(!pending||missing)&&keys.map(k=><article data-testid={'display-'+k} key={k} className="space-y-2 rounded-2xl border p-4"><h2 className="font-semibold">{label(k)}</h2><p>{value(fields[k].value)} · {origin(fields[k].source)}</p><button className={btn} disabled={busy} onClick={()=>{setDraft({ownerId:owner,field:k,expected:fields[k],value:fields[k].value,acknowledgePreferenceOnly:true});setReview(false);setChecked(false);setReceipt(null);setError('')}}>{l('Edit preference','পছন্দ সম্পাদনা')}</button></article>)}
+ {draft&&<section className="space-y-3 rounded-xl border p-4" data-testid="display-draft"><h2 className="font-semibold">{label(draft.field)}</h2>{!review?<><select data-testid="display-value" aria-label={label(draft.field)} className={btn} value={String(draft.value)} onChange={e=>setDraft({...draft,value:draft.field==='profileVisibility'?e.target.value:e.target.value==='true'})}>{(draft.field==='profileVisibility'?['public','buyers','private']:[false,true]).map(v=><option key={String(v)} value={String(v)}>{value(v)}</option>)}</select><button className={btn} data-testid="display-review" onClick={()=>{setReview(true);setChecked(false)}}>{l('Review','পর্যালোচনা')}</button></>:<><p>{value(draft.expected.value)} → {value(draft.value)}</p><p className="text-sm">{scope}</p><label className="flex min-h-12 items-center gap-2"><input data-testid="display-ack" type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>{l('Record this preference only.','কেবল এই পছন্দ নথিভুক্ত করুন।')}</label><button className={btn+' bg-primary text-white'} data-testid="display-confirm" disabled={busy||!checked} onClick={()=>void submit()}>{l('Confirm preference','পছন্দ নিশ্চিত করুন')}</button></>}<button className={btn} disabled={busy} onClick={()=>{setDraft(null);setReview(false)}}>{l('Cancel','বাতিল')}</button></section>}
+ {receipt&&<section className="rounded-xl border p-4" data-testid="display-receipt"><h2 className="font-semibold">{l('Original recorded preference','মূল নথিভুক্ত পছন্দ')}</h2><p>{label(receipt.field)} · {value(receipt.result.value)} · {l('Revision','সংস্করণ')} {receipt.result.revision.toLocaleString(language==='bn'?'bn-BD':'en-GB')}</p></section>}
+ <div className="flex flex-wrap gap-2"><button className={btn} disabled={busy} onClick={()=>reload(v=>v+1)}>{l('Refresh records','রেকর্ড হালনাগাদ')}</button><button data-testid="display-rights" className={btn} onClick={()=>navigate('data-rights')}>{l('Request access, export or deletion review','তথ্য দেখা, রপ্তানি বা মোছার অনুরোধ')}</button></div></main>
 }
-
 export default PrivacySettingsPage

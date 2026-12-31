@@ -1,0 +1,4 @@
+import {realpathSync,mkdtempSync,writeFileSync} from 'node:fs'
+const path=process.env.DATABASE_URL?.slice(5);if(process.env.ZYLOD_QA_DISPOSABLE_DB!=='1'||!path||!/^\/tmp\/zylod-display-privacy-reviewed-ui[\w-]*\.sqlite$/.test(path)||path!==realpathSync(path))throw Error('Synthetic local display preferences only')
+const {db}=await import('../../src/lib/db.ts'),{createSession}=await import('../../src/lib/auth.ts')
+try{if(await db.users.count())throw Error('Empty synthetic fixture only');const a={};for(const n of [320,360,768,1440]){const id='display'+n;await db.users.create({data:{id,userType:'buyer',authProvider:'email'}});await db.userSettings.create({data:{userId:id,theme:'light',showEmail:n===360||n===1440}});a[n]={id,token:await createSession(id)}}const x=mkdtempSync('/tmp/zylod-display-ui-')+'/fixture.json';writeFileSync(x,JSON.stringify(a),{mode:0o600});console.log(x)}finally{await db.$disconnect()}

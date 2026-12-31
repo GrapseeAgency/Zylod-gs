@@ -170,13 +170,6 @@ export function AccountSettingsPage() {
   const [twoFaEnabled, setTwoFaEnabled] = useState(false)
   const [loginAlerts, setLoginAlerts] = useState(true)
 
-  // Privacy toggles
-  const [profilePublic, setProfilePublic] = useState(true)
-  const [privacyError, setPrivacyError] = useState('')
-
-  // Saving states
-  const [savingPrivacy, setSavingPrivacy] = useState(false)
-  const [savedPrivacy, setSavedPrivacy] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
   // ─── LOAD CURRENT SETTINGS ────────────────────────────────────────────────
@@ -194,9 +187,7 @@ export function AccountSettingsPage() {
           const sJson = await settingsRes.json()
           if (sJson.data) {
             setTwoFaEnabled(Boolean(sJson.data.twoFactorEnabled))
-            if (sJson.data.privacy) {
-              setProfilePublic(Boolean(sJson.data.privacy.profileVisible))
-            }
+
           }
         }
 
@@ -206,34 +197,6 @@ export function AccountSettingsPage() {
     }
     loadSettings()
   }, [token,isAuthenticated,user?.id])
-
-  // Real contract: PATCH /api/profile/privacy persists profileVisibility on
-  // the userSettings row. The old "allow messages" toggle had no backend
-  // backing (it saved nothing) and is shown honestly as not implemented.
-  const savePrivacy = async () => {
-    setSavingPrivacy(true)
-    setPrivacyError('')
-    try {
-      const res = await fetch('/api/profile/privacy', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ profileVisibility: profilePublic ? 'public' : 'private' }),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        setPrivacyError(json?.error || `Saving your privacy settings failed (HTTP ${res.status}).`)
-        return
-      }
-      setProfilePublic(json.data?.profileVisibility !== 'private')
-      setSavedPrivacy(true)
-      setTimeout(() => setSavedPrivacy(false), 2500)
-    } catch {
-      setPrivacyError('Network error while saving your privacy settings. Check your connection and retry.')
-    } finally {
-      setSavingPrivacy(false)
-    }
-  }
 
   // ─── RENDER ──────────────────────────────────────────────────────────────
   // Auth gates — a guest or expired session must never see default toggles
@@ -394,48 +357,7 @@ export function AccountSettingsPage() {
               {/* ═══════════════════════════════════════════════════════════
                   SECTION 3: PRIVACY
               ═══════════════════════════════════════════════════════════ */}
-              {activeSection === 'privacy' && (
-                <>
-                  <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
-                    <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center gap-2">
-                      <Eye className="h-3.5 w-3.5 text-primary" />
-                      <span className="text-[10px] font-black uppercase tracking-widest text-primary">{t("Visibility Settings")}</span>
-                    </div>
-                    <ToggleRow
-                      icon={Building2}
-                      label={t("Store / Business Directory Visibility")}
-                      sub={t("Allow other verified merchants to see your business profile")}
-                      checked={profilePublic}
-                      onChange={setProfilePublic}
-                    />
-                    {/* Honest limitation: no messaging-gate setting exists on the backend. */}
-                    <ToggleRow
-                      icon={Mail}
-                      label={t("Direct Messaging Inquiries")}
-                      sub={t("Not implemented yet — requires backend support")}
-                      checked={false}
-                      onChange={() => {}}
-                      disabled
-                    />
-                  </div>
-
-                  {privacyError && (
-                    <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3">
-                      <p className="text-xs font-bold text-red-600">{privacyError}</p>
-                    </div>
-                  )}
-
-                  <Button
-                    onClick={savePrivacy}
-                    disabled={savingPrivacy}
-                    className={`w-full font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2 ${
-                      savedPrivacy ? 'bg-emerald-600 text-white' : 'bg-primary text-white'
-                    }`}
-                  >
-                    {savingPrivacy ? <Loader2 className="h-4 w-4 animate-spin" /> : savedPrivacy ? <><Check className="h-4 w-4" />{" "}{t("Saved")}</> : 'Save Privacy Options'}
-                  </Button>
-                </>
-              )}
+              {activeSection==='privacy'&&<button data-testid="account-privacy-preferences" className="min-h-12 rounded-xl border px-4 font-semibold" onClick={()=>navigate('privacy-settings')}>{t('Privacy preferences')}</button>}
 
               {/* ═══════════════════════════════════════════════════════════
                   SECTION 4: APPEARANCE

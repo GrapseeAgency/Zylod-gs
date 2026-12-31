@@ -37,6 +37,7 @@ model users {
   avatarChanges      profileAvatarFilings[]
   identityChanges    profileIdentityFilings[]
   licenseChanges     supplierLicenseFilings[]
+  displayPrivacyFilings displayPrivacyFilings[]
   privacyRequests    privacyRequestFilings[]
   appearanceFilings  accountAppearanceFilings[]
   noticeChoices      notificationPreferenceChoices[]
@@ -3705,4 +3706,19 @@ model privacyRequestFilings {
 
   @@unique([userId,requestKey])
   @@index([userId,filedAt,id])
+}
+
+model displayPrivacyFilings {
+  id            String @id @default(cuid())
+  userId        String
+  requestKey    String
+  field         String
+  expectedJson  String
+  chosenJson    String
+  revision      Int
+  filedAt       DateTime @default(now())
+  user users @relation(fields:[userId],references:[id],onDelete:Cascade)
+
+  @@unique([userId,requestKey])
+  @@unique([userId,field,revision])
 }

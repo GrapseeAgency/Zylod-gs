@@ -1,3 +1,4 @@
+import {view as displayPrivacy} from '@/lib/account-display-privacy'
 import {view as noticePreferences} from '@/lib/reviewed-notification-preferences'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -21,13 +22,14 @@ export async function GET(request: NextRequest) {
 
   try {
     const userId = auth.user.id
-    const [user, prefs, settings] = await Promise.all([
+    const [user, prefs, settings, privacy] = await Promise.all([
       db.users.findUnique({
         where: { id: userId },
         select: { isTwoFactorEnabled: true, email: true, phone: true, authProvider: true, createdAt: true },
       }),
       db.$transaction(tx=>noticePreferences(tx,userId)),
       db.userSettings.findUnique({ where: { userId } }),
+      db.$transaction(tx=>displayPrivacy(tx,userId)),
     ])
 
     const storedAccounts = parseLinkedAccounts(settings?.linkedAccounts)
@@ -42,11 +44,7 @@ export async function GET(request: NextRequest) {
           promotions:prefs.fields.pushPromotions.value,
           source:prefs.source,canonicalPath:'/api/notifications/preferences',deliveryConfirmed:false,
         },
-        privacy: {
-          profileVisible: (settings?.profileVisibility ?? 'public') !== 'private',
-          showEmail: settings?.showEmail ?? false,
-          showPhone: settings?.showPhone ?? false,
-        },
+        privacy:{profileVisible:null,preference:privacy.profileVisibility,showEmail:privacy.showEmail,showPhone:privacy.showPhone,effects:privacy.effects,canonicalPath:'/api/profile/privacy'},
         twoFactorEnabled: user?.isTwoFactorEnabled || false,
         linkedAccounts: [
           // Real SSO state: the provider the account actually authenticates with.

@@ -1,97 +1,15 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { z } from 'zod'
-import { db } from '@/lib/db'
-import { authenticateRequest } from '@/lib/auth'
-import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
-import { auditSettingsChange } from '@/lib/user-settings'
-
-/**
- * GET   /api/profile/privacy — the signed-in user's persisted privacy settings.
- *       Unset → { profileVisibility: 'public', showEmail: false, showPhone: false,
- *       configured: false } (defaults, no row created).
- * PATCH /api/profile/privacy — Zod-validated upsert. All three fields are
- *       optional but at least one is required. Body schema is .strict() —
- *       unknown fields are rejected with the verbatim Zod message.
- *       Every change is audit-logged.
- */
-const privacySchema = z
-  .object({
-    profileVisibility: z.enum(['public', 'buyers', 'private']).optional(),
-    showEmail: z.boolean().optional(),
-    showPhone: z.boolean().optional(),
-  })
-  .strict()
-  .refine((value) => Object.keys(value).length > 0, {
-    message: 'At least one of profileVisibility, showEmail, or showPhone is required',
-  })
-
-export async function GET(request: NextRequest) {
-  const auth = await authenticateRequest(request)
-  if (!auth.authenticated || !auth.user) {
-    return NextResponse.json({ error: auth.error || 'Authentication required' }, { status: 401 })
-  }
-
-  const rl = checkRateLimit(request, 'profile-privacy', 30, 60 * 1000)
-  if (!rl.ok) return rateLimitResponse(rl)
-
-  try {
-    const settings = await db.userSettings.findUnique({
-      where: { userId: auth.user.id },
-      select: { profileVisibility: true, showEmail: true, showPhone: true },
-    })
-    return NextResponse.json({
-      success: true,
-      data: {
-        profileVisibility: settings?.profileVisibility ?? 'public',
-        showEmail: settings?.showEmail ?? false,
-        showPhone: settings?.showPhone ?? false,
-        configured: Boolean(settings),
-      },
-    })
-  } catch (error) {
-    console.error('Profile privacy GET error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
-}
-
-export async function PATCH(request: NextRequest) {
-  const auth = await authenticateRequest(request)
-  if (!auth.authenticated || !auth.user) {
-    return NextResponse.json({ error: auth.error || 'Authentication required' }, { status: 401 })
-  }
-
-  const rl = checkRateLimit(request, 'profile-privacy-write', 30, 60 * 1000)
-  if (!rl.ok) return rateLimitResponse(rl)
-
-  try {
-    const parsed = privacySchema.safeParse(await request.json().catch(() => null))
-    if (!parsed.success) {
-      const first = parsed.error.issues[0]
-      return NextResponse.json(
-        { error: first ? `${first.path.join('.') || 'body'}: ${first.message}` : 'Invalid request body' },
-        { status: 400 }
-      )
-    }
-
-    const row = await db.userSettings.upsert({
-      where: { userId: auth.user.id },
-      create: { userId: auth.user.id, ...parsed.data },
-      update: { ...parsed.data },
-    })
-
-    await auditSettingsChange(auth.user.id, row.id, Object.keys(parsed.data), { ...parsed.data })
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        profileVisibility: row.profileVisibility,
-        showEmail: row.showEmail,
-        showPhone: row.showPhone,
-        configured: true,
-      },
-    })
-  } catch (error) {
-    console.error('Profile privacy PATCH error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
-}
+import {NextRequest,NextResponse} from 'next/server'
+import {authenticateRequest} from '@/lib/auth'
+import {db} from '@/lib/db'
+import {checkRateLimit,rateLimitResponse} from '@/lib/rate-limit'
+import {view,file,original,parse,PrivacyProblem} from '@/lib/account-display-privacy'
+const json=(b:unknown,s=200)=>NextResponse.json(b,{status:s,headers:{'Cache-Control':'private, no-store'}})
+async function actor(r:NextRequest){const a=await authenticateRequest(r);if(!a.authenticated||!a.user)throw new PrivacyProblem(401,'SIGN_IN_REQUIRED');if(r.nextUrl.searchParams.size)throw new PrivacyProblem(400,'INVALID_PRIVACY_QUERY');return a.user.id}
+function key(r:Request){const k=r.headers.get('Idempotency-Key');if(k!==null&&!/^[A-Za-z0-9_-]{16,100}$/.test(k))throw new PrivacyProblem(400,'INVALID_DISPLAY_PRIVACY_KEY');return k}
+const fail=(e:unknown)=>e instanceof PrivacyProblem?json({error:e.code,code:e.code},e.status):json({error:'Display settings unconfirmed.',code:'DISPLAY_PRIVACY_UNAVAILABLE'},503)
+export async function GET(r:NextRequest){try{const id=await actor(r),k=key(r),rl=checkRateLimit(r,'profile-privacy',60,60_000);if(!rl.ok)return rateLimitResponse(rl)
+ const data=await db.$transaction(async tx=>{if(k)return await original(tx,id,k);return await view(tx,id)});return json({success:true,data})
+}catch(e){return fail(e)}}
+export async function PATCH(r:NextRequest){try{const id=await actor(r),k=key(r);if(!k)throw new PrivacyProblem(428,'REVIEW_DISPLAY_PRIVACY_FIRST');const rl=checkRateLimit(r,'profile-privacy-write',30,60_000);if(!rl.ok)return rateLimitResponse(rl)
+ const c=parse(await r.json().catch(()=>null)),result=await file(id,k,c);return json({success:true,...result},result.created?201:200)
+}catch(e){return fail(e)}}
