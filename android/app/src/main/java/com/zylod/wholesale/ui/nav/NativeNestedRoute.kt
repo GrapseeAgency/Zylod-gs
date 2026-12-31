@@ -43,6 +43,7 @@ internal fun retainsNativeParent(route:String?,parent:String?,page:String,query:
         // Keep the filtered ledger and selected entry for hardware Back;
         // a generic support navigation is not a transfer-specific child.
         "wallet","my-wallet","balance","balance-overview" -> (page in setOf("balance-overview","add-money","withdraw-money","transaction-history","bank-accounts","credit-debit-cards")&&query.isEmpty())||(page=="transaction-detail"&&q(query,"id")!=null)
+        "add-money" -> page=="transaction-detail"&&q(query,"id")!=null
         "transaction-history" -> page=="transaction-detail" && query.startsWith("id=") && query.substringAfter("id=").isNotBlank()
         "transaction-detail" -> (page=="payment-history" && query.isEmpty()) || (page=="submit-ticket" && Regex("walletDraft=[a-f0-9-]{36}").matches(query))
         "payment-history" -> orderSelected && page=="order-invoice"

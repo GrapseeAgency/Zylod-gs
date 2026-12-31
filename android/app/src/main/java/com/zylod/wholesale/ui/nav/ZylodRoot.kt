@@ -223,7 +223,7 @@ fun ZylodRoot() {
         else -> RouteOwnership.activeTabFor(webPageId)
     }
     val showBottomBar = route !in FULLSCREEN_ROUTES && !(route?.startsWith("native/")==true && webPageId in setOf(
-        "onboarding-guide", "product-quick-view", "my-wallet", "wallet", "balance-overview",
+        "onboarding-guide", "product-quick-view", "my-wallet", "wallet", "balance-overview", "add-money",
         // ZIP 074/077 fixed action footers are not combined with the Home tab bar.
         "order-feedback", "delivery-confirmation", "warehouse-locator", "shipping-policies", "my-profile", "account-settings", "tax-information", "tax-compliance-guide", "linked-accounts", "privacy-settings", "data-deletion", "data-rights", "delete-account", "account-verification-badge", "verification-center", "profile-photo", "crop-image", "edit-profile", "business-profile", "app-language-settings", "language-settings", "theme-settings", "notification-preferences", "notification-categories", "notification-quiet-hours", "notification-sound-settings", "notification-preferences-page", "notification-settings", "push-notification-settings", "push-notification-per-channel", "pickup-point", "pickup-points", "pickup-point-selection", "import-export-tracker", "customs-clearance", "freight-tracking",
         "shipping-address", "delivery-method", "add-address", "edit-address",
