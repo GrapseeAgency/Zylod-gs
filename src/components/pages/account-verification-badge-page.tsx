@@ -1,285 +1,45 @@
 'use client'
+import {useEffect,useState} from 'react'
+import {ArrowLeft,Mail,Phone,ShieldCheck,FileText} from 'lucide-react'
+import {AccountGate} from '@/components/shared/account-gate'
+import {useNavigationStore} from '@/store/navigation-store'
+import {useAuthStore} from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
 
-/**
- * Trust & Verification — derived from the REAL verification API (t187-d).
- *
- * GET /api/profile/verification returns: level, levelName
- * ('Verified Partner' | 'Standard Merchant'), status ('active_verified' |
- * 'pending'), description, benefits, nextLevel. Milestone states are derived
- * from those fields ONLY — the API exposes no per-document statuses, so every
- * milestone it can't speak for renders an honest "Not started" / "Pending"
- * default, never a fabricated completed:true. No invented level-name
- * fallback and no invented conversion statistics.
- */
-import React, { useState, useEffect } from 'react'
-import { Button } from '@/components/ui/button'
-import { PageLoader } from '@/components/ui/page-loader'
-import { useNavigationStore } from '@/store/navigation-store'
-import { useAuthStore } from '@/store/auth-store'
-import { toast } from 'sonner'
-import {
-  ArrowLeft, Award, ShieldCheck, CheckCircle2,
-  Clock, Upload, Check,
-} from 'lucide-react'
-
-interface Milestone {
-  label: string
-  // 'verified'  — the API confirms completion
-  // 'pending'   — the API points at this as the active next step
-  // 'not-started' — the API provides no state; we do NOT claim progress
-  state: 'verified' | 'pending' | 'not-started'
-  required: boolean
-  description: string
+type Document={type:string;source:'not_recorded'|'ambiguous_latest'|'latest_record';status:string|null;recordedAt:string|null;reviewedAt:string|null;privateReferenceRecorded:boolean}
+type Evidence={ownerId:string;role:string;source:string;contacts:{email:string;phone:string};supplierReview:{supplierId:string;status:string;approvalRecorded:boolean;approvedAt:string|null;documents:Document[]}|null}
+const btn='min-h-12 rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50'
+export function AccountVerificationBadgePage(){
+ const {user,token,isAuthenticated}=useAuthStore(),{language}=useWebLocale()
+ if(!user||!isAuthenticated)return <AccountGate title={language==='bn'?'যাচাইয়ের রেকর্ড দেখতে সাইন ইন করুন':'Sign in to view verification records'} message={language==='bn'?'শুধু আপনার অ্যাকাউন্টের রেকর্ড দেখা যাবে।':'Only your own account records are shown here.'}/>
+ return <Records key={user.id+':'+(token??'cookie')} owner={user.id} token={token}/>
 }
-
-interface VerificationData {
-  level: number
-  levelName: string
-  status: string
-  description: string
+function Records({owner,token}:{owner:string;token:string|null}){
+ const {language}=useWebLocale(),{navigate,goBack}=useNavigationStore(),l=(a:string,b:string)=>language==='bn'?b:a
+ const [data,setData]=useState<Evidence|null>(null),[busy,setBusy]=useState(true),[failed,setFailed]=useState(false),[sequence,setSequence]=useState(0)
+ useEffect(()=>{const ac=new AbortController();setBusy(true);setFailed(false);setData(null)
+ fetch('/api/profile/verification',{signal:ac.signal,cache:'no-store',credentials:'include',headers:token?{Authorization:'Bearer '+token}:{}}).then(async r=>{
+  const j=await r.json();if(!r.ok||j.data?.ownerId!==owner||j.data?.source!=='account_verification_records')throw Error('unconfirmed')
+  if(!ac.signal.aborted)setData(j.data)
+ }).catch(()=>{if(!ac.signal.aborted)setFailed(true)}).finally(()=>{if(!ac.signal.aborted)setBusy(false)})
+ return()=>ac.abort()},[owner,token,sequence])
+ const labels:Record<string,[string,string]>={not_recorded:['Not recorded','নথিভুক্ত নেই'],verified:['Verified','যাচাইকৃত'],unverified:['Not verified','যাচাই করা হয়নি'],approved:['Marketplace approval recorded','মার্কেটপ্লেসের অনুমোদন নথিভুক্ত'],under_review:['Under review','পর্যালোচনাধীন'],pending:['Pending review','পর্যালোচনার অপেক্ষায়'],rejected:['Rejected','প্রত্যাখ্যাত'],other_recorded:['Other recorded status','অন্য নথিভুক্ত অবস্থা'],trade_license:['Trade license','ট্রেড লাইসেন্স'],tin_certificate:['TIN certificate','টিআইএন সনদ'],nid_front:['National ID, front','জাতীয় পরিচয়পত্রের সামনের পৃষ্ঠা'],bank_statement:['Bank statement','ব্যাংকের বিবরণী']}
+ const text=(s:string)=>labels[s]?.[language==='bn'?1:0]??s
+ const date=(s:string|null)=>s&&Number.isFinite(Date.parse(s))?new Intl.DateTimeFormat(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(s)):null
+ return <main data-testid="verification-records" lang={language} className="mx-auto min-h-screen max-w-2xl space-y-4 px-4 py-6 pb-24">
+ <button className="min-h-12 inline-flex gap-2 items-center" onClick={goBack}><ArrowLeft size={17}/>{l('Back','ফিরুন')}</button><h1 className="text-2xl font-bold">{l('Account verification records','অ্যাকাউন্ট যাচাইয়ের রেকর্ড')}</h1>
+ {busy&&<p role="status">{l('Reading your records…','আপনার রেকর্ড পড়া হচ্ছে…')}</p>}
+ {failed&&<p role="alert" className="rounded-xl border p-3">{l('Your records could not be confirmed. No status is assumed.','আপনার রেকর্ড নিশ্চিত করা যায়নি। কোনো অবস্থা ধরে নেওয়া হয়নি।')}</p>}
+ {data&&<><section className="space-y-3 rounded-2xl border p-4"><h2 className="font-bold inline-flex items-center gap-2"><ShieldCheck size={17}/>{l('Account contacts','অ্যাকাউন্টের যোগাযোগ')}</h2>
+ {(['email','phone'] as const).map(k=><div className="rounded-xl bg-muted/50 p-3 space-y-2" key={k}><h3 className="inline-flex gap-2 items-center">{k==='email'?<Mail size={16}/>:<Phone size={16}/>} {k==='email'?l('Email','ইমেইল'):l('Phone','ফোন')}</h3><p data-testid={'contact-'+k} className="text-sm font-semibold">{text(data.contacts[k])}</p>
+ {data.contacts[k]==='unverified'&&<button className={btn} onClick={()=>navigate(k==='email'?'email-verification':'phone-verification')}>{k==='email'?l('Open email verification','ইমেইল যাচাই খুলুন'):l('Open phone verification','ফোন যাচাই খুলুন')}</button>}</div>)}</section>
+ {data.role==='supplier'?<section data-testid="supplier-review" className="rounded-2xl border p-4 space-y-3"><h2 className="font-bold">{l('Marketplace supplier review','মার্কেটপ্লেসে সরবরাহকারী পর্যালোচনা')}</h2>
+ {data.supplierReview?<><p data-testid="supplier-decision" className="font-semibold">{text(data.supplierReview.status)}</p>{date(data.supplierReview.approvedAt)&&<p className="text-sm">{l('Approval recorded: ','অনুমোদন নথিভুক্ত: ')+date(data.supplierReview.approvedAt)+l(' (Dhaka)',' (ঢাকা)')}</p>}
+ <p className="text-sm text-muted-foreground">{l('The account decision and individual document records are separate. No licensing authority or bank verification is implied.','অ্যাকাউন্টের সিদ্ধান্ত ও প্রতিটি নথির রেকর্ড আলাদা। এটি লাইসেন্স কর্তৃপক্ষ বা ব্যাংকের যাচাই নয়।')}</p>
+ <ul className="space-y-2">{data.supplierReview.documents.map(d=><li data-testid={'doc-'+d.type} className="rounded-xl border p-3 text-sm" key={d.type}><h3 className="font-semibold inline-flex items-center gap-2"><FileText size={15}/>{text(d.type)}</h3>
+ <p>{d.source==='ambiguous_latest'?l('Several records share the latest time. A single current decision cannot be identified.','একাধিক রেকর্ডের সর্বশেষ সময় একই। একটি বর্তমান সিদ্ধান্ত নির্ধারণ করা যায়নি।'):d.source==='not_recorded'?text('not_recorded'):text(d.status??'other_recorded')}</p>
+ {d.source==='latest_record'&&<><p>{l('Privately stored file reference: ','ব্যক্তিগত ফাইলের রেফারেন্স: ')+ (d.privateReferenceRecorded?l('Recorded','নথিভুক্ত'):l('Not recorded','নথিভুক্ত নেই'))}</p>{date(d.recordedAt)&&<p>{l('Filed: ','দাখিল: ')+date(d.recordedAt)+l(' (Dhaka)',' (ঢাকা)')}</p>}{date(d.reviewedAt)&&<p>{l('Reviewed: ','পর্যালোচনা: ')+date(d.reviewedAt)+l(' (Dhaka)',' (ঢাকা)')}</p>}</>}
+ </li>)}</ul><button className={btn} onClick={()=>navigate('seller-verification')}>{l('Manage my verification documents','আমার যাচাইয়ের নথি পরিচালনা করুন')}</button></>:<p>{l('No supplier review profile is recorded.','সরবরাহকারী পর্যালোচনার প্রোফাইল নথিভুক্ত নেই।')}</p>}</section>:<p className="text-sm">{l('Supplier review is separate; this account is not shown as a verified supplier.','সরবরাহকারীর পর্যালোচনা আলাদা; এই অ্যাকাউন্টকে যাচাইকৃত সরবরাহকারী হিসেবে দেখানো হয়নি।')}</p>}</>}
+ <button className={btn} disabled={busy} onClick={()=>setSequence(i=>i+1)}>{l('Refresh records','রেকর্ড হালনাগাদ করুন')}</button></main>
 }
-
-export function AccountVerificationBadgePage() {
-  const { goBack, navigate } = useNavigationStore()
-  const { token } = useAuthStore()
-
-  const [verificationData, setVerificationData] = useState<VerificationData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [fetchFailed, setFetchFailed] = useState(false)
-
-  useEffect(() => {
-    let mounted = true
-    async function loadVerification() {
-      if (!token) {
-        if (mounted) setLoading(false)
-        return
-      }
-      try {
-        const res = await fetch('/api/profile/verification', {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (!mounted) return
-        if (res.ok) {
-          const json = await res.json()
-          if (json?.data) {
-            setVerificationData(json.data)
-          } else {
-            setFetchFailed(true)
-          }
-        } else {
-          setFetchFailed(true)
-          toast.error('Could not load your verification status. Showing an honest placeholder instead.')
-        }
-      } catch {
-        if (mounted) {
-          setFetchFailed(true)
-          toast.error('Could not load your verification status. Showing an honest placeholder instead.')
-        }
-      } finally {
-        if (mounted) setLoading(false)
-      }
-    }
-    loadVerification()
-    return () => { mounted = false }
-  }, [token])
-
-  // Real tier name from the API — no invented fallback. When we have no data
-  // at all, the badge area says so honestly.
-  const levelName = verificationData?.levelName
-  const isVerified = verificationData?.status === 'active_verified'
-
-  // Milestones derived from the real response. The verification endpoint
-  // speaks for exactly one thing — the trade-license verification that flips
-  // status to 'active_verified'. For everything else it provides no state,
-  // so those milestones honestly default to 'not-started'.
-  const milestones: Milestone[] = [
-    {
-      label: 'Trade License & Commercial Registration',
-      // 'verified' only when the API confirms it; 'pending' only when the API
-      // itself reported a live verification state; if the fetch produced no
-      // data we claim NOTHING — 'not-started'.
-      state: isVerified ? 'verified' : (verificationData ? 'pending' : 'not-started'),
-      required: true,
-      description: isVerified
-        ? 'Business documents reviewed and approved by Zylod.'
-        : verificationData
-          ? (verificationData.description || 'Upload your trade license to start verification.')
-          : 'Your verification state could not be loaded just now.',
-    },
-    {
-      label: 'National Identity / Passport KYC',
-      state: 'not-started',
-      required: true,
-      description: 'Authorized signatory identity check — not offered on your account yet.',
-    },
-    {
-      label: 'Tax Identification Number (TIN / BIN)',
-      state: 'not-started',
-      required: true,
-      description: 'National Board of Revenue (NBR) e-TIN check — not started.',
-    },
-    {
-      label: 'Bank Account Solvency Certificate',
-      state: 'not-started',
-      required: true,
-      description: 'Official letter from an authorized commercial bank — not started.',
-    },
-    {
-      label: 'Physical Factory & Warehouse Audit',
-      state: 'not-started',
-      required: false,
-      description: 'On-site facility verification — not scheduled.',
-    },
-  ]
-
-  // ─── Loading ──────────────────────────────────────────────────────────────
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background">
-        <PageLoader />
-      </div>
-    )
-  }
-
-  // ─── Not signed in — no fabrication of someone else's status ──────────────
-  if (!token) {
-    return (
-      <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 flex items-center justify-center px-4">
-        <div className="text-center space-y-3 max-w-sm">
-          <div className="w-14 h-14 rounded-3xl bg-slate-100 dark:bg-card flex items-center justify-center mx-auto">
-            <ShieldCheck className="h-7 w-7 text-slate-400 dark:text-neutral-500" />
-          </div>
-          <h1 className="text-base font-black">Sign in to view your verification status</h1>
-          <p className="text-xs text-slate-500 dark:text-neutral-400">
-            Verification milestones are tied to your account — sign in to see the real state of your KYC documents.
-          </p>
-          <Button
-            onClick={() => navigate('login')}
-            className="bg-primary hover:bg-primary/90 text-white font-bold h-11 rounded-2xl text-xs px-6"
-          >
-            Sign In
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-24 md:pb-8">
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
-        <button onClick={goBack} className="p-1 text-slate-700 dark:text-neutral-300 hover:text-slate-900 dark:text-neutral-100" title="Back">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <span className="text-base font-black tracking-tight text-primary">Trust &amp; Verification</span>
-        <div className="w-8" />
-      </header>
-
-      <main className="max-w-lg mx-auto px-4 py-5 md:px-6 md:py-6 space-y-4 md:space-y-6 lg:max-w-3xl">
-        {/* Verification Badge Showcase */}
-        <div className="bg-gradient-to-br from-slate-100 via-rose-100 to-slate-100 dark:from-neutral-900 dark:via-rose-950 dark:to-neutral-900 rounded-3xl p-6 text-gray-900 dark:text-white text-center shadow-xl space-y-3 relative overflow-hidden">
-          <div className="w-16 h-16 rounded-3xl bg-black/5 dark:bg-gray-900/10 border-2 border-black/10 dark:border-white/20 mx-auto flex items-center justify-center shadow-inner">
-            <Award className="h-8 w-8 text-rose-600 dark:text-rose-300" />
-          </div>
-          <div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-rose-600 dark:text-rose-300 bg-rose-500/20 px-3 py-1 rounded-full border border-rose-500/30">
-              {levelName || 'Not verified yet'}
-            </span>
-            <h1 className="text-xl md:text-2xl font-black text-gray-900 dark:text-white mt-2">
-              {isVerified ? 'Verified B2B Credential' : 'Verification Status'}
-            </h1>
-            <p className="text-xs text-slate-600 dark:text-neutral-300 max-w-xs mx-auto mt-1 leading-relaxed">
-              {isVerified
-                ? 'Displayed across all your wholesale catalog listings.'
-                : (verificationData?.description || fetchFailed
-                  ? 'Your verification state could not be loaded just now — the milestone list below shows only what is known for certain.'
-                  : 'Complete trade license upload to receive the Verified Partner badge.')}
-            </p>
-          </div>
-        </div>
-
-        {/* Benefits of Verification */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-3">
-          <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500">
-            What Verification Unlocks
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
-            {[
-              { title: 'Trust Badge on Catalog Listings', desc: 'Buyers see your real verification status on every listing you publish' },
-              { title: 'Payment Verification Trust', desc: 'Buyers see your real verification status on every listing' },
-              { title: 'Catalog Visibility', desc: 'Your listings appear in the wholesale catalog searches' },
-              { title: 'Direct RFQ Inquiries', desc: 'Receive quote requests from buyers in your categories' },
-            ].map(({ title, desc }) => (
-              <div key={title} className="flex items-start gap-2.5">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-slate-900 dark:text-neutral-100 block">{title}</span>
-                  <span className="text-[11px] text-slate-400 dark:text-neutral-500 block mt-0.5">{desc}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Milestone Verification Checkpoints */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl border border-slate-200 dark:border-neutral-800 shadow-2xs overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 dark:bg-background border-b border-slate-100 dark:border-neutral-800 flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-primary" />
-            <span className="text-[10px] font-black uppercase tracking-widest text-primary">KYC &amp; Verification Milestones</span>
-          </div>
-
-          <div className="divide-y divide-slate-50 dark:divide-neutral-800">
-            {milestones.map((m) => {
-              const verified = m.state === 'verified'
-              const pending = m.state === 'pending'
-              return (
-                <div key={m.label} className="p-4 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                      verified
-                        ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
-                        : 'bg-slate-100 dark:bg-card text-slate-400 dark:text-neutral-500'
-                    }`}>
-                      {verified ? <Check className="h-4 w-4 stroke-[3]" /> : <Clock className="h-4 w-4" />}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-xs font-bold text-slate-900 dark:text-neutral-100">{m.label}</h3>
-                        {m.required && (
-                          <span className="text-[9px] font-black text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-full">
-                            REQUIRED
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-slate-400 dark:text-neutral-500 mt-0.5">{m.description}</p>
-                    </div>
-                  </div>
-                  <span className={`text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 ${
-                    verified
-                      ? 'text-emerald-700 bg-emerald-50 border border-emerald-100'
-                      : pending
-                        ? 'text-amber-700 bg-amber-50 border border-amber-100'
-                        : 'text-slate-500 dark:text-neutral-400 bg-slate-100 dark:bg-card border border-slate-200 dark:border-neutral-800'
-                  }`}>
-                    {verified ? 'Verified' : pending ? 'Pending' : 'Not started'}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Upload Action CTA */}
-        <Button
-          onClick={() => navigate('edit-profile')}
-          className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
-        >
-          <Upload className="h-4 w-4" />
-          Update Verification Documents
-        </Button>
-      </main>
-    </div>
-  )
-}
-
 export default AccountVerificationBadgePage

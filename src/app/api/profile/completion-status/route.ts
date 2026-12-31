@@ -1,3 +1,4 @@
+import {documentEvidence} from '@/lib/profile-verification-evidence'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -10,7 +11,7 @@ export async function GET(request: NextRequest) {
     }
     const userId = auth.user.id
 
-    const user = await db.users.findUnique({ where: { id: userId } })
+    const user = await db.users.findUnique({ where: { id: userId },select:{userType:true,isEmailVerified:true,isPhoneVerified:true,email:true,phone:true} })
     if (!user) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 })
     }
@@ -18,13 +19,14 @@ export async function GET(request: NextRequest) {
     let completionStatus: Record<string, unknown> = {
       userId,
       userType: user.userType,
-      overallCompletionPct: 0,
+      overallCompletionPct: null,
+      scope: 'not_measured',
       sections: [],
     }
 
     if (user.userType === 'buyer') {
       const profile = await db.buyerProfiles.findUnique({ where: { userId } })
-      const addresses = await db.addresses.findMany({ where: { userId } })
+      const addresses = await db.addresses.findMany({ where: { userId },select:{isDefault:true} })
 
       const sections = [
         {
@@ -60,61 +62,22 @@ export async function GET(request: NextRequest) {
         },
       ]
 
+      completionStatus.scope='buyer_setup_checklist_only'
       const overallPct = sections.reduce((sum, s) => sum + s.completionPct, 0) / sections.length
       completionStatus.overallCompletionPct = Math.round(overallPct)
       completionStatus.sections = sections
     } else if (user.userType === 'supplier') {
-      const profile = await db.supplierProfiles.findUnique({ where: { userId } })
-
-      if (!profile) {
-        return NextResponse.json({ success: true, data: completionStatus })
+      const profile=await db.supplierProfiles.findUnique({where:{userId},select:{id:true,companyName:true,verificationStatus:true}})
+      if(profile){const documents=await db.$transaction(tx=>documentEvidence(tx,profile.id))
+        completionStatus={...completionStatus,scope:'supplier_records_only',sections:[
+          {name:'company_info',label:'Company name on file',isComplete:Boolean(profile.companyName.trim()),completionPct:null},
+          {name:'kyc_documents',label:'Required document review records',completionPct:null,isComplete:documents.every(d=>d.status==='verified'&&d.privateReferenceRecorded),fields:{requiredTypes:documents.map(d=>d.type),documents}},
+          {name:'verification',label:'Marketplace supplier approval',completionPct:null,isComplete:profile.verificationStatus==='approved',fields:{verificationStatus:profile.verificationStatus}},
+        ]}
       }
-
-      const sections = [
-        {
-          name: 'company_info',
-          label: 'Company Information',
-          completionPct: profile.companyName ? 100 : 0,
-          isComplete: !!profile.companyName,
-          fields: { companyName: !!profile.companyName },
-        },
-        {
-          name: 'kyc_documents',
-          label: 'KYC Documents',
-          completionPct: (profile.nidFrontImageUrl && profile.tradeLicenseImageUrl) ? 100 : 0,
-          isComplete: !!profile.nidFrontImageUrl && !!profile.tradeLicenseImageUrl,
-          fields: {
-            nidFront: !!profile.nidFrontImageUrl,
-            nidBack: !!profile.nidBackImageUrl,
-            tradeLicense: !!profile.tradeLicenseImageUrl,
-          },
-        },
-        {
-          name: 'bank_details',
-          label: 'Bank Details',
-          completionPct: (profile.bankAccountName && profile.bankAccountNumber) ? 100 : 0,
-          isComplete: !!profile.bankAccountName && !!profile.bankAccountNumber,
-          fields: {
-            bankAccountName: !!profile.bankAccountName,
-            bankAccountNumber: !!profile.bankAccountNumber,
-            bankName: !!profile.bankName,
-          },
-        },
-        {
-          name: 'verification',
-          label: 'Verification Status',
-          completionPct: profile.verificationStatus === 'approved' ? 100 : (profile.verificationStatus === 'under_review' ? 50 : 0),
-          isComplete: profile.verificationStatus === 'approved',
-          fields: { verificationStatus: profile.verificationStatus },
-        },
-      ]
-
-      const overallPct = sections.reduce((sum, s) => sum + s.completionPct, 0) / sections.length
-      completionStatus.overallCompletionPct = Math.round(overallPct)
-      completionStatus.sections = sections
     }
 
-    return NextResponse.json({ success: true, data: completionStatus })
+    return NextResponse.json({ success: true, data: completionStatus },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Profile completion status error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

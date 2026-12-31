@@ -1,3 +1,4 @@
+import {latestDocument} from '@/lib/profile-verification-evidence'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -50,9 +51,10 @@ export async function GET(request: NextRequest) {
     })
 
     // Honest progress: only 'verified' rows count, and only for required types.
-    const verifiedRequired = REQUIRED_DOC_TYPES.filter((type) =>
-      documents.find((d) => d.documentType === type)?.status === 'verified' && Boolean(reviewDocumentUrl(documents.find(d=>d.documentType===type)!.id,documents.find(d=>d.documentType===type)!.fileUrl))
-    ).length
+    const verifiedRequired=REQUIRED_DOC_TYPES.filter(type=>{
+      const latest=latestDocument(documents,type).row
+      return latest?.status==='verified'&&Boolean(reviewDocumentUrl(latest.id,latest.fileUrl))
+    }).length
     const totalRequired = REQUIRED_DOC_TYPES.length
 
     return NextResponse.json({

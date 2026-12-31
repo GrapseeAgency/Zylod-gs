@@ -42,9 +42,11 @@ export async function updateSupplierIdentity(tx:Prisma.TransactionClient,userId:
   const affected=[...new Set(changed.flatMap(key=>documentsFor[key]))]
   let pendingDocuments=0
   for(const type of affected){
-    const latest=await tx.sellerVerificationDocuments.findFirst({where:{supplierId:profile.id,documentType:type},orderBy:{uploadedAt:'desc'},select:{id:true,status:true}})
-    if(latest?.status==='verified'){
-      const result=await tx.sellerVerificationDocuments.updateMany({where:{id:latest.id,status:'verified'},data:{status:'pending',reviewedAt:null,rejectionReason:null}})
+    const latest=await tx.sellerVerificationDocuments.findFirst({where:{supplierId:profile.id,documentType:type},orderBy:{uploadedAt:'desc'},select:{uploadedAt:true}})
+    if(latest){
+      // Tied latest records do not establish a singular current upload. Never leave a
+      // parallel "verified" decision certifying a newly changed legal identity.
+      const result=await tx.sellerVerificationDocuments.updateMany({where:{supplierId:profile.id,documentType:type,uploadedAt:latest.uploadedAt,status:'verified'},data:{status:'pending',reviewedAt:null,rejectionReason:null}})
       pendingDocuments+=result.count
     }
   }

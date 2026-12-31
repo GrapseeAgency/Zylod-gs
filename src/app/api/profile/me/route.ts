@@ -15,16 +15,11 @@ export async function GET(request: NextRequest) {
 
     const user = await db.users.findUnique({
       where: { id: auth.user.id },
-      include: {
-        buyerProfile: true,
-        supplierProfile: true,
-        _count: {
-          select: {
-            orders: true,
-            reviews: true,
-            rfqRequests: true,
-          },
-        },
+      select: {
+        id:true,userType:true,email:true,phone:true,avatarUrl:true,isEmailVerified:true,isPhoneVerified:true,accountStatus:true,createdAt:true,
+        buyerProfile:{select:{fullName:true,businessName:true,businessType:true,profileCompletionPct:true,isProfileComplete:true}},
+        supplierProfile:{select:{id:true,companyName:true,verificationStatus:true,rejectionReason:true,ratingAvg:true,ratingCount:true,tradeLicenseNumber:true}},
+        _count:{select:{orders:true,reviews:true,rfqRequests:true}},
       },
     })
 
@@ -32,14 +27,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 })
     }
 
-    const isSupplier = user.userType === 'supplier'
-
-    let profileCompletionPct = user.userType === 'buyer'
-      ? (user.buyerProfile?.profileCompletionPct ?? 0)
-      : isSupplier
-        ? (user.supplierProfile?.verificationStatus === 'approved' ? 100 : 60)
-        : 0
-
+    // A stored buyer identity figure is not whole-account readiness. No supplier completion
+    // measurement exists; an arbitrary 60/100 must never be read as measured progress.
+    const recordedBuyer=user.userType==='buyer'?user.buyerProfile:null
+    const profileCompletionPct=recordedBuyer?.profileCompletionPct??null
     return NextResponse.json({
       success: true,
       data: {
@@ -48,11 +39,12 @@ export async function GET(request: NextRequest) {
         email: user.email,
         phone: user.phone,
         fullName: user.userType==='buyer' ? user.buyerProfile?.fullName ?? null : null,
-        avatarUrl: (user as any).avatarUrl || null,
+        avatarUrl: user.avatarUrl,
         isEmailVerified: user.isEmailVerified,
         isPhoneVerified: user.isPhoneVerified,
         accountStatus: user.accountStatus,
-        isProfileComplete: profileCompletionPct >= 100,
+        isProfileComplete: recordedBuyer?.isProfileComplete??null,
+        profileCompletionScope:recordedBuyer?'buyer_identity_record_only':'not_measured',
         profileCompletionPct,
         buyerProfile: user.buyerProfile
           ? {
@@ -81,7 +73,7 @@ export async function GET(request: NextRequest) {
         },
         createdAt: user.createdAt,
       },
-    })
+    },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Profile me error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

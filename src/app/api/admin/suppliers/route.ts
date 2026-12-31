@@ -1,3 +1,4 @@
+import {latestDocument} from '@/lib/profile-verification-evidence'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { REQUIRED_KYC, readKyc, invalidateKycCaches, reviewDocumentUrl } from '@/lib/kyc-private'
@@ -184,7 +185,7 @@ export async function PATCH(request: NextRequest) {
       if(action==='approve') {
         const documents=await tx.sellerVerificationDocuments.findMany({where:{supplierId},orderBy:{uploadedAt:'desc'}})
         for(const type of REQUIRED_KYC){
-          const latest=documents.find(d=>d.documentType===type)
+          const latest=latestDocument(documents,type).row
           if(!latest || latest.status!=='verified' || !await readKyc(latest.fileUrl)) throw Error('KYC_DOCS_PENDING')
         }
       }
