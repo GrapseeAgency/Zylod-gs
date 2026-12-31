@@ -3364,3 +3364,29 @@ model buyerGoodsReceipts {
   @@unique([subOrderId, sequence])
   @@index([buyerId, orderId, subOrderId])
 }
+
+// A dispatch thread belongs to the exact assignment, not a product chat, phone number, or public GPS room.
+model deliveryMessageThreads {
+  id String @id @default(cuid())
+  assignmentId String @unique
+  orderId String
+  subOrderId String
+  buyerId String
+  driverId String
+  createdAt DateTime @default(now())
+  messages deliveryThreadMessages[]
+  @@index([orderId,subOrderId,buyerId,createdAt,id])
+  @@index([orderId,subOrderId,driverId,createdAt,id])
+}
+model deliveryThreadMessages {
+  id String @id @default(cuid())
+  threadId String
+  senderId String
+  senderRole String
+  requestKey String
+  text String
+  sentAt DateTime @default(now())
+  thread deliveryMessageThreads @relation(fields:[threadId],references:[id],onDelete:Restrict)
+  @@unique([senderId,requestKey])
+  @@index([threadId,sentAt,id])
+}
