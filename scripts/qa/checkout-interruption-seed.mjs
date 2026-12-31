@@ -11,7 +11,7 @@ try{
  const cases=[]
  for(const width of [320,360,768,1440])for(const direct of [true,false]){
   const committed=(width===320||width===768)===direct,bn=width===320||width===1440,id=width+'-'+(direct?'direct':'cart')
-  const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email',isEmailVerified:true}})
+  const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email',email:'fixture-'+id+'@example.invalid',isEmailVerified:true}})
   const product=await db.products.create({data:{supplierId:seller.id,categoryId:cat.id,name:'Fixture cloth '+id,slug:'cloth-'+id,description:'Checkout interruption regression only',unit:'kg',stockQuantity:20,moq:0.25,basePrice:15.25,isActive:true,isApproved:true}})
   const address=await db.addresses.create({data:{userId:buyer.id,label:'Fixture mill',addressLine1:'Fixture receiving gate '+id,city:'Dhaka',district:'Dhaka',country:'Bangladesh',postalCode:'1200',isDefault:true}})
   const cart=await db.carts.create({data:{buyerId:buyer.id}})

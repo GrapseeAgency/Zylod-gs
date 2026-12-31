@@ -1,3 +1,4 @@
+import {verifiedRecordedContact} from '@/lib/account-contact-evidence'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import bcrypt from 'bcryptjs'
@@ -167,8 +168,8 @@ export async function POST(request: NextRequest) {
     recordAttempt(ip, true)
     auditLog('LOGIN_SUCCESS', user.id, ip, {
       userType: user.userType,
-      isEmailVerified: user.isEmailVerified,
-      isPhoneVerified: user.isPhoneVerified,
+      isEmailVerified: verifiedRecordedContact(user.email,user.isEmailVerified),
+      isPhoneVerified: verifiedRecordedContact(user.phone,user.isPhoneVerified),
     })
 
     const response = NextResponse.json({
@@ -182,8 +183,8 @@ export async function POST(request: NextRequest) {
         phone: user.phone,
         authProvider: user.authProvider,
         accountStatus: user.accountStatus,
-        isEmailVerified: user.isEmailVerified,
-        isPhoneVerified: user.isPhoneVerified,
+        isEmailVerified: verifiedRecordedContact(user.email,user.isEmailVerified),
+        isPhoneVerified: verifiedRecordedContact(user.phone,user.isPhoneVerified),
         requires2FA: false,
       },
     })

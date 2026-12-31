@@ -1,3 +1,4 @@
+import {hasVerifiedContact} from '@/lib/account-contact-evidence'
 import {NextRequest,NextResponse} from 'next/server'
 import {authenticateRequest} from '@/lib/auth'
 import {db} from '@/lib/db'
@@ -53,7 +54,7 @@ export async function GET(request:NextRequest){
   })
   return reply({success:true,data:{ownerId:user.id,methods:ORDINARY_CHECKOUT_METHODS,wallet,
    manual:{bank:hasText(process.env.PAYMENT_BANK_ACCOUNT)&&hasText(process.env.PAYMENT_BANK_NAME),bKash:hasText(process.env.PAYMENT_BKASH_MERCHANT),Nagad:hasText(process.env.PAYMENT_NAGAD_MERCHANT)},
-   codEligible:user.isEmailVerified||user.isPhoneVerified,
+   codEligible:hasVerifiedContact(user),
    setup:{available:false,reason:'approved_tokenized_setup_not_configured'}}})
  }catch{return reply({error:'Payment option records are currently unavailable.'},503)}
 }

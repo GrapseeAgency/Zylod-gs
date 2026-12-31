@@ -195,8 +195,8 @@ export function TwoFactorAuthPage() {
               fullName: null,
               businessName: null,
               avatarUrl: null,
-              isProfileComplete: false,
-              profileCompletionPct: 0,
+              isProfileComplete: null,
+              profileCompletionPct: null,
             },
             data.token
           )

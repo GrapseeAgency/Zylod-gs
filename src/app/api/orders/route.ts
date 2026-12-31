@@ -1,3 +1,4 @@
+import {CodContactRequired,requireNewCodContact} from '@/lib/new-cod-eligibility'
 import { prepareCartIntent } from './intent'
 import { selectedShippingAddress, shippingAddressError } from '@/lib/reviewed-shipping-address'
 import { recordedOrderDestination } from '@/lib/order-destination'
@@ -153,23 +154,11 @@ export async function POST(request: NextRequest) {
     try {
       const queuedReplay = await replay()
       if (queuedReplay) return queuedReplay
-      // COD eligibility applies only to a NEW order. A matching committed receipt is historical.
-      if (
-        effectiveMethod === 'cod' &&
-        !authResult.user.isEmailVerified &&
-        !authResult.user.isPhoneVerified
-      ) {
-        return NextResponse.json(
-          {
-            error: 'Cash on Delivery requires a verified account — verify your email or phone in your profile first.',
-            code: 'COD_VERIFICATION_REQUIRED',
-          },
-          { status: 403 },
-        )
-      }
       // Atomic creation — pricing, stock and the order itself all resolve
       // inside ONE transaction, so nothing is ever half-written.
       const order = await checkoutTransaction(Boolean(checkoutKey), async (tx) => {
+        // Check only new COD orders, inside the same transaction as stock/order writes.
+        if (effectiveMethod === 'cod') await requireNewCodContact(tx,buyerId)
         const address=await selectedShippingAddress(tx,buyerId,shippingAddressId,prepared.data.expectedShippingAddressRevision)
         const shippingAddressSnapshot=buildAddressSnapshot(address),shippingDistrict=address.district
         // Verify the exact selection against the authenticated buyer's
@@ -915,6 +904,7 @@ export async function POST(request: NextRequest) {
       // failures that happen *after* the transaction.
       const committed = await replay()
       if (committed) return committed
+      if(txError instanceof CodContactRequired)return NextResponse.json({error:txError.message,code:txError.code},{status:403})
       const addressError=shippingAddressError(txError);if(addressError)return addressError
       if (txError instanceof CheckoutSelectionError) {
         return NextResponse.json({ error: txError.message }, { status: 409 })

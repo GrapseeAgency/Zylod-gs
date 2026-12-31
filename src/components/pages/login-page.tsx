@@ -232,8 +232,8 @@ export function LoginPage() {
           fullName: null,
           businessName: null,
           avatarUrl: null,
-          isProfileComplete: false,
-          profileCompletionPct: 0,
+          isProfileComplete: null,
+          profileCompletionPct: null,
           // t196: session-truth verification flags — checkout gates COD on them.
           isEmailVerified: user.isEmailVerified ?? false,
           isPhoneVerified: user.isPhoneVerified ?? false,

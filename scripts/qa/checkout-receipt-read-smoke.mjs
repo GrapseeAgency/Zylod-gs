@@ -14,7 +14,7 @@ async function post(origin,path,body,token,key){
 }
 try{
   assert.equal(await db.users.count(),0)
-  const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email',isEmailVerified:true}})
+  const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email',email:null,phone:null,isPhoneVerified:true,isEmailVerified:true}})
   const owner=await db.users.create({data:{userType:'supplier',authProvider:'email'}})
   const seller=await db.supplierProfiles.create({data:{userId:owner.id,companyName:'Receipt fixture mill',...Object.fromEntries(['nidNumber','nidFrontImageUrl','nidBackImageUrl','tradeLicenseNumber','tradeLicenseImageUrl','tinNumber','bankAccountName','bankAccountNumber','bankName','branch'].map(k=>[k,'fixture']))}})
   const cat=await db.categories.create({data:{name:'Fixture cloth',slug:'receipt-cloth'}})
@@ -30,6 +30,14 @@ try{
   const state=async()=>JSON.stringify({orders:await db.orders.count(),lines:await db.orderItems.count(),pay:await db.payments.count(),
     wallet:await db.walletTransactions.count(),cart:await db.cartItems.count(),notifications:await db.notifications.count(),
     stock:await db.products.findFirst({where:{id:product.id},select:{stockQuantity:true,soldCount:true,inventoryRevision:true}})})
+  const get=async path=>{const r=await fetch(base+path,{headers:tokenHeaders(token)});assert.equal(r.status,200);return (await r.json()).data}
+  const staleFlags=await get('/api/profile/me');assert.equal(staleFlags.isEmailVerified,false);assert.equal(staleFlags.isPhoneVerified,false)
+  const evidence=await get('/api/profile/verification');assert.deepEqual(evidence.contacts,{email:'not_recorded',phone:'not_recorded'});assert.equal((await get('/api/orders/payment-options')).codEligible,false)
+  const empty=await state()
+  for(const c of cases){const denied=await post(base,c.path,c.cmd,token,c.key);assert.equal(denied.s,403,JSON.stringify(denied));assert.equal(denied.j.code,'COD_VERIFICATION_REQUIRED');assert.equal(await state(),empty)}
+  // An actual recorded, verified contact is required. Neither the profile nor commercial discounts substitute for it.
+  await db.users.update({where:{id:buyer.id},data:{email:'fixture-cod-buyer@example.invalid'}})
+  assert.equal((await get('/api/orders/payment-options')).codEligible,true)
   for(const c of cases){
     const before=await state(),q=await post(base,c.path+'/receipt',c.cmd,token,c.key)
     assert.equal(q.s,404,JSON.stringify(q));assert.equal(q.j.code,'CHECKOUT_RECEIPT_NOT_FOUND');assert.equal(await state(),before)
@@ -41,7 +49,7 @@ try{
   // verification no longer qualifies a new COD filing. Simulate later state locally.
   await db.addresses.delete({where:{id:address.id}})
   await db.products.update({where:{id:product.id},data:{basePrice:99,stockQuantity:0,isActive:false}})
-  await db.users.update({where:{id:buyer.id},data:{isEmailVerified:false,isPhoneVerified:false}})
+  await db.users.update({where:{id:buyer.id},data:{email:null,phone:null,isEmailVerified:true,isPhoneVerified:true}})
   const nextSession=await createSession(buyer.id),baseline=await state()
   for(const c of cases){
     const replay=await post(base,c.path,c.cmd,nextSession,c.key)

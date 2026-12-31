@@ -1,4 +1,5 @@
 'use client'
+import {hasVerifiedContact} from '@/lib/account-contact-evidence'
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { OriginalCheckoutReceipt, CheckoutRecovery, isCheckoutReceipt, usePendingCheckout, type CheckoutReceipt } from '@/components/shared/checkout-recovery'
@@ -128,7 +129,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   // money arrives, so it is locked until the account is verified (email or
   // phone). The server enforces the identical rule (403) — this only keeps
   // the UI honest instead of letting the buyer hit a wall after submitting.
-  const codLocked = user?.userType === 'buyer' && !user.isEmailVerified && !user.isPhoneVerified
+  const codLocked = user?.userType === 'buyer' && !hasVerifiedContact(user)
 
   // Task 95: live shipping quote for THIS shipment + the buyer's pick.
   const [quote, setQuote] = useState<{ loading: boolean; options: ShippingOption[]; error: string } | null>(null)

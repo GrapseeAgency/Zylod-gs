@@ -9,7 +9,7 @@ if(process.env.ZYLOD_QA_DISPOSABLE_DB!=='1'||!/^\/tmp\/zylod-native-confirm-[\w-
 const {db}=await import('../../src/lib/db.ts'),{createSession}=await import('../../src/lib/auth.ts'),{addressRevision}=await import('../../src/lib/address-book-version.ts')
 try{
  for(const tab of ['users','orders','payments','walletTransactions','products'])assert.equal(await db[tab].count(),0)
- const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email',isEmailVerified:true}}),visitor=await db.users.create({data:{userType:'buyer',authProvider:'email'}})
+ const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email',email:'fixture-cod-buyer@example.invalid',isEmailVerified:true}}),visitor=await db.users.create({data:{userType:'buyer',authProvider:'email'}})
  const owner=await db.users.create({data:{userType:'supplier',authProvider:'email'}})
  const seller=await db.supplierProfiles.create({data:{userId:owner.id,companyName:'Synthetic confirmation mill',...Object.fromEntries(
  ['nidNumber','nidFrontImageUrl','nidBackImageUrl','tradeLicenseNumber','tradeLicenseImageUrl','tinNumber','bankAccountName','bankAccountNumber','bankName','branch'].map(k=>[k,'fixture']))}})

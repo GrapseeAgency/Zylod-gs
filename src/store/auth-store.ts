@@ -11,8 +11,8 @@ interface UserProfile {
   fullName: string | null
   businessName: string | null
   avatarUrl: string | null
-  isProfileComplete: boolean
-  profileCompletionPct: number
+  isProfileComplete: boolean | null
+  profileCompletionPct: number | null
   // t196: real verification flags (session truth) — the checkout surfaces
   // use these to gate Cash on Delivery; server enforces the same rule.
   isEmailVerified?: boolean
@@ -80,17 +80,19 @@ export const useAuthStore = create<AuthState>()(
       },
 
       refreshProfile: async () => {
-        const { token, isAuthenticated } = get()
-        if (!isAuthenticated || !token) return
+        const { token, isAuthenticated, user } = get()
+        const owner=user?.id
+        if (!isAuthenticated || !owner) return
 
         try {
           const res = await fetch('/api/profile/me', {
-            headers: { Authorization: `Bearer ${token}` },
+            credentials:'include',cache:'no-store',headers: token ? { Authorization: `Bearer ${token}` } : {},
           })
           if (res.ok) {
             const data = await res.json()
             if (data.success && data.data) {
               const u = data.data
+              if(u.id!==owner||get().user?.id!==owner||get().token!==token||!get().isAuthenticated)return
               set({
                 user: {
                   id: u.id,
@@ -98,10 +100,10 @@ export const useAuthStore = create<AuthState>()(
                   email: u.email,
                   phone: u.phone,
                   fullName: u.fullName || u.buyerProfile?.fullName || u.supplierProfile?.contactPersonName || null,
-                  businessName: u.supplierProfile?.companyName || null,
+                  businessName: u.buyerProfile?.businessName ?? u.supplierProfile?.companyName ?? null,
                   avatarUrl: u.avatarUrl || null,
-                  isProfileComplete: u.isProfileComplete ?? false,
-                  profileCompletionPct: u.profileCompletionPct ?? 0,
+                  isProfileComplete: u.isProfileComplete ?? null,
+                  profileCompletionPct: u.profileCompletionPct ?? null,
                   isEmailVerified: u.isEmailVerified ?? false,
                   isPhoneVerified: u.isPhoneVerified ?? false,
                   verificationStatus: u.supplierProfile?.verificationStatus,

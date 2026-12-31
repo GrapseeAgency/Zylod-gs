@@ -103,6 +103,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         // data-zylod-nav-padding: native shells flatten this to 16px via
         // document-start CSS (the app's own bottom bar provides the inset).
         <div data-zylod-nav-padding="" className={`${isNative ? 'min-h-screen pb-4' : 'min-h-screen pb-[calc(64px+env(safe-area-inset-bottom)+16px)]'} flex flex-col`}>
+          {['buyer-profile','supplier-profile','seller-profile','profile','buyer-dashboard','supplier-dashboard','seller-dashboard'].includes(currentPage)&&<VerificationBanner/>}
           <main className="flex-1">
             {children}
           </main>
@@ -134,6 +135,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </h1>
             </header>
           )}
+          {['buyer-profile','supplier-profile','seller-profile','profile','buyer-dashboard','supplier-dashboard','seller-dashboard'].includes(currentPage)&&<VerificationBanner/>}
           <main className="flex-1">
             {children}
           </main>
@@ -146,7 +148,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     // Default mobile layout - show bottom nav
     return (
       <div data-zylod-nav-padding="" className={`min-h-screen flex flex-col bg-background ${isNative ? 'pb-4' : 'pb-[calc(64px+env(safe-area-inset-bottom)+16px)]'}`}>
-        <main className="flex-1">
+        {['buyer-profile','supplier-profile','seller-profile','profile','buyer-dashboard','supplier-dashboard','seller-dashboard'].includes(currentPage)&&<VerificationBanner/>}
+          <main className="flex-1">
           {children}
         </main>
         <MobileSiteLinks />

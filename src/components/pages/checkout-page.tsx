@@ -1,4 +1,5 @@
 'use client'
+import {hasVerifiedContact} from '@/lib/account-contact-evidence'
 
 import { useWebLocale } from '@/lib/web-locale'
 import { platformDiscountsAvailable, COUPON_REASON } from '@/lib/merchandising-availability'
@@ -138,7 +139,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     setSeparateShippingAccepted(false)
   }, [ids, selectedAddressId])
   const forgetIntent=()=>setPendingIntent(null)
-  const codLocked = user?.userType === 'buyer' && !user.isEmailVerified && !user.isPhoneVerified
+  const codLocked = user?.userType === 'buyer' && !hasVerifiedContact(user)
 
   // Task 74: coupon application — the API honors couponCode and now refuses
   // invalid ones with the real reason; this input is the half that was

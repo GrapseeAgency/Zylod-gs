@@ -1,3 +1,4 @@
+import {verifiedRecordedContact} from '@/lib/account-contact-evidence'
 import { NextRequest,NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest,createSession,getClientIP,setAuthCookie } from '@/lib/auth'
@@ -30,7 +31,7 @@ export async function POST(request:NextRequest){
     const consumed=await db.otpCodes.updateMany({where:{id:record.id,...where},data:{isUsed:true}})
     if(consumed.count!==1)return NextResponse.json({error:'Sign-in challenge already used',code:'LOGIN_CHALLENGE_REQUIRED'},{status:401})
     const token=await createSession(userId,getClientIP(request),request.headers.get('user-agent')||undefined, new Date())
-    const response=NextResponse.json({success:true,token,user:{id:user.id,userType:user.userType,email:user.email,phone:user.phone,authProvider:user.authProvider,accountStatus:user.accountStatus,isEmailVerified:user.isEmailVerified,isPhoneVerified:user.isPhoneVerified}})
+    const response=NextResponse.json({success:true,token,user:{id:user.id,userType:user.userType,email:user.email,phone:user.phone,authProvider:user.authProvider,accountStatus:user.accountStatus,isEmailVerified:verifiedRecordedContact(user.email,user.isEmailVerified),isPhoneVerified:verifiedRecordedContact(user.phone,user.isPhoneVerified)}})
     response.cookies.set({name:'zylod-2fa-challenge',value:'',httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',path:'/api/auth/2fa/verify',maxAge:0})
     setAuthCookie(response,token)
     return response

@@ -132,8 +132,8 @@ export default function RegisterSupplierPage() {
           fullName: data.user.fullName,
           businessName: data.user.businessName,
           avatarUrl: null,
-          isProfileComplete: false,
-          profileCompletionPct: 30,
+          isProfileComplete: null,
+          profileCompletionPct: null,
         }, data.token)
       }
 

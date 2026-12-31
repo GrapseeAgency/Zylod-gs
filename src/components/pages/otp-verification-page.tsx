@@ -97,8 +97,8 @@ export default function OtpVerificationPage() {
             fullName: null,
             businessName: null,
             avatarUrl: null,
-            isProfileComplete: false,
-            profileCompletionPct: 0,
+            isProfileComplete: null,
+            profileCompletionPct: null,
           },
           data.token
         )
@@ -148,8 +148,8 @@ export default function OtpVerificationPage() {
                 fullName: pending.fullName,
                 businessName: pending.businessName || null,
                 avatarUrl: null,
-                isProfileComplete: false,
-                profileCompletionPct: 20,
+                isProfileComplete: null,
+                profileCompletionPct: null,
               },
               regData.token
             )

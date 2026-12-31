@@ -1,3 +1,4 @@
+import {verifiedRecordedContact} from '@/lib/account-contact-evidence'
 import { z } from 'zod'
 import { assertUnchangedContact, ProfileIntegrityError,updateSupplierIdentity,updateBuyerIdentity } from '@/lib/profile-identity'
 import { invalidateKycCaches } from '@/lib/kyc-private'
@@ -40,8 +41,8 @@ export async function GET(request: NextRequest) {
         phone: user.phone,
         fullName: user.userType==='buyer' ? user.buyerProfile?.fullName ?? null : null,
         avatarUrl: user.avatarUrl,
-        isEmailVerified: user.isEmailVerified,
-        isPhoneVerified: user.isPhoneVerified,
+        isEmailVerified: verifiedRecordedContact(user.email,user.isEmailVerified),
+        isPhoneVerified: verifiedRecordedContact(user.phone,user.isPhoneVerified),
         accountStatus: user.accountStatus,
         isProfileComplete: recordedBuyer?.isProfileComplete??null,
         profileCompletionScope:recordedBuyer?'buyer_identity_record_only':'not_measured',

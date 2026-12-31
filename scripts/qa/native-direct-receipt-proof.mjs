@@ -8,7 +8,7 @@ if(process.env.ZYLOD_QA_DISPOSABLE_DB!=='1'||!/^http:\/\/127\.0\.0\.1:\d+$/.test
 const {db}=await import('../../src/lib/db.ts'),{createSession}=await import('../../src/lib/auth.ts'),{addressRevision}=await import('../../src/lib/address-book-version.ts')
 try{
  for(const table of ['users','orders','payments','products','cartItems'])assert.equal(await db[table].count(),0)
- const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email',isEmailVerified:true}})
+ const buyer=await db.users.create({data:{userType:'buyer',authProvider:'email',email:'fixture-cod-buyer@example.invalid',isEmailVerified:true}})
  const owner=await db.users.create({data:{userType:'supplier',authProvider:'email'}})
  const seller=await db.supplierProfiles.create({data:{userId:owner.id,companyName:'Native synthetic mill',...Object.fromEntries(['nidNumber','nidFrontImageUrl','nidBackImageUrl','tradeLicenseNumber','tradeLicenseImageUrl','tinNumber','bankAccountName','bankAccountNumber','bankName','branch'].map(k=>[k,'fixture']))}})
  const category=await db.categories.create({data:{name:'Native fixture textiles',slug:'native-fixture-textiles'}})

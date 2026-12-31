@@ -1,74 +1,23 @@
 'use client'
-
-import { useAuthStore } from '@/store/auth-store'
+import {useAuthStore} from '@/store/auth-store'
 import {useWebLocale} from '@/lib/web-locale'
-import { useNavigationStore } from '@/store/navigation-store'
-import { Button } from '@/components/ui/button'
-import { AlertTriangle, X } from 'lucide-react'
-import { useState } from 'react'
-
-export function VerificationBanner() {
-  const { t }=useWebLocale()
-  const { user } = useAuthStore()
-  const { navigate } = useNavigationStore()
-  const [dismissed, setDismissed] = useState(false)
-
-  if (!user || dismissed) return null
-
-  // Buyer with incomplete profile — hidden once the account has ANY
-  // verified contact point (the t196 COD gate is satisfied; the generic
-  // profile-completeness nudge must not keep claiming COD is locked).
-  const contactVerified = user.isEmailVerified === true || user.isPhoneVerified === true
-  if (user.userType === 'buyer' && !user.isProfileComplete && !contactVerified) {
-    return (
-      <div role="region" aria-label={t("Account verification")} className="bg-warning/10 border-b border-warning/20 px-4 py-3">
-        <div className="container mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-warning shrink-0" />
-            <p className="text-sm">
-              <span className="font-medium">Verify your email or phone</span> to unlock Cash on Delivery. Orders with wallet, bank transfer or mobile banking are unaffected.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button size="sm" onClick={() => navigate('profile')} className="bg-warning text-warning-foreground hover:bg-warning/90">
-              Complete Profile
-            </Button>
-            <Button variant="ghost" size="icon" className="size-11" type="button" aria-label={t("Dismiss verification notice")} onClick={() => setDismissed(true)}>
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  // Supplier with pending/rejected verification
-  if (user.userType === 'supplier' && user.verificationStatus && user.verificationStatus !== 'approved') {
-    const statusText = user.verificationStatus === 'rejected'
-      ? `Verification rejected: ${user.rejectionReason || 'Contact support for details'}.`
-      : 'Your supplier verification is under review. You cannot list products until approved.'
-
-    return (
-      <div role="region" aria-label={t("Account verification")} className="bg-warning/10 border-b border-warning/20 px-4 py-3">
-        <div className="container mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-warning shrink-0" style={{ fontSize: 20, fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }}>verified</span>
-            <p className="text-sm">
-              <span className="font-medium">{statusText}</span>
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button size="sm" variant="outline" onClick={() => navigate('seller-verification')}>
-              View Status
-            </Button>
-            <Button variant="ghost" size="icon" className="size-11" type="button" aria-label={t("Dismiss verification notice")} onClick={() => setDismissed(true)}>
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  return null
+import {useNavigationStore} from '@/store/navigation-store'
+import {AlertTriangle,X} from 'lucide-react'
+import {useEffect,useState} from 'react'
+type Records={ownerId:string;role:string;source:string;contacts:{email:string;phone:string};supplierReview:{status:string}|null}
+export function VerificationBanner(){const {user,isAuthenticated,token}=useAuthStore(),page=useNavigationStore(s=>s.currentPage)
+ if(!isAuthenticated||!user||!['buyer','supplier'].includes(user.userType??'')||page==='account-verification-badge')return null
+ return <RecordedNotice key={user.id+':'+(token??'cookie')} owner={user.id} token={token}/>}
+function RecordedNotice({owner,token}:{owner:string;token:string|null}){
+ const {language}=useWebLocale(),navigate=useNavigationStore(s=>s.navigate),[data,setData]=useState<Records|null>(null),[closed,setClosed]=useState(false)
+ useEffect(()=>{const c=new AbortController();fetch('/api/profile/verification',{signal:c.signal,cache:'no-store',credentials:'include',headers:token?{Authorization:'Bearer '+token}:{}}).then(async r=>{const j=await r.json();if(r.ok&&j.data?.ownerId===owner&&j.data?.source==='account_verification_records'&&!c.signal.aborted)setData(j.data)}).catch(()=>{});return()=>c.abort()},[owner,token])
+ if(!data||closed)return null
+ const l=(a:string,b:string)=>language==='bn'?b:a
+ let message=''
+ if(data.role==='buyer'&&data.contacts&&[data.contacts.email,data.contacts.phone].every(s=>s==='unverified'||s==='not_recorded'))message=l('Cash on Delivery needs a verified email or phone on this account. A completed business profile is not a substitute.','ক্যাশ অন ডেলিভারির জন্য এই অ্যাকাউন্টে যাচাইকৃত ইমেইল বা ফোন দরকার। ব্যবসায়িক প্রোফাইল পূরণ করলেই যোগাযোগ যাচাই হয় না।')
+ else if(data.role==='supplier'&&data.supplierReview&&data.supplierReview.status!=='approved'){
+  const v=data.supplierReview.status;message=v==='rejected'?l('The marketplace recorded your supplier review as rejected.','মার্কেটপ্লেসে আপনার সরবরাহকারী পর্যালোচনা প্রত্যাখ্যাত হিসেবে নথিভুক্ত।'):v==='pending'||v==='under_review'?l('Your marketplace supplier review is pending. This is separate from contact verification.','মার্কেটপ্লেসে আপনার সরবরাহকারী পর্যালোচনা অপেক্ষমাণ। এটি যোগাযোগ যাচাই থেকে আলাদা।'):l('Open your records to see the saved supplier-review status.','সরবরাহকারী পর্যালোচনার নথিভুক্ত অবস্থা দেখতে রেকর্ড খুলুন।')
+ }
+ if(!message)return null
+ return <section data-testid="account-evidence-banner" aria-label={l('Account verification','অ্যাকাউন্ট যাচাই')} className="border-b border-warning/30 bg-warning/10 px-4 py-2"><div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3"><AlertTriangle aria-hidden className="size-5 shrink-0"/><p className="min-w-0 flex-1 basis-48 text-sm">{message}</p><button type="button" data-testid="account-evidence-open" className="min-h-12 rounded-xl border px-3 font-semibold text-sm" onClick={()=>navigate('account-verification-badge')}>{l('View verification records','যাচাইয়ের রেকর্ড দেখুন')}</button><button type="button" className="size-12 grid place-items-center" aria-label={l('Dismiss verification notice','যাচাইয়ের বার্তা সরান')} onClick={()=>setClosed(true)}><X size={17}/></button></div></section>
 }
