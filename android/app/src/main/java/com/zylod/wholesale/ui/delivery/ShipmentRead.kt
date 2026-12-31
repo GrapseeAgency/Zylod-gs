@@ -24,7 +24,10 @@ internal data class ShipmentRoute(val order:String,val shipment:String?=null){
  val subOrders:List<ShipmentReadLeg>)
 @Serializable internal data class ShipmentReadLeg(val id:String,val orderId:String,val status:String?,val supplier:ShipmentReadSeller?=null,
  val trackingNumber:String?=null,val estimatedDelivery:String?=null,val receiptConfirmed:Boolean?=null,val receiptConfirmedAt:String?=null,
- val tracking:List<ShipmentScan>)
+ val tracking:List<ShipmentScan>,val items:List<ShipmentArticle> = emptyList())
+@Serializable internal data class ShipmentArticle(val id:String,val productId:String,val quantity:Double,val pickingIdentity:ShipmentArticleIdentity?=null)
+@Serializable internal data class ShipmentArticleIdentity(val productName:String?=null,val recordedSku:String?=null,val evidence:String?=null)
+internal fun ShipmentArticle.archiveName()=pickingIdentity?.takeIf{it.evidence=="order_time"}?.productName?.takeIf{it.isNotBlank()}?:productId
 @Serializable internal data class ShipmentReadSeller(val companyName:String?=null)
 @Serializable internal data class ShipmentScan(val id:String,val status:String,val location:String?=null,val note:String?=null,val trackedAt:String)
 @Serializable internal data class ShipmentLive(val live:Boolean,val trackingStatus:String,val observedAt:String,val orderNumber:String,

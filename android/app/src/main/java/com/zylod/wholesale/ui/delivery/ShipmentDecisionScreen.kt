@@ -7,6 +7,12 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,7 +33,7 @@ import java.math.BigDecimal
 @Composable fun ShipmentDecisionScreen(page:String,query:String,onBack:(()->Unit)?,openPage:(String,String)->Unit){
  val r=ShipmentRoute.parse(query);val kind=if(page=="order-feedback")DecisionKind.Feedback else DecisionKind.Goods
  val feedback=kind==DecisionKind.Feedback;val ctx=LocalContext.current.applicationContext
- val l=statementLabels();val t=l::t;val title=if(feedback)t("অর্ডারের মতামত","Order feedback")else t("পণ্য প্রাপ্তি নিশ্চিতকরণ","Record goods received")
+ val l=statementLabels();val t=l::t;val title=if(feedback)t("অর্ডারের মতামত","Order feedback")else t("ডেলিভারি নিশ্চিত করুন","Record goods received")
  val parent:ShipmentReadViewModel=viewModel(key="owned-shipment-choice:"+page){ShipmentReadViewModel(ctx)}
  val p by parent.state.collectAsStateWithLifecycle()
  var selected by remember(page,query){mutableStateOf<String?>(r?.shipment)}
@@ -54,22 +60,25 @@ import java.math.BigDecimal
  val route=ShipmentRoute(o.id,s.id)
  key(page,sessionTick,o.id,s.id){
     val back:()->Unit={if(r.shipment==null&&o.subOrders.size>1)selected=null else onBack?.invoke()}
-    DecisionBody(kind,route,title,o.orderNumber,s.supplier?.companyName,back,openPage)
+    DecisionBody(kind,route,title,o.orderNumber,s.supplier?.companyName,s.items,back,openPage)
  }
 }
-@Composable private fun DecisionBody(kind:DecisionKind,r:ShipmentRoute,title:String,orderNumber:String,supplier:String?,onBack:()->Unit,openPage:(String,String)->Unit){
+@Composable private fun DecisionBody(kind:DecisionKind,r:ShipmentRoute,title:String,orderNumber:String,supplier:String?,articles:List<ShipmentArticle>,onBack:()->Unit,openPage:(String,String)->Unit){
  val ctx=LocalContext.current.applicationContext;val l=statementLabels();val t=l::t;val lang=LocalZylodLanguage.current
  val vm:ShipmentDecisionViewModel=viewModel(key="filing:"+kind.name+":"+r.query()){ShipmentDecisionViewModel(ctx)}
  val s by vm.state.collectAsStateWithLifecycle();LaunchedEffect(vm,r){vm.load(r,kind)}
  var delivery by remember{mutableIntStateOf(0)};var seller by remember{mutableIntStateOf(0)};var quality by remember{mutableIntStateOf(0)}
  var note by remember{mutableStateOf("")};var review by remember{mutableStateOf(false)};var notReceived by remember{mutableStateOf(false)};var confirmed by remember{mutableStateOf(false)};var invalid by remember{mutableStateOf(false)}
+ var fullRating by remember{mutableStateOf(false)};var measuring by remember{mutableStateOf(false)};var context by remember{mutableStateOf(false)}
  val draft=remember(s.goods?.revision){mutableStateMapOf<String,String>()}
  val f=s.feedback;val q=s.goods;val receipt=s.issued
  val original=f?.receipt
  val collection=q?.lines?.associate{it.orderItemId to (draft[it.orderItemId]?:if(it.previousReceived>0)BigDecimal.valueOf(it.previousReceived).stripTrailingZeros().toPlainString()else "")}
  fun stars()=ServiceStars(r.shipment!!,delivery,seller,quality.takeIf{it>0},note.trim())
  val action:()->Unit={
-   if(!s.busy&&vm.active(r)){val counts=q?.let{it.decision(collection.orEmpty(),confirmed)}
+   if(kind==DecisionKind.Goods&&!measuring&&!review){measuring=true;invalid=false}
+   else if(fullRating&&!review){fullRating=false;invalid=false}
+   else if(!s.busy&&vm.active(r)){val counts=q?.let{it.decision(collection.orEmpty(),confirmed)}
        val ok=if(kind==DecisionKind.Feedback)stars().valid()else counts!=null
        if(!ok)invalid=true
        else if(!review){invalid=false;review=true}
@@ -77,16 +86,26 @@ import java.math.BigDecimal
  }
  val canEdit=!s.busy&&!s.pending&&s.error==null&&original==null&&receipt==null&&
     (f?.eligibility?.canFile==true||q?.eligibility?.canFile==true)&&vm.active(r)
- val back:()->Unit={if(review)review=false else if(notReceived)notReceived=false else onBack()}
- BackHandler(review||notReceived){back()}
- Scaffold(containerColor=Color(0xfffbfaf9),contentColor=Color(0xff211911),topBar={StatementHeader(title,l,back)},bottomBar={
-   if(canEdit&&!notReceived)Surface{Column{HorizontalDivider();Button(action,Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=14.dp,vertical=9.dp).heightIn(min=48.dp).testTag("decision-primary"),
-     colors=ButtonDefaults.buttonColors(containerColor=Color(0xffc90019))){Text(if(review)if(kind==DecisionKind.Feedback)t("মতামত জমা দিন","Submit private feedback")else t("গণনা নথিভুক্ত করুন","File physical count")
-     else t("পর্যালোচনা করুন","Review"))}}}
- }){pad->key(review,notReceived,s.pending,original?.id,receipt?.id){Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(14.dp).testTag("shipment-decision"),
+ val back:()->Unit={if(review)review=false else if(notReceived)notReceived=false else if(fullRating)fullRating=false else if(measuring)measuring=false else if(context)context=false else onBack()}
+ BackHandler(review||notReceived||fullRating||measuring||context){back()}
+ Scaffold(containerColor=Color(0xfffbfaf9),contentColor=Color(0xff211911),topBar={
+    StatementHeader(title,l,back,actions=listOf(t("চালানের তথ্য","Shipment details") to {context=!context},t("অর্ডার দেখুন","View order") to {openPage("order-detail","orderId="+r.order)}))
+ },bottomBar={
+    val canReturn=notReceived||receipt!=null||original!=null
+    if(canEdit||canReturn)Surface{Column{HorizontalDivider();Button(if(canReturn)({if(notReceived)back() else onBack()}) else action,
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=14.dp,vertical=8.dp).heightIn(min=48.dp).testTag(if(canReturn)"decision-return" else "decision-primary"),
+        shape=RoundedCornerShape(10.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xffc90019))){Text(when{
+          canReturn->t("ফিরে যান","Go back")
+          review->if(kind==DecisionKind.Feedback)t("মতামত জমা দিন","Submit private feedback")else t("গণনা নথিভুক্ত করুন","File physical count")
+          fullRating->t("পরবর্তী ধাপ","Next step")
+          kind==DecisionKind.Goods&&!measuring->t("প্রাপ্তি যাচাই করুন","Review goods received")
+          kind==DecisionKind.Feedback->t("মতামত পর্যালোচনা","Review feedback")
+          else->t("পর্যালোচনা শেষ","Review physical count")
+        })}}}
+ }){pad->key(review,notReceived,fullRating,measuring,s.pending,original?.id,receipt?.id){Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(14.dp).testTag("shipment-decision"),
      verticalArrangement=Arrangement.spacedBy(10.dp)){
-   StatementSection{StatementFact(t("অর্ডার","Order"),orderNumber);StatementFact(t("চালান","Shipment"),r.shipment!!)
-      supplier?.takeIf(String::isNotBlank)?.let{StatementFact(t("সরবরাহকারী","Supplier"),it)}}
+   if(context){StatementSection{StatementFact(t("অর্ডার","Order"),orderNumber);StatementFact(t("চালান","Shipment"),r.shipment!!)
+      supplier?.takeIf(String::isNotBlank)?.let{StatementFact(t("সরবরাহকারী","Supplier"),it)}}}
    when{
     s.pending->{StatementNotice(when(s.message){"not_found"->t("এখনও মূল রসিদ নেই। জমা আবার পাঠাবেন না।","No original is recorded yet. Do not submit again.")
       "conflict"->t("মূল রসিদের সঙ্গে অনুরোধ মেলেনি।","The original filing and request conflict.")
@@ -119,6 +138,8 @@ import java.math.BigDecimal
     }
     notReceived->{
         Text(t("পণ্য এখনও পাইনি","Goods not yet received"),fontSize=19.sp,fontWeight=FontWeight.Bold)
+        DecisionMark(false);StatementSection{StatementFact(t("পণ্য","Goods"),t("পণ্য এখনও পাইনি","Not received"))
+          StatementFact(t("বার্তা","Message"),t("গ্রহণ নিশ্চিত করবেন না","Do not confirm receipt"))}
         StatementNotice(t("পণ্য না পেলে প্রাপ্তি নিশ্চিত করবেন না। কোনো গণনা, নিষ্পত্তি বা পেমেন্ট জমা হয়নি।","Do not confirm receipt without the goods. No count, settlement, or payment has been submitted."))
         StatementButton(t("চালানের চ্যাট","Shipment conversation")){openPage("delivery-chat",r.query())}
         OutlinedButton({openPage("create-ticket","")},Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(t("আলাদা অভিযোগের টিকিট খুলুন","Open separate support ticket"))}
@@ -126,24 +147,35 @@ import java.math.BigDecimal
     f!=null->{
       if(!f.eligibility.canFile)StatementNotice(t("এই চালানের ডেলিভারি সম্পন্ন না হলে মতামত জমা যায় না।","Feedback is available after this shipment is delivered."))
       else if(review){
-          Text(t("মতামত পর্যালোচনা","Review feedback"),fontSize=19.sp,fontWeight=FontWeight.Bold)
-          StatementSection{StatementFact(t("ডেলিভারি","Delivery"),l.qty(delivery.toDouble()));StatementFact(t("সরবরাহকারী","Supplier"),l.qty(seller.toDouble()))
-            if(quality>0)StatementFact(t("পণ্যের মান","Product quality"),l.qty(quality.toDouble()));if(note.isNotBlank())Text(note.trim(),Modifier.padding(12.dp))}
-          StatementNotice(t("জমা দিলে শুধু এই চালানের ব্যক্তিগত মতামত নথিভুক্ত হবে।","Submitting files private feedback only for this shipment."))
-          OutlinedButton({review=false},Modifier.heightIn(min=48.dp)){Text(t("সংশোধন করুন","Edit"))}
+          Text(t("মতামত পর্যালোচনা","Review feedback"),Modifier.testTag("feedback-review-summary"),fontSize=19.sp,fontWeight=FontWeight.Bold)
+          StatementSection{StatementFact(t("অর্ডার","Order"),orderNumber);StatementFact(t("ডেলিভারি রেটিং","Delivery rating"),l.qty(delivery.toDouble())+" / "+l.qty(5.0));StatementFact(t("সরবরাহকারী রেটিং","Supplier rating"),l.qty(seller.toDouble())+" / "+l.qty(5.0))
+            if(quality>0)StatementFact(t("পণ্যের মান","Product quality"),l.qty(quality.toDouble()));if(note.isNotBlank())StatementFact(t("মতামত","Comment"),note.trim())}
+          StatementNotice(t("শুধু এই চালানের ব্যক্তিগত মতামত। প্রকাশ্য পণ্য রেটিং বদলাবে না।","Private shipment feedback only. Public product ratings will not change."))
+          TextButton({review=false},Modifier.heightIn(min=48.dp)){Text(t("সংশোধন করুন","Edit"))}
+      }else if(fullRating){
+         Text(t("অর্ডারের রেটিং","Order ratings"),Modifier.testTag("feedback-rating-detail"),fontSize=19.sp,fontWeight=FontWeight.Bold)
+         RatingNumber(t("পণ্য (ঐচ্ছিক)","Product (optional)"),quality,"quality"){quality=it}
+         RatingNumber(t("ডেলিভারি","Delivery"),delivery,"delivery"){delivery=it}
+         RatingNumber(t("সরবরাহকারী","Supplier"),seller,"supplier"){seller=it}
+         FeedbackText(note){note=it}
       }else{
-        Text(t("কেনাকাটার অভিজ্ঞতা জানান","Share your ordering experience"),fontSize=18.sp,fontWeight=FontWeight.Bold)
+        Text(t("আপনার কেনাকাটার অভিজ্ঞতা জানান","Share your ordering experience"),fontSize=19.sp,fontWeight=FontWeight.Bold)
+        CommercialLineCard(articles,orderNumber)
         Stars(t("ডেলিভারি রেটিং","Delivery rating"),"delivery",delivery){delivery=it;invalid=false}
-        Stars(t("সরবরাহকারীর রেটিং","Supplier rating"),"supplier",seller){seller=it;invalid=false}
-        Stars(t("পণ্যের মান (ঐচ্ছিক)","Product quality (optional)"),"quality",quality){quality=if(quality==it)0 else it}
-        OutlinedTextField(note,{if(it.length<=1200)note=it},Modifier.fillMaxWidth().testTag("feedback-comment"),label={Text(t("মতামত (ঐচ্ছিক)","Comment (optional)"))},minLines=3)
-        StatementNotice(t("এটি এই চালানের ব্যক্তিগত মতামত। প্রকাশ্য পণ্য রিভিউ নয়।","Private service feedback for this shipment, not a public product review."))
+        Stars(t("সরবরাহকারী রেটিং","Supplier rating"),"supplier",seller){seller=it;invalid=false}
+        FeedbackText(note){note=it}
+        TextButton({fullRating=true},Modifier.heightIn(min=48.dp).testTag("feedback-all-ratings")){Text(t("পণ্যের রেটিং ও বিস্তারিত","Product rating and details"))}
       }
     }
     q!=null->{
        if(!q.eligibility.canFile){StatementNotice(when(q.eligibility.reason){"all_quantities_recorded"->t("সব পরিমাণ আগেই নথিভুক্ত।","All quantities have already been recorded.");"shipment_not_delivered"->t("চালান সরবরাহের পরে আপনার গণনা নথিভুক্ত করা যাবে।","Physical counts can be filed after shipment delivery.")
         else->t("এই অর্ডারের মূল একক বা পরিমাণ নিশ্চিত নয়। গণনা জমা দেওয়া যাবে না।","Original units or quantities could not be verified. Counts cannot be filed.")})}
-       else{Text(if(review)t("প্রাপ্তির গণনা পর্যালোচনা","Review physical count")else t("প্রাপ্ত পণ্য গণনা করুন","Count the goods received"),fontSize=19.sp,fontWeight=FontWeight.Bold)
+       else if(!measuring&&!review){
+         DecisionMark(true);Text(t("পণ্য হাতে পেয়েছেন কি?","Have you received the goods?"),Modifier.align(Alignment.CenterHorizontally),fontSize=19.sp,fontWeight=FontWeight.Bold)
+         CommercialLineCard(articles,orderNumber)
+         StatementSection{StatementFact(t("অর্ডার","Order"),orderNumber);StatementFact(t("অর্ডারের লাইন","Order lines"),l.qty(q.lines.size.toDouble()))
+           StatementFact(t("পরিমাণ ও মান","Quantity and condition"),t("হাতে যাচাই করুন","Check the actual goods"))}
+       }else{Text(if(review)t("প্রাপ্তির গণনা পর্যালোচনা","Review physical count")else t("পণ্য গ্রহণ যাচাই","Verify goods received"),fontSize=19.sp,fontWeight=FontWeight.Bold)
            StatementNotice(t("প্রতি লাইনে এখন পর্যন্ত হাতে পাওয়া মোট পরিমাণ দিন। না পাওয়া লাইনে ০ লিখুন। এটি মজুত, পেমেন্ট বা টাকা ছাড়ে প্রভাব ফেলে না।","Enter the total physically received so far for each line; enter zero on an untouched line. This does not release funds or adjust stock."))
            q.lines.forEach{a->val basis=a.purchaseBasis!!;val unit=homeUnit(basis.unit,lang);val originalName=a.pickingIdentity?.takeIf{it.evidence=="order_time"}
              StatementSection{StatementFact(t("পণ্য","Product"),originalName?.productName?:a.productId);originalName?.variantLabel?.let{StatementFact(t("অপশন","Option"),it)}
@@ -155,7 +187,7 @@ import java.math.BigDecimal
                    singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),label={Text(t("মোট প্রাপ্ত পরিমাণ","Cumulative quantity received"))})}}
            if(!review){Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(confirmed,{confirmed=it;invalid=false},Modifier.testTag("goods-measured"))
              Text(t("আমি হাতে পণ্য গুনে দেখেছি","I physically counted the goods"))}}else OutlinedButton({review=false},Modifier.heightIn(min=48.dp)){Text(t("গণনা সংশোধন করুন","Edit count"))}}
-       if(!review){DeliveryOption(t("পণ্য এখনও পাইনি","Goods not yet received"),"goods-not-received"){notReceived=true}
+       if(!review&&!measuring){DeliveryOption(t("পণ্য এখনও পাইনি","Goods not yet received"),"goods-not-received"){notReceived=true}
            DeliveryOption(t("চালানের প্রমাণ দেখুন","View shipment evidence"),"goods-open-evidence"){openPage("delivery-proof",r.query())}
            q.latestReceipt?.let{last->DeliveryOption(t("সর্বশেষ গণনার রসিদ","Latest count receipt"),"goods-latest"){vm.history(r,last.sequence)}
               if(last.sequence>1)DeliveryOption(t("প্রথম গণনার রসিদ","First count receipt"),"goods-first"){vm.history(r,1)}}}
@@ -170,5 +202,24 @@ import java.math.BigDecimal
  val l=statementLabels();Text(title,fontSize=15.sp,fontWeight=FontWeight.Bold)
  Row{for(n in 1..5){val name=title+" "+l.qty(n.toDouble())+" / "+l.qty(5.0)
   Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).testTag("rating-"+tag+"-"+n).clickable(role=Role.RadioButton){onSelect(n)}.semantics{contentDescription=name;selected=n==value},
-   contentAlignment=androidx.compose.ui.Alignment.Center){Text(if(n<=value)"★"else"☆",color=Color(0xffb25a05),fontSize=25.sp)}}}
+   contentAlignment=androidx.compose.ui.Alignment.Center){Text(if(n<=value)"★"else"☆",color=Color(0xffbd8700),fontSize=25.sp)}}}
 }
+
+
+@Composable private fun DecisionMark(received:Boolean){val t=statementLabels()::t
+ Box(Modifier.fillMaxWidth().padding(top=8.dp),contentAlignment=Alignment.Center){
+  Surface(shape=CircleShape,color=if(received)Color(0xffdbf4e5)else Color(0xffffe6e4)){
+   Box(Modifier.size(62.dp),contentAlignment=Alignment.Center){Icon(if(received)Icons.Outlined.Inventory2 else Icons.Outlined.Info,
+     t("চালানের অবস্থা","Shipment status"),tint=if(received)Color(0xff237b55)else Color(0xffc90019),modifier=Modifier.size(28.dp))}}}}
+@Composable private fun CommercialLineCard(items:List<ShipmentArticle>,order:String){val l=statementLabels();val t=l::t
+ Surface(color=Color.White,shape=RoundedCornerShape(11.dp),border=BorderStroke(1.dp,Color(0xffece9e5))){
+  Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    Surface(shape=RoundedCornerShape(8.dp),color=Color(0xfff3f0ed)){Box(Modifier.size(42.dp),contentAlignment=Alignment.Center){Icon(Icons.Outlined.Inventory2,null,tint=Color(0xff785b46))}}
+    Column{Text(items.firstOrNull()?.archiveName()?:order,fontWeight=FontWeight.Bold);Text(if(items.size<=1)t("আপনার অর্ডারের পণ্য","Your ordered goods")else t("এই চালানের পণ্য: ","Shipment lines: ")+l.qty(items.size.toDouble()),fontSize=12.sp,color=Color.DarkGray)}
+  }}}
+@Composable private fun FeedbackText(note:String,change:(String)->Unit){val t=statementLabels()::t
+ Text(t("মতামত","Comment"),fontWeight=FontWeight.SemiBold);OutlinedTextField(note,{if(it.length<=1200)change(it)},Modifier.fillMaxWidth().testTag("feedback-comment"),
+ placeholder={Text(t("আপনার মতামত লিখুন","Write your feedback"))},minLines=2,shape=RoundedCornerShape(9.dp))}
+@Composable private fun RatingNumber(label:String,value:Int,tag:String,change:(Int)->Unit){val l=statementLabels();Text(label,fontWeight=FontWeight.SemiBold)
+ OutlinedTextField(if(value==0)""else l.qty(value.toDouble()),{text->if(text.isEmpty())change(0)else if(text.length==1)text[0].digitToIntOrNull()?.takeIf{it in 1..5}?.let(change)},
+ Modifier.fillMaxWidth().testTag("feedback-number-"+tag),placeholder={Text(l.qty(1.0)+"–"+l.qty(5.0))},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),shape=RoundedCornerShape(8.dp))}
