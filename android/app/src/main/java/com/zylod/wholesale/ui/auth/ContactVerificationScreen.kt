@@ -123,7 +123,7 @@ private class ContactVerificationViewModel(private val context: Context, private
         val merged = cached?.takeIf { it.id == profile.id }?.copy(
             phone = fresh.phone, email = fresh.email, isPhoneVerified = fresh.isPhoneVerified, isEmailVerified = fresh.isEmailVerified,
         ) ?: fresh
-        if (SessionManager.token() == token) ProfileHydrator.setUser(merged)
+        ProfileHydrator.setForReviewedUser(token,merged)
     }
     fun send() {
         val held = scope ?: return

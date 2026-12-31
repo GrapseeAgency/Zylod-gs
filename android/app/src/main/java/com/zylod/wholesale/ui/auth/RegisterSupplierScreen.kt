@@ -322,8 +322,8 @@ class RegisterSupplierViewModel(private val appContext: Context) : ViewModel() {
                         fullName = user.fullName ?: fullName.trim(),
                         businessName = user.businessName ?: companyName.trim(),
                         avatarUrl = null,
-                        isProfileComplete = false,
-                        profileCompletionPct = 30,
+                        isProfileComplete = null,
+                        profileCompletionPct = null,
                         companyName = companyName.trim(),
                     )
                     SessionManager.setSession(token, ApiClient.json.encodeToString(UserProfileSeed.serializer(), seed))

@@ -9,9 +9,9 @@ import retrofit2.http.POST
 @Serializable internal data class OwnerSupplier(val id:String,val companyName:String?,val verificationStatus:String?,val tradeLicenseNumber:String?=null)
 @Serializable internal data class ProfileStats(val totalOrders:Int,val totalReviews:Int,val totalQuoteRequests:Int)
 @Serializable internal data class OwnerProfile(val id:String,val userType:String,val email:String?,val phone:String?,val avatarUrl:String?,
- val isEmailVerified:Boolean,val isPhoneVerified:Boolean,val accountStatus:String?,val isProfileComplete:Boolean,val profileCompletionPct:Int,
- val buyerProfile:OwnerBuyer?,val supplierProfile:OwnerSupplier?,val stats:ProfileStats){
- fun valid()=id.isNotBlank()&&userType.isNotBlank()&&profileCompletionPct in 0..100&&stats.totalOrders>=0&&stats.totalReviews>=0&&stats.totalQuoteRequests>=0
+ val isEmailVerified:Boolean,val isPhoneVerified:Boolean,val accountStatus:String?,val isProfileComplete:Boolean?,val profileCompletionPct:Int?,
+ val buyerProfile:OwnerBuyer?,val supplierProfile:OwnerSupplier?,val stats:ProfileStats,val profileCompletionScope:String?=null){
+ fun valid()=id.isNotBlank()&&userType.isNotBlank()&&(profileCompletionPct==null||profileCompletionPct in 0..100)&&stats.totalOrders>=0&&stats.totalReviews>=0&&stats.totalQuoteRequests>=0
  fun displayName()=when(userType){"buyer"->buyerProfile?.fullName;"supplier"->supplierProfile?.companyName;else->null}?.takeIf(String::isNotBlank)
  fun quickPages()=when(userType){
      "buyer"->listOf("buyer-orders","address-book","my-wallet","wishlist")

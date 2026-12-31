@@ -626,8 +626,8 @@ class SupplierRegisterViewModel(
                     fullName = user.fullName ?: form.fullName,
                     businessName = user.businessName ?: form.companyName,
                     avatarUrl = null,
-                    isProfileComplete = false,
-                    profileCompletionPct = 30,
+                    isProfileComplete = null,
+                    profileCompletionPct = null,
                     companyName = form.companyName,
                 )
                 SessionManager.setSession(token, ApiClient.json.encodeToString(UserProfileSeed.serializer(), seed))

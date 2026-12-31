@@ -1,6 +1,11 @@
 package com.zylod.wholesale.data.session
 
 import com.zylod.wholesale.data.api.ApiClient
+import com.zylod.wholesale.data.api.ServerConfig
+import com.zylod.wholesale.ZylodApp
+import com.zylod.wholesale.data.api.ProfileApi
+import com.zylod.wholesale.data.api.reviewedOwnerWire
+import kotlinx.coroutines.CancellationException
 import com.zylod.wholesale.data.api.UserProfileSeed
 import com.zylod.wholesale.data.api.toUserProfileSeed
 import kotlinx.serialization.decodeFromString
@@ -16,37 +21,19 @@ import kotlinx.serialization.encodeToString
 object ProfileHydrator {
 
     suspend fun refresh(baseUrl: String): UserProfileSeed? {
-        val current = currentProfile()
-        val token = SessionManager.token() ?: return current
-        if (current == null && token.isBlank()) return null
-        return try {
-            val response = ApiClient.profileApi(baseUrl).me()
-            val body = response.body()
-            val me = body?.takeIf { it.success }?.data ?: return current
-            val fresh = me.toUserProfileSeed()
-            // /me wins over the login-response snapshot for shared fields.
-            val merged = (current ?: fresh).copy(
-                id = me.id,
-                userType = me.userType ?: fresh.userType,
-                email = me.email ?: fresh.email,
-                phone = me.phone ?: fresh.phone,
-                fullName = fresh.fullName ?: current?.fullName,
-                businessName = fresh.businessName ?: current?.businessName,
-                avatarUrl = fresh.avatarUrl ?: current?.avatarUrl,
-                isProfileComplete = me.isProfileComplete,
-                profileCompletionPct = me.profileCompletionPct,
-                isPhoneVerified = me.isPhoneVerified,
-                isEmailVerified = me.isEmailVerified,
-                verificationStatus = fresh.verificationStatus ?: current?.verificationStatus,
-                rejectionReason = fresh.rejectionReason ?: current?.rejectionReason,
-                companyName = fresh.companyName ?: current?.companyName,
-                supplierSlug = fresh.supplierSlug ?: current?.supplierSlug,
-            )
-            setUser(merged)
-            merged
-        } catch (_: Exception) {
-            current // silent fail — keep existing profile (web parity)
-        }
+        val token=SessionManager.token()?:return null
+        val same= {SessionManager.token()==token&&ServerConfig.cached(ZylodApp.instance)?.trimEnd('/')==baseUrl.trimEnd('/')}
+        if(!same())return null
+        val prior=currentProfile()
+        return try{
+            val r=reviewedOwnerWire(baseUrl,token,same).create(ProfileApi::class.java).me()
+            if(!same())return null
+            val me=r.body()?.takeIf{r.isSuccessful&&it.success}?.data?:return if(r.code()==401)null else prior
+            // The live owner is authoritative. In particular a removed avatar or cleared
+            // business name must not be resurrected from a pre-edit or foreign cached row.
+            val fresh=me.toUserProfileSeed()
+            if(SessionManager.setUserJsonIfCurrent(token,ApiClient.json.encodeToString(UserProfileSeed.serializer(),fresh)))fresh else null
+        }catch(e:CancellationException){throw e}catch(_:Exception){if(same())prior else null}
     }
 
     fun currentProfile(): UserProfileSeed? {
@@ -55,6 +42,9 @@ object ProfileHydrator {
             ApiClient.json.decodeFromString(UserProfileSeed.serializer(), raw)
         }.getOrNull()
     }
+
+    fun setForReviewedUser(reviewed:String,profile:UserProfileSeed):Boolean =
+        SessionManager.setUserJsonIfCurrent(reviewed,ApiClient.json.encodeToString(UserProfileSeed.serializer(),profile))
 
     fun setUser(profile: UserProfileSeed) {
         SessionManager.setUserJson(ApiClient.json.encodeToString(UserProfileSeed.serializer(), profile))

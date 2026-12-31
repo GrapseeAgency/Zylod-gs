@@ -58,7 +58,8 @@ import com.zylod.wholesale.ui.theme.zText
        val business=if(p.userType=="buyer")p.buyerProfile?.businessName else if(p.userType=="supplier")p.supplierProfile?.companyName else null
        ProfileFact(t("ব্যবসা","Business"),business?.takeIf(String::isNotBlank)?:t("নথিভুক্ত নেই","Not recorded"))
        ProfileFact(t("ফোন যাচাই","Phone verification"),verifiedLabel(p.phone,p.phoneVerified()));ProfileFact(t("ইমেইল যাচাই","Email verification"),verifiedLabel(p.email,p.emailVerified()))
-       ProfileFact(t("প্রোফাইল পূরণ","Profile completion"),lang.digits(p.profileCompletionPct.toString())+"%")
+       if(p.userType=="buyer"&&p.buyerProfile!=null&&p.profileCompletionScope in setOf(null,"buyer_identity_record_only"))p.profileCompletionPct?.let{ProfileFact(t("ক্রেতা প্রোফাইলের নথিভুক্ত পূরণের হার","Recorded buyer profile completion"),lang.digits(it.toString())+"%")}
+       if(p.userType=="supplier")ProfileFact(t("সরবরাহকারী যাচাই","Supplier review"),supplierReviewLabel(p.supplierProfile?.verificationStatus))
       }
       AccountRow(t("যাচাইয়ের অবস্থা","Verification details"),null,"Shield","profile-verification"){openPage("account-verification-badge","")}
       AccountRow(t("অ্যাকাউন্ট সেটিংস","Account settings"),null,"Settings","profile-settings"){openPage("account-settings","")}
@@ -124,3 +125,5 @@ import com.zylod.wholesale.ui.theme.zText
  val glyph=when(id){"edit-profile","business-profile"->"User";"my-wallet"->"Wallet";"account-settings"->"Settings";"address-book"->"MapPin";"two-factor-auth","account-verification-badge","privacy-settings"->"Shield";"notification-preferences"->"Bell";"wishlist"->"Heart";else->"Circle"}
  AccountRow(n,null,glyph,"owner-route-"+id){openPage(id,"")}
 }
+
+@Composable internal fun supplierReviewLabel(raw:String?)=when(raw){"approved"->zText("অনুমোদিত","Approved");"pending"->zText("অপেক্ষমাণ","Pending");"under_review"->zText("পর্যালোচনাধীন","Under review");"rejected"->zText("প্রত্যাখ্যাত","Rejected");else->zText("নিশ্চিত নয়","Unconfirmed")}

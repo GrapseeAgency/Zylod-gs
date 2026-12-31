@@ -99,6 +99,11 @@ object SessionManager {
 
     /** Updates only the cached profile (post-login /profile/me hydration).
      *  t206 B2: re-stamps the pairing to the current token. */
+    @Synchronized fun setUserJsonIfCurrent(reviewed:String,json:String):Boolean{
+        if(reviewed.isBlank()||token()!=reviewed)return false
+        setUserJson(json);return token()==reviewed
+    }
+
     @Synchronized
     fun setUserJson(userJson: String?) {
         runCatching {

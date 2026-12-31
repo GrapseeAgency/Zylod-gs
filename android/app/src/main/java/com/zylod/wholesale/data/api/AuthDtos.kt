@@ -245,8 +245,8 @@ data class ProfileMeDto(
     val isEmailVerified: Boolean = false,
     val isPhoneVerified: Boolean = false,
     val accountStatus: String? = null,
-    val isProfileComplete: Boolean = false,
-    val profileCompletionPct: Int = 0,
+    val isProfileComplete: Boolean? = null,
+    val profileCompletionPct: Int? = null,
     val buyerProfile: BuyerProfileBrief? = null,
     val supplierProfile: SupplierProfileBrief? = null,
 )
@@ -298,8 +298,8 @@ data class UserProfileSeed(
     val fullName: String? = null,
     val businessName: String? = null,
     val avatarUrl: String? = null,
-    val isProfileComplete: Boolean = false,
-    val profileCompletionPct: Int = 0,
+    val isProfileComplete: Boolean? = null,
+    val profileCompletionPct: Int? = null,
     // t196: verification flags ride the seed so the WebView checkout gates
     // Cash on Delivery on the SAME session truth the server enforces.
     val isEmailVerified: Boolean = false,
@@ -316,7 +316,7 @@ fun ProfileMeDto.toUserProfileSeed(): UserProfileSeed = UserProfileSeed(
     userType = userType,
     email = email,
     phone = phone,
-    fullName = fullName ?: buyerProfile?.fullName ?: supplierProfile?.contactPersonName,
+    fullName = if (userType == "buyer") buyerProfile?.fullName else null,
     businessName = supplierProfile?.companyName,
     avatarUrl = avatarUrl,
     isProfileComplete = isProfileComplete,
@@ -338,8 +338,8 @@ fun AuthUserDto.toUserProfileSeed(): UserProfileSeed = UserProfileSeed(
     fullName = fullName,
     businessName = businessName,
     avatarUrl = null,
-    isProfileComplete = false,
-    profileCompletionPct = 0,
+    isProfileComplete = null,
+    profileCompletionPct = null,
     isEmailVerified = isEmailVerified,
     isPhoneVerified = isPhoneVerified,
 )
