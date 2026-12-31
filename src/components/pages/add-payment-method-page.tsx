@@ -1,4 +1,5 @@
 'use client'
+import {MobileReferenceForm} from '@/components/shared/mobile-reference-book'
 import {BankReferenceForm} from '@/components/shared/bank-reference-book'
 import {CardReferenceAvailability,useReferenceWords} from '@/components/shared/card-reference-availability'
 
@@ -21,8 +22,6 @@ export function AddPaymentMethodPage() {
   const { navigate, goBack } = useNavigationStore()
   const { isAuthenticated } = useAuthStore()
   const [activeTab, setActiveTab] = useState<TabType>('mfs')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
 
   // Auth honesty: a payment method always belongs to an account — render the
   // sign-in gate for guests instead of a form whose POST could only 401.
@@ -32,42 +31,6 @@ export function AddPaymentMethodPage() {
     const t = setTimeout(() => setAuthChecking(false), 1500)
     return () => clearTimeout(t)
   }, [isAuthenticated])
-
-  // MFS form state
-  const [mfsProvider, setMfsProvider] = useState<'bkash' | 'nagad' | 'rocket'>('bkash')
-  const [mfsNumber, setMfsNumber] = useState('')
-
-  const handleAuthFail = () => {
-    toast.error('Sign in first', { description: 'A payment method always belongs to an account.' })
-    navigate('login')
-  }
-
-  const saveMfs = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (saving) return
-    setSaving(true)
-    setError(null)
-    try {
-      const res = await fetch('/api/payment-methods/mobile-banking', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ provider: mfsProvider, accountNumber: mfsNumber.trim() }),
-      })
-      const json = await res.json().catch(() => null)
-      if (res.status === 201 || res.status === 200) {
-        toast.success(`${mfsProvider === 'bkash' ? 'bKash' : mfsProvider === 'nagad' ? 'Nagad' : 'Rocket'} account linked`)
-        navigate('payment-method')
-        return
-      }
-      if (res.status === 401) return handleAuthFail()
-      setError(json?.error || `The server refused (HTTP ${res.status}).`)
-    } catch {
-      setError('Network error — the wallet was NOT linked. Please retry.')
-    } finally {
-      setSaving(false)
-    }
-  }
 
   // Gate guests — the doc contract above promises the honest sign-in gate.
   if (!authChecking && !isAuthenticated) {
@@ -95,7 +58,7 @@ export function AddPaymentMethodPage() {
         {/* Method Switcher Tabs */}
         <div className="grid grid-cols-3 p-1 bg-slate-100 dark:bg-card rounded-2xl gap-1">
           <button
-            type="button" aria-pressed={activeTab==='card'} onClick={() => {setError(null);setActiveTab('card')}}
+            type="button" aria-pressed={activeTab==='card'} onClick={() => setActiveTab('card')}
             className={`py-2 text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 ${
               activeTab === 'card' ? 'bg-white dark:bg-gray-900 text-primary shadow-xs' : 'text-slate-500 dark:text-neutral-400 hover:text-slate-900'
             }`}
@@ -123,64 +86,8 @@ export function AddPaymentMethodPage() {
           </button>
         </div>
 
-        {error && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-2xl text-xs font-semibold text-red-800">
-            {error}
-          </div>
-        )}
-
         {activeTab === 'card' && <CardReferenceAvailability />}
-        {/* MFS Form */}
-        {activeTab === 'mfs' && (
-          <form onSubmit={saveMfs} className="bg-white dark:bg-gray-900 rounded-3xl p-5 border border-slate-200 dark:border-neutral-800 shadow-2xs space-y-4">
-            <h2 className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-neutral-500 dark:text-neutral-400">Mobile Financial Services</h2>
-
-            <div className="flex gap-2">
-              {[
-                { id: 'bkash', label: 'bKash' },
-                { id: 'nagad', label: 'Nagad' },
-                { id: 'rocket', label: 'Rocket' },
-              ].map((prov) => (
-                <button
-                  type="button"
-                  key={prov.id}
-                  onClick={() => setMfsProvider(prov.id as typeof mfsProvider)}
-                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                    mfsProvider === prov.id
-                      ? 'bg-rose-50 text-primary border-primary'
-                      : 'bg-slate-50 dark:bg-background text-slate-600 dark:text-neutral-400 border-slate-200 dark:border-neutral-800'
-                  }`}
-                >
-                  {prov.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="pm-mfs-number" className="text-xs font-semibold text-slate-700 dark:text-neutral-300">Wallet number</label>
-              <Input
-                id="pm-mfs-number"
-                placeholder="01XXXXXXXXX"
-                type="tel"
-                value={mfsNumber}
-                onChange={(e) => setMfsNumber(e.target.value)}
-                className="h-11 rounded-2xl bg-slate-50 dark:bg-background border-slate-200 dark:border-neutral-800 text-xs font-semibold"
-                required
-              />
-              <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 mt-1">
-                The server validates the Bangladeshi mobile format — an invalid number is refused with the real reason.
-              </p>
-            </div>
-
-            <Button
-              type="submit"
-              disabled={saving}
-              className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-2xl text-xs shadow-md mt-2"
-            >
-              {saving ? <Loader2 className="h-4 w-4 animate-spin mx-auto" /> : 'Link Wallet'}
-            </Button>
-          </form>
-        )}
+        {activeTab === 'mfs' && <MobileReferenceForm/>}
 
         {activeTab === 'bank' && <BankReferenceForm destination="payment-method"/>}
 

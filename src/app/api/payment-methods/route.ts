@@ -3,7 +3,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
-import { financialAudit, maskAccount } from '@/lib/financial-audit'
+import {mobileProjection,parseMobileReference,providerName,saveMobileReference} from '@/lib/mobile-reference'
 
 /**
  * GET /api/payment-methods — list the user's saved payment methods.
@@ -25,6 +25,7 @@ export async function GET(request: NextRequest) {
     // Some earlier labels can contain unstructured financial text; reconstruct
     // the display label from the safe suffix rather than forwarding it.
     const data=methods.map(m=>{
+      if(providerName(m.type))return mobileProjection(m)
       if(m.type==='bank'){
         const b=bankReference(m)
         return {id:m.id,type:'bank',label:b.bankName,accountNumber:b.accountNumber,holderName:b.accountHolderName,
@@ -50,50 +51,12 @@ export async function POST(request: NextRequest) {
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
-    const body = await request.json()
-    const { type, label, accountNumber } = body
-
-    const WALLET_TYPES = ['bKash', 'Nagad', 'Upay', 'Rocket']
-    const CARD_TYPES = ['debit', 'credit']
-
-    if (WALLET_TYPES.includes(type)) {
-      // Validate Bangladeshi mobile number: +8801XXXXXXXXX or 01XXXXXXXXX
-      const phone = String(accountNumber || '').replace(/\s+/g, '')
-      if (!/^(\+8801|8801|01)[3-9]\d{8}$/.test(phone)) {
-        return NextResponse.json({ error: 'Enter a valid Bangladeshi mobile number (e.g. 01XXXXXXXXX)' }, { status: 400 })
-      }
-      if (!label) {
-        return NextResponse.json({ error: 'A label is required (e.g. My bKash)' }, { status: 400 })
-      }
-    } else if (CARD_TYPES.includes(type) || type==='card') {
-      return NextResponse.json({error:'Approved tokenized card enrollment is not configured.',code:'card_enrollment_unavailable'},{status:503})
-    } else {
-      return NextResponse.json({ error: 'Unsupported payment method type' }, { status: 400 })
-    }
-
-    const isFirst = (await db.paymentMethods.count({ where: { userId: auth.user.id } })) === 0
-
-    const method = await db.paymentMethods.create({
-      data: {
-        userId: auth.user.id,
-        type,
-        label: label || type,
-        accountNumber: String(accountNumber),
-        holderName: null,
-        expiry: null,
-        cardNetwork: null,
-        isDefault: isFirst,
-      },
-    })
-
-    await financialAudit({
-      actorId: auth.user.id,
-      action: 'financial_method_added',
-      methodId: method.id,
-      summary: { method: method.type, label: method.label, accountMasked: maskAccount(method.accountNumber), isDefault: method.isDefault },
-    })
-
-    return NextResponse.json({ success: true, data: method }, { status: 201 })
+    const body=await request.json().catch(()=>null)
+    if(['debit','credit','card'].includes(body?.type))return NextResponse.json({error:'Approved tokenized card enrollment is not configured.',code:'card_enrollment_unavailable'},{status:503})
+    const parsed=parseMobileReference(body,true)
+    if(!parsed)return NextResponse.json({error:'Enter a label, supported provider and valid Bangladeshi mobile number.'},{status:400})
+    const result=await saveMobileReference(auth.user.id,parsed)
+    return NextResponse.json({success:true,...result},{status:result.created?201:200,headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Payment methods POST error:', error)
     return NextResponse.json({ error: 'Failed to save payment method' }, { status: 500 })
