@@ -11,5 +11,5 @@ export async function clearTaxRef(id:string,key:string){const d=await database()
 const bytes=(s:Identity,tin:string)=>new TextEncoder().encode(JSON.stringify([s.ownerId,s.supplierProfileId,s.expected.revision,s.expected.masked,s.expected.verificationStatus,s.expected.reviewSnapshot,tin]))
 async function sign(signer:CryptoKey,s:Identity,tin:string){return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',signer,bytes(s,tin))),v=>v.toString(16).padStart(2,'0')).join('')}
 export const sameTaxRef=async(r:Ref,s:Identity,tin:string)=>r.proof===await sign(r.signer,s,tin)
-export async function putTaxRef(s:Identity,tin:string){const old=await taxRef(s.ownerId);if(old)return {created:false,ref:old};const signer=await crypto.subtle.generateKey({name:'HMAC',hash:'SHA-256'},false,['sign']),r:Ref={...s,slot:s.ownerId,key:crypto.randomUUID(),signer,proof:await sign(signer,s,tin)}
- try{await transact('readwrite',st=>st.add(r));return {created:true,ref:r}}catch(e){const concurrent=await taxRef(s.ownerId);if(concurrent)return {created:false,ref:concurrent};throw e}}
+export async function putTaxRef(s:Identity,tin:string,slot=s.ownerId){const old=await taxRef(slot);if(old)return {created:false,ref:old};const signer=await crypto.subtle.generateKey({name:'HMAC',hash:'SHA-256'},false,['sign']),r:Ref={...s,slot,key:crypto.randomUUID(),signer,proof:await sign(signer,s,tin)}
+ try{await transact('readwrite',st=>st.add(r));return {created:true,ref:r}}catch(e){const concurrent=await taxRef(slot);if(concurrent)return {created:false,ref:concurrent};throw e}}

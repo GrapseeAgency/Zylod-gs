@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { access, mkdir, open, realpath, stat, writeFile, unlink } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { invalidateCacheKeys } from '@/lib/api-cache'
 
@@ -9,7 +9,7 @@ export const REQUIRED_KYC = ['trade_license','tin_certificate','nid_front','bank
 export const PRIVATE_KYC_PREFIX = 'private-kyc:'
 export function privateDocumentName(ref: string | null) {
   const name=ref?.startsWith(PRIVATE_KYC_PREFIX)?ref.slice(PRIVATE_KYC_PREFIX.length):''
-  return /^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(name)?name:null
+  return /^[a-f0-9-]{36}\.(jpg|png|webp|kyc)$/.test(name)?name:null
 }
 export function reviewDocumentUrl(id:string,ref:string|null) {
   return privateDocumentName(ref) ? '/api/supplier/verification/'+id+'/file' : null
@@ -84,6 +84,19 @@ export async function saveKyc(bytes:Buffer,mime:string) {
   const name=randomUUID()+'.'+ext
   await writeFile(path.join(dir,name),bytes,{mode:0o600,flag:'wx'})
   return PRIVATE_KYC_PREFIX+name
+}
+/** The same owner and original key always target one opaque private object,
+ * irrespective of declared extension, including retry after a process restart.
+ * The tax register never returns this name or retains a second copy of bytes. */
+export async function saveFiledTaxKyc(owner:string,key:string,bytes:Buffer,mime:string){
+ const kind=imageType(bytes);if(!kind||mime!==(kind==='jpg'?'image/jpeg':'image/'+kind))throw Error('INVALID_KYC_IMAGE')
+ const h=createHash('sha256').update(JSON.stringify(['zylod-private-tin-filing-v1',owner,key])).digest('hex').slice(0,32)
+ const name=[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-')+'.kyc',ref=PRIVATE_KYC_PREFIX+name
+ const loc=path.join(await directory(false),name)
+ try{const f=await open(loc,constants.O_EXCL|constants.O_WRONLY|constants.O_CREAT|constants.O_NOFOLLOW,0o600)
+  try{await f.writeFile(bytes);await f.sync()}finally{await f.close()};return ref
+ }catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e
+  const old=await readKyc(ref);if(!old||old.mime!==mime||!old.bytes.equals(bytes))throw Error('TAX_ORIGINAL_FILE_DIFFERS');return ref}
 }
 export async function readKyc(ref:string|null) {
   const name=privateDocumentName(ref)

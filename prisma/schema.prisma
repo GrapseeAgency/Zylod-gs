@@ -12,6 +12,7 @@ datasource db {
 // ============================================================
 
 model users {
+  taxCertificateFilings taxCertificateFilings[]
   taxReferenceFilings taxReferenceFilings[]
   contactHandleFilings contactHandleFilings[]
   dmcaFilingReceipts dmcaFilingReceipts[]
@@ -3759,4 +3760,22 @@ model taxReferenceFilings {
  owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
  @@unique([userId,requestKey])
  @@unique([supplierProfileId,revision])
+}
+
+// Filing originals describe the submission only. Original bytes stay only in the private KYC mount.
+model taxCertificateFilings {
+ id String @id @default(cuid())
+ userId String
+ supplierProfileId String
+ requestKey String
+ documentId String @unique
+ previousLatestCount Int
+ previousReferenceRevision Int
+ verificationBefore String
+ verificationAfter String
+ mimeType String
+ byteLength Int
+ filedAt DateTime
+ owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
+ @@unique([userId,requestKey])
 }

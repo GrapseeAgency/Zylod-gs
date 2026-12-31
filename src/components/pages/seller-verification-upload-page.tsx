@@ -26,7 +26,7 @@ const MAX_MB = 5;
 const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp'];
 
 export const SellerVerificationUploadPage = () => {
-  const { goBack, pageParams } = useNavigationStore();
+  const { goBack, navigate, pageParams } = useNavigationStore();
   // Supplier-only rail: a guest gets an account gate instead of an upload
   // form that can never submit.
   const { isAuthenticated, user } = useAuthStore();
@@ -118,6 +118,7 @@ export const SellerVerificationUploadPage = () => {
     }
   };
 
+  if (docType === 'tin_certificate') return <main className="mx-auto max-w-lg space-y-4 p-5"><Button onClick={goBack}>ফিরুন / Back</Button><h1 className="text-xl font-bold">টিআইএন সনদ / TIN certificate</h1><p>আগের নথি রেখে নিজের কর রেজিস্টার থেকে নতুন ব্যক্তিগত সনদ পর্যালোচনা করে জমা দিন। Review and file private evidence separately from earlier documents.</p><Button data-testid="open-tax-certificate-register" onClick={()=>navigate('tax-information')}>কর রেজিস্টার খুলুন / Open tax register</Button><Button variant="outline" onClick={()=>{setDocType('trade_license');setFile(null)}}>অন্য নথি / Other document</Button></main>
   if (success) {
     return (
       <div className="min-h-screen bg-white dark:bg-gray-900 flex flex-col items-center justify-center p-6 text-center">

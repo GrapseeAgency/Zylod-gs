@@ -102,6 +102,7 @@ export async function POST(request: NextRequest) {
     }
     const documentType = typeResult.data
 
+    if(documentType==='tin_certificate'&&await db.sellerVerificationDocuments.count({where:{supplierId:profile.id,documentType}}))return NextResponse.json({error:'Review the existing certificate history before adding a version.',code:'REVIEW_TAX_CERTIFICATE',path:'/api/profile/tax/documents/filings'},{status:428})
     const file = formData.get('file')
     if (!(file instanceof File) || file.size === 0) {
       return NextResponse.json({ error: 'No document file provided' }, { status: 400 })
@@ -126,8 +127,11 @@ export async function POST(request: NextRequest) {
     // row is removed so the checklist reflects the latest real submission).
     const previous = await db.sellerVerificationDocuments.findMany({where:{supplierId:profile.id,documentType},select:{fileUrl:true}})
     const row = await db.$transaction(async (tx) => {
+      // Legacy onboarding can file the FIRST TIN image. It must never erase
+      // older evidence or overwrite a concurrent reviewed submission.
+      if(documentType==='tin_certificate'&&await tx.sellerVerificationDocuments.count({where:{supplierId:profile.id,documentType}}))throw Error('REVIEW_TAX_CERTIFICATE')
       await revokeApproval(tx,profile.id)
-      await tx.sellerVerificationDocuments.deleteMany({
+      if(documentType!=='tin_certificate')await tx.sellerVerificationDocuments.deleteMany({
         where: { supplierId: profile.id, documentType },
       })
       return tx.sellerVerificationDocuments.create({
@@ -142,7 +146,7 @@ export async function POST(request: NextRequest) {
         },
       })
     }).catch(async err=>{await removeKyc(reference);throw err})
-    await Promise.all(previous.map(d=>removeKyc(d.fileUrl)))
+    if(documentType!=='tin_certificate')await Promise.all(previous.map(d=>removeKyc(d.fileUrl)))
     invalidateKycCaches()
 
     await db.auditLogs.create({
@@ -161,6 +165,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: {...row,fileUrl:reviewDocumentUrl(row.id,row.fileUrl)} }, { status: 201 })
   } catch (error) {
+    if(error instanceof Error&&error.message==='REVIEW_TAX_CERTIFICATE')return NextResponse.json({error:'Review the current certificate history first.',code:'REVIEW_TAX_CERTIFICATE'},{status:428})
     if (error instanceof Error && error.message==='INVALID_KYC_IMAGE') return NextResponse.json({error:'Upload a valid JPEG, PNG or WebP image'},{status:400})
     if (error instanceof Error && error.message==='KYC_STORAGE_UNCONFIGURED') return NextResponse.json({error:'Private verification storage is unavailable'},{status:503})
     console.error('Supplier verification POST error')
