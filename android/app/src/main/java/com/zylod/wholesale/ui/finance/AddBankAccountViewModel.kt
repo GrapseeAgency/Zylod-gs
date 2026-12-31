@@ -1,192 +1,83 @@
 package com.zylod.wholesale.ui.finance
 
 import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zylod.wholesale.data.api.ApiClient
-import com.zylod.wholesale.data.api.BankAccountCreateBody
-import com.zylod.wholesale.data.api.ServerConfig
-import com.zylod.wholesale.data.api.parseErrorBody
+import com.zylod.wholesale.data.api.*
 import com.zylod.wholesale.data.session.SessionManager
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import com.zylod.wholesale.ui.checkout.checkoutAttemptScope
+import com.zylod.wholesale.ui.paychoice.pinnedPaymentWire
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.util.UUID
 
-/**
- * Add-bank-account VM — POST api/bank-accounts (FinanceApi.createBankAccount,
- * bank-accounts/route.ts:40) as the payload of record for the native
- * add-bank-account pageId.
- *
- *  - FORM (route parity, field for field): bankName*, accountNumber*,
- *    accountHolderName* (the route's required trio — 400 "Bank name,
- *    account number, and holder name are required"), branchName +
- *    routingNumber optional, set-as-default switch (the server demotes the
- *    user's other bank rows when true).
- *  - ERRORS: the client guard mirrors the route's required trio first;
- *    then the route's REAL 400 text surfaces verbatim in the server error
- *    line. 401 → the honest sign-in gate.
- *  - GUARDS: the submit button is disabled while saving and the VM ignores
- *    submits while one is in flight or already saved (the route rate-limits
- *    at 10/min).
- *  - SUCCESS: the wire's real message ("Bank account added successfully")
- *    becomes the screen's snackbar; the screen then pops back and the
- *    bank-accounts list re-reads the fresh book on re-entry.
- */
-data class AddBankAccountForm(
-    val bankName: String = "",
-    val accountNumber: String = "",
-    val accountHolderName: String = "",
-    val branchName: String = "",
-    val routingNumber: String = "",
-    val setAsDefault: Boolean = false,
-)
-
-data class AddBankAccountUiState(
-    /** Signed out (no token) — the gate BEFORE the buyer types anything. */
-    val needsAuth: Boolean = false,
-    val form: AddBankAccountForm = AddBankAccountForm(),
-    /** Field key → validation message; key "_server" → the server line. */
-    val errors: Map<String, String> = emptyMap(),
-    /** Submit in flight — the button is disabled (route rate limits). */
-    val saving: Boolean = false,
-    /** Real 200 → the screen shows the snackbar and pops back. */
-    val saved: Boolean = false,
-    /** The REAL server message on success ("Bank account added successfully"). */
-    val successMessage: String = "",
-) {
-    /** The red server line above the form. */
-    val serverError: String? get() = errors["_server"]
-}
-
-class AddBankAccountViewModel(
-    private val appContext: Context,
-) : ViewModel() {
-
-    private val _state = MutableStateFlow(AddBankAccountUiState())
-    val state: StateFlow<AddBankAccountUiState> = _state.asStateFlow()
-
-    private var baseUrl: String? = null
-    private var saveJob: Job? = null
-
-    init {
-        // 401→refresh→logout chain: a dropped session moves the screen to
-        // the sign-in gate (AddAddressViewModel convention).
-        viewModelScope.launch {
-            SessionManager.expiredTick.collect {
-                if (SessionManager.token() == null) {
-                    _state.value = _state.value.copy(needsAuth = true)
-                }
-            }
-        }
+internal enum class BankFormIssue {Login,Read,Invalid,Pending,NotFound,Conflict,Rejected,Disk}
+internal data class BankDraftUi(val busy:Boolean=true,val form:BankReferenceInput=BankReferenceInput(),val review:Boolean=false,
+ val errors:Set<BankField> = emptySet(),val issue:BankFormIssue?=null,val pending:Boolean=false,val receipt:SavedBankFiling?=null,val created:Boolean?=null)
+/** Only the opaque filing key is persisted. A number, holder, branch, routing or
+ * session token is never stored in the receipt journal, including after process death. */
+internal class AddBankAccountViewModel(private val ctx:Context):ViewModel(){
+ private val _s=MutableStateFlow(BankDraftUi());val state=_s.asStateFlow()
+ private val prefs=ctx.getSharedPreferences("bank_reference_filing_key_v1",Context.MODE_PRIVATE)
+ private var gen=0;private var task:Job?=null;private var base="";private var scope="";private var token:String?=null;private var key:String?=null;private var api:BankFilingApi?=null
+ fun active()=token!=null&&token==SessionManager.token()&&ServerConfig.cached(ctx)?.trimEnd('/')==base
+ private fun current(g:Int)=g==gen&&active()
+ private fun fail(i:BankFormIssue){_s.value=BankDraftUi(busy=false,issue=i)}
+ private fun readKey(scope:String):String?=prefs.getString(scope,null)?.also{require(UUID.fromString(it).toString()==it)}
+ private suspend fun reserve(scope:String,k:String)=withContext(Dispatchers.IO){synchronized(lock){readKey(scope)==null&&prefs.edit().putString(scope,k).commit()}}
+ private suspend fun clear(scope:String,k:String)=withContext(Dispatchers.IO){synchronized(lock){readKey(scope)==k&&prefs.edit().remove(scope).commit()}}
+ private companion object{val lock=Any()}
+ fun load(){
+  val g=++gen;task?.cancel();scope="";base="";api=null;key=null;token=SessionManager.token();_s.value=BankDraftUi()
+  val t=token?:run{fail(BankFormIssue.Login);return}
+  task=viewModelScope.launch{try{
+    val b=ServerConfig.resolve(ctx).trimEnd('/');if(g!=gen||SessionManager.token()!=t)return@launch;base=b
+    val http=pinnedPaymentWire(b,t);val r=http.create(ProfileApi::class.java).me()
+    if(!current(g))return@launch
+    if(r.code()==401){fail(BankFormIssue.Login);return@launch};val p=r.body()?.takeIf{r.isSuccessful&&it.success}?.data?:error("identity")
+    require(p.id.isNotBlank());val scoped=checkoutAttemptScope(b,p.id)
+    val k=try{withContext(Dispatchers.IO){synchronized(lock){readKey(scoped)}}}catch(_:Exception){if(current(g))fail(BankFormIssue.Disk);return@launch}
+    if(!current(g))return@launch;scope=scoped;api=http.create(BankFilingApi::class.java);key=k
+    _s.value=BankDraftUi(busy=false,pending=k!=null,issue=if(k==null)null else BankFormIssue.Pending)
+  }catch(e:CancellationException){throw e}catch(_:Exception){if(g==gen)fail(BankFormIssue.Read)}}
+ }
+ fun edit(f:BankField,v:String){val s=_s.value;if(active()&&!s.busy&&!s.pending&&!s.review&&s.receipt==null)_s.value=s.copy(form=s.form.edit(f,v),errors=s.errors-f,issue=null)}
+ fun preferred(b:Boolean){val s=_s.value;if(active()&&!s.busy&&!s.pending&&!s.review&&s.receipt==null)_s.value=s.copy(form=s.form.copy(isDefault=b))}
+ fun review(){val s=_s.value;if(!active()||s.busy||s.pending||s.receipt!=null)return
+    val v=normalizedBankInput(s.form);_s.value=if(v==null)s.copy(errors=invalidBankInput(s.form),issue=BankFormIssue.Invalid)else s.copy(review=true,form=v,errors=emptySet(),issue=null)}
+ fun backToForm(){val s=_s.value;if(active()&&!s.busy&&s.review)_s.value=s.copy(review=false)}
+ fun save(){
+    val s=_s.value;val wire=api?:return;val g=gen;val scoped=scope;val v=normalizedBankInput(s.form)?:return
+    if(!current(g)||s.busy||s.pending||s.receipt!=null||!s.review)return
+    _s.value=s.copy(busy=true)
+    task=viewModelScope.launch{try{
+       val k=UUID.randomUUID().toString()
+       if(!reserve(scoped,k)){if(current(g))fail(BankFormIssue.Disk);return@launch}
+       if(!current(g))return@launch;key=k;_s.value=BankDraftUi(busy=true,pending=true)
+       handle(g,scoped,k,wire.file(k,v),v)
+    }catch(e:CancellationException){throw e}catch(_:Exception){if(current(g))_s.value=BankDraftUi(busy=false,pending=key!=null,issue=if(key==null)BankFormIssue.Disk else BankFormIssue.Pending)}}
+ }
+ fun recover(){
+    val s=_s.value;val wire=api?:return;val k=key?:return;val g=gen;val scoped=scope
+    if(!current(g)||s.busy||!s.pending)return;_s.value=BankDraftUi(busy=true,pending=true)
+    task=viewModelScope.launch{try{handle(g,scoped,k,wire.receipt(k),null)}catch(e:CancellationException){throw e}
+        catch(_:Exception){if(current(g))_s.value=BankDraftUi(busy=false,pending=true,issue=BankFormIssue.Pending)}}
+ }
+ private suspend fun handle(g:Int,scoped:String,k:String,r:retrofit2.Response<BankFilingEnvelope>,v:BankReferenceInput?){
+    if(!current(g))return
+    val receipt=r.body()?.takeIf{r.isSuccessful&&(v!=null||r.code()==200)}?.checked(v)
+    if(receipt!=null){val ok=clear(scoped,k);if(!current(g))return
+       if(!ok){_s.value=BankDraftUi(busy=false,pending=true,issue=BankFormIssue.Disk);return}
+       key=null;_s.value=BankDraftUi(busy=false,receipt=receipt,created=r.body()?.created);return}
+    val error=r.errorBody()?.string()?.let{runCatching{ApiClient.json.parseToJsonElement(it) as? kotlinx.serialization.json.JsonObject}.getOrNull()}
+    val code=(error?.get("code") as? kotlinx.serialization.json.JsonPrimitive)?.content
+    // A structured input rejection on the FIRST write is not a missing receipt on recovery.
+    if(v!=null&&r.code()==400&&error?.get("error")!=null&&clear(scoped,k)){
+       if(current(g)){key=null;fail(BankFormIssue.Rejected)};return
     }
-
-    /** Entry resolve — guests are gated before they type (web parity). */
-    fun load() {
-        _state.update { it.copy(needsAuth = SessionManager.token() == null) }
-    }
-
-    /** One typed keystroke — clears that field's validation error. */
-    fun setField(key: String, value: String) {
-        _state.update { s ->
-            s.copy(
-                form = updateField(s.form, key, value),
-                errors = s.errors - key,
-            )
-        }
-    }
-
-    fun setDefault(checked: Boolean) {
-        _state.update { it.copy(form = it.form.copy(setAsDefault = checked)) }
-    }
-
-    /**
-     * Validate → POST. Double-submit guard: ignored while a save is in
-     * flight or already completed; the Save button is disabled meanwhile.
-     */
-    fun save() {
-        val s = _state.value
-        if (s.saving || s.saved) return
-        if (SessionManager.token() == null) {
-            _state.update { it.copy(needsAuth = true) }
-            return
-        }
-        val validation = validate(s.form)
-        if (validation.isNotEmpty()) {
-            _state.update { it.copy(errors = validation) }
-            return
-        }
-        saveJob?.cancel()
-        _state.update { it.copy(saving = true, errors = emptyMap()) }
-        saveJob = viewModelScope.launch {
-            try {
-                val form = s.form
-                Log.i(TAG, "create bank account ${form.bankName}")
-                val base = baseUrl ?: ServerConfig.resolve(appContext).also { baseUrl = it }
-                val response = ApiClient.financeApi(base).createBankAccount(
-                    BankAccountCreateBody(
-                        bankName = form.bankName.trim(),
-                        accountNumber = form.accountNumber.trim(),
-                        accountHolderName = form.accountHolderName.trim(),
-                        branchName = form.branchName.trim().takeIf(String::isNotBlank),
-                        routingNumber = form.routingNumber.trim().takeIf(String::isNotBlank),
-                        isDefault = form.setAsDefault,
-                    ),
-                )
-                if (response.code() == 401) {
-                    Log.i(TAG, "save rejected (http=401) — session ended")
-                    _state.update { it.copy(saving = false, needsAuth = true) }
-                    return@launch
-                }
-                val payload = response.body()
-                if (response.isSuccessful && payload?.success == true) {
-                    val message = payload.message?.takeIf(String::isNotBlank)
-                        ?: "Bank account added successfully"
-                    Log.i(TAG, "bank account saved id=${payload.data?.id ?: "--"}")
-                    _state.update { it.copy(saving = false, saved = true, successMessage = message) }
-                    return@launch
-                }
-                // The route's REAL 400 text — surface it verbatim.
-                val message = parseErrorBody(response.errorBody()).error
-                    ?.takeIf(String::isNotBlank)
-                    ?: "Failed to add the bank account"
-                Log.w(TAG, "save failed: $message")
-                _state.update { it.copy(saving = false, errors = mapOf(SERVER_ERROR_KEY to message)) }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.w(TAG, "save failed: ${e.message}")
-                _state.update {
-                    it.copy(saving = false, errors = mapOf(SERVER_ERROR_KEY to "Network error. Please try again."))
-                }
-            }
-        }
-    }
-
-    /** The route's required trio (bank-accounts/route.ts:56) mirrored. */
-    private fun validate(form: AddBankAccountForm): Map<String, String> {
-        val errors = mutableMapOf<String, String>()
-        if (form.bankName.isBlank()) errors["bankName"] = "Bank name is required"
-        if (form.accountNumber.isBlank()) errors["accountNumber"] = "Account number is required"
-        if (form.accountHolderName.isBlank()) errors["accountHolderName"] = "Account holder name is required"
-        return errors
-    }
-
-    private fun updateField(form: AddBankAccountForm, key: String, value: String) = when (key) {
-        "bankName" -> form.copy(bankName = value)
-        "accountNumber" -> form.copy(accountNumber = value)
-        "accountHolderName" -> form.copy(accountHolderName = value)
-        "branchName" -> form.copy(branchName = value)
-        "routingNumber" -> form.copy(routingNumber = value)
-        else -> form
-    }
-
-    private companion object {
-        const val TAG = "ZylodFinance"
-        const val SERVER_ERROR_KEY = "_server"
-    }
+    if(current(g))_s.value=BankDraftUi(busy=false,pending=true,issue=when{
+        r.code()==401->BankFormIssue.Login;r.code()==409->BankFormIssue.Conflict
+        v==null&&r.code()==404&&code=="BANK_REFERENCE_FILING_NOT_FOUND"->BankFormIssue.NotFound
+        else->BankFormIssue.Pending})
+ }
 }

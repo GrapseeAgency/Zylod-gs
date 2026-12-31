@@ -26,13 +26,8 @@ data object BankAccountsPageMeta : NativePageMeta() {
     override val category = "Account & Profile"
     override val kind = NativePageKind.CONTENT
     override val endpoint: String? = null
-    override val summary = "Verified commercial bank routing for high-volume wholesale settlements."
-    override val tabHint = ""
-    override val bullets = listOf(
-        "Commercial Bank Accounts",
-        "Add a corporate bank account to enable direct wholesale withdrawals.",
-        "Corporate Bank Payouts",
-    )
+    override val summary = "নিজের সংরক্ষিত ব্যাংক রেফারেন্স দেখুন। এটি পেমেন্ট বা উত্তোলনের অনুমোদন নয়।"
+    override val bullets = emptyList<String>()
     override val related = listOf(
         NativePageLink("add-bank-account", "Add Bank Account"),
     )

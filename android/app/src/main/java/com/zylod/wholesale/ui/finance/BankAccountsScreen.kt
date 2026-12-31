@@ -1,527 +1,116 @@
 package com.zylod.wholesale.ui.finance
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountBalance
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import com.zylod.wholesale.ui.icons.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zylod.wholesale.data.api.BankAccountDto
-import com.zylod.wholesale.ui.theme.LocalZylodExtra
+import com.zylod.wholesale.ZylodApp
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
 
-/**
- * SHARED typed bank-accounts screen (pageId bank-accounts — the ui/screens
- * delegate calls THIS, so the page keeps its own BankAccountsViewModel).
- *
- * Data truth: GET api/bank-accounts via [BankAccountsViewModel] — the
- * session user's REAL bank rows. Account numbers arrive unmasked on the
- * wire and are rendered masked here (•••• + last4) like every financial
- * surface. The DELETE affordance is real (DELETE api/bank-accounts/{id} —
- * the [id] route defines it, with a confirm dialog before the wire call),
- * the Default badge is the row's real isDefault flag, and "Add Bank
- * Account" jumps to the shared add-bank-account form. Honest loading /
- * sign-in / empty / error / offline states — nothing fabricated.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun BankAccountsScreen(
-    pageId: String,
-    onBack: (() -> Unit)?,
-    openPage: (pageId: String, query: String) -> Unit,
-    query: String,
-) {
-    val context = LocalContext.current
-    val vm: BankAccountsViewModel = viewModel(key = "native-bank-accounts-$pageId") {
-        BankAccountsViewModel(context.applicationContext, pageId)
-    }
-    val state by vm.state.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
-    var pendingDelete by remember { mutableStateOf<BankAccountDto?>(null) }
-
-    // Re-resolve on EVERY entry (AddressBookScreen parity) — an account
-    // added on the add page shows the moment the user lands back here.
-    LaunchedEffect(Unit) { vm.load() }
-
-    // One snackbar line for the honest action failures (delete/network).
-    LaunchedEffect(state.actionError) {
-        val message = state.actionError ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        vm.consumeActionError()
-    }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = { BankTopBar(onBack = onBack) },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        floatingActionButton = {
-            if (!state.needsAuth && state.error == null) {
-                ExtendedFloatingActionButton(
-                    onClick = { openPage("add-bank-account", "") },
-                    icon = { Icon(Icons.Outlined.Add, null) },
-                    text = { Text("Add Bank Account", fontWeight = FontWeight.Bold) },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                )
-            }
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            when {
-                // Honest gate for signed-out buyers (no token, or a 401 after
-                // the shared authenticator's refresh attempt) — never a fake
-                // empty book.
-                state.needsAuth -> FinanceAuthGate(
-                    title = "Sign in to view your bank accounts",
-                    body = "Your payout and transfer accounts are tied to your account. Sign in to view, add, and remove them.",
-                    onSignIn = { openPage("login", "") },
-                )
-                state.error != null -> {
-                    val errorMessage = state.error
-                    FinanceErrorCard(message = errorMessage.orEmpty(), onRetry = vm::retry)
-                }
-                else -> BankAccountsContent(
-                    state = state,
-                    onDeleteRequest = { pendingDelete = it },
-                    openPage = openPage,
-                )
-            }
+@Composable internal fun BankShelfRow(title:String,sub:String?,tag:String,action:()->Unit){
+ val paint=Color(0xffc90019)
+ Surface(onClick=action,modifier=Modifier.fillMaxWidth().heightIn(min=57.dp).testTag(tag),shape=RoundedCornerShape(13.dp),
+     color=Color(0xfffffdfb),contentColor=Color(0xff211911),border=BorderStroke(1.dp,Color(0xffe6dfdb))){
+    Row(Modifier.padding(horizontal=11.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Surface(shape=RoundedCornerShape(8.dp),color=Color(0xfff6eee9)){
+            Box(Modifier.size(34.dp),contentAlignment=Alignment.Center){Icon(Icons.Outlined.AccountBalance,null,tint=paint,modifier=Modifier.size(18.dp))}
         }
+        Column(Modifier.weight(1f)){Text(title,fontSize=15.sp,fontWeight=FontWeight.Bold);if(sub!=null)Text(sub,fontSize=13.sp,color=Color(0xff6b6159))}
     }
-
-    pendingDelete?.let { row ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = {
-                Text(
-                    "Remove bank account?",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Black,
-                )
-            },
-            text = {
-                Text(
-                    "${row.bankName.orEmpty().ifBlank { "This bank account" }} " +
-                        "(${maskAccountTail(row.accountNumber)}) will be removed from your account.",
-                    fontSize = 13.sp,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val id = row.id
-                    pendingDelete = null
-                    if (!id.isNullOrBlank()) vm.delete(id)
-                }) {
-                    Text("Remove", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
+ }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BankTopBar(onBack: (() -> Unit)?) {
-    TopAppBar(
-        title = {
-            Text(
-                "Bank Accounts",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Black,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        },
-        navigationIcon = {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Go back", tint = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-    )
-}
-
-@Composable
-private fun BankAccountsContent(
-    state: BankAccountsUiState,
-    onDeleteRequest: (BankAccountDto) -> Unit,
-    openPage: (pageId: String, query: String) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.offlineFromCache) {
-            FinanceOfflineBanner("Offline — showing the last saved bank accounts")
+@Composable fun BankAccountsScreen(pageId:String,onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
+ val ctx=LocalContext.current.applicationContext;val l=statementLabels();val lang=LocalZylodLanguage.current;val t=l::t
+ val vm:BankAccountsViewModel=viewModel(key="bank-register:"+pageId){BankAccountsViewModel(ctx)}
+ val state by vm.state.collectAsStateWithLifecycle()
+ var detail by remember{mutableStateOf<String?>(null)};var action by remember{mutableStateOf<Pair<BankRefRow,BankAction>?>(null)};var choose by remember{mutableStateOf(false)}
+ fun reset(){detail=null;action=null;choose=false}
+ DisposableEffect(vm){
+    val cfg=ctx.getSharedPreferences(FinanceCacheKeys.PREFS,Context.MODE_PRIVATE);val sec=ZylodApp.instance.securePrefs
+    cfg.edit().remove(FinanceCacheKeys.BANK_ACCOUNTS).apply() // never read or show the old unscoped bank snapshot
+    val listener=SharedPreferences.OnSharedPreferenceChangeListener{_,k->if(k=="auth_token"||k=="native_base_url"){reset();vm.load()}}
+    cfg.registerOnSharedPreferenceChangeListener(listener);sec.registerOnSharedPreferenceChangeListener(listener);vm.load()
+    onDispose{cfg.unregisterOnSharedPreferenceChangeListener(listener);sec.unregisterOnSharedPreferenceChangeListener(listener)}
+ }
+ val selected=state.rows.singleOrNull{it.id==detail}?.takeIf{vm.active()};val reviewed=action
+ val back:()->Unit={if(action!=null)action=null else if(detail!=null)detail=null else if(choose)choose=false else onBack?.invoke()}
+ BackHandler(action!=null||detail!=null||choose){back()}
+ LaunchedEffect(state.confirmed){if(state.confirmed!=null)reset()}
+ val unknown=t("নথিভুক্ত নেই","Not recorded")
+ val notice=t("এগুলো আপনার সংরক্ষিত তথ্য। ব্যাংক যাচাই, টাকা পাঠানো বা উত্তোলনের অনুমোদন নয়।",
+    "These are your saved references, not bank verification, a transfer, or authorization to withdraw.")
+ Scaffold(containerColor=Color(0xfffbfaf9),contentColor=Color(0xff211911),topBar={
+    StatementHeader(t("ব্যাংক অ্যাকাউন্ট","Bank accounts"),l,back)
+ },bottomBar={if(vm.active()&&!state.busy&&state.issue==null&&!choose&&selected==null&&reviewed==null){
+    Surface(color=Color(0xfffffdfb)){Column{HorizontalDivider();Button({openPage("add-bank-account","")},
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=14.dp,vertical=9.dp).heightIn(min=48.dp).testTag("bank-add"),
+        shape=RoundedCornerShape(13.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xffc90019))){Text(t("ব্যাংক যোগ করুন","Add bank reference"))}}}
+ }}){pad->
+  LazyColumn(Modifier.fillMaxSize().padding(pad).testTag("bank-reference-register"),contentPadding=PaddingValues(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+   when{
+    state.busy->item{LinearProgressIndicator(Modifier.fillMaxWidth())}
+    state.issue!=null->item{
+        val msg=when(state.issue){
+          BankIssue.Login->t("নিজের অ্যাকাউন্টে প্রবেশ করুন।","Sign in to your account.")
+          BankIssue.Permission->t("এই অ্যাকাউন্টের তথ্য দেখার অনুমতি নেই।","You cannot read these records.")
+          BankIssue.Limit->t("একটু পরে আবার দেখুন।","Too many reads. Try later.")
+          BankIssue.Changed->t("নির্বাচিত রেকর্ড বদলেছে। বর্তমান তথ্য আবার দেখুন।","The selected record changed. Read it again.")
+          BankIssue.Unconfirmed->t("ফল নিশ্চিত নয়। আবার না পাঠিয়ে তালিকা দেখুন।","The outcome is unconfirmed. Read the list rather than submitting again.")
+          else->t("বর্তমান রেকর্ড পড়া যায়নি।","Could not read current references.")
         }
-        when {
-            state.loading -> FinanceSkeleton()
-            state.accounts.isEmpty() -> FinanceEmptyCard(
-                icon = Icons.Outlined.AccountBalance,
-                title = "No bank accounts saved yet.",
-                body = "Bank accounts you add for payouts and transfers show up here.",
-            )
-            else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                state.accounts.forEach { row ->
-                    BankAccountCard(
-                        row = row,
-                        deleting = state.deletingId == row.id,
-                        onDelete = { onDeleteRequest(row) },
-                    )
-                }
-            }
-        }
+        StatementNotice(msg)
+        Button({if(state.issue==BankIssue.Login)openPage("login","")else{reset();vm.load()}},Modifier.heightIn(min=48.dp).testTag("bank-retry")){
+            Text(if(state.issue==BankIssue.Login)t("প্রবেশ করুন","Sign in")else t("আবার দেখুন","Read again"))}
     }
-}
-
-@Composable
-private fun BankAccountCard(
-    row: BankAccountDto,
-    deleting: Boolean,
-    onDelete: () -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                RoundedCornerShape(24.dp),
-            ),
-    ) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.Top) {
-            Icon(
-                Icons.Outlined.AccountBalance,
-                null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp).size(20.dp),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        row.bankName.orEmpty().ifBlank { "Bank Account" },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (row.isDefault) {
-                        Spacer(Modifier.width(8.dp))
-                        FinanceDefaultBadge()
-                    }
-                }
-                Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        maskAccountTail(row.accountNumber),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    val holder = row.accountHolderName?.takeIf(String::isNotBlank)
-                    if (holder != null) {
-                        Text(holder, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    val branch = row.branchName?.takeIf(String::isNotBlank)
-                    if (branch != null) {
-                        Text(branch, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    val routing = row.routingNumber?.takeIf(String::isNotBlank)
-                    if (routing != null) {
-                        Text(
-                            "Routing: $routing",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            if (deleting) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        "Remove bank account",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
+    !vm.active()->item{StatementNotice(t("অ্যাকাউন্ট বদলেছে। আবার দেখুন।","The account changed. Read again."))}
+    reviewed!=null->item{
+       val (row,what)=reviewed
+       Text(if(what==BankAction.Remove)t("সরানোর আগে তথ্য দেখুন","Review removal")else t("পছন্দের রেকর্ড পর্যালোচনা","Review preferred reference"),fontSize=20.sp,fontWeight=FontWeight.Bold)
+       StatementSection{StatementFact(t("ব্যাংক","Bank"),row.bankName?:unknown);StatementFact(t("নম্বর","Number"),row.accountNumber?.let(lang::digits)?:unknown)}
+       StatementNotice(if(what==BankAction.Remove)t("শুধু এই রেকর্ডটি সরবে। ব্যাংক অ্যাকাউন্ট বন্ধ হবে না।","Only this reference is removed. This does not close a bank account.")else notice)
+       Button({vm.change(row,what);action=null},Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("bank-confirm-action")){
+          Text(if(what==BankAction.Remove)t("রেকর্ড সরান","Remove reference")else t("পছন্দের রেকর্ড বাছুন","Set preferred reference"))}
+       OutlinedButton({action=null},Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("bank-cancel-action")){Text(t("বাতিল","Cancel"))}
     }
-}
-
-/**
- * The honest signed-out gate (WalletScreen parity): copy + a soft Sign In
- * jump — no hard redirect, no fabricated content behind it.
- */
-@Composable
-internal fun FinanceAuthGate(
-    title: String,
-    body: String,
-    onSignIn: () -> Unit,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 64.dp),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(80.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)),
-        ) {
-            Icon(
-                Icons.Outlined.Lock,
-                null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(36.dp),
-            )
-        }
-        Text(
-            title,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Black,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-        Text(
-            body,
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Button(
-            onClick = onSignIn,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            modifier = Modifier
-                .padding(top = 24.dp)
-                .height(48.dp),
-        ) {
-            Text("Sign In", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
+    selected!=null->{
+       item{Text(t("সংরক্ষিত ব্যাংক তথ্য","Bank reference details"),fontSize=20.sp,fontWeight=FontWeight.Bold)}
+       item{StatementSection{
+         StatementFact(t("ব্যাংক","Bank"),selected.bankName?:unknown);StatementFact(t("অ্যাকাউন্টধারী","Account holder"),selected.accountHolderName?:unknown)
+         StatementFact(t("আংশিক নম্বর","Masked number"),selected.accountNumber?.let(lang::digits)?:unknown)
+         StatementFact(t("শাখা","Branch"),selected.branchName?:unknown);StatementFact(t("রাউটিং নম্বর","Routing number"),selected.routingNumber?.let(lang::digits)?:unknown)
+       }}
+       item{StatementNotice(notice)}
+       if(!selected.isDefault)item{OutlinedButton({action=selected to BankAction.Prefer},Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("bank-review-preference")){Text(t("পছন্দের রেকর্ড হিসেবে বাছুন","Choose as preferred"))}}
+       item{OutlinedButton({action=selected to BankAction.Remove},Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("bank-review-removal")){Text(t("রেকর্ড সরানোর পর্যালোচনা","Review removal"))}}
     }
-}
-
-/** Honest failure card (load errors): Retry re-runs the full fetch. */
-@Composable
-internal fun FinanceErrorCard(message: String, onRetry: () -> Unit) {
-    val error = MaterialTheme.colorScheme.error
-    Surface(
-        color = error.copy(alpha = 0.08f),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp)
-            .border(1.dp, error.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.ErrorOutline, null, tint = error, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    message,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = error,
-                )
-            }
-            Button(
-                onClick = onRetry,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-                modifier = Modifier
-                    .padding(top = 12.dp)
-                    .height(36.dp),
-            ) {
-                Text("Retry", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
+    else->{
+       item{Text(if(choose)t("পছন্দের রেকর্ড বাছুন","Select preferred reference")else t("সংরক্ষিত ব্যাংক অ্যাকাউন্ট","Saved bank references"),fontSize=20.sp,fontWeight=FontWeight.Bold)}
+       if(state.rows.isEmpty())item{StatementNotice(t("কোনো ব্যাংক রেকর্ড নেই।","No bank references saved."))}
+       items(state.rows,key={it.id}){row->BankShelfRow(row.bankName?:unknown,row.accountNumber?.let(lang::digits)?:unknown,"bank-row-"+row.id){
+          if(choose&&!row.isDefault)action=row to BankAction.Prefer else detail=row.id}}
+       if(!choose&&state.rows.isNotEmpty())item{
+           val pref=state.rows.singleOrNull{it.isDefault}
+           BankShelfRow(t("পছন্দের অ্যাকাউন্ট","Preferred reference"),pref?.bankName?:t("বাছাই করা নেই","Not selected"),"bank-choose-preferred"){choose=true}
+       }
+       item{StatementNotice(notice)}
     }
-}
-
-/** Honest empty card — real icon + copy, an add jump is the screen's own. */
-@Composable
-internal fun FinanceEmptyCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    body: String,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(64.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)),
-            ) {
-                Icon(
-                    icon,
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(30.dp),
-                )
-            }
-            Text(
-                title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                body,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-/** Resolving — the two pulsing placeholder cards (AddressBook parity). */
-@Composable
-internal fun FinanceSkeleton() {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(104.dp),
-        ) {}
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(104.dp),
-        ) {}
-        Text(
-            "Loading…",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-    }
-}
-
-/** Amber banner over the cached snapshot — the AddressBook banner style. */
-@Composable
-internal fun FinanceOfflineBanner(text: String) {
-    val warning = LocalZylodExtra.current.warning
-    Surface(
-        color = warning.copy(alpha = 0.08f),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-        ) {
-            Icon(Icons.Outlined.CloudOff, null, tint = warning, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-        }
-    }
-}
-
-/** The Default pill shared by every finance row (AddressBook badge style). */
-@Composable
-internal fun FinanceDefaultBadge() {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            "Default",
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
+   }
+  }
+ }
 }
