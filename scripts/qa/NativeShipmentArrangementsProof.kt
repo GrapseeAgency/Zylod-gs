@@ -1,5 +1,6 @@
 package com.zylod.wholesale.ui.delivery
 import kotlinx.coroutines.runBlocking
+import com.zylod.wholesale.data.api.reviewedOwnerHttp
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -10,7 +11,7 @@ import java.time.*
 fun main(){runBlocking{
  val base=System.getenv("QA_BASE")!!;check(System.getenv("ZYLOD_QA_DISPOSABLE_DB")=="1"&&base.matches(Regex("http://127[.]0[.]0[.]1:[0-9]{4,5}")))
  val tokens=List(4){readln()};val phase=readln();val ak=readln();val wk=readln();val bk=readln();val r=ShipmentRoute("o","s");val clients=mutableListOf<OkHttpClient>();val json=Json{ignoreUnknownKeys=true}
- fun wire(t:String):ArrangementApi{val c=OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false).addInterceptor{x->x.proceed(x.request().newBuilder().header("Authorization","Bearer "+t).build())}.build();clients.add(c)
+ fun wire(t:String):ArrangementApi{val c=reviewedOwnerHttp(t){true};clients.add(c)
  return Retrofit.Builder().baseUrl(base+"/").client(c).addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build().create(ArrangementApi::class.java)}
  val buyer=wire(tokens[0]);val d=wire(tokens[1]);val newer=wire(tokens[2]);val other=wire(tokens[3]);val now=System.currentTimeMillis()
  fun time(delta:Long)=dhakaInput.format(Instant.ofEpochMilli(now+delta).atZone(ZoneId.of("Asia/Dhaka")))

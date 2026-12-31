@@ -14,8 +14,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 internal fun pinnedPaymentWire(base:String,token:String):Retrofit=Retrofit.Builder().baseUrl(base.trimEnd('/')+"/")
- .client(OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-  .addInterceptor{c->check(SessionManager.token()==token);c.proceed(c.request().newBuilder().header("Authorization","Bearer "+token).build())}.build())
+ .client(reviewedOwnerHttp(token){SessionManager.token()==token})
  .addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType())).build()
 internal enum class MethodIssue{Login,Buyer,Read,Change,Limit,Page}
 internal data class MethodUi(val busy:Boolean=true,val options:ChoiceData?=null,val choice:Choice?=null,val reviewed:PaymentBasis?=null,

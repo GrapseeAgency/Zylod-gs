@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'android/app/src/main/java/com/zylod/wholesale/data/api/ReviewedOwnerTransport.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/*Bank*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/FinanceCommonUi.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/*BankAccount*.kt'

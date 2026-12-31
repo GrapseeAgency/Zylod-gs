@@ -78,6 +78,7 @@ internal class ShipmentArrangementViewModel(private val ctx:Context):ViewModel()
    val k=DispatchPending(UUID.randomUUID().toString(),cmd);val sc=scope
    if(!save(sc,null,k))return@act ArrangementState(false,503,info="journal")
    if(!active(r)||scope!=sc)return@act ArrangementState(false,pending=k);m.value=ArrangementState(true,pending=k)
+   try{
    val v:Response<*>;val confirmed:ArrangementState?
    if(isSlots){val x=a.fileSlot(r.order,k.key,cmd);val d=x.body()?.takeIf{x.isSuccessful&&it.success}?.data
       confirmed=d?.takeIf{it.originalOf(r,cmd)}?.let{ArrangementState(false,window=it)};v=x}
@@ -87,12 +88,17 @@ internal class ShipmentArrangementViewModel(private val ctx:Context):ViewModel()
    if(confirmed!=null&&save(sc,k,null))return@act confirmed
    val code=runCatching{Json.parseToJsonElement(v.errorBody()?.string().orEmpty()).jsonObject["code"]?.jsonPrimitive?.content}.getOrNull()
    if(v.code() in setOf(404,409,422,403,503)&&code in setOf("DELIVERY_ASSIGNMENT_CHANGED","ATTEMPT_TIME_OUTSIDE_ASSIGNMENT","ATTEMPT_TIME_ALREADY_FILED","WINDOW_OFFER_CHANGED","CURRENT_BOOKING_CHANGED","WINDOW_NO_LONGER_AVAILABLE","ENTER_FUTURE_WINDOW","WINDOW_ALREADY_OFFERED","WINDOW_OFFER_NOT_FOUND","DRIVER_WINDOWS_NOT_CONFIGURED")&&save(sc,k,null))return@act ArrangementState(false,v.code(),info=if(isSlots&&code in setOf("WINDOW_OFFER_CHANGED","WINDOW_NO_LONGER_AVAILABLE","WINDOW_OFFER_NOT_FOUND"))"slot_gone" else "changed")
-   ArrangementState(false,pending=k)
+   original(r,a,ArrangementState(false,pending=k))
+   }catch(e:CancellationException){throw e}catch(_:java.io.IOException){
+      // POST may already have committed. Never send it again on a reconnect.
+      if(active(r)&&scope==sc)original(r,a,ArrangementState(false,pending=k))else ArrangementState(false,pending=k)
+   }
  }
- fun recover(r:ShipmentRoute)=act(r){a,s->
-   val k=s.pending?:return@act s;val sc=scope;val confirmed:ArrangementState?;val code:Int
+ fun recover(r:ShipmentRoute)=act(r){a,s->original(r,a,s)}
+ private suspend fun original(r:ShipmentRoute,a:ArrangementApi,s:ArrangementState):ArrangementState{
+   val k=s.pending?:return s;val sc=scope;val confirmed:ArrangementState?;val code:Int
    if(isSlots){val v=a.priorSlot(r.order,r.shipment!!,k.key);confirmed=v.body()?.takeIf{v.isSuccessful&&it.success}?.data?.takeIf{it.originalOf(r,k.terms)}?.let{ArrangementState(false,window=it)};code=v.code()}
    else{val v=a.priorAttempt(r.order,r.shipment!!,k.key);confirmed=v.body()?.takeIf{v.isSuccessful&&it.success}?.data?.takeIf{matches(r,it,k)}?.let{ArrangementState(false,receipt=it)};code=v.code()}
-   if(confirmed!=null&&active(r)&&scope==sc&&save(sc,k,null))confirmed else s.copy(error=null,info=if(code==404)"not_found" else "pending")
+   return if(confirmed!=null&&active(r)&&scope==sc&&save(sc,k,null))confirmed else s.copy(busy=false,error=null,info=if(code==404)"not_found" else "pending")
  }
 }

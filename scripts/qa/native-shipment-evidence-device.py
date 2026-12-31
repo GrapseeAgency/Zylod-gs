@@ -74,6 +74,13 @@ def main():
 if __name__=="__main__":
     try:main()
     except Exception:
-        try:r.shot("failure");h.tree();(r.OUT/(r.V+"-failure.xml")).write_bytes(h.adb("exec-out","cat","/sdcard/zylod-design-ui.xml"))
+        try:
+            r.shot("failure");h.tree();(r.OUT/(r.V+"-failure.xml")).write_bytes(h.adb("exec-out","cat","/sdcard/zylod-design-ui.xml"))
+            # Only counts from the isolated fixture, no bodies/credentials. Distinguish a
+            # committed write with a lost reply from a write that never reached the server.
+            path=pathlib.Path("db/native-discovery.db").resolve(strict=True)
+            with sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)as db:
+                counts={table:db.execute("select count(*) from "+table).fetchone()[0] for table in ("buyerWindowBookings","deliveryAttemptReports","orderReschedules","payments") if db.execute("select count(*) from sqlite_master where type='table' and name=?",(table,)).fetchone()[0]}
+            (r.OUT/(r.V+"-failure-counts.json")).write_text(json.dumps(counts))
         except Exception:pass
         raise

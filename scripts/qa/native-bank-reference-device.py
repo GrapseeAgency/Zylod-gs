@@ -40,4 +40,13 @@ def main():
         assert db.execute("select count(*) from orders").fetchone()[0]==0 and db.execute("select count(*) from payments").fetchone()[0]==0
     (r.OUT/(r.V+"-verified.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"steps":["real sign-in and owned masked register",
         "validation, 108 masked review/no write","108 actual original filing receipt","107 explicit preference and cancellation","exact removal despite shared last4","no order/payment"]}))
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:main()
+    except BaseException:
+        # Only UI test IDs, never the typed account, login, bank details or raw XML.
+        try:
+            r.OUT.mkdir(exist_ok=True)
+            nodes=h.tree()
+            safe=sorted({h.rid(n) for n in nodes if h.rid(n).startswith(("bank-","auth-primary-","tab-"))})
+            (r.OUT/(r.V+"-failure-controls.json")).write_text(json.dumps({"visible_controls":safe,"sha":os.environ.get("GITHUB_SHA")}))
+        finally:raise
