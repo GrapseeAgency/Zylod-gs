@@ -1,3 +1,4 @@
+import { bankReference, parseBankReference } from '@/lib/saved-bank-reference'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -14,23 +15,13 @@ export async function GET(request: NextRequest) {
     const userId = auth.user.id
     const accounts = await db.paymentMethods.findMany({
       where: { userId, type: 'bank' },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ isDefault:'desc' },{createdAt:'desc'},{id:'asc'}],
     })
 
     return NextResponse.json({
       success: true,
-      data: accounts.map((acc) => ({
-        id: acc.id,
-        bankName: acc.label,
-        accountNumber: acc.accountNumber,
-        accountHolderName: acc.holderName,
-        branchName: acc.cardNetwork || 'Corporate Branch',
-        routingNumber: acc.expiry || 'N/A',
-        isDefault: acc.isDefault,
-        verified: true,
-        createdAt: acc.createdAt.toISOString(),
-      })),
-    })
+      data: accounts.map(bankReference),
+    },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Bank accounts GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -50,54 +41,32 @@ export async function POST(request: NextRequest) {
 
   try {
     const userId = auth.user.id
-    const body = await request.json()
-    const { bankName, accountNumber, accountHolderName, branchName, routingNumber, isDefault } = body
-
-    if (!bankName || !accountNumber || !accountHolderName) {
-      return NextResponse.json({ error: 'Bank name, account number, and holder name are required' }, { status: 400 })
-    }
-
-    if (isDefault) {
-      await db.paymentMethods.updateMany({
-        where: { userId, type: 'bank' },
-        data: { isDefault: false },
-      })
-    }
-
-    const newAccount = await db.paymentMethods.create({
-      data: {
-        userId,
-        type: 'bank',
-        label: bankName,
-        accountNumber,
-        holderName: accountHolderName,
-        cardNetwork: branchName || 'Principal Branch',
-        expiry: routingNumber || 'N/A',
-        isDefault: Boolean(isDefault),
-      },
+    const fields=parseBankReference(await request.json().catch(()=>null))
+    if(!fields) return NextResponse.json({error:'Enter the bank, account number and holder name. Check the reference fields.'},{status:400})
+    const {bankName,accountNumber,accountHolderName,branchName,routingNumber,isDefault}=fields
+    const result=await db.$transaction(async tx=>{
+      const reference={userId,type:'bank',label:bankName,accountNumber,holderName:accountHolderName,cardNetwork:branchName||null,expiry:routingNumber||null}
+      const existing=await tx.paymentMethods.findFirst({where:reference,orderBy:[{createdAt:'asc'},{id:'asc'}]})
+      // A repeated identical save reads the existing record. A preference change
+      // is separate and explicit; replay must not overwrite a later selection.
+      if(existing) return {row:existing,created:false}
+      if(isDefault) await tx.paymentMethods.updateMany({where:{userId,type:'bank',isDefault:true},data:{isDefault:false}})
+      return {row:await tx.paymentMethods.create({data:{...reference,isDefault}}),created:true}
     })
-
-    await financialAudit({
+    const newAccount=result.row
+    if(result.created) await financialAudit({
       actorId: userId,
       action: 'financial_method_added',
       methodId: newAccount.id,
-      summary: { method: 'bank', bankName: newAccount.label, accountMasked: maskAccount(newAccount.accountNumber), holderName: newAccount.holderName, isDefault: newAccount.isDefault },
+      summary: { method: 'bank', bankName: newAccount.label, accountMasked: maskAccount(newAccount.accountNumber), isDefault: newAccount.isDefault },
     })
 
     return NextResponse.json({
       success: true,
-      message: 'Bank account added successfully',
-      data: {
-        id: newAccount.id,
-        bankName: newAccount.label,
-        accountNumber: newAccount.accountNumber,
-        accountHolderName: newAccount.holderName,
-        branchName: newAccount.cardNetwork,
-        routingNumber: newAccount.expiry,
-        isDefault: newAccount.isDefault,
-        verified: true,
-      },
-    })
+      message: result.created?'Bank reference saved. No bank verification or transfer was performed.':'Matching saved reference found. Its preference was unchanged.',
+      created:result.created,
+      data: bankReference(newAccount),
+    },{status:result.created?201:200,headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Bank accounts POST error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

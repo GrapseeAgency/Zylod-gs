@@ -75,26 +75,23 @@ export async function PATCH(
       return NextResponse.json({ error: 'Bank account not found' }, { status: 404 })
     }
 
-    if (body.isDefault) {
-      await db.paymentMethods.updateMany({
-        where: { userId, type: 'bank' },
-        data: { isDefault: false },
-      })
-      await db.paymentMethods.update({
-        where: { id },
-        data: { isDefault: true },
-      })
+    if (body?.isDefault !== true) return NextResponse.json({error:'Only a preferred-reference selection is supported.'},{status:400})
+    {
+      await db.$transaction([
+        db.paymentMethods.updateMany({where:{userId,type:'bank',isDefault:true},data:{isDefault:false}}),
+        db.paymentMethods.update({where:{id,userId,type:'bank'},data:{isDefault:true}}),
+      ])
       await financialAudit({
         actorId: userId,
         action: 'financial_method_updated',
         methodId: id,
-        summary: { method: 'bank', change: 'default payout account switched', isDefault: true },
+        summary: { method: 'bank', change: 'preferred saved bank reference switched', isDefault: true },
       })
     }
 
     return NextResponse.json({
       success: true,
-      message: 'Bank account updated successfully',
+      message: 'Preferred saved bank reference updated',
     })
   } catch (error) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

@@ -18,7 +18,7 @@ interface MethodRow {
 function maskAccount(num: string): string {
   if (typeof num!=='string'||!num) return '—'
   if (num.length <= 4) return `••${num}`
-  return `${num.slice(0, 2)}••••${num.slice(-4)}`
+  return `•••• ${num.slice(-4)}`
 }
 
 function typeIcon(type: string) {

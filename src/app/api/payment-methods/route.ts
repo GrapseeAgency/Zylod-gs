@@ -1,3 +1,4 @@
+import { bankReference } from '@/lib/saved-bank-reference'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -24,6 +25,11 @@ export async function GET(request: NextRequest) {
     // Some earlier labels can contain unstructured financial text; reconstruct
     // the display label from the safe suffix rather than forwarding it.
     const data=methods.map(m=>{
+      if(m.type==='bank'){
+        const b=bankReference(m)
+        return {id:m.id,type:'bank',label:b.bankName,accountNumber:b.accountNumber,holderName:b.accountHolderName,
+          isDefault:b.isDefault,createdAt:b.createdAt,verified:false,verification:b.verification,settlementAuthorized:false,usableForCheckout:false}
+      }
       if(!['card','debit','credit'].includes(m.type))return m
       const last4=/^[0-9]{4}$/.test(m.accountNumber?.slice(-4)||'')?m.accountNumber.slice(-4):null
       return {...m,accountNumber:last4,label:last4?`Saved card •••• ${last4}`:'Saved card reference',verification:'not_recorded',usableForCheckout:false}
