@@ -3,7 +3,7 @@ import {useBuyerOrderHistory} from '@/components/orders/use-buyer-order-history'
 import {BuyerOrderSearch} from '@/components/orders/buyer-order-search'
 import {formatSettlementBdt} from '@/lib/settlement-display'
 
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { overallOrderStatus } from '@/lib/order-overall-status'
 import { useWebLocale } from '@/lib/web-locale'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -24,7 +24,7 @@ import {
   Heart, BookOpen, Layers, Archive, ArrowLeft, Plus, Minus,
   Download, Share2, Send, Eye, History, Receipt, Landmark,
   HelpCircle, ChevronDown, ChevronUp, Lock, Bell, Camera,
-  Award, Banknote, Hash, Info, FileCheck2, UserCheck, Loader2,
+  Award, Banknote, Hash, Info, FileCheck2, UserCheck,
   Check, X, Zap, Shield, Radio, HardHat, Factory, MessageSquare,
   ClipboardCheck, ShoppingCart, Wrench
 } from 'lucide-react'
@@ -131,7 +131,7 @@ function OrderStatusBadge({ status }: { status: string }) {
 export function BuyerProfilePage() {
   const { t }=useWebLocale()
   const { navigate } = useNavigationStore()
-  const { user, token, isAuthenticated, updateUser } = useAuthStore()
+  const { user, token, isAuthenticated } = useAuthStore()
   const { formatPrice } = useCurrencyStore()
 
   // Tab state
@@ -145,11 +145,6 @@ export function BuyerProfilePage() {
   const [tradeCredit, setTradeCredit] = useState<TradeCredit | null>(null)
   const [completion, setCompletion] = useState<{ overallCompletionPct: number; sections: { name: string; label: string; isComplete: boolean }[] } | null>(null)
   const [savedError,setSavedError]=useState('')
-  const [avatarError,setAvatarError]=useState('')
-
-  // Uploading avatar
-  const avatarInputRef = useRef<HTMLInputElement>(null)
-  const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [avatarUrl, setAvatarUrl] = useState<string | null>(user?.avatarUrl || null)
 
   // UI
@@ -246,40 +241,6 @@ export function BuyerProfilePage() {
     fetchCompletion()
   }, [fetchProfile, fetchSavedSuppliers, fetchTradeCredit, fetchCompletion])
 
-  // Avatar Upload
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file || !isAuthenticated) return
-
-    setUploadingAvatar(true);setAvatarError('')
-    try {
-      const formData = new FormData()
-      formData.append('photo', file)
-
-      const res = await fetch('/api/profile/photo', {
-        method: 'POST',
-        credentials:'include',
-        ...(token?{headers:{Authorization:`Bearer ${token}`}}:{}),
-        body: formData,
-      })
-
-      if (!res.ok)throw new Error((await res.json().catch(()=>null))?.error||'Could not save profile photo.')
-      if (res.ok) {
-        const json = await res.json()
-        if (json.data?.avatarUrl) {
-          setAvatarUrl(json.data.avatarUrl)
-          if (updateUser) {
-            updateUser({ avatarUrl: json.data.avatarUrl })
-          }
-        }
-      }
-    } catch (err) {
-      setAvatarError(err instanceof Error?err.message:'Could not save profile photo.')
-    } finally {
-      setUploadingAvatar(false)
-    }
-  }
-
   const buyerName = profileData?.buyerProfile?.businessName || profileData?.buyerProfile?.fullName || user?.fullName || 'Wholesale Buyer'
   const creditUsed = tradeCredit?.used ?? 0
   const creditLimit = tradeCredit?.limit ?? 0
@@ -313,15 +274,6 @@ export function BuyerProfilePage() {
   // ─── RENDER ─────────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-background text-slate-900 dark:text-neutral-100 pb-28 md:pb-8">
-      {/* Hidden file input for avatar upload */}
-      <input
-        type="file"
-        ref={avatarInputRef}
-        onChange={handleAvatarUpload}
-        accept="image/*"
-        className="hidden"
-      />
-
       {/* Header */}
       <header className="sticky top-0 z-40 bg-white dark:bg-gray-900/95 backdrop-blur-md border-b border-slate-100 dark:border-neutral-800 px-4 py-3 shadow-xs flex items-center justify-between md:hidden">
         <div className="flex items-center gap-3">
@@ -381,10 +333,10 @@ export function BuyerProfilePage() {
                   )}
                 </div>
                 <button
-                  type="button" aria-label={t("Change profile photo")} onClick={()=>avatarInputRef.current?.click()} disabled={uploadingAvatar}
+                  type="button" aria-label={t("Change profile photo")} onClick={()=>navigate('profile-photo')}
                   className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary transition-opacity rounded-2xl flex items-center justify-center text-white text-xs font-bold"
                 >
-                  {uploadingAvatar ? <Loader2 className="h-5 w-5 animate-spin" /> : <Camera className="h-5 w-5" />}
+                  <Camera className="h-5 w-5" />
                 </button>
               </div>
 
@@ -407,7 +359,6 @@ export function BuyerProfilePage() {
               </div>
             </div>
 
-            {avatarError&&<p role="alert" className="text-sm text-destructive">{avatarError}</p>}
             {/* Identity */}
             <div>
               <div className="flex items-center gap-2 flex-wrap">

@@ -102,12 +102,12 @@ async function handleProfileUpdate(request: NextRequest) {
     }).strict().safeParse(await request.json().catch(()=>null))
     if(!parsed.success)return NextResponse.json({error:'Invalid profile fields',issues:parsed.error.flatten().fieldErrors},{status:400})
     const {fullName,email,phone,companyName,businessName,businessType,tradeLicenseNumber,avatarUrl}=parsed.data
+    if(avatarUrl===null)return NextResponse.json({error:'Review the current public photo before removing it.',code:'REVIEW_AVATAR_WITH_ORIGINAL_KEY'},{status:428})
     const actor=auth.user
     const result=await db.$transaction(async tx=>{
       const current=await tx.users.findUnique({where:{id:actor.id},select:{id:true,userType:true,email:true,phone:true}})
       if(!current)throw new ProfileIntegrityError('User not found',404)
       assertUnchangedContact(current,{email,phone})
-      if(avatarUrl===null)await tx.users.update({where:{id:actor.id},data:{avatarUrl:null}})
       let kycChanged=false
       if(current.userType==='buyer'){
         if(fullName||businessName||businessType)await updateBuyerIdentity(tx,actor.id,{fullName,businessName,businessType},current.email?.split('@')[0]||'Buyer')

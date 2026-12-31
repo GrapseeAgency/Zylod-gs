@@ -31,8 +31,10 @@ model users {
   // t280: profile photo URL (public/uploads/avatars/...). The photo POST
   // route used to write the file and return the URL WITHOUT persisting it —
   // every refresh lost the avatar (web + native alike). me GET returns it,
-  // me PATCH honors avatarUrl:null (remove).
+  // All supported changes compare the reviewed current value and owner revision.
   avatarUrl          String?
+  managedAvatar      profileAvatarState?
+  avatarChanges      profileAvatarFilings[]
   // Suspension metadata (set when accountStatus != active)
   suspensionReason   String?
   suspensionRef      String?
@@ -3570,4 +3572,39 @@ model shipmentPickupChoice {
  orderId String
  buyerId String
  selectionId String @unique
+}
+
+// Current owner-authorized public portrait. The raw source is never retained;
+// replacement/removal clears the older managed bytes in the same transaction.
+model profileAvatarState {
+  userId String @id
+  owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
+  revision Int
+  assetId String? @unique
+  jpeg Bytes?
+  width Int?
+  height Int?
+  byteLength Int?
+  updatedAt DateTime @updatedAt
+}
+
+// Immutable acknowledgement, not perpetual public access to withdrawn media.
+model profileAvatarFilings {
+  id String @id @default(cuid())
+  userId String
+  owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
+  requestKey String
+  operation String
+  previousRevision Int
+  previousAvatarUrl String?
+  submittedDigest String?
+  resultRevision Int
+  resultAvatarUrl String?
+  width Int?
+  height Int?
+  byteLength Int?
+  retiredPrevious String
+  filedAt DateTime @default(now())
+  @@unique([userId,requestKey])
+  @@unique([userId,resultRevision])
 }
