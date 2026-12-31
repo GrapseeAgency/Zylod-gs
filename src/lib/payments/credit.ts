@@ -37,7 +37,7 @@ export async function creditVerifiedTopup(params: {
     await tx.walletTransactions.create({
       data: {
         walletId,
-        type: 'deposit',
+        type: 'deposit', postingCurrency:'BDT',
         amount: topup.amount,
         balanceAfter: newBalance,
         description: providerDescription,

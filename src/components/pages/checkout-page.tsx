@@ -1,4 +1,5 @@
 'use client'
+import {useCheckoutFunds} from '@/components/wallet/use-checkout-funds'
 import {hasVerifiedContact} from '@/lib/account-contact-evidence'
 
 import { useWebLocale } from '@/lib/web-locale'
@@ -120,7 +121,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
   // API. A funded wallet can pay the order at checkout (order lands PAID in
   // the same transaction that debits the balance); an unfunded one shows the
   // honest state instead of a dead toggle.
-  const [walletBalance, setWalletBalance] = useState<number | null>(null)
+  const walletBalance=useCheckoutFunds()
   // t194: EXPLICIT payment intent — replaces the old boolean wallet toggle.
   // No default: the buyer must actively pick wallet / bank / mobile / COD,
   // so a zero-decision unpaid order can never be placed.
@@ -199,26 +200,6 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
     void loadAddresses(controller.signal)
     return () => controller.abort()
   }, [loadAddresses])
-
-  // Task 70: courtesy fetch — a failing wallet read NEVER blocks checkout
-  // (the toggle simply stays hidden and the manual payment leg applies).
-  useEffect(() => {
-    let cancelled = false
-    const loadWallet = async () => {
-      try {
-        const res = await fetch('/api/wallet/balance', { credentials: 'include' })
-        if (!res.ok || cancelled) return
-        const data = await res.json().catch(() => null)
-        if (!cancelled && data?.success && typeof data.data?.availableBalance === 'number') {
-          setWalletBalance(data.data.availableBalance)
-        }
-      } catch {
-        /* courtesy rail — silent, honest fallback is the manual leg */
-      }
-    }
-    void loadWallet()
-    return () => { cancelled = true }
-  }, [])
 
   const subtotal = useMemo(() => reviewedCartAmounts(items)?.raw ?? items.reduce((sum, i) => sum + (i.totalPrice || i.unitPrice * i.quantity), 0), [items])
 
@@ -413,6 +394,7 @@ export function CheckoutPage({ pageParams: _pageParams }: { pageParams?: Record<
       return
     }
     // t196: COD is verification-gated — the UI mirrors the server's 403.
+    if(!pendingIntent&&paymentMethod==='wallet'&&!walletCanCover){setError('Available wallet funds do not cover this order. Review another payment method.');return}
     if (!pendingIntent && paymentMethod === 'cod' && codLocked) {
       setError('Cash on Delivery requires a verified account — verify your email or phone in your profile first.')
       return

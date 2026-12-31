@@ -76,7 +76,7 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
       const changed=await tx.escrowAccounts.updateMany({where:{id:{in:held.map(h=>h.id)},status:'held'},data:{status:'released',releasedAt:new Date()}})
       if(changed.count!==held.length) throw new ConfirmationError('Settlement concurrently changed; retry')
       if(!posted)return {confirmed:true,releasedAmount:0,settlementStatus:'no_proceeds_remaining',reason:'All held supplier proceeds were allocated to recorded refunds',notifyUserId:null}
-      await tx.walletTransactions.create({data:{walletId:posted.walletId,type:'payout',amount,balanceAfter:posted.balanceAfter,description:'Buyer-confirmed escrow release',relatedEntityId:id}})
+      await tx.walletTransactions.create({data:{walletId:posted.walletId,type:'payout',postingCurrency:'BDT',amount,balanceAfter:posted.balanceAfter,description:'Buyer-confirmed escrow release',relatedEntityId:id}})
       await tx.auditLogs.create({data:{actorId:userId,action:'escrow_buyer_confirmed_release',entityType:'orders',entityId:id,metadata:JSON.stringify({supplierId,amount,subOrderId})}})
       return {confirmed:true,releasedAmount:amount,settlementStatus:'released',reason:'Supplier wallet credited',notifyUserId:profile.userId}
     })

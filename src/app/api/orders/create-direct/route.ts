@@ -291,6 +291,7 @@ export async function POST(request: NextRequest) {
               walletId: walletLeg.walletId,
               type: 'payment',
               orderDebitCurrency: walletLeg.currency,
+              postingCurrency: walletLeg.currency,
               amount: -orderTotal,
               balanceAfter: walletLeg.balanceAfter,
               description: `Order ${orderNumber} paid from wallet balance`,
@@ -395,7 +396,7 @@ export async function POST(request: NextRequest) {
 
         await reserveCheckoutStock(tx, { productId, variantId, quantity: qty })
 
-        if (walletPaymentId) await holdEscrowInTx(tx, newOrder.id, buyerId)
+        if (walletPaymentId) await holdEscrowInTx(tx, newOrder.id, buyerId, 'BDT')
         await snapshotOrderFinancials(tx,newOrder.id,exactTotal?ordinaryTotalRule:undefined)
         const receipt = {
         success: true,

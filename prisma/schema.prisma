@@ -1750,6 +1750,8 @@ model walletTransactions {
   balanceAfter    Float
   // Historical denomination recorded at the order debit, never inferred/backfilled from a mutable wallet.
   orderDebitCurrency String?
+  // Actual posting denomination; legacy rows without evidence intentionally remain null.
+  postingCurrency String?
   description     String?
   relatedEntityId String?
   createdAt       DateTime @default(now())
@@ -1768,6 +1770,8 @@ model escrowAccounts {
   buyerId    String
   supplierId String
   amount     Float
+  // Set only when funding denomination is witnessed by the checkout transaction.
+  fundingCurrency String?
   // status: held | partial_release | released | refunded
   status     String    @default("held")
   heldAt     DateTime  @default(now())

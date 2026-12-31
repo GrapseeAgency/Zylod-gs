@@ -145,7 +145,7 @@ export async function POST(
         await tx.walletTransactions.create({
           data: {
             walletId: posted.walletId,
-            type: 'deposit',
+            type: 'deposit', postingCurrency:'BDT',
             amount: topup.amount,
             balanceAfter: posted.balanceAfter,
             description: `Wallet top-up verified (${topup.provider} · ${topup.reference})`,

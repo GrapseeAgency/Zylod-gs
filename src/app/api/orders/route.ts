@@ -585,6 +585,7 @@ export async function POST(request: NextRequest) {
               walletId: walletLeg.walletId,
               type: 'payment',
               orderDebitCurrency: walletLeg.currency,
+              postingCurrency: walletLeg.currency,
               amount: -orderTotal,
               balanceAfter: walletLeg.balanceAfter,
               description: `Order ${orderNumber} paid from wallet balance`,
@@ -733,7 +734,7 @@ export async function POST(request: NextRequest) {
         // rows (one per supplier subOrder, amount = the real subtotal) are
         // created NOW, after the subOrders exist, inside the same tx.
         if (walletLeg) {
-          await holdEscrowInTx(tx, newOrder.id, buyerId)
+          await holdEscrowInTx(tx, newOrder.id, buyerId, 'BDT')
         }
 
         // Selected cart rows are consumed in the same transaction as stock

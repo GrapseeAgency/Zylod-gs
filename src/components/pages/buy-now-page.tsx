@@ -1,4 +1,5 @@
 'use client'
+import {useCheckoutFunds} from '@/components/wallet/use-checkout-funds'
 import {hasVerifiedContact} from '@/lib/account-contact-evidence'
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
@@ -123,7 +124,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
   // t194: payment intent — the buyer MUST explicitly pick a method; there is
   // no default, so a zero-decision order can never be placed by accident.
   const [paymentMethod, setPaymentMethod] = useState<string>('')
-  const [walletBalance, setWalletBalance] = useState<number | null>(null)
+  const walletBalance=useCheckoutFunds()
 
   // t196 ZERO-PAYMENT GATE (UI half): Cash on Delivery ships goods before any
   // money arrives, so it is locked until the account is verified (email or
@@ -209,29 +210,6 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     loadAddresses()
     return () => { mounted = false }
   }, [pageParams.shippingAddressId,addressTick,user?.id])
-
-  // t194: fetch the REAL wallet balance so the wallet option can be shown
-  // with the actual spendable amount (and honestly disabled when short).
-  useEffect(() => {
-    let mounted = true
-    const loadWallet = async () => {
-      try {
-        const res = await fetch('/api/wallet')
-        if (!mounted) return
-        if (res.ok) {
-          const data = await res.json().catch(() => null)
-          const bal = data?.data?.balance
-          if (typeof bal === 'number') setWalletBalance(bal)
-        }
-        // 401 (guest) or other failures → wallet stays null; the wallet
-        // option renders its honest unavailable state.
-      } catch {
-        /* non-fatal */
-      }
-    }
-    loadWallet()
-    return () => { mounted = false }
-  }, [])
 
   const selectedVariant = product?.variants?.find(v=>v.id===variantId)
   const reviewedVariant=selectedVariant?{variantName:selectedVariant.variantName,variantValue:selectedVariant.variantValue,sku:selectedVariant.sku}:null
@@ -322,6 +300,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
     if (!pending && (!selectedAddress?.revision || !paymentMethod)) {
       setSubmitError('Choose a delivery address and payment method.');return
     }
+    if(!pending&&paymentMethod==='wallet'&&(walletBalance===null||walletBalance<orderTotal)){setSubmitError('Available wallet funds do not cover this order. Review another payment method.');return}
     if (!pending && paymentMethod==='cod' && codLocked) {
       setSubmitError('Cash on Delivery requires a verified account.');return
     }
@@ -871,7 +850,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
                 const Icon = opt.icon
                 const isWallet = opt.value === 'wallet'
                 const isCod = opt.value === 'cod'
-                const locked = isCod && codLocked
+                const locked = isCod && codLocked || isWallet && (walletBalance===null || walletBalance<orderTotal)
                 const walletShort = isWallet && walletBalance !== null && walletBalance < orderTotal
                 return (
                   <label
@@ -920,7 +899,7 @@ export function BuyNowPage({ pageParams: _pageParams }: { pageParams?: Record<st
                         )}
                       </span>
                       <span className="block text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400">
-                        {locked ? 'Locked — verify your email or phone in your profile first' : opt.hint}
+                        {locked && isWallet ? (walletBalance===null?'Available BDT funds not confirmed':'Available balance after holds is too low') : locked ? 'Locked — verify your email or phone in your profile first' : opt.hint}
                       </span>
                     </span>
                     {locked && <ShieldAlert aria-hidden className="h-4 w-4 shrink-0 text-amber-500" />}

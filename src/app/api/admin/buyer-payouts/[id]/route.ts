@@ -87,7 +87,7 @@ export async function PATCH(
       await tx.walletTransactions.create({
         data: {
           walletId: walletNow.id,
-          type: 'withdrawal',
+          type: 'withdrawal', postingCurrency:'BDT',
           relatedEntityId: payout.id,
           amount: -payout.amount,
           balanceAfter: newBalance,
