@@ -17,6 +17,11 @@ def main():
     a=api("/api/addresses",address("Synthetic store","Dhaka"))["data"]["id"];b=api("/api/addresses",address("Synthetic depot","Gazipur"))["data"]["id"]
     for id,qty in (("ship-measured",.26),("ship-unmeasured",1),("qa-discovery-bundle",2)):api("/api/cart",dict(productId=id,quantity=qty))
     def cart():return {i["id"]:i["productId"] for group in api("/api/cart")["data"]["suppliers"] for i in group["items"]}
+    # Operator zones store a comma-delimited district list, not JSON text. Prove
+    # this intentionally narrow rate on the same live backend the emulator uses.
+    for mass,expected in (("0.036","ship-precise"),("0.03666","ship-precise"),("0.037",None)):
+        rows=d.api("/api/shipping/quote?district=Dhaka&weightKg="+mass+"&subtotal=2.61")["data"]
+        assert [x["rateId"] for x in rows]==([expected] if expected else []),"Synthetic lane must match exact boundaries"
     before=cart();ids=[i for i,p in before.items() if p!="qa-discovery-bundle"];assert len(before)==3 and len(ids)==2
     selection={"cartItemIds":",".join(ids),"addressId":b}
     h.adb("shell","am","start","-W","-n",h.ACTIVITY);d.consume_welcome();h.by_id("zylod-home")

@@ -33,7 +33,7 @@ def main():
     h.tap(h.by_id("direct-order-continue"));button=h.by_id("direct-order-continue")
     assert button.get("enabled")=="true","Back discarded the original reviewed address/freight/method"
     assert counts()==(0,0,0);r.shot("043-01-reviewed-no-filing");h.tap(button)
-    h.by_id("checkout-order-receipt",90);r.shot("043-02-original-unpaid-receipt")
+    h.by_id("checkout-order-receipt");r.shot("043-02-original-unpaid-receipt")
     assert counts()==(1,1,0)
     result=db.execute("select id,totalAmount,shippingFee,paymentStatus,checkoutReceipt from orders where buyerId=?",(buyer,)).fetchone()
     assert result and result[1:4]==(2.51,0,"unpaid") and json.loads(result[4])["data"]["paymentMethod"]=="mobile_banking"

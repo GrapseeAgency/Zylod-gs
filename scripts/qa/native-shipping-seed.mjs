@@ -14,7 +14,7 @@ try{
  const supplier=await db.supplierProfiles.create({data:{id:'ship-other',companyName:'Other synthetic supplier',nidNumber:'',nidFrontImageUrl:'',nidBackImageUrl:'',tradeLicenseNumber:'',tradeLicenseImageUrl:'',tinNumber:'',bankAccountName:'',bankAccountNumber:'',bankName:'',branch:'',verificationStatus:'approved',user:{create:{id:'ship-other-user',userType:'supplier',authProvider:'email',email:'ship-other@example.invalid'}}}})
  const base={categoryId:'qa-discovery-category',currency:'BDT',isApproved:true,isActive:true,stockQuantity:25,description:'Disposable shipment worksheet',basePrice:10.02}
  for(const p of [{id:'ship-measured',supplierId:'qa-discovery-supplier',unit:'kg',weightKg:.141,moq:.25},{id:'ship-unmeasured',supplierId:supplier.id,unit:'pcs',moq:1}])await db.products.create({data:{...base,...p,name:p.id,slug:p.id}})
- await db.shippingZones.create({data:{id:'ship-dhaka',name:'Synthetic city',districts:JSON.stringify(['Dhaka'])}})
+ await db.shippingZones.create({data:{id:'ship-dhaka',name:'Synthetic city',districts:'Dhaka'}})
  await db.shippingMethods.create({data:{id:'ship-method',name:'Fixture narrow rate',estimatedDays:'2'}})
  await db.shippingRates.create({data:{id:'ship-precise',zoneId:'ship-dhaka',methodId:'ship-method',weightMin:.036,weightMax:.037,price:21.25}})
 }finally{await db.$disconnect()}
