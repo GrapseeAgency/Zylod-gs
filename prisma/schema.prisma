@@ -3783,3 +3783,19 @@ model taxCertificateFilings {
  owner users @relation(fields:[userId],references:[id],onDelete:Cascade)
  @@unique([userId,requestKey])
 }
+
+// Immutable owner-facing filing receipt; no second copy of a remittance reference,
+// sender number, operator note, gateway response, or changeable wallet balance.
+model walletFundingFilings {
+ id String @id @default(cuid())
+ userId String
+ requestKey String
+ topupId String @unique
+ method String
+ amount Float
+ currency String
+ referenceSuffix String
+ filedAt DateTime @default(now())
+ @@unique([userId,requestKey])
+ @@index([userId,filedAt,id])
+}
