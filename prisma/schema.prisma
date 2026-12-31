@@ -3323,3 +3323,25 @@ model bankReferenceFilingReceipts {
   filedAt     DateTime @default(now())
   @@unique([actorId, requestKey])
 }
+
+// Private supplier/delivery experience filed by the buyer for one real shipment. Not a product review.
+// Original filed terms are immutable; internal triage is recorded separately. No retroactive public ratings.
+model orderServiceFeedback {
+  id String @id @default(cuid())
+  orderId String
+  subOrderId String @unique
+  buyerId String
+  supplierId String
+  requestKey String
+  deliveryRating Int
+  supplierRating Int
+  productQualityRating Int?
+  comment String
+  submittedAt DateTime @default(now())
+  moderationStatus String @default("pending")
+  moderatedAt DateTime?
+  moderatedBy String?
+  @@unique([buyerId, requestKey])
+  @@index([orderId, buyerId])
+  @@index([moderationStatus, submittedAt, id])
+}
