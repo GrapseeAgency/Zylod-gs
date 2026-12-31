@@ -42,10 +42,11 @@ with sync_playwright() as pw:
             assert all(i.input_value()=='' for i in boxes.all()) and not form.get_by_role('checkbox').is_checked()
             bank='তাঁত সমবায় '+str(w);number='0000000000'+str(w).zfill(4);holder='Fixture buyer'
             for i,value in enumerate((bank,number,holder)):boxes.nth(i).fill(value)
-            with p.expect_response(lambda r:r.url==api and r.request.method=='POST') as reply:
+            with p.expect_response(lambda r:r.url==api+'/file' and r.request.method=='POST') as reply:
                 form.get_by_role('button',name='তথ্য সংরক্ষণ করুন' if bn else 'Save reference',exact=True).click()
             j=reply.value.json();assert reply.value.status==201 and j['created']
-            data=j['data'];rid=data['id'];assert data['accountNumber']=='•••• '+number[-4:] and number not in json.dumps(j)
+            rid=j['data']['id'];assert 'accountHolderName' not in j['data'] and 'routingNumber' not in j['data']
+            data=next(x for x in c.request.get(api).json()['data'] if x['id']==rid);assert data['accountNumber']=='•••• '+number[-4:] and number not in json.dumps(j)
             assert data['branchName'] is None and data['routingNumber'] is None and data['verified'] is False and data['verification']=='not_recorded' and data['settlementAuthorized'] is False and data['usableForCheckout'] is False
             expect(p).to_have_url(re.compile('page='+dest));row=p.get_by_role('listitem').filter(has_text=bank)
             expect(row).to_contain_text(number[-4:]);expect(row).to_contain_text('নথিভুক্ত নেই' if bn else 'Not recorded')
