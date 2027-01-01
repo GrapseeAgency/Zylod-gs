@@ -88,9 +88,11 @@ export async function saveKyc(bytes:Buffer,mime:string) {
 /** The same owner and original key always target one opaque private object,
  * irrespective of declared extension, including retry after a process restart.
  * The tax register never returns this name or retains a second copy of bytes. */
-export async function saveFiledTaxKyc(owner:string,key:string,bytes:Buffer,mime:string){
+export const saveFiledTaxKyc=(owner:string,key:string,bytes:Buffer,mime:string)=>saveOriginalKyc('zylod-private-tin-filing-v1',owner,key,bytes,mime)
+export const saveFiledSellerKyc=(owner:string,key:string,bytes:Buffer,mime:string)=>saveOriginalKyc('zylod-private-seller-document-v1',owner,key,bytes,mime)
+async function saveOriginalKyc(namespace:string,owner:string,key:string,bytes:Buffer,mime:string){
  const kind=imageType(bytes);if(!kind||mime!==(kind==='jpg'?'image/jpeg':'image/'+kind))throw Error('INVALID_KYC_IMAGE')
- const h=createHash('sha256').update(JSON.stringify(['zylod-private-tin-filing-v1',owner,key])).digest('hex').slice(0,32)
+ const h=createHash('sha256').update(JSON.stringify([namespace,owner,key])).digest('hex').slice(0,32)
  const name=[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-')+'.kyc',ref=PRIVATE_KYC_PREFIX+name
  const loc=path.join(await directory(false),name)
  try{const f=await open(loc,constants.O_EXCL|constants.O_WRONLY|constants.O_CREAT|constants.O_NOFOLLOW,0o600)
