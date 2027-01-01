@@ -4,6 +4,7 @@ import {useAuthStore} from '@/store/auth-store'
 import {useNavigationStore} from '@/store/navigation-store'
 import {useWebLocale} from '@/lib/web-locale'
 import {Button} from '@/components/ui/button'
+import {AttemptProofPanel} from '@/components/payments/attempt-proof-panel'
 import {AccountGate} from '@/components/shared/account-gate'
 
 type View='pending'|'failed'
@@ -63,6 +64,7 @@ function Archive({view,orderId,token,bn}:{view:View;orderId:string;token:string|
  <aside aria-live="polite">{reading?t('Reading this record…','রেকর্ড পড়া হচ্ছে…'):detailError?t('This exact record could not be read. Refresh the list before continuing.','এই রেকর্ডটি পড়া যায়নি। এগোনোর আগে তালিকাটি আবার দেখুন।'):null}
  {detail&&<section className="space-y-2 rounded-lg border p-4" data-attempt-detail={detail.id}><h2 className="text-xl font-semibold">{detail.orderNumber}</h2><p>{label(detail.status)} · {label(detail.evidenceState)}</p><p>{fmt.format(detail.amount)} · {label(detail.method)}</p><p className="break-all">{t('Reference: ','রেফারেন্স: ')}{detail.transactionId||t('Not recorded','নথিভুক্ত নেই')}</p>
  {([[t('Reported','জমা দেওয়া হয়েছে'),detail.submittedAt],[t('Reviewed','পর্যালোচিত'),detail.reviewedAt],[t('Payment date on record','নথিভুক্ত পরিশোধের সময়'),detail.paidAt]] as const).map(([s,v])=>v?<p key={s}>{s}: {new Date(v).toLocaleString(bn?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})} ({t('Dhaka','ঢাকা')})</p>:null)}
+ <AttemptProofPanel key={detail.id} attempt={detail.id} order={detail.orderId}/>
  <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>void read(detail)}>{t('Check this record again','রেকর্ডটি আবার দেখুন')}</Button><Button onClick={()=>nav('order-detail',{orderId:detail.orderId})}>{t('Open original order','মূল অর্ডার দেখুন')}</Button></div></section>}</aside>
  </main>
 }

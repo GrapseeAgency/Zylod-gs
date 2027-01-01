@@ -3799,3 +3799,25 @@ model walletFundingFilings {
  @@unique([userId,requestKey])
  @@index([userId,filedAt,id])
 }
+
+// Private buyer-provided corroboration for an existing manual payment reference.
+// A filing never changes the payment, order, wallet or bank settlement state.
+model paymentAttemptProofs {
+  id                     String   @id @default(cuid())
+  buyerId                String
+  attemptId              String   @unique
+  orderId                String
+  requestKey             String
+  originalIntent         String
+  referenceAtFiling      String
+  methodAtFiling         String
+  amountAtFiling         Float
+  note                   String
+  image                  Bytes?
+  width                  Int?
+  height                 Int?
+  size                   Int?
+  createdAt              DateTime @default(now())
+  @@unique([buyerId, requestKey])
+  @@index([orderId, buyerId])
+}

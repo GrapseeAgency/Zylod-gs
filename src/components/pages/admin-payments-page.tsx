@@ -21,6 +21,7 @@
  * simply means no live refresh — the list, stats, refresh button and 30s
  * polling still work.
  */
+import {AttemptProofPanel} from '@/components/payments/attempt-proof-panel'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -454,7 +455,7 @@ export function AdminPaymentsPage() {
                 {p.status === 'pending' && (
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <Button onClick={() => openDecision(p, 'reject')} variant="outline" className="h-10 rounded-xl text-xs font-bold border-red-200 text-red-600 hover:bg-red-50">Reject</Button>
-                    <Button onClick={() => openDecision(p, 'verify')} className="h-10 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white">Verify</Button>
+                    <Button data-review-attempt={p.id} onClick={() => openDecision(p, 'verify')} className="h-10 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white">Verify</Button>
                   </div>
                 )}
               </div>
@@ -472,7 +473,7 @@ export function AdminPaymentsPage() {
                 </p>
                 <div className="flex gap-2">
                   <Button onClick={() => openDecision(p, 'reject')} variant="outline" className="h-9 px-4 rounded-xl text-xs font-bold border-red-200 text-red-600 hover:bg-red-50">Reject</Button>
-                  <Button onClick={() => openDecision(p, 'verify')} className="h-9 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white">Verify</Button>
+                  <Button data-review-attempt={p.id} onClick={() => openDecision(p, 'verify')} className="h-9 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white">Verify</Button>
                 </div>
               </div>
             )
@@ -506,6 +507,7 @@ export function AdminPaymentsPage() {
                     : `Order #${dialogTarget.row.orderNumber} · ref ${dialogTarget.row.transactionId || '--'}. Rejecting marks this submission FAILED and leaves the order ${dialogTarget.row.orderPaymentStatus}. The buyer can submit a corrected reference.`}
                 </DialogDescription>
               </DialogHeader>
+              <AttemptProofPanel reviewer attempt={dialogTarget.row.id} order={dialogTarget.row.orderId}/>
 
               <div className="space-y-3">
                 <div className="space-y-1">
