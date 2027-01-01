@@ -251,6 +251,12 @@ fun ZylodRoot() {
         "earnings-dashboard", "commission-history", "revenue-reports", "credit-limit", "credit-score", "buyer-credit",
         "seller-dashboard", "seller-dashboard-page", "seller-home", "seller-registration", "vendor-registration",
         "seller-storefront", "supplier-storefront", "store-featured-products", "store-story-about",
+        // Native reference screens own the bottom action. A second marketplace tab row
+        // would obscure forms and change the designed first fold on short displays.
+        "add-product", "seller-add-product", "supplier-add-product", "seller-edit-product", "edit-product",
+        "seller-products-manager", "product-listings-manager", "inventory-management", "seller-inventory",
+        "seller-order-management", "seller-order-detail", "seller-order-fulfillment", "seller-order-cancellation", "seller-order-disputes", "seller-bulk-order-inquiry",
+        "seller-analytics", "seller-analytics-page", "seller-sales-funnel", "seller-traffic-sources", "seller-customer-insights",
         "seller-verification", "seller-verification-status", "seller-verification-upload", "supplier-verification-page", "supplier-verification-status",
         "shared-wishlist", "shared-wishlist-detail", "wishlist-shared", "wishlist-share", "wishlist-share-page", "collection-shared",
         "collections", "create-collection", "edit-collection", "collection-detail",
