@@ -9,7 +9,6 @@ import android.view.InputDevice
 import android.net.Uri
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zylod.wholesale.BuildConfig
@@ -152,7 +151,7 @@ class CommercialStatementFlowDeviceTest{
         signInFixture("statement-buyer@example.invalid")
         val intent=Intent(ctx,NativeMainActivity::class.java).setAction(Intent.ACTION_VIEW)
             .setData(Uri.parse("https://zylod.com/?page=invoice-management")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ActivityScenario.launch<NativeMainActivity>(intent).use{
+        withRegisteredFinanceLink(intent){
             shows("ইনভয়েস পরিচালনা");shows("INV-QA-045");capture("118-archive")
             menu("ফিল্টার");shows("ইনভয়েস ফিল্টার");click("আংশিক পরিশোধিত");capture("118-01-filter")
             ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);shows("INV-QA-045")
@@ -209,14 +208,14 @@ class CommercialStatementFlowDeviceTest{
         val missing=Intent(ctx,NativeMainActivity::class.java).setAction(Intent.ACTION_VIEW)
             .setData(Uri.parse("https://zylod.com/?page=order-invoice-download&orderId=qa-no-such-statement"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ActivityScenario.launch<NativeMainActivity>(missing).use{
+        withRegisteredFinanceLink(missing){
             shows("ডাউনলোড ব্যর্থ");shows("অর্ডারটি পাওয়া যায়নি।");capture("070-02-failure")
             assertTrue(nodes("বিবরণীর কপি সংরক্ষণ").isEmpty())
         }
     }
     @Test fun wholesaleBuyerSeesAndRechecksOwnPurchases(){
         signInFixture("statement-supplier@example.invalid")
-        ActivityScenario.launch<NativeMainActivity>(pageIntent("invoice-management")).use{
+        withRegisteredFinanceLink(pageIntent("invoice-management")){
             shows("INV-QA-046");shows("INV-BUY-OTHER");assertTrue(nodes("INV-QA-045").isEmpty())
             refuseNextFixtureRead("archive")
             menu("চালান নতুন করে পড়ুন");scrollTo("আগে পড়া চালান দেখানো হচ্ছে।")
@@ -230,7 +229,7 @@ class CommercialStatementFlowDeviceTest{
     }
     @Test fun sameWholesalerSeesOnlyOwnSellerShipment(){
         signInFixture("statement-supplier@example.invalid")
-        ActivityScenario.launch<NativeMainActivity>(pageIntent("seller-tax-invoices")).use{
+        withRegisteredFinanceLink(pageIntent("seller-tax-invoices")){
             shows("INV-QA-045-SUP");click("ইনভয়েস দেখুন");shows("বিস্তারিত দেখতে একটি চালান বেছে নিন।")
             click("INV-QA-046-SUP");click("ইনভয়েস দেখুন")
             shows("৳১২.২৫");scrollTo("অর্ডার রসিদ");click("অর্ডার রসিদ")

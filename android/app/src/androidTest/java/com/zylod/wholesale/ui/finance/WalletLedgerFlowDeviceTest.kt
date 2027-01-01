@@ -9,7 +9,6 @@ import android.view.InputDevice
 import android.net.Uri
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zylod.wholesale.BuildConfig
@@ -144,7 +143,7 @@ class WalletLedgerFlowDeviceTest{
     }
     @Test fun actualPostingSelectedThroughFiltersAndReviewedWithoutFiling(){
         signInFixture("wallet-ledger@example.invalid")
-        ActivityScenario.launch<NativeMainActivity>(pageIntent("transaction-history")).use{
+        withRegisteredFinanceLink(pageIntent("transaction-history")){
             shows("সকল জমা ও খরচ");shows("রিফান্ড");capture("105-home")
             click("লেনদেন বিস্তারিত");shows("লেনদেনের তালিকা");shows("qa-zero");capture("105-02-list")
             click("ফিরে যান");click("সাম্প্রতিক");shows("লেনদেন নেই");capture("105-03-empty")
@@ -162,7 +161,7 @@ class WalletLedgerFlowDeviceTest{
     }
     @Test fun readsOnlyTheCorroboratedMaskedPayout(){
         signInFixture("wallet-ledger@example.invalid")
-        ActivityScenario.launch<NativeMainActivity>(pageIntent("transaction-detail&id=qa-linked-payout")).use{
+        withRegisteredFinanceLink(pageIntent("transaction-detail&id=qa-linked-payout")){
             shows("qa-linked-payout");shows("−৳১০.০০");scrollTo("•••• 6789")
             shows("অপারেটরের নথিতে বাহ্যিক নিষ্পত্তি নিশ্চিত।");assertTrue(nodes("০১২৩-৪৫৬৭-৮৯").isEmpty());capture("106-linked-payout")
         }
@@ -170,7 +169,7 @@ class WalletLedgerFlowDeviceTest{
 
     @Test fun chosenWalletEntryOpensActualOrderPaymentRegisterAndBack(){
         signInFixture("wallet-ledger@example.invalid")
-        ActivityScenario.launch<NativeMainActivity>(pageIntent("transaction-detail&id=qa-b-SAME1234")).use{
+        withRegisteredFinanceLink(pageIntent("transaction-detail&id=qa-b-SAME1234")){
             shows("qa-b-SAME1234");click("পেমেন্ট ইতিহাস");shows("অর্ডারের পেমেন্ট রেকর্ড");shows("BOOK-ORDER-12");capture("112-history")
             scrollTo("আরও পেমেন্ট দেখুন");click("আরও পেমেন্ট দেখুন")
             scrollTo("আরও পেমেন্ট দেখুন");click("আরও পেমেন্ট দেখুন");scrollTo("REGISTER-001");shows("REGISTER-001")
