@@ -60,3 +60,6 @@ internal interface PublicStoreApi{
  @GET("api/supplier/storefront") suspend fun ownerPointer():Response<OwnerReply<StorePointer>>
  @GET("api/supplier/storefront") suspend fun selected(@Query("supplierId")id:String):Response<OwnerReply<PublicStore>>
 }
+
+/** Present featured products first without leaving a half-empty row or showing one listing twice. */
+internal fun storeDisplayProducts(shop:PublicStore):List<StoreListing> = ((if(shop.featuredReadable)shop.featuredProducts else emptyList())+shop.products).filter{it.owned(shop.id)}.distinctBy{it.id}

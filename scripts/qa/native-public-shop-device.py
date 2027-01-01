@@ -20,7 +20,7 @@ def main():
   h.adb("shell","wm","size",str(d.W)+"x"+str(d.H));h.adb("shell","wm","density",str(d.D));h.adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk");h.adb("shell","am","start","-W","-n",h.ACTIVITY);d.consume_welcome();h.by_id("zylod-home")
   route("seller-storefront",supplierId="woven-store");d.revealtext("Synthetic Woven Shop");d.revealid("catalog-image-cotton");capture("132-store","shop-identity")
   tap("shop-story");d.revealtext("Public woven story");capture("132-01-story","shop-story-page");tap("auth-primary-action")
-  route("store-featured-products",supplierId="woven-store");d.revealtext("৭৪.৫৫");capture("132-02-products","shop-goods-page");tap("shop-filter");d.revealtext("Synthetic Woven Shop");d.revealtext("QA cotton")
+  route("store-featured-products",supplierId="woven-store");d.revealtext("৭৪.৫৫");d.revealid("shop-product-cotton");capture("132-02-products","shop-goods-page");tap("shop-filter");d.revealtext("Synthetic Woven Shop");d.revealtext("QA cotton")
   route("supplier-storefront",supplierId="collision-account");d.revealtext("Different Supplier");d.revealid("shop-empty")
   route("seller-storefront",supplierId="withdrawn-store");d.revealid("shop-gate")
   route("seller-storefront",supplierId="woven-store",view="contact");d.revealtext("Synthetic Woven Shop");capture("132-03-contact","shop-contact-page");tap("shop-reviews");d.revealtext("Synthetic store review");capture("132-03-reviews","shop-reviews-page")

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +28,11 @@ import com.zylod.wholesale.ui.theme.*
 import com.zylod.wholesale.ui.wishlist.*
 
 @Composable private fun ShopRows(content:@Composable ColumnScope.()->Unit){OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp),content=content)}}
+@Composable private fun ShopFactLink(label:String,action:String,tag:String,go:()->Unit){
+ Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag(tag).clickable(onClick=go),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   Text(label,Modifier.weight(1.2f),style=MaterialTheme.typography.bodySmall);Text(action,Modifier.weight(.8f),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.SemiBold,textAlign=androidx.compose.ui.text.style.TextAlign.End)
+ }
+}
 @Composable private fun ShopGrid(rows:List<StoreListing>,shop:PublicStore,l:ZylodLanguage,open:(String,String)->Unit){
  BoxWithConstraints(Modifier.fillMaxWidth().testTag("shop-product-grid")){
     val n=when{maxWidth<270.dp||LocalDensity.current.fontScale>=1.6f->1;maxWidth>=670.dp->3;else->2}
@@ -61,21 +67,21 @@ import com.zylod.wholesale.ui.wishlist.*
          Column{Text(p.companyName,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(t("প্রকাশ্য পাইকারি দোকান","Public wholesale store"),style=MaterialTheme.typography.bodySmall)}
        }}
        ShopRows{ProfileFact(t("প্রকাশ্য গুদামের জেলা","Public warehouse districts"),p.warehouses.mapNotNull{it.district?.trim()?.takeIf(String::isNotBlank)}.distinct().joinToString(" · ").ifBlank{unknown})
-          ProfileFact(t("পণ্য","Products"),l.digits(p.counts.products.toString()));AccountRow(t("সরবরাহকারীর তথ্য","About the supplier"),null,"Info","shop-story"){mode="story"}
-          AccountRow(t("যোগাযোগ","Contact"),null,"Message","shop-contact-open"){mode="contact"}}
+          ProfileFact(t("পণ্য","Products"),l.digits(p.counts.products.toString()));ShopFactLink(t("সরবরাহকারীর তথ্য","About the supplier"),t("দেখুন","View"),"shop-story"){mode="story"}
+          ShopFactLink(t("যোগাযোগ","Contact"),t("দেখুন","View"),"shop-contact-open"){mode="contact"}}
        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(t("দোকানের পণ্য","Store products"),Modifier.weight(1f),fontWeight=FontWeight.Bold);TextButton({mode="products"},modifier=Modifier.testTag("shop-all")){Text(t("সব দেখুন","See all"))}}
        if(p.products.isEmpty())Text(t("কোনো প্রকাশিত পণ্য নেই।","No published products."),Modifier.testTag("shop-empty"))else ShopGrid(p.products.take(2),p,l,open)
     }
     mode=="story"->{Text(t("দোকানের পরিচিতি","About this shop"),Modifier.testTag("shop-story-page"),style=MaterialTheme.typography.titleLarge)
        ShopRows{ProfileFact(t("দোকান","Shop"),p.companyName);ProfileFact(t("বিবরণ","Story"),p.bio()?:unknown)
          ProfileFact(t("বাজারের যাচাই","Marketplace review"),if(p.verificationStatus=="approved")t("বাজারে অনুমোদিত","Marketplace approved")else t("বর্তমান অনুমোদনের প্রমাণ নেই","No current approval recorded"))
-         AccountRow(t("পণ্য","Products"),null,"Inventory","shop-story-products"){mode="products"}}}
+         ShopFactLink(t("পণ্য","Products"),t("দেখুন","View"),"shop-story-products"){mode="products"}}}
     mode=="products"->{Text(t("দোকানের পণ্য","Store products"),Modifier.testTag("shop-goods-page"),style=MaterialTheme.typography.titleLarge)
-       ShopRows{ProfileFact(t("পণ্য","Goods"),t("সরবরাহকারীর প্রকাশিত পণ্য","Published supplier listings"));AccountRow(t("ক্যাটাগরি ও ফিল্টার","Categories and filters"),null,"Search","shop-filter"){catalog()}
+       ShopRows{ProfileFact(t("পণ্য","Goods"),t("সরবরাহকারীর প্রকাশিত পণ্য","Published supplier listings"));ShopFactLink(t("ক্যাটাগরি ও ফিল্টার","Categories and filters"),t("নির্বাচন","Choose"),"shop-filter"){catalog()}
           ProfileFact(t("সংরক্ষণ","Save"),t("নির্দিষ্ট পণ্য খুলে পছন্দের তালিকায় রাখুন।","Open the exact product to save it."))}
-       if(p.featuredReadable&&p.featuredProducts.isNotEmpty()){Text(t("দোকানের বাছাই","Featured by the shop"),fontWeight=FontWeight.Bold);ShopGrid(p.featuredProducts,p,l,open)}
+       val grid=storeDisplayProducts(p)
        Text(t("প্রকাশিত পণ্য","Published listings")+" · "+l.digits(p.counts.products.toString()),fontWeight=FontWeight.Bold)
-       if(p.products.isEmpty())Text(t("কোনো প্রকাশিত পণ্য নেই।","No published products."),Modifier.testTag("shop-empty"))else ShopGrid(p.products,p,l,open)
+       if(grid.isEmpty())Text(t("কোনো প্রকাশিত পণ্য নেই।","No published products."),Modifier.testTag("shop-empty"))else ShopGrid(grid,p,l,open)
        if(p.products.size<p.counts.products)TextButton({catalog()},modifier=Modifier.testTag("shop-complete-catalog")){Text(t("সম্পূর্ণ পণ্য তালিকা","Full catalog"))}}
     mode=="contact"->{Text(t("দোকানের যোগাযোগ","Contact the shop"),Modifier.testTag("shop-contact-page"),style=MaterialTheme.typography.titleLarge)
        ShopRows{ProfileFact(t("বিক্রেতা","Seller"),p.companyName);AccountRow(t("ব্যক্তিগত প্রশ্ন","Private inquiry"),t("শুধু ক্রেতা ও এই দোকান","Buyer and this shop"),"Message","shop-question"){mode="inquiry"}
