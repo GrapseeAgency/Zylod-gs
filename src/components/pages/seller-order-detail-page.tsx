@@ -1,5 +1,6 @@
 'use client'
 import {SupplierRescheduleNotes} from '@/components/shared/supplier-reschedule-notes'
+import {ReviewedSellerShipmentAction} from '@/components/shared/reviewed-seller-shipment-action'
 import {SellerPickingLabel} from '@/components/shared/seller-picking-label'
 import type {OrderPickingIdentity} from '@/lib/order-picking-identity'
 import { recordedPurchaseBasisLabel, type RecordedPurchaseBasis } from '@/lib/recorded-purchase-basis'
@@ -29,9 +30,6 @@ type SellerOrder = {
 const bdt=formatSettlementBdt
 const formatDate=(s?:string)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString():'Date unavailable'
 const next:Record<string,{status:string;label:string}>={
-  pending:{status:'confirmed',label:'Confirm this shipment'},
-  confirmed:{status:'packed',label:'Record goods packed'},
-  packed:{status:'shipped',label:'Record actual shipment handoff'},
   shipped:{status:'delivered',label:'Record actual delivery'},
 }
 export function SellerOrderDetailPage() {
@@ -40,6 +38,7 @@ export function SellerOrderDetailPage() {
   const token=useAuthStore(s=>s.token)
   const orderId=pageParams?.orderId,selectedShipment=pageParams?.subOrderId
   const [order,setOrder]=useState<SellerOrder|null>(null)
+  const freshStatus=useCallback((id:string,status:string)=>setOrder(o=>!o||!o.subOrders.some(s=>s.id===id&&s.status!==status)?o:{...o,subOrders:o.subOrders.map(s=>s.id===id?{...s,status}:s)}),[])
   const [loading,setLoading]=useState(true)
   const [error,setError]=useState('')
   const [busy,setBusy]=useState<string|null>(null)
@@ -135,6 +134,9 @@ export function SellerOrderDetailPage() {
             <Button type="button" variant="outline" className="min-h-11 whitespace-normal h-auto" onClick={()=>navigate('seller-create-ticket',{shipmentId:shipment.id})}>{t('Open shipment support ticket')}</Button>
             <Button type="button" variant="outline" className="min-h-11 whitespace-normal h-auto" onClick={()=>navigate('seller-support',{relatedShipmentId:shipment.id})}>{t('Shipment support history')}</Button>
           </div>
+          {(!selectedShipment||selectedShipment===shipment.id)&&<ReviewedSellerShipmentAction orderId={order.id} shipmentId={shipment.id} mode="milestone" onCurrent={freshStatus}/>}
+          <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" className="min-h-11 whitespace-normal" onClick={()=>navigate('seller-order-disputes',{orderId:order.id,subOrderId:shipment.id})}>{language==='bn'?'চালানের বিরোধ ও প্রমাণ':'Shipment cases and evidence'}</Button>
+          {['pending','confirmed'].includes(shipment.status)&&<Button type="button" variant="outline" className="min-h-11 whitespace-normal" onClick={()=>navigate('seller-order-cancellation',{orderId:order.id,subOrderId:shipment.id})}>{language==='bn'?'বাতিল পর্যালোচনা':'Review cancellation'}</Button>}</div>
           {next[shipment.status]&&<div className="space-y-2 pt-2 border-t">
             {shipment.status==='packed'&&<label className="block text-xs font-medium">Actual tracking or handoff reference<input value={tracking[shipment.id]??''} onChange={e=>setTracking(t=>({...t,[shipment.id]:e.target.value}))} maxLength={120} className="w-full min-h-11 border rounded-lg mt-1 px-3 bg-transparent text-sm" placeholder="Enter the real dispatch reference"/></label>}
             <button type="button" disabled={busy!==null||(shipment.status==='packed'&&!(tracking[shipment.id]??'').trim())} onClick={()=>void advance(shipment)} className="min-h-11 w-full sm:w-auto bg-primary text-white px-4 rounded-lg text-sm font-medium disabled:opacity-50">{busy===shipment.id?'Recording…':next[shipment.status].label}</button>

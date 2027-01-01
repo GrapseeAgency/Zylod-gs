@@ -1,10 +1,11 @@
 'use client'
 
 import { useNavigationStore } from '@/store/navigation-store'
+import {ReviewedSellerShipmentAction} from '@/components/shared/reviewed-seller-shipment-action'
 import { useAuthStore } from '@/store/auth-store'
 import { AccountGate } from '@/components/shared/account-gate'
 import { Button } from '@/components/ui/button'
-import { ArrowLeft, AlertTriangle } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { useWebLocale } from '@/lib/web-locale'
 
 /** Seller cancellation policy is not exposed by the fulfillment mutation.
@@ -19,16 +20,9 @@ export function SellerOrderCancellationPage(){
       <Button variant="ghost" size="icon" className="size-11" aria-label={t('Back')} onClick={goBack}><ArrowLeft size={20}/></Button><h1 className="font-semibold text-lg">{t('Cancellation review')}</h1>
     </header>
     <main className="max-w-xl mx-auto p-4 space-y-4">
-      <section className="rounded-xl border bg-card p-5 space-y-3">
-        <AlertTriangle className="text-primary" size={26}/>
-        <h2 className="font-semibold">{t('Seller cancellation is not available here')}</h2>
-        <p className="text-sm text-muted-foreground leading-relaxed">{t('This page cannot cancel a shipment or issue a refund. Review the actual order and contact Zylod support for the supported cancellation review. Keep existing fulfillment and payment obligations unchanged until a decision is recorded.')}</p>
-        {orderId&&<p className="text-xs text-muted-foreground break-all">Order reference: {orderId}{subOrderId?` · Shipment reference: ${subOrderId}`:''}</p>}
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Button className="min-h-11" onClick={()=>navigate('help-center')}>{t('Get support')}</Button>
-          {orderId&&<Button variant="outline" className="min-h-11" onClick={()=>navigate('seller-order-detail',{orderId,...(subOrderId?{subOrderId}:{})})}>{t('View order')}</Button>}
-        </div>
-      </section>
+      <ReviewedSellerShipmentAction mode="cancel" orderId={orderId??''} shipmentId={subOrderId??''}/>
+      {orderId&&<Button variant="outline" className="min-h-11" onClick={()=>navigate('seller-order-detail',{orderId,...(subOrderId?{subOrderId}:{})})}>{t('View order')}</Button>}
+
     </main>
   </div>
 }

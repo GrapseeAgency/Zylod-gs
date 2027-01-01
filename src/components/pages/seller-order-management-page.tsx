@@ -398,28 +398,6 @@ export function SellerOrderManagementPage() {
 
   const filtered = ordersOwner===orderOwner?orders:[];
 
-  const acceptOrder = async (parentOrderId: string, subOrderId:string) => {
-    try {
-      // t229: PATCH /api/supplier/orders/[id] resolves the PARENT order id.
-      // This used to receive the subOrder id and 404 — Accept never worked.
-      const res = await fetch(`/api/supplier/orders/${parentOrderId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ status: 'confirmed', subOrderId }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(body.error || `Could not confirm order (HTTP ${res.status})`);
-        return;
-      }
-      toast.success('Shipment confirmed');
-      void fetchOrders(activeTabRef.current);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Network error');
-    }
-  };
-
   const exportCsv = () => {
     if (filtered.length === 0) {
       toast.error('No orders in this view to export');
@@ -840,9 +818,9 @@ export function SellerOrderManagementPage() {
                       </button>
                       <button
                         className="min-h-11 py-2 px-4 bg-primary text-white text-sm font-medium rounded-lg"
-                        onClick={() => void acceptOrder(order.orderId,order.id)}
+                        onClick={() => navigate('seller-order-fulfillment', {orderId:order.orderId,subOrderId:order.id})}
                       >
-                        {t("Accept shipment")}
+                        {t("Review shipment")}
                       </button>
                     </>
                   )}
