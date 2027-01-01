@@ -59,7 +59,7 @@ private fun actionName(a:String,l:ZylodLanguage)=when(a){
     enabled=stage!="pick"||s.chosen.isNotEmpty()){
    if(inline)Text(if(s.issue=="fields")t("নাম ও বিবরণের সীমা বা নির্বাচিত পণ্য যাচাই করুন।","Check the text limits and selected products.")else t("মূল রসিদের চাবি নিরাপদে রাখা যায়নি। কোনো নতুন কাজ পাঠানো হয়নি।","The receipt key could not be saved. No new change was sent."))
    when{
-     frozen!=null->{Text(if(receipt!=null)t("সংগ্রহের মূল রসিদ","Original collection receipt")else t("পূর্বের সিদ্ধান্ত যাচাই","Check the previous decision"),Modifier.testTag("folder-original"),style=MaterialTheme.typography.titleLarge)
+     frozen!=null->{Text(if(receipt!=null)t("সংগ্রহের মূল রসিদ","Original collection receipt")else t("পূর্বের সিদ্ধান্ত যাচাই","Check the previous decision"),Modifier.testTag(if(receipt!=null)"folder-original"else if(s.absent)"folder-original-absent"else "folder-original-unresolved"),style=MaterialTheme.typography.titleLarge)
        if(receipt!=null){ProfileFact(t("কাজ","Action"),actionName(receipt.action,l));ProfileFact(t("সংগ্রহ","Collection"),receipt.collectionId)
           ProfileFact(t("তখন বদলানো সদস্য","Memberships changed then"),l.digits(receipt.affectedMembers.toString()));ProfileFact(t("তখনকার সদস্য","Members at the time"),l.digits(receipt.recordCountAfter.toString()))
           Text(t("এটি তখনকার রসিদ, নতুন সিদ্ধান্ত নয়। লিংক বা অর্ডার তৈরি হয়নি।","This is the historical receipt, not a new change. No link or order was created."))}

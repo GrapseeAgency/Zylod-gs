@@ -73,7 +73,11 @@ def consume_welcome():
             return
         if "zylod-home" in tags or "discovery-explore" in tags:return
         time.sleep(1)
-    raise AssertionError("No real welcome or home")
+    # Never emit screen text, typed credentials, launch URLs or raw screenshots.
+    packages=sorted({n.get("package","") for n in locals().get("nodes",[]) if re.fullmatch(r"[a-zA-Z0-9_.]{1,90}",n.get("package",""))})
+    allowed={"design-008-welcome","welcome-guest","welcome-guest-confirm","zylod-home","server-config","login-identity","auth-primary-action","android:id/aerr_close","android:id/aerr_wait"}
+    seen=sorted({h.rid(n) for n in locals().get("nodes",[])} & allowed)
+    raise AssertionError("No real welcome or home; packages="+repr(packages)+"; known state IDs="+repr(seen)+"; app process present="+str(bool(subprocess.run(["adb","shell","pidof",PKG],capture_output=True,timeout=6).stdout.strip())))
 def main():
     assert os.environ.get("ZYLOD_QA_DISPOSABLE_DB")=="1"
     assert h.adb("shell","getprop","ro.kernel.qemu").strip()==b"1"

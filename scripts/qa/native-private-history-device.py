@@ -37,7 +37,9 @@ def main():
   assert count("searchHistory")==24 and c.execute("select count(*) from searchHistory where id in ('voice-exact','other-query')").fetchone()==(2,)
   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");route("recently-searched");d.revealid("history-original");tap("auth-primary-action")
   route("recently-searched",{"review":"all"});d.revealtext("বর্তমান তালিকায় না দেখা");capture("125-02-all-review","history-clear-review")
-  tap("auth-primary-action");d.revealid("history-original");assert count("searchHistory")==1 and count("browsingHistory")==4 and money()==[0]*4
+  tap("auth-primary-action");d.revealid("history-original");assert c.execute("select id,userId from searchHistory").fetchall()==[("other-query","hist-other")] and count("browsingHistory")==4 and money()==[0]*4
+  h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");route("recently-searched");d.revealid("history-original");tap("auth-primary-action");route("recently-searched",{"itemId":"typed-exact"});d.revealid("history-problem")
+  assert c.execute("select id,userId from searchHistory").fetchall()==[("other-query","hist-other")] and c.execute("select count(*) from browsingHistory where buyerId='hist-other'").fetchone()==(1,)
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,ownerSearchesRemaining=0,otherSearchesRemaining=1,viewRowsUnchanged=4,commercialWrites=0)))
 if __name__=="__main__":
  try:main()

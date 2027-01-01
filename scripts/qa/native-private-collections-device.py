@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private account and guest foldories, reviewed removal, no public searches or orders."""
+"""Private account collections and guest gates, reviewed removal, no public searches or orders."""
 from urllib.parse import urlencode
 import hashlib,importlib.util,json,os,pathlib,secrets,sqlite3,struct,subprocess
 p=pathlib.Path(__file__);sp=importlib.util.spec_from_file_location("saved_helper",p.with_name("native-review-filing-device.py"));r=importlib.util.module_from_spec(sp);sp.loader.exec_module(r);d,h=r.d,r.h
@@ -31,6 +31,10 @@ def main():
    folder=verify.execute("select id from collections where userId='fold-buyer' and name='NativeCotton'").fetchone()[0]; exact=verify.execute("select id from collectionItems where collectionId=? and productId='weave'",(folder,)).fetchone()[0]
   route("collection-detail",{"collectionId":folder,"memberId":exact});d.revealtext("SKU-weave");capture("126-member","folder-exact-member")
   tap("folder-remove-member");d.revealid("folder-review");tap("auth-primary-action");d.revealid("folder-original");assert count("collectionItems")==1;tap("auth-primary-action");tap("folder-edit");d.revealid("folder-form");capture("126-02-edit","folder-form")
-  route("collection-detail",{"collectionId":folder});tap("folder-delete");d.revealtext("অর্ডার সরবে না");capture("126-delete-review","folder-review");tap("auth-primary-action");d.revealid("folder-original");assert count("collections")==24 and count("collectionItems")==0 and count("wishlists")==3 and money()==[0]*4
+  route("collection-detail",{"collectionId":folder});tap("folder-delete");d.revealtext("অর্ডার সরবে না");capture("126-delete-review","folder-review");tap("auth-primary-action");d.revealid("folder-original");result=(count("collections"),count("collectionItems"),count("wishlists"),money());assert result==(24,0,3,[0]*4),("post-delete fixture counts",result)
+  actual=[json.loads(row[0]) for row in c.execute("select metadata from auditLogs where actorId='fold-buyer' and action='private_collection_change_filed' and entityId=?",(folder,))]
+  assert sorted((x['action'],x['affectedMembers'],x['recordCountAfter']) for x in actual)==[('add',2,2),('create',0,0),('delete',1,0),('remove',1,1)]
+  h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");route("collections");d.revealid("folder-original");d.revealtext("সংগ্রহটি মুছুন");tap("auth-primary-action");d.revealid("folder-list")
+  route("collection-detail",{"collectionId":folder});d.revealid("folder-gate");assert count("collectionItems")==0 and count("collections")==24 and c.execute("select count(*) from collections where id='other-folder' and userId='fold-other'").fetchone()==(1,)
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,created=1,added=2,removed=1,deleted=1,publicLinks=0,commercialWrites=0)))
 if __name__=="__main__":main()

@@ -28,8 +28,11 @@ def main():
   d.route("favorites");d.revealtext("২৩");capture("122-03","saved-shelf-products")
   tap("shelf-tab-suppliers");d.revealtext("QA Woven Store");capture("122-01","saved-shelf-suppliers");tap("shelf-tab-categories");d.revealtext("QA Woven fabric");capture("122-02","saved-shelf-categories")
   tap("saved-shelf-row-0");tap("category-choice-open");capture("122-02-review","category-choice-review");assert c.execute("select notifyOnNew from followedCategories where id='follow-woven'").fetchone()==(0,)
+  before_notices=count("notifications");before_rev=c.execute("select count(*) from auditLogs where action='saved_category_notice_preference' and actorId='shelf-buyer' and entityId='follow-woven'").fetchone()[0];assert before_rev==0 and d.revealid("auth-primary-action").get("enabled")=="true"
   tap("auth-primary-action");capture("122-02-original","category-choice-original");assert c.execute("select notifyOnNew from followedCategories where id='follow-woven'").fetchone()==(1,)
   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("favorite-categories");d.revealid("category-choice-original");assert c.execute("select count(*) from auditLogs where action='saved_category_notice_preference'").fetchone()==(1,)
+  original=c.execute("select metadata from auditLogs where action='saved_category_notice_preference' and actorId='shelf-buyer' and entityId='follow-woven'").fetchone();assert original is not None
+  meta=json.loads(original[0]);assert (meta["expectedEnabled"],meta["value"],meta["revision"],meta["newRevision"],meta["notificationSent"],meta["providerEnrolled"])==(False,True,0,1,False,False) and count("notifications")==before_notices
   d.route("save-for-later");d.revealtext("১১১.৮৩");capture("123","saved-shelf-later");tap("saved-shelf-row-0");d.revealtext("OPT-INK");capture("123-01","saved-detail-later")
   tap("saved-move-review");d.revealid("saved-reviewed-total");capture("123-02","saved-reviewed-total");assert count("savedForLater")==1 and money()==[0]*4
   tap("saved-confirm-move");d.revealid("saved-move-receipt");capture("123-02-moved","saved-move-receipt")
