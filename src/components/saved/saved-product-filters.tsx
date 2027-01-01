@@ -1,0 +1,15 @@
+'use client'
+import {useCallback,useEffect,useRef,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {useWebLocale} from '@/lib/web-locale'
+type Facet={categoryId:string;name:string;savedCount:number}
+export function SavedProductFilters({owner,token,query,category,onApply}:{owner:string;token:string|null;query:string;category:string|null;onApply:(q:string,id:string|null)=>void}){
+ const bn=useWebLocale().language==='bn',t=(en:string,b:string)=>bn?b:en,[draft,D]=useState(query),[opts,S]=useState<Facet[]>([]),[next,N]=useState<string|null>(null),[busy,B]=useState(false),[err,E]=useState(false),a=useRef<AbortController|null>(null)
+ const load=useCallback(async(after:string|null)=>{a.current?.abort();const c=new AbortController();a.current=c;B(true);E(false);if(!after){S([]);N(null)}
+  try{const p=new URLSearchParams({view:'category_facets',kind:'products',limit:'15',...(query?{q:query}:{}),...(after?{after}:{})}),r=await fetch('/api/buyer/saved-register?'+p,{credentials:'include',cache:'no-store',signal:c.signal,headers:token?{Authorization:'Bearer '+token}:{}}),j=await r.json();if(c.signal.aborted)return;if(!r.ok||j.data?.ownerId!==owner||j.data?.query!==query||!Array.isArray(j.data?.rows))throw Error();S(xs=>after?[...xs,...j.data.rows.filter((v:Facet)=>!xs.some(x=>x.categoryId===v.categoryId))]:j.data.rows);N(j.data.next)}
+  catch{if(!c.signal.aborted)E(true)}finally{if(!c.signal.aborted)B(false)}},[query,owner,token])
+ useEffect(()=>{void load(null);return()=>a.current?.abort()},[load])
+ return <section className="space-y-3 rounded-xl border p-3" data-saved-filter><form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();onApply(draft.trim(),null)}}><label className="min-w-0 flex-1 text-sm font-medium">{t('Search saved names or SKUs','সংরক্ষিত নাম বা SKU খুঁজুন')}<input type="search" maxLength={100} value={draft} data-saved-query onChange={e=>D(e.target.value)} className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-3"/></label><Button data-saved-submit type="submit">{t('Search','খুঁজুন')}</Button></form>
+ <label className="block text-sm font-medium">{t('Category in your saved products','সংরক্ষিত পণ্যের ক্যাটাগরি')}<select data-saved-category value={category??''} onChange={e=>onApply(query,e.target.value||null)} className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-2"><option value="">{t('All saved categories','সব সংরক্ষিত ক্যাটাগরি')}</option>{opts.map(x=><option value={x.categoryId} key={x.categoryId}>{x.name} · {x.savedCount.toLocaleString(bn?'bn-BD':'en-BD')}</option>)}</select></label>{(next||err)&&<Button data-saved-facets-more variant="outline" disabled={busy} onClick={()=>load(next)}>{err?t('Retry category lookup','আবার ক্যাটাগরি দেখুন'):t('More saved categories','আরও সংরক্ষিত ক্যাটাগরি')}</Button>}
+ {(query||category)&&<Button data-saved-reset variant="ghost" onClick={()=>{D('');onApply('',null)}}>{t('Clear filters','ফিল্টার সরান')}</Button>}</section>
+}

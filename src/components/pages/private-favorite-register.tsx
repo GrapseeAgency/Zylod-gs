@@ -4,6 +4,7 @@ import {useNavigationStore} from '@/store/navigation-store'
 import {useAuthStore} from '@/store/auth-store'
 import {useWebLocale} from '@/lib/web-locale'
 import {Button} from '@/components/ui/button'
+import {SavedProductFilters} from '@/components/saved/saved-product-filters'
 import {CategoryNoticeChoice} from '@/components/saved/category-notice-choice'
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog'
 
@@ -19,17 +20,18 @@ function Shelf({owner,token,kind}:{owner:string|null;token:string|null;kind:Kind
  const nf=(v:number)=>v.toLocaleString(bn?'bn-BD':'en-BD',{maximumFractionDigits:2}),money=(v:number)=>'৳'+v.toLocaleString(bn?'bn-BD':'en-BD',{minimumFractionDigits:2,maximumFractionDigits:2})
  const [rows,setRows]=useState<Row[]>([]),[next,setNext]=useState<string|null>(null),[total,setTotal]=useState<number|null>(null),[state,setState]=useState('loading')
  const [detail,setDetail]=useState<Row|null>(null),[item,select]=useState<string|null>(null),[busy,setBusy]=useState(false),[failed,setFailed]=useState(''),[key,setKey]=useState(''),[receipt,setReceipt]=useState(false),[listSort,sort]=useState('recent'),[compare,choose]=useState<string[]>([])
+ const [query,Q]=useState(''),[category,C]=useState<string|null>(null)
  const ctl=useRef<AbortController|null>(null),detailCtl=useRef<AbortController|null>(null),alive=useRef(true),lock=useRef(false)
  const headers=useCallback(()=>token?{Authorization:'Bearer '+token}:{} as Record<string,string>,[token]),base='/api/buyer/saved-register'
  const load=useCallback(async(after:string|null)=>{
   if(!owner)return
   ctl.current?.abort();const c=new AbortController();ctl.current=c;setState('loading')
-  try{const q=new URLSearchParams({kind,limit:'20',...(after?{after}:{})}),r=await fetch(base+'?'+q,{credentials:'include',cache:'no-store',signal:c.signal,headers:headers()}),j=await r.json()
+  try{const q=new URLSearchParams({kind,limit:'20',...(query?{q:query}:{}),...(category?{categoryId:category}:{}),...(after?{after}:{})}),r=await fetch(base+'?'+q,{credentials:'include',cache:'no-store',signal:c.signal,headers:headers()}),j=await r.json()
    if(c.signal.aborted)return;if(r.status===401||r.status===403){setRows([]);setState('signin');return}
    if(!r.ok||j.data?.ownerId!==owner||j.data?.kind!==kind||!Array.isArray(j.data.rows))throw Error()
    const add=j.data.rows as Row[];setRows(old=>after?[...old,...add.filter(n=>!old.some(o=>o.id===n.id))]:add);setTotal(j.data.totalMatching);setNext(j.data.next);setState('ready')
   }catch{if(!c.signal.aborted)setState('error')}
- },[kind,owner,headers])
+ },[kind,owner,headers,query,category])
  useEffect(()=>{alive.current=true;void load(null);return()=>{alive.current=false;ctl.current?.abort();detailCtl.current?.abort()}},[load])
  const pending='zylod:pending-shelf-removal:'+JSON.stringify([owner,kind])
  useEffect(()=>{try{const old=JSON.parse(sessionStorage.getItem(pending)||'null');if(typeof old?.id==='string'&&old.id.length>0&&old.id.length<=190&&typeof old?.key==='string'&&/^[A-Za-z0-9_-]{16,100}$/.test(old.key)){select(old.id);setKey(old.key);setFailed('unconfirmed')}}catch{/* No resumable selection. */}},[pending])
@@ -67,7 +69,8 @@ function Shelf({owner,token,kind}:{owner:string|null;token:string|null;kind:Kind
  <h1 className="text-2xl font-bold">{kind==='products'?t('Favorite products','প্রিয় পণ্য'):t('Followed categories','প্রিয় ক্যাটাগরি')}</h1>
  <nav className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>navigate('favorite-products')}>{t('Products','পণ্য')}</Button><Button variant="outline" onClick={()=>navigate('favorite-suppliers')}>{t('Suppliers','সরবরাহকারী')}</Button><Button variant="outline" onClick={()=>navigate('favorite-categories')}>{t('Categories','ক্যাটাগরি')}</Button></nav>
  {!owner||state==='signin'?<Button onClick={()=>navigate('login')}>{t('Sign in to see your own saves','আপনার তালিকা দেখতে সাইন ইন করুন')}</Button>:<>
- <p>{t('Only selections you saved. These are not purchases.','শুধু আপনার সংরক্ষিত পছন্দ। এগুলো কেনাকাটার রেকর্ড নয়।')}{total!==null&&' · '+nf(total)}</p>
+ {kind==='products'&&<SavedProductFilters owner={owner} token={token} query={query} category={category} onApply={(q,id)=>{if(q===query&&id===category)return;ctl.current?.abort();setRows([]);setTotal(null);setNext(null);choose([]);Q(q);C(id)}}/>}
+ <p data-filter-total={total??''}>{t('Only selections you saved. These are not purchases.','শুধু আপনার সংরক্ষিত পছন্দ। এগুলো কেনাকাটার রেকর্ড নয়।')}{total!==null&&' · '+nf(total)}</p>
  {kind==='products'&&<div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>sort(listSort==='recent'?'price':'recent')}>{listSort==='recent'?t('Sort loaded BDT quotes by price','লোড করা টাকার দর অনুযায়ী সাজান'):t('Newest first','সাম্প্রতিক আগে')}</Button><Button variant="outline" onClick={()=>navigate('bulk-add-to-cart')}>{t('Review quantities and options','পরিমাণ ও বিকল্প পর্যালোচনা')}</Button>{compare.length>=2&&<Button onClick={()=>navigate('compare',{productIds:compare.join(',')})}>{t('Compare selected','নির্বাচিত পণ্য তুলনা করুন')}</Button>}</div>}
  {sorted.map(r=><article key={r.id} data-favorite-row={r.id} className="rounded-xl border p-3"><h2 className="break-words font-semibold">{name(r)}</h2>{kind==='products'&&<p>{quote(r)}</p>}
  <div className="mt-2 flex flex-wrap gap-2"><Button variant="outline" disabled={!live(r)} onClick={()=>actions(r)}>{kind==='products'?t('Review product','পণ্য দেখুন'):t('Open category','ক্যাটাগরি খুলুন')}</Button><Button variant="outline" data-shelf-review onClick={()=>void open(r.id)} disabled={busy}>{t('Review saved record','সংরক্ষিত রেকর্ড দেখুন')}</Button>

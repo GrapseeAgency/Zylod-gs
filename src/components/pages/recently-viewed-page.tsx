@@ -85,14 +85,19 @@ function ViewedPage({owner,token}:{owner:string|null;token:string|null}){
   // honest package glyph instead of the browser's broken-image artifact.
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
 
+  const [period,setPeriod]=useState('all'),[failedRead,readError]=useState(false),[total,T]=useState<number|null>(null),readCtl=useRef<AbortController|null>(null),day=useRef<string|null>(null)
   const observerTarget = useRef<HTMLDivElement>(null);
 
   const fetchItems = useCallback(async (cursor?: string | null) => {
+    readCtl.current?.abort();const c=new AbortController();readCtl.current=c;readError(false)
+    if(!cursor){setLoading(true);setItems([]);setNextCursor(null);setHasMore(false);T(null);day.current=null}
     try {
       const url = new URL('/api/products/recently-viewed', window.location.origin);
-      if (cursor) url.searchParams.set('after', cursor);
+      url.searchParams.set('period',period)
+      if (cursor){url.searchParams.set('after',cursor);if(day.current)url.searchParams.set('anchorDay',day.current)}
 
-      const res = await fetch(url.toString(), { credentials: 'include',cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{} });
+      const res = await fetch(url.toString(), { credentials: 'include',cache:'no-store',signal:c.signal,headers:token?{Authorization:'Bearer '+token}:{} });
+      if(c.signal.aborted)return;
       if (res.status === 401) {
         setUnauth(true);
         return;
@@ -101,23 +106,24 @@ function ViewedPage({owner,token}:{owner:string|null;token:string|null}){
 
       const { data, meta } = await res.json();
 
-      if(!owner||meta?.ownerId!==owner)throw Error('Account changed');
+      if(c.signal.aborted)return;
+      if(!owner||meta?.ownerId!==owner||meta?.window?.period!==period)throw Error('Account changed');
       if (cursor) {
         setItems((prev) => [...prev, ...data]);
       } else {
         setItems(data);
       }
 
-      setNextCursor(meta.next);
+      day.current=meta.window.anchorDay;T(meta.totalMatching);setNextCursor(meta.next);
       setHasMore(meta.hasMore);
     } catch (error) {
+      if(c.signal.aborted)return;readError(true);
       console.error('Error fetching recently viewed:', error);
       toast({ title: 'Could not load history', description: 'Please try again in a moment.' });
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if(!c.signal.aborted){setLoading(false);setLoadingMore(false)}
     }
-  }, [toast,owner,token]);
+  }, [toast,owner,token,period]);
 
   // Resolve the actual displayed product identities, never the first 50 unrelated saves.
   useEffect(()=>{if(!owner||!items.length)return;const a=new AbortController()
@@ -126,7 +132,7 @@ function ViewedPage({owner,token}:{owner:string|null;token:string|null}){
     })();return()=>a.abort()
   },[items,owner,token])
   useEffect(() => {
-    fetchItems();
+    void fetchItems();return()=>readCtl.current?.abort()
   }, [fetchItems]);
 
   useEffect(() => {
@@ -237,13 +243,13 @@ function ViewedPage({owner,token}:{owner:string|null;token:string|null}){
 
     const dayMs = 24 * 60 * 60 * 1000;
     const dhakaOffset=6*60*60*1000;
-    const startOfToday=new Date(Math.floor((Date.now()+dhakaOffset)/dayMs)*dayMs-dhakaOffset);
+    const localDay=new Date(Math.floor((Date.now()+dhakaOffset)/dayMs)*dayMs),startOfToday=new Date(+localDay-dhakaOffset),weekStart=new Date(+startOfToday-localDay.getUTCDay()*dayMs);
     
     items.forEach((item) => {
       const d = new Date(item.viewedAt);
       if (d >= startOfToday) groups['Today'].push(item);
       else if (d >= new Date(startOfToday.getTime() - dayMs)) groups['Yesterday'].push(item);
-      else if (d >= new Date(startOfToday.getTime() - 7 * dayMs)) groups['This Week'].push(item);
+      else if (d >= weekStart) groups['This Week'].push(item);
       else groups['Older'].push(item);
     });
 
@@ -319,15 +325,15 @@ function ViewedPage({owner,token}:{owner:string|null;token:string|null}){
       </header>
 
       <div className="px-4 py-2 md:px-6">
-        <p className="text-sm text-gray-500 dark:text-gray-400 dark:text-gray-500">Products you&apos;ve checked out recently</p>
+        <label className="block max-w-md text-sm font-medium">{t('Dhaka calendar period','ঢাকার তারিখ অনুযায়ী')}<select data-viewed-period value={period} onChange={e=>setPeriod(e.target.value)} className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-2"><option value="all">{t('All retained views','সংরক্ষিত সব দেখা পণ্য')}</option><option value="today">{t('Today','আজ')}</option><option value="yesterday">{t('Yesterday','গতকাল')}</option><option value="this_week">{t('This week · from Sunday','এই সপ্তাহ · রবিবার থেকে')}</option></select></label>{total!==null&&<p data-viewed-total={total}>{total.toLocaleString(bn?'bn-BD':'en-BD')} {t('matching products','মিলেছে এমন পণ্য')}</p>}
       </div>
 
-      {items.length === 0 ? (
+      {failedRead?<section role="alert" className="space-y-2 p-4"><p>{t('Could not read this period. No records were cleared.','এই সময়ের রেকর্ড দেখা যায়নি। কোনো রেকর্ড সরানো হয়নি।')}</p><Button onClick={()=>fetchItems()}>{t('Retry','আবার চেষ্টা করুন')}</Button></section>:items.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center mt-10">
           <div className="w-16 h-16 bg-gray-100 dark:bg-gray-900 rounded-full flex items-center justify-center mb-4">
             <EyeOff className="w-8 h-8 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
           </div>
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">No recently viewed products</h2>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{t('No products viewed in this period','এই সময়ে দেখা কোনো পণ্য নেই')}</h2>
           <p className="text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-6">Your browsing history will appear here.</p>
           <Button
             className="bg-primary hover:bg-[#A30D25] text-white px-8"
