@@ -1,5 +1,5 @@
 import {applySpecs,orderedSpecs,specPlan} from '@/lib/structured-listing-specifications'
-import {ListingReviewIssue} from '@/lib/approved-listing-review'
+import {ListingReviewIssue,requireOwnReviewedMedia} from '@/lib/approved-listing-review'
 import {editOriginal,editReceiptId,editedBasis,validEditKey} from '@/lib/reviewed-seller-edit'
 import {applyTierEdit,planTierEdit,tierIds} from '@/lib/listing-tier-edit'
 import { listingVideoCountAllowed, PRODUCT_VIDEO_LIMIT_MESSAGE } from '@/lib/product-media-contract'
@@ -207,6 +207,7 @@ export async function PATCH(
         if (!listingVideoCountAllowed(payload.videos,current.videos)) {
           throw new SellerProductEditError(PRODUCT_VIDEO_LIMIT_MESSAGE,'PRODUCT_VIDEO_LIMIT')
         }
+        if(!strict)await requireOwnReviewedMedia(tx,owner,current.supplierId,payload)
         if(strict&&key){if(await editOriginal(owner,id,key,tx))throw new ListingReviewIssue(409,'READ_EDIT_ORIGINAL');const review=await editedBasis(tx,owner,current,payload,tierIds(body,payload.priceTiers.length));if(review.reviewRevision!==revision)throw new ListingReviewIssue(409,'EDIT_REVIEW_CHANGED')}
         const plan=await planSellerProductEdit(tx,current,payload)
         const tierPlan=planTierEdit(current.priceTiers,payload.priceTiers,tierIds(body,payload.priceTiers.length),payload.expectedUpdatedAt!==undefined)

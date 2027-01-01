@@ -25,6 +25,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Clock, RefreshCw, AlertTriangle, User, ChevronLeft, ChevronRight, Filter } from 'lucide-react';
 import { useNavigationStore } from '@/store/navigation-store';
+import {OwnedStockWorkspace} from './owned-stock-workspace'
 import { useAuthStore } from '@/store/auth-store';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -107,7 +108,12 @@ function summarizeMetadata(raw: string | null): string {
   }
 }
 
-export function InventoryAuditLogPage() {
+export function InventoryAuditLogPage(){
+ const isSeller=useAuthStore(s=>s.isAuthenticated&&s.user?.userType==='supplier')
+ const [legacy,change]=useState(false)
+ return isSeller&&!legacy?<OwnedStockWorkspace onLegacy={()=>change(true)}/>:<LegacyInventoryAuditLogPage/>
+}
+function LegacyInventoryAuditLogPage() {
   const { goBack, navigate } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
 

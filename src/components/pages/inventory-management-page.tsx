@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useNavigationStore } from '@/store/navigation-store';
+import {OwnedStockWorkspace} from './owned-stock-workspace'
 import { useAuthStore } from '@/store/auth-store';
 import { useInventoryAdjustment, InventoryAdjustmentRecovery, inventoryPurchaseUnit } from '@/lib/inventory-adjustment-client';
 import { explicitWholesaleHundredths } from '@/lib/explicit-wholesale-decimal';
@@ -101,7 +102,12 @@ function StockChip({ quantity, unit, alertLine }: { quantity: number; unit?: str
   );
 }
 
-export function InventoryManagementPage() {
+export function InventoryManagementPage(){
+ const isSeller=useAuthStore(s=>s.isAuthenticated&&s.user?.userType==='supplier')
+ const [legacy,change]=useState(false)
+ return isSeller&&!legacy?<OwnedStockWorkspace onLegacy={()=>change(true)}/>:<LegacyInventoryManagementPage/>
+}
+function LegacyInventoryManagementPage() {
   const { goBack, navigate } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
   const adjustment=useInventoryAdjustment();

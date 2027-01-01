@@ -12,13 +12,15 @@
  * samplePrice, weight, leadTimeDays — products has no such columns (verified
  * against prisma/schema.prisma).
  */
-import React, { useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import React, { useState, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
-import { ImagePlus, Link2, Loader2, Plus, Trash2, Video as VideoIcon, X } from 'lucide-react';
+import { Link2, Loader2, Plus, Trash2, Video as VideoIcon, X } from 'lucide-react';
 import { parseCatalogInput } from '@/lib/catalog-precision';
 import { PRODUCT_UNITS, PRODUCT_UNIT_LABELS, type ProductUnit } from '@/lib/product-contract';
 
-import { PRODUCT_IMAGE_TYPES, PRODUCT_VIDEO_TYPES, PRODUCT_IMAGE_MAX_MB, PRODUCT_VIDEO_MAX_MB, PRODUCT_VIDEO_LIMIT } from '@/lib/product-media-contract';
+import {StructuredSpecificationFields,type SpecField} from './structured-specification-fields'
+import {ReviewedCatalogMediaPicker} from './reviewed-catalog-media-picker'
+import { PRODUCT_VIDEO_LIMIT } from '@/lib/product-media-contract';
 
 export interface CategoryOption {
   id: string;
@@ -27,6 +29,7 @@ export interface CategoryOption {
 }
 
 export interface ProductFormState {
+  specifications?:SpecField[];
   name: string;
   categoryId: string;
   brand: string;
@@ -227,19 +230,6 @@ function FieldError({ message }: { message?: string }) {
   return <p className="text-xs text-red-600 mt-1">{message}</p>;
 }
 
-/** Upload one file to the real product-media endpoint; returns the public URL. */
-async function uploadProductMedia(file: File): Promise<string> {
-  const body = new FormData();
-  body.append('file', file);
-  const res = await fetch('/api/uploads/product-media', { method: 'POST', body, credentials: 'include' });
-  const json = await res.json().catch(() => null);
-  if (!res.ok || !json?.url) {
-    // Real backend error verbatim (400 mismatch, 413 size, 401 auth, 429 limit).
-    throw new Error(json?.error || `Upload failed (HTTP ${res.status})`);
-  }
-  return String(json.url);
-}
-
 /**
  * Task 55-c two-step video attach — used by the add page (after product
  * create) and the edit page (after PATCH):
@@ -305,7 +295,7 @@ export async function uploadAndAttachVideo(
  * picked FILES attach after the write via uploadAndAttachVideo. Never both.
  */
 export function isPendingExternalVideo(v: MediaVideo): boolean {
-  return v.status === 'ready' && !v.file && !v.remoteId && v.url.startsWith('https://');
+  return v.status === 'ready' && !v.file && !v.remoteId && (v.url.startsWith('https://')||v.url.startsWith('/uploads/videos/asset-'));
 }
 
 export function ProductFormFields(props: ProductFormFieldsProps) {
@@ -327,8 +317,6 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
     onVideoRowDelete,
   } = props;
 
-  const imageInputRef = useRef<HTMLInputElement>(null);
-  const videoInputRef = useRef<HTMLInputElement>(null);
   // Task 67-b: the paste-a-link input's current value.
   const [videoLink, setVideoLink] = useState('');
 
@@ -350,68 +338,6 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
     // pack. Clear it when the physical basis changes; never guess a weight.
     const sameBasis=(pack??1)===(next??1);
     onFormChange({bundleSize:value,...(!sameBasis?{weightKg:''}:{})});
-  };
-
-  const handleImagesSelected = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const accepted: File[] = [];
-    for (const file of Array.from(files)) {
-      if (!PRODUCT_IMAGE_TYPES.includes(file.type)) {
-        toast.error(`${file.name}: only PNG, JPEG, or WebP images are accepted`);
-        continue;
-      }
-      if (file.size > PRODUCT_IMAGE_MAX_MB * 1024 * 1024) {
-        toast.error(`${file.name}: ${(file.size / 1024 / 1024).toFixed(1)}MB exceeds the ${PRODUCT_IMAGE_MAX_MB}MB image limit`);
-        continue;
-      }
-      accepted.push(file);
-    }
-    for (const file of accepted) {
-      const placeholder: MediaImage = { url: '', fileName: file.name, status: 'uploading' };
-      onImagesChange((current) => [...current, placeholder]);
-      try {
-        const url = await uploadProductMedia(file);
-        onImagesChange((current) =>
-          current.map((img) => (img === placeholder ? { ...placeholder, url, status: 'ready' as const } : img))
-        );
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Upload failed';
-        toast.error(`${file.name}: ${message}`);
-        onImagesChange((current) =>
-          current.map((img) => (img === placeholder ? { ...placeholder, status: 'error' as const, error: message } : img))
-        );
-      }
-    }
-    if (imageInputRef.current) imageInputRef.current.value = '';
-  };
-
-  /**
-   * Task 55-c: videos are NO LONGER uploaded on pick. The file is held in
-   * form state and uploaded+attached right AFTER the product write succeeds
-   * (POST /api/uploads/product-media → POST /api/supplier/products/[id]/videos), so a
-   * mid-upload failure can never orphan a product or fake success.
-   */
-  const handleVideoSelected = (files: FileList | null) => {
-    const file = files?.[0];
-    if (!file) return;
-    // Reset even after rejection so selecting the same file shows feedback again.
-    if (videoInputRef.current) videoInputRef.current.value = '';
-    if (videos.length >= PRODUCT_VIDEO_LIMIT) {
-      toast.error(`Remove a video before adding another (maximum ${PRODUCT_VIDEO_LIMIT}).`);
-      return;
-    }
-    if (!PRODUCT_VIDEO_TYPES.includes(file.type)) {
-      toast.error(`${file.name}: choose an MP4 or WebM video`);
-      return;
-    }
-    if (file.size > PRODUCT_VIDEO_MAX_MB * 1024 * 1024) {
-      toast.error(`${file.name}: ${(file.size / 1024 / 1024).toFixed(1)}MB exceeds the ${PRODUCT_VIDEO_MAX_MB}MB video limit`);
-      return;
-    }
-    onVideosChange((current) => [
-      ...current,
-      { url: '', title: '', fileName: file.name, status: 'ready' as const, file },
-    ]);
   };
 
   /**
@@ -908,33 +834,17 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
         </div>
       </section>
 
+      <StructuredSpecificationFields rows={form.specifications??[]} onChange={rows=>onFormChange({specifications:rows})}/>
       {/* Media — real uploads to /api/uploads/product-media */}
       <section className="bg-white dark:bg-gray-900 p-4 rounded-xl border border-gray-100 dark:border-gray-800 shadow-sm space-y-4">
         <h2 className="font-semibold text-gray-900 dark:text-gray-100">Media</h2>
-        <p className="text-[11px] text-gray-500 dark:text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-950 border border-gray-100 dark:border-gray-800 rounded-lg px-3 py-2">
-          Photos upload when selected. Video files upload after the listing is saved. If a video fails to upload, the listing stays saved.
-        </p>
+
 
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept={PRODUCT_IMAGE_TYPES.join(',')}
-              multiple
-              className="sr-only"
-              id="pf-image-input"
-              onChange={(e) => handleImagesSelected(e.target.files)}
-            />
-            <button
-              type="button"
-              onClick={() => imageInputRef.current?.click()}
-              className="min-h-11 px-4 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center gap-2 hover:bg-gray-50 dark:hover:bg-gray-800 dark:bg-gray-950"
-            >
-              <ImagePlus className="w-4 h-4" /> Add images
-            </button>
-            <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">PNG, JPG, WebP up to {PRODUCT_IMAGE_MAX_MB}MB each — the first image becomes the thumbnail</span>
-          </div>
+          <ReviewedCatalogMediaPicker videoLimit={videos.length>=PRODUCT_VIDEO_LIMIT} onReady={asset=>{
+            if(asset.type==='image')onImagesChange(rows=>rows.some(r=>r.url===asset.url)?rows:[...rows,{url:asset.url,fileName:asset.assetId,status:'ready'}])
+            else onVideosChange(rows=>rows.some(r=>r.url===asset.url)||rows.length>=PRODUCT_VIDEO_LIMIT?rows:[...rows,{url:asset.url,fileName:asset.assetId,title:'',status:'ready'}])
+          }}/>
 
           {images.length === 0 ? (
             <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">No images uploaded yet.</p>
@@ -973,27 +883,6 @@ export function ProductFormFields(props: ProductFormFieldsProps) {
         </div>
 
         <div className="space-y-3 pt-2 border-t border-gray-100 dark:border-gray-800">
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              ref={videoInputRef}
-              type="file"
-              accept={PRODUCT_VIDEO_TYPES.join(',')}
-              className="sr-only"
-              id="pf-video-input"
-              onChange={(e) => handleVideoSelected(e.target.files)}
-            />
-            <button
-              type="button"
-              onClick={() => videoInputRef.current?.click()}
-              className="min-h-11 px-4 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center gap-2 hover:bg-gray-50 dark:hover:bg-gray-800 dark:bg-gray-950"
-            >
-              <VideoIcon className="w-4 h-4" /> Add video
-            </button>
-            <span className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500">
-              MP4 or WebM up to {PRODUCT_VIDEO_MAX_MB}MB each. Up to {PRODUCT_VIDEO_LIMIT} videos per listing, including links.
-            </span>
-          </div>
-
           {/* Task 67-b: paste an externally-hosted video link — the attach API
               has always accepted https:// URLs, now the form can use them.
               Large files that would fight the upload cap can live on the

@@ -1,6 +1,6 @@
 import {orderedSpecs} from '@/lib/structured-listing-specifications'
 import { listingVideoCountAllowed, PRODUCT_VIDEO_LIMIT_MESSAGE } from '@/lib/product-media-contract'
-import {listingReview,ListingReviewIssue} from '@/lib/approved-listing-review'
+import {listingReview,ListingReviewIssue,requireOwnReviewedMedia} from '@/lib/approved-listing-review'
 import { roundQty } from '@/lib/product-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -227,6 +227,7 @@ export async function POST(request: NextRequest) {
         const prior=await tx.sellerProductCreateReceipts.findUnique({where:{supplierId_requestKey:{supplierId:profile.id,requestKey:currentAttempt.key}}})
         if(prior)return {replayed:true as const,prior}
       }
+      if(!reviewed)await requireOwnReviewedMedia(tx,actorId,profile.id,payload)
       if(reviewed){const latest=await listingReview(tx,actorId,payload);if(revision!==latest.reviewRevision||latest.supplier.id!==profile.id)throw new ListingReviewIssue(409,'LISTING_REVIEW_CHANGED')}
       const currentSupplier=await tx.supplierProfiles.findUnique({where:{userId:actorId},select:{id:true}})
       if(!currentSupplier||currentSupplier.id!==profile.id)throw new CatalogCreateConflict('Your seller profile changed. Reload your supplier account before creating a listing.')

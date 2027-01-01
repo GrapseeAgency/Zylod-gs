@@ -1,3 +1,4 @@
+import {requireOwnReviewedMedia,ListingReviewIssue} from '@/lib/approved-listing-review'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
@@ -103,6 +104,7 @@ export async function POST(
       // a previously opened full listing edit cannot silently drop the new clip.
       const parent = await tx.products.findUnique({where:{id, supplierId:profile.id},select:{updatedAt:true}})
       if (!parent) throw new ListingChangedError()
+      await requireOwnReviewedMedia(tx,actorId,profile.id,{images:[],videos:[{url:payload.videoUrl}]})
       await tx.products.update({where:{id, updatedAt:parent.updatedAt},data:{updatedAt:new Date(Math.max(Date.now(),parent.updatedAt.getTime()+1))}})
       const existingCount = await tx.productVideos.count({ where: { productId: id } })
       if (existingCount >= PRODUCT_VIDEO_LIMIT) throw new ListingVideoLimitError()
@@ -119,6 +121,7 @@ export async function POST(
 
     return NextResponse.json({ success: true, data: video }, { status: 201 })
   } catch (error) {
+    if(error instanceof ListingReviewIssue)return NextResponse.json({code:error.code},{status:error.status})
     if (error instanceof ListingChangedError) return NextResponse.json({error:'Listing changed. Reload it before attaching a video.'},{status:409})
     if (error instanceof ListingVideoLimitError) return NextResponse.json({error:PRODUCT_VIDEO_LIMIT_MESSAGE,code:'PRODUCT_VIDEO_LIMIT'},{status:409})
     if (isCheckoutBusy(error)) return NextResponse.json({error:'Video attachment is busy. Reload the listing to check its videos before trying again.'},{status:503})

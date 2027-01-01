@@ -2,7 +2,7 @@ import {orderedSpecs,specPlan} from './structured-listing-specifications'
 import {createHash} from 'node:crypto'
 import {Prisma} from '@prisma/client'
 import {db} from './db'
-import {authoringOwner,listingCategoryPath,ListingReviewIssue} from './approved-listing-review'
+import {authoringOwner,listingCategoryPath,ListingReviewIssue,requireOwnReviewedMedia} from './approved-listing-review'
 import {planTierEdit} from './listing-tier-edit'
 import {planSellerProductEdit,SellerProductEditError} from './seller-product-edit'
 import {listingVideoCountAllowed} from './product-media-contract'
@@ -18,7 +18,7 @@ export async function editOriginal(owner:string,id:string,key:string,tx:Pick<Pri
  const r=JSON.parse(x.metadata??'null')?.reviewedOriginal;if(!r||r.ownerId!==owner||r.productId!==id||r.product?.id!==id||r.product.supplierId!==r.supplierProfileId)throw new ListingReviewIssue(503,'EDIT_ORIGINAL_UNAVAILABLE');return r
 }
 export async function editedBasis(tx:Prisma.TransactionClient,owner:string,current:Current,payload:ProductPayload,ids:(string|null)[]){
- const supplier=await authoringOwner(tx,owner);if(current.supplierId!==supplier.id)throw new ListingReviewIssue(404,'PRODUCT_NOT_FOUND');if(payload.expectedUpdatedAt===undefined||payload.expectedInventoryRevision===undefined)throw new ListingReviewIssue(428,'CURRENT_LISTING_REVISION_REQUIRED')
+ const supplier=await authoringOwner(tx,owner);await requireOwnReviewedMedia(tx,owner,supplier.id,payload);if(current.supplierId!==supplier.id)throw new ListingReviewIssue(404,'PRODUCT_NOT_FOUND');if(payload.expectedUpdatedAt===undefined||payload.expectedInventoryRevision===undefined)throw new ListingReviewIssue(428,'CURRENT_LISTING_REVISION_REQUIRED')
  if(!listingVideoCountAllowed(payload.videos,current.videos))throw new ListingReviewIssue(422,'PRODUCT_VIDEO_LIMIT');const categoryPath=await listingCategoryPath(tx,payload.categoryId),variantPlan=await planSellerProductEdit(tx,current,payload),tiers=planTierEdit(current.priceTiers,payload.priceTiers,ids,true)
  if(payload.variants?.length&&payload.stockQuantity!==variantPlan.total)throw new SellerProductEditError('The total stock must equal the exact quantities in all options.','VARIANT_STOCK_TOTAL_MISMATCH')
  const specificationChanges=specPlan(current.specifications,payload.specifications)

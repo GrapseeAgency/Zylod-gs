@@ -59,6 +59,7 @@ interface ApiProduct {
   isCustomizable: boolean;
   isActive: boolean;
   isApproved: boolean;
+  specifications?:Array<{id:string;specName:string;specValue:string;sortOrder:number}>;
   images: Array<{ imageUrl: string; sortOrder: number }>;
   videos: Array<{ id: string; videoUrl: string; title: string | null; sortOrder: number }>;
   variants: Array<{
@@ -73,7 +74,7 @@ interface ApiProduct {
 }
 
 
-type EditReview={ownerId:string;productId:string;reviewRevision:string;supplier:{companyName:string};categoryPath:{name:string}[];tierChanges:{existingId:string|null;prior:null|{minQty:number;maxQty:number|null;pricePerUnit:number};proposed:{minQty:number;maxQty:number|null;pricePerUnit:number}}[];removedTierIds:string[];removedVariantIds:string[]}
+type EditReview={specificationChanges?:{changes:{prior:null|{specName:string;specValue:string};proposed:{specName:string;specValue:string}}[];removedIds:string[]};ownerId:string;productId:string;reviewRevision:string;supplier:{companyName:string};categoryPath:{name:string}[];tierChanges:{existingId:string|null;prior:null|{minQty:number;maxQty:number|null;pricePerUnit:number};proposed:{minQty:number;maxQty:number|null;pricePerUnit:number}}[];removedTierIds:string[];removedVariantIds:string[]}
 export function SellerEditProductPage(){const id=useNavigationStore(s=>s.pageParams.productId||s.pageParams.id||''),owner=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token);return <ScopedSellerEdit key={JSON.stringify([id,owner,token])}/>}
 function ScopedSellerEdit() {
   const { goBack, navigate, pageParams } = useNavigationStore();
@@ -178,6 +179,7 @@ function ScopedSellerEdit() {
       setForm({
         name: p.name ?? '',
         categoryId: p.categoryId ?? '',
+        ...(p.specifications?{specifications:p.specifications.map(x=>({id:x.id,specName:x.specName,specValue:x.specValue}))}:{}),
         brand: p.brand ?? '',
         sku: p.sku ?? '',
         description: p.description ?? '',
@@ -275,6 +277,7 @@ function ScopedSellerEdit() {
     return {
       ...(editVersion?.productId===productId?{expectedInventoryRevision:editVersion.revision,expectedUpdatedAt:editVersion.updatedAt}:{}),
       name: form.name.trim(),
+      ...(form.specifications!==undefined?{specifications:form.specifications.map(x=>({...x,specName:x.specName.trim(),specValue:x.specValue.trim()}))}:{}),
       categoryId: form.categoryId,
       description: form.description.trim(),
       ...(form.brand.trim() ? { brand: form.brand.trim() } : {}),
@@ -570,7 +573,7 @@ function ScopedSellerEdit() {
           </div>
         )}
 
-        {review&&<section data-exact-edit-review className="min-w-0 space-y-3 rounded-lg border p-3 [overflow-wrap:anywhere]"><h2 className="font-bold">{t('Review listing changes','পণ্যের পরিবর্তন পর্যালোচনা')}</h2><p>{review.wire.supplier.companyName} · {review.wire.categoryPath.map(c=>c.name).join(' › ')}</p><strong>{String(review.body.name)}</strong><p>{t('Historical orders stay unchanged.','আগের অর্ডার অপরিবর্তিত থাকবে।')}</p>{review.wire.tierChanges.map((x,i)=><p key={i}>{x.existingId?t('Existing tier','বিদ্যমান দামের ধাপ'):t('New tier','নতুন দামের ধাপ')} · {x.proposed.minQty} – {x.proposed.maxQty??'…'} · {x.prior?`৳${x.prior.pricePerUnit} → `:''}৳{x.proposed.pricePerUnit}</p>)}{review.wire.removedTierIds.length>0&&<p>{t('Removed tiers','অপসারিত দামের ধাপ')}: {review.wire.removedTierIds.join(', ')}</p>}{review.wire.removedVariantIds.length>0&&<p>{t('Removed options','অপসারিত অপশন')}: {review.wire.removedVariantIds.join(', ')}</p>}<details><summary>{t('All submitted terms','জমার সব শর্ত')}</summary><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(review.body,null,2)}</pre></details><div className="flex flex-wrap gap-2"><button data-submit-listing-edit type="button" className="min-h-11 rounded bg-primary p-2 text-white" disabled={loading} onClick={()=>void confirmEdit()}>{t('Confirm this edit','এই পরিবর্তন নিশ্চিত করুন')}</button><button type="button" data-cancel-listing-edit className="min-h-11 rounded border p-2" disabled={loading} onClick={()=>setReview(null)}>{t('Back to draft','খসড়ায় ফিরুন')}</button></div></section>}
+        {review&&<section data-exact-edit-review className="min-w-0 space-y-3 rounded-lg border p-3 [overflow-wrap:anywhere]"><h2 className="font-bold">{t('Review listing changes','পণ্যের পরিবর্তন পর্যালোচনা')}</h2><p>{review.wire.supplier.companyName} · {review.wire.categoryPath.map(c=>c.name).join(' › ')}</p><strong>{String(review.body.name)}</strong>{review.wire.specificationChanges&&<div data-edit-specs-summary>{review.wire.specificationChanges.changes.map((x,i)=><p key={i}>{x.prior&&<>{x.prior.specName}: {x.prior.specValue} → </>}{x.proposed.specName}: {x.proposed.specValue}</p>)}{review.wire.specificationChanges.removedIds.map(id=><p key={id}>{t('Remove specification','বিবরণ সরানো হবে')}: {id}</p>)}</div>}<p>{t('Historical orders stay unchanged.','আগের অর্ডার অপরিবর্তিত থাকবে।')}</p>{review.wire.tierChanges.map((x,i)=><p key={i}>{x.existingId?t('Existing tier','বিদ্যমান দামের ধাপ'):t('New tier','নতুন দামের ধাপ')} · {x.proposed.minQty} – {x.proposed.maxQty??'…'} · {x.prior?`৳${x.prior.pricePerUnit} → `:''}৳{x.proposed.pricePerUnit}</p>)}{review.wire.removedTierIds.length>0&&<p>{t('Removed tiers','অপসারিত দামের ধাপ')}: {review.wire.removedTierIds.join(', ')}</p>}{review.wire.removedVariantIds.length>0&&<p>{t('Removed options','অপসারিত অপশন')}: {review.wire.removedVariantIds.join(', ')}</p>}<details><summary>{t('All submitted terms','জমার সব শর্ত')}</summary><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(review.body,null,2)}</pre></details><div className="flex flex-wrap gap-2"><button data-submit-listing-edit type="button" className="min-h-11 rounded bg-primary p-2 text-white" disabled={loading} onClick={()=>void confirmEdit()}>{t('Confirm this edit','এই পরিবর্তন নিশ্চিত করুন')}</button><button type="button" data-cancel-listing-edit className="min-h-11 rounded border p-2" disabled={loading} onClick={()=>setReview(null)}>{t('Back to draft','খসড়ায় ফিরুন')}</button></div></section>}
         {!review&&<form onSubmit={handleSubmit} className="space-y-6">
           <ProductFormFields
             form={form}
