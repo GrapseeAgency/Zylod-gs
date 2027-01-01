@@ -31,3 +31,20 @@ internal fun withRegisteredFinanceLink(intent:Intent,journey:()->Unit){
         journey()
     }finally{inst.runOnMainSync{current?.finish()}}
 }
+
+/** A disposable API 34 image can show the launcher's system ANR after the
+ * real app is already resumed. Never dismiss an app ANR, a permission prompt,
+ * or a crash. Give only the recognized Pixel Launcher one chance to recover. */
+internal fun waitForUnrelatedEmulatorLauncher():Boolean{
+    if(!BuildConfig.DEBUG||BuildConfig.SERVER_ENDPOINTS.toList()!=listOf("http://127.0.0.1:3000"))return false
+    val a=InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow?:return false
+    if(a.packageName?.toString()!="android")return false
+    val title="Pixel Launcher isn't responding"
+    if(a.findAccessibilityNodeInfosByText(title).none{it.isVisibleToUser&&it.text?.toString()==title})return false
+    val action=a.findAccessibilityNodeInfosByText("Wait").singleOrNull{it.isVisibleToUser&&it.isEnabled&&it.text?.toString()=="Wait"}?:return false
+    var node:android.view.accessibility.AccessibilityNodeInfo?=action
+    repeat(3){val current=node?:return false
+        if(current.isClickable && current.isEnabled)return current.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+        node=current.parent}
+    return false
+}

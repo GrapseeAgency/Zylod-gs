@@ -48,9 +48,14 @@ class WalletLedgerFlowDeviceTest{
         val needle=normalized(text)
         return tree().filter { n->n.isVisibleToUser && (normalized(n.text).contains(needle,true) || normalized(n.contentDescription).contains(needle,true)) }
     }
+    private var unrelatedLauncherWaitUsed=false
     private fun waitFor(description:String,timeout:Int=24_000,test:()->Boolean){
         val end=SystemClock.elapsedRealtime()+timeout
-        do{if(test())return;SystemClock.sleep(180)}while(SystemClock.elapsedRealtime()<end)
+        do{
+            if(!unrelatedLauncherWaitUsed&&waitForUnrelatedEmulatorLauncher())unrelatedLauncherWaitUsed=true
+            if(test())return
+            SystemClock.sleep(180)
+        }while(SystemClock.elapsedRealtime()<end)
         // Only the QA localhost build can reach here, with a synthetic account
         // and a new disposable emulator. No raw logcat, token or live user data.
         runCatching{capture("failure")}
