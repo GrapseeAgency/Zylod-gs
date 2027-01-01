@@ -9,6 +9,10 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -34,6 +38,17 @@ internal fun documentName(kind:String,l:ZylodLanguage)=when(kind){
  "bank_statement"->l.choose("ব্যাংক স্টেটমেন্ট","Bank statement");"utility_bill"->l.choose("ইউটিলিটি বিল","Utility bill");else->l.choose("অন্য নথি","Other document")}
 internal fun verificationStatus(value:String?,l:ZylodLanguage)=when(value){"approved"->l.choose("বাজারে অনুমোদিত","Marketplace approved");"verified"->l.choose("বাজারের পর্যালোচনায় গৃহীত","Accepted in marketplace review")
  "pending"->l.choose("পর্যালোচনার অপেক্ষায়","Pending review");"under_review"->l.choose("পর্যালোচনাধীন","Under marketplace review");"rejected"->l.choose("পর্যালোচনায় গৃহীত হয়নি","Not accepted in review");null->l.choose("নথিভুক্ত নেই","Not recorded");else->l.choose("অন্য নথিভুক্ত অবস্থা","Other recorded status")}
+/** Timeline markers describe this platform's recorded evidence, never a government, bank or identity check. */
+@Composable private fun EvidenceTimelineRow(title:String,detail:String,mark:String,last:Boolean,tag:String,go:()->Unit){
+ val c=when(mark){"accepted"->MaterialTheme.colorScheme.tertiary;"rejected"->MaterialTheme.colorScheme.error;"pending"->MaterialTheme.colorScheme.primary;else->MaterialTheme.colorScheme.onSurfaceVariant}
+ Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clickable(onClick=go).testTag(tag),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    Column(Modifier.width(28.dp),horizontalAlignment=Alignment.CenterHorizontally){Box(Modifier.size(25.dp).background(c.copy(alpha=.10f),CircleShape),contentAlignment=Alignment.Center){
+      Text(when(mark){"accepted"->"✓";"rejected"->"×";"pending"->"◷";else->"○"},color=c,fontWeight=FontWeight.Bold)}
+      if(!last)Spacer(Modifier.width(1.dp).height(27.dp).background(MaterialTheme.colorScheme.outlineVariant))}
+    Column(Modifier.weight(1f).padding(bottom=5.dp)){Text(title,fontWeight=FontWeight.SemiBold);Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+ }
+}
+private fun marketMark(status:String?)=when(status){"approved","verified"->"accepted";"rejected"->"rejected";"pending","under_review"->"pending";else->"unknown"}
 @Composable internal fun PrivateImageWindow(active:Boolean){
  val ctx=LocalContext.current;DisposableEffect(ctx,active){var c:Context?=ctx;while(c is ContextWrapper&&c !is Activity){val next=c.baseContext;if(next===c)break;c=next}
  val w=(c as? Activity)?.window;val already=((w?.attributes?.flags?:0) and WindowManager.LayoutParams.FLAG_SECURE)!=0
@@ -99,11 +114,20 @@ internal fun verificationStatus(value:String?,l:ZylodLanguage)=when(value){"appr
        ProfileFact(t("মোট রেকর্ড","Matching records"),l.digits(v.totalMatching.toString()));if(s.rows.isEmpty())Text(t("এই ধরনে নথি নেই।","No evidence of this type."))
        s.rows.drop(startAt).take(20).forEachIndexed{i,row->AccountRow(documentName(row.documentType,l),verificationStatus(row.status,l)+" · "+(dates.orderDate(row.uploadedAt)?:t("অজানা","Unknown")),"Inventory","evidence-row-"+i){show("archive",type,row.id)}}
        Row{if(startAt>0)TextButton(onClick={startAt=(startAt-20).coerceAtLeast(0)}){Text(t("আগের","Previous"))};if(startAt+20<s.rows.size)TextButton(onClick={startAt+=20},modifier=Modifier.testTag("evidence-next")){Text(t("পরের","Next"))}else if(s.next!=null)TextButton(onClick={jump=startAt+20;vm.next()},modifier=Modifier.testTag("evidence-next")){Text(t("আরও দেখুন","More records"))}}}
-     else->{Text(t("আপনার প্রতিষ্ঠানের যাচাইকরণ","Your company's verification"),Modifier.testTag("evidence-overview"),style=MaterialTheme.typography.titleLarge);ProfileFact(v.companyName,verificationStatus(v.verificationStatus,l))
-       v.reviews.forEach{b->val current=when(b.currentEvidence){"not_recorded"->t("জমা নেই","No evidence");"ambiguous_latest"->t("একই সময়ের একাধিক নথি · সর্বশেষ অনিশ্চিত","Tied records · latest unknown");else->verificationStatus(b.latest?.status,l)}
-         AccountRow(documentName(b.documentType,l),current,"Inventory","evidence-history-"+b.documentType){show("archive",b.documentType)}}
+     else->{
+       OutlinedCard(Modifier.fillMaxWidth().testTag("evidence-overview")){Column(Modifier.padding(12.dp)){
+         Text(t("আপনার প্রতিষ্ঠানের যাচাইকরণ","Your company's verification"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+         Text(v.companyName+" · "+verificationStatus(v.verificationStatus,l),style=MaterialTheme.typography.bodySmall)}}
+       fun caption(b:DocBasis)=when(b.currentEvidence){"not_recorded"->t("জমা নেই","No evidence");"ambiguous_latest"->t("একই সময়ের একাধিক নথি · সর্বশেষ অনিশ্চিত","Tied records · latest unknown");else->verificationStatus(b.latest?.status,l)}
+       val sequence=listOf("nid_front","trade_license","bank_statement")
+       Column(Modifier.fillMaxWidth().testTag("evidence-timeline")){
+         sequence.forEach{typeId->val b=v.reviews.singleOrNull{it.documentType==typeId}
+          if(b!=null)EvidenceTimelineRow(when(typeId){"nid_front"->t("পরিচয়পত্র","Identity document");"bank_statement"->t("ব্যাংক তথ্য","Bank evidence");else->documentName(typeId,l)},caption(b),if(b.currentEvidence=="latest_record")marketMark(b.latest?.status)else"unknown",false,"evidence-history-"+typeId){show("archive",typeId)}}
+         EvidenceTimelineRow(t("বাজারের চূড়ান্ত পর্যালোচনা","Marketplace decision"),verificationStatus(v.verificationStatus,l),marketMark(v.verificationStatus),true,"evidence-open-badge"){show("badge")}
+       }
+       v.reviews.filter{it.documentType !in sequence}.forEach{b->AccountRow(documentName(b.documentType,l),caption(b),"Inventory","evidence-history-"+b.documentType){show("archive",b.documentType)}}
        AccountRow(t("সব নথি","All evidence"),l.digits(v.totalMatching.toString()),"Inventory","evidence-open-archive"){show("archive")}
-       AccountRow(t("বাজারের ব্যাজ","Marketplace badge"),null,"User","evidence-open-badge"){show("badge")};if(s.previous)TextButton(onClick={vm.recover(true)}){Text(t("আগের মূল রসিদ","Previous original receipt"))}}
+;if(s.previous)TextButton(onClick={vm.recover(true)}){Text(t("আগের মূল রসিদ","Previous original receipt"))}}
     }
  }}
 }

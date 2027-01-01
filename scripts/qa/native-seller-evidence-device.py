@@ -48,7 +48,7 @@ def main():
   def docs():return c.execute("select count(*) from sellerVerificationDocuments where supplierId='own-business'").fetchone()[0]
   def status():return c.execute("select verificationStatus from supplierProfiles where id='own-business'").fetchone()[0]
   route("seller-verification");d.revealtext("নিজের ব্যবসার যাচাই দেখতে প্রবেশ");tap("auth-primary-action");h.by_id("login-identity");tap("reference-more");h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);tap("auth-primary-action");h.by_id("zylod-home")
-  route("seller-verification");d.revealtext("একই সময়ের একাধিক");capture("131-owner-progress","evidence-overview");tap("evidence-open-badge");capture("131-03-marketplace-badge","evidence-badge")
+  route("seller-verification");d.revealtext("একই সময়ের একাধিক");d.revealid("evidence-timeline");capture("131-owner-progress","evidence-overview");tap("evidence-open-badge");capture("131-03-marketplace-badge","evidence-badge")
   route("seller-verification-status",{"type":"trade_license"});d.revealtext("২৩");tap("evidence-next");tap("evidence-row-2");d.revealtext("পুরোনো কপিটি অস্পষ্ট");capture("131-02-older-record","evidence-detail")
   route("seller-verification-status",{"documentId":"other-supplier-document"});d.revealid("evidence-gate")
   route("seller-verification-upload");capture("131-01-private-filing-types","evidence-upload");tap("evidence-type-bank_statement");d.revealtext("সর্বোচ্চ ৫");tap("auth-primary-action")

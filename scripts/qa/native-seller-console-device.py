@@ -10,6 +10,14 @@ def capture(page,tag):
  d.revealid(tag);b=h.adb("exec-out","screencap","-p");assert b[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",b[16:24])==(d.W,d.H)
  sha=hashlib.sha256(b).hexdigest();assert all(x["sha256"]!=sha for x in cases),"Same frame under unrelated state labels"
  (out/(d.V+"-"+page+".png")).write_bytes(b);cases.append({"page":page,"node":tag,"sha256":sha})
+def first_fold():
+ # A tall semantics container may intersect the viewport while the header is offscreen.
+ # After checking the booked amount, return to the actual first fold, never crop/alter the framebuffer.
+ for _ in range(6):
+  nodes=h.tree();header=next((n for n in nodes if h.rid(n)=="console-overview" and n.get("package")==h.PKG),None)
+  if header and d.H*.035<h.bounds(header)[1]<d.H*.24:return
+  h.adb("shell","input","swipe",d.W//2,round(d.H*.30),d.W//2,round(d.H*.79),360)
+ raise AssertionError("Seller identity header is not visible at the top of the actual dashboard.")
 def main():
  assert os.environ["DATABASE_URL"]=="file:../db/native-seller-console.db" and os.environ["ZYLOD_QA_DISPOSABLE_DB"]=="1" and h.adb("shell","getprop","ro.kernel.qemu").strip()==b"1"
  suffix=secrets.token_hex(5);pw="Zylod"+secrets.token_hex(10)
@@ -25,7 +33,7 @@ def main():
   before=snap()
   login("buyer");d.revealtext("এই হিসাবটি বিক্রেতার নয়");capture("129-buyer-gate","console-gate")
   login("unregistered");d.revealtext("নিবন্ধিত ব্যবসার প্রোফাইল নেই");capture("129-unregistered-gate","console-gate")
-  login("supplier");d.revealtext("২০.৭৫");capture("129-supplier-overview","console-metrics");d.revealid("console-chart")
+  login("supplier");d.revealtext("২০.৭৫");first_fold();capture("129-supplier-overview","console-overview");d.revealid("console-chart")
   tap("reference-more");tap("console-actions");capture("129-01-quick-actions","console-shortcuts");tap("auth-primary-action");d.revealid("console-overview")
   tap("console-income");d.revealtext("ব্যাংকে জমার প্রমাণ");capture("129-03-booked-vs-cash","console-business");d.revealtext("খোলা ক্রেতা জিজ্ঞাসা");tap("auth-primary-action")
   tap("console-open-notices");d.revealtext("৫৭");capture("129-02-shipment-notices","console-notices");tap("console-next");tap("console-row-0");d.revealtext("CONSOLE-TIED-ORDERS");capture("129-selected-shipment","console-exact-notices")

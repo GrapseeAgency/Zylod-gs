@@ -25,8 +25,10 @@ def main():
   route("collection-detail",{"collectionId":"private-fabric"});d.revealtext("QA private fabric");tap("folder-share");d.revealtext("QA private fabric");capture("126-03-selected-source","partner-picker")
   # The IDs on this shelf represent exact descending selected membership IDs, not product IDs.
   tap("partner-choice-0");tap("partner-choice-2");tap("partner-days-1");assert d.revealid("auth-primary-action").get("enabled")=="true","Exactly selected rows must enable preview on the isolated emulator";tap("auth-primary-action");d.revealtext("লিংক পেয়েছেন এমন যে কেউ");capture("128-01-hidden-price-preview","partner-preview");assert count("buyerPartnerSheets")==0
-  h.tap(d.revealtext("বাতিল"));d.revealid("partner-picker");assert count("buyerPartnerSheets")==0
-  tap("auth-primary-action");d.revealid("partner-preview");tap("auth-primary-action");capture("128-issued","partner-original");assert count("buyerPartnerSheets")==1 and count("buyerPartnerSheetMembers")==2
+  tap("partner-cancel-review");d.revealid("partner-picker");selection=d.revealid("partner-selected-count");assert "২" in selection.get("text",""),"Cancelling public preview must retain exactly two private membership selections"
+  d.revealtext("বাছাই পর্যালোচনা");footer=h.get(lambda n:h.rid(n)=="auth-primary-action" and n.get("enabled")=="true" and h.bounds(n)[3]>h.bounds(n)[1],"Enabled review-selection footer after cancelling")
+  assert count("buyerPartnerSheets")==0
+  h.tap(footer);d.revealid("partner-preview");tap("auth-primary-action");capture("128-issued","partner-original");assert count("buyerPartnerSheets")==1 and count("buyerPartnerSheetMembers")==2
   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");route("wishlist-shared");d.revealid("partner-original");d.revealtext("মূল রসিদ")
   tap("partner-chooser");deadline=time.monotonic()+20;chooser=False
   while time.monotonic()<deadline:
@@ -50,4 +52,15 @@ def main():
   assert c.execute("select revokedAt from buyerPartnerSheets where id=?",(gid,)).fetchone()[0] is not None
   h.adb("shell","am","force-stop",h.PKG);recipient(cap);d.revealid("partner-public-unavailable");assert count("buyerPartnerSheets")==1 and money()==[0]*4
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,selectedMembers=2,grantsCreated=1,revoked=1,noRecipientChosen=True,commercialWrites=0)))
-if __name__=="__main__":main()
+if __name__=="__main__":
+ try:main()
+ except Exception:
+  # Never output the active sheet token, URLs, chooser suggestions or typed secrets.
+  known={"partner-picker","partner-selected-count","partner-preview","partner-original","partner-register","partner-gate","partner-public-unavailable","partner-cancel-review","auth-primary-action","partner-grant"}
+  try:
+   safe=[(h.rid(n),n.get("enabled"),h.bounds(n)) for n in h.tree() if n.get("package")==h.PKG and h.rid(n) in known]
+   with sqlite3.connect("file:"+str(pathlib.Path("db/native-partner-sheets.db").resolve(strict=True))+"?mode=ro",uri=True) as c:
+    grants=c.execute("select count(*) from buyerPartnerSheets").fetchone()[0]
+   print("Verified cases, present controls, grants:",[x["page"] for x in cases],safe,grants,flush=True)
+  except Exception:pass
+  raise

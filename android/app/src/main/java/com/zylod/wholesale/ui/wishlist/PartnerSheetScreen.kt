@@ -88,9 +88,9 @@ private fun quoted(q:MinimumQuote?,l:ZylodLanguage)=q?.let{"৳"+decimals(it.low
        else{ProfileFact(t("কারা দেখতে পারবেন","Audience"),t("লিংক পেয়েছেন এমন যে কেউ","Anyone with the link"));ProfileFact(t("মূল্য","Prices"),if(p.showPrices==true)t("দেখানো হবে","Shown")else t("গোপন","Hidden"));ProfileFact(t("মেয়াদ (দিন)","Days"),l.digits(p.days.toString()))
            p.rows.forEach{item->Text(item.name,fontWeight=FontWeight.Bold);if(p.showPrices==true)Text(quoted(item.minimumQuote,l))}
            Text(t("শুধু বাছা প্রকাশিত পণ্য পড়তে পারবেন। ব্যক্তিগত নোট, অ্যাকাউন্ট বা কার্ট শেয়ার হবে না।","Only selected public products are readable. Private notes, accounts and carts are not shared."))}
-       TextButton(onClick=vm::back){Text(t("বাতিল","Cancel"))}}
+       TextButton(onClick=vm::back,modifier=Modifier.testTag("partner-cancel-review")){Text(t("বাতিল","Cancel"))}}
     stage=="pick"->{Text(t("শেয়ারের জন্য পণ্য বাছুন","Choose products to share"),Modifier.testTag("partner-picker"),style=MaterialTheme.typography.titleLarge)
-       s.folderName?.let{ProfileFact(t("সংগ্রহ","Collection"),it)};Text(t("বাছাই: ","Selected: ")+l.digits(s.selected.size.toString()))
+       s.folderName?.let{ProfileFact(t("সংগ্রহ","Collection"),it)};Text(t("বাছাই: ","Selected: ")+l.digits(s.selected.size.toString()),Modifier.testTag("partner-selected-count"))
        if(!originOK)Text(t("এই সার্ভারের জন্য যাচাই করা শেয়ার ঠিকানা নেই। নতুন লিংক তৈরি করা যাবে না।","This server has no verified share origin. A new link cannot be issued."))
        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(1,7,30).forEach{d->FilterChip(selected=s.days==d,onClick={vm.policy(d,s.prices)},label={Text(l.digits(d.toString())+t(" দিন"," days"))},modifier=Modifier.testTag("partner-days-"+d))}}
        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Text(t("মূল্য দেখান","Show prices"),Modifier.weight(1f));Switch(checked=s.prices,onCheckedChange={vm.policy(s.days,it)},modifier=Modifier.testTag("partner-prices"))}

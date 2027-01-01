@@ -9,7 +9,7 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/StoreStoryAboutScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/StoreFeaturedProductsScreen.kt'
       - 'src/app/api/supplier/storefront/**'
-      - 'src/app/api/suppliers/[[]id[]]/review-window/**'
+      - 'src/app/api/suppliers/*/review-window/**'
       - 'src/app/api/queries/**'
       - 'scripts/qa/native-public-shop-*'
       - '.github/workflows/android-native-public-shop.yml'
