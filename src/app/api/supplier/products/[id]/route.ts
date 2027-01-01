@@ -1,3 +1,6 @@
+import {ListingReviewIssue} from '@/lib/approved-listing-review'
+import {editOriginal,editReceiptId,editedBasis,validEditKey} from '@/lib/reviewed-seller-edit'
+import {applyTierEdit,planTierEdit,tierIds} from '@/lib/listing-tier-edit'
 import { listingVideoCountAllowed, PRODUCT_VIDEO_LIMIT_MESSAGE } from '@/lib/product-media-contract'
 import { applySellerVariantEdit, planSellerProductEdit, SellerProductEditError } from '@/lib/seller-product-edit'
 import { InventoryGridError } from '@/lib/inventory-quantity-grid'
@@ -113,11 +116,16 @@ export async function PATCH(
     )
   }
 
+  const strict=request.nextUrl.pathname.replace(/\/$/,'').endsWith('/reviewed'),key=request.headers.get('Idempotency-Key'),revision=request.headers.get('X-Listing-Review'),owner=auth.user.id
+  if(strict&&auth.user.userType!=='supplier')return NextResponse.json({code:'SUPPLIER_ROLE_REQUIRED'},{status:403})
+  if(strict&&(!validEditKey(key)||!revision||!/^[0-9a-f]{64}$/.test(revision)))return NextResponse.json({code:'REVIEW_REQUIRED'},{status:428})
   const rl = checkRateLimit(request, 'supplier-products-write', WRITE_LIMIT.limit, WRITE_LIMIT.windowMs)
   if (!rl.ok) return rateLimitResponse(rl)
 
   try {
     const { id } = await params
+    if(strict&&key&&await editOriginal(owner,id,key))return NextResponse.json({code:'READ_EDIT_ORIGINAL'},{status:409})
+
     const { product: existing, notFound } = await loadOwnedProduct(id, auth.user.id, auth.user.userType === 'admin')
     if (notFound || !existing) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 })
@@ -137,6 +145,7 @@ export async function PATCH(
       if (!parsedToggle.success) {
         return NextResponse.json({ error: 'isActive must be a boolean' }, { status: 400 })
       }
+      if(strict)return NextResponse.json({code:'FULL_REVIEW_REQUIRED'},{status:428})
       const updated = await db.products.update({
         where: { id },
         data: { isActive: parsedToggle.data.isActive },
@@ -195,8 +204,10 @@ export async function PATCH(
         if (!listingVideoCountAllowed(payload.videos,current.videos)) {
           throw new SellerProductEditError(PRODUCT_VIDEO_LIMIT_MESSAGE,'PRODUCT_VIDEO_LIMIT')
         }
+        if(strict&&key){if(await editOriginal(owner,id,key,tx))throw new ListingReviewIssue(409,'READ_EDIT_ORIGINAL');const review=await editedBasis(tx,owner,current,payload,tierIds(body,payload.priceTiers.length));if(review.reviewRevision!==revision)throw new ListingReviewIssue(409,'EDIT_REVIEW_CHANGED')}
         const plan=await planSellerProductEdit(tx,current,payload)
-        await tx.productPriceTiers.deleteMany({where:{productId:id}})
+        const tierPlan=planTierEdit(current.priceTiers,payload.priceTiers,tierIds(body,payload.priceTiers.length),payload.expectedUpdatedAt!==undefined)
+        await applyTierEdit(tx,id,tierPlan)
         await tx.productImages.deleteMany({where:{productId:id}})
         await tx.productVideos.deleteMany({where:{productId:id}})
         await applySellerVariantEdit(tx,id,plan)
@@ -225,16 +236,6 @@ export async function PATCH(
             isCustomizable: payload.isCustomizable ?? false,
             ...(payload.isActive!==undefined?{isActive:payload.isActive}:{}),
             thumbnailUrl,
-            priceTiers:
-              payload.priceTiers.length > 0
-                ? {
-                    create: payload.priceTiers.map((t) => ({
-                      minQty: t.minQty,
-                      maxQty: t.maxQty ?? null,
-                      pricePerUnit: t.pricePerUnit,
-                    })),
-                  }
-                : undefined,
             images:
               payload.images.length > 0
                 ? {
@@ -260,15 +261,17 @@ export async function PATCH(
           include: productInclude,
         })
         await tx.auditLogs.create({data:{
-          actorId:auth.user!.id,action:'product_updated',entityType:'products',entityId:id,
-          metadata:JSON.stringify({supplierId:current.supplierId,before:summarizeProduct(current),after:summarizeProduct(updated),
-            variantIdsBefore:current.variants.map(v=>v.id),variantIdsAfter:updated.variants.map(v=>v.id),inventoryRevisionBefore:current.inventoryRevision,inventoryRevisionAfter:updated.inventoryRevision})
+          ...(strict&&key?{id:editReceiptId(owner,key)}:{}),actorId:auth.user!.id,action:'product_updated',entityType:'products',entityId:id,
+          metadata:JSON.stringify({supplierId:current.supplierId,...(strict?{reviewedOriginal:{ownerId:owner,productId:id,supplierProfileId:current.supplierId,reviewRevision:revision,recordedAt:updated.updatedAt,product:updated,historicalOrdersChanged:false}}:{}),before:summarizeProduct(current),after:summarizeProduct(updated),
+            tierIdsBefore:current.priceTiers.map(t=>t.id),tierIdsAfter:updated.priceTiers.map(t=>t.id),variantIdsBefore:current.variants.map(v=>v.id),variantIdsAfter:updated.variants.map(v=>v.id),inventoryRevisionBefore:current.inventoryRevision,inventoryRevisionAfter:updated.inventoryRevision})
         }})
         return {updated,before:current}
       },{maxWait:8_000,timeout:30_000})
       updated=transaction.updated
       before=transaction.before
     } catch (txError) {
+      if(txError instanceof ListingReviewIssue)return NextResponse.json({code:txError.code},{status:txError.status})
+      if(strict&&key&&await editOriginal(owner,id,key))return NextResponse.json({code:'READ_EDIT_ORIGINAL'},{status:409})
       if(txError instanceof SellerProductEditError)return NextResponse.json({error:txError.message,code:txError.code},{status:409})
       if(txError instanceof InventoryGridError)return NextResponse.json({error:'Enter exact stock quantities with up to two decimal places; reconcile any historical off-grid count before editing.',code:'PRODUCT_INVENTORY_OFF_GRID'},{status:422})
       if(txError instanceof Prisma.PrismaClientKnownRequestError&&['P2003','P2025','P2028','P2034'].includes(txError.code)){
@@ -325,6 +328,7 @@ export async function PATCH(
       message: 'Product updated successfully',
     })
   } catch (error) {
+    if(error instanceof ListingReviewIssue)return NextResponse.json({code:error.code},{status:error.status})
     console.error('Supplier product PATCH error:', error)
     return NextResponse.json({ error: 'Failed to update product' }, { status: 500 })
   }

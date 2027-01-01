@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { ProductCertifications } from '@/components/product/product-certifications';
 import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
+import {useWebLocale} from '@/lib/web-locale';
 import { parseCatalogInput } from '@/lib/catalog-precision';
 import { productPayloadSchema } from '@/lib/product-contract';
 import {
@@ -68,15 +69,21 @@ interface ApiProduct {
     stockQuantity: number;
     priceOverride: number | null;
   }>;
-  priceTiers: Array<{ minQty: number; maxQty: number | null; pricePerUnit: number }>;
+  priceTiers: Array<{ id:string; minQty: number; maxQty: number | null; pricePerUnit: number }>;
 }
 
 
-export function SellerEditProductPage() {
+type EditReview={ownerId:string;productId:string;reviewRevision:string;supplier:{companyName:string};categoryPath:{name:string}[];tierChanges:{existingId:string|null;prior:null|{minQty:number;maxQty:number|null;pricePerUnit:number};proposed:{minQty:number;maxQty:number|null;pricePerUnit:number}}[];removedTierIds:string[];removedVariantIds:string[]}
+export function SellerEditProductPage(){const id=useNavigationStore(s=>s.pageParams.productId||s.pageParams.id||''),owner=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token);return <ScopedSellerEdit key={JSON.stringify([id,owner,token])}/>}
+function ScopedSellerEdit() {
   const { goBack, navigate, pageParams } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
   const productId = typeof pageParams?.productId === 'string' ? pageParams.productId : (typeof pageParams?.id === 'string' ? pageParams.id : '');
 
+  const owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null),bn=useWebLocale().language==='bn',t=(en:string,b:string)=>bn?b:en
+  const storage='zylod:listing-edit:'+JSON.stringify([owner,productId]),authHeaders:Record<string,string>=token?{Authorization:'Bearer '+token}:{}
+  const [review,setReview]=useState<{wire:EditReview;body:Record<string,unknown>}|null>(null),[pending,P]=useState<string|null>(null),[original,O]=useState<{name:string;recordedAt:string}|null>(null),[absent,A]=useState(false),reuse=React.useRef<string|null>(null),live=React.useRef(true)
+  useEffect(()=>{live.current=true;try{P(sessionStorage.getItem(storage))}catch{}return()=>{live.current=false}},[storage])
   const [fetching, setFetching] = useState(true);
   const [fetchError, setFetchError] = useState('');
   const [notFound, setNotFound] = useState(false);
@@ -144,7 +151,7 @@ export function SellerEditProductPage() {
     setFetching(true);
     setFetchError('');
     try {
-      const res = await fetch(`/api/supplier/products/${productId}`, {
+      const res = await fetch(`/api/supplier/products/${encodeURIComponent(productId)}/reviewed`, {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         credentials: 'include',
         cache: 'no-store',
@@ -160,11 +167,12 @@ export function SellerEditProductPage() {
         setFetchError('Product not found — it may have been removed, or it belongs to another seller.');
         return;
       }
-      if (!res.ok || !json?.success || !json?.data) {
+      if(!live.current)return;
+      if (!res.ok || !json?.success || json.data?.ownerId!==owner || json.data?.product?.id!==productId) {
         setFetchError(json?.error || `Failed to load the product (HTTP ${res.status})`);
         return;
       }
-      const p = json.data as ApiProduct;
+      const p = json.data.product as ApiProduct;
       setEditVersion({productId:p.id,revision:p.inventoryRevision,updatedAt:p.updatedAt});
       setModeration({ isActive: p.isActive, isApproved: p.isApproved });
       setForm({
@@ -186,6 +194,7 @@ export function SellerEditProductPage() {
       });
       setTiers(
         (p.priceTiers ?? []).map((t) => ({
+          id:t.id,
           minQty: String(t.minQty),
           maxQty: t.maxQty == null ? '' : String(t.maxQty),
           pricePerUnit: String(t.pricePerUnit),
@@ -225,7 +234,7 @@ export function SellerEditProductPage() {
     } finally {
       setFetching(false);
     }
-  }, [productId, token]);
+  }, [productId, token,owner]);
 
   useEffect(() => {
     fetchCategories();
@@ -405,26 +414,19 @@ export function SellerEditProductPage() {
     setServerIssues({});
     setVideoAttachErrors(null);
     try {
-      const res = await fetch(`/api/supplier/products/${productId}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({ ...parsed.data, isActive: form.isActive }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        const message = json?.error || `Product update failed (HTTP ${res.status})`;
-        setError(message);
-        if (json?.issues) setServerIssues(json.issues as Record<string, string[]>);
-        toast.error(message);
-        return; // never navigate on failure
-      }
-
+      const submittedTiers=tiers.filter(tierDraftHasValue),body={...parsed.data,priceTiers:parsed.data.priceTiers.map((v,i)=>({...v,...submittedTiers[i]?.id?{id:submittedTiers[i].id}:{}})),isActive:form.isActive}
+      const res=await fetch(`/api/supplier/products/${encodeURIComponent(productId)}/reviewed`,{method:'POST',credentials:'include',cache:'no-store',headers:{...authHeaders,'Content-Type':'application/json'},body:JSON.stringify(body)}),j=await res.json()
+      if(!live.current)return;if(!res.ok||j.data?.ownerId!==owner||j.data?.productId!==productId||!j.data?.reviewRevision)throw Error(j.code||'EDIT_REVIEW_UNAVAILABLE');setReview({wire:j.data,body})
+    }catch(e){if(live.current)setError((e as Error).message)}finally{if(live.current)setLoading(false)}
+  }
+  async function confirmEdit(){if(!review||loading||pending)return;const chosen=review,k=reuse.current??crypto.randomUUID();setLoading(true);setError('');O(null);A(false)
+    try{sessionStorage.setItem(storage,k);if(sessionStorage.getItem(storage)!==k)throw Error('EDIT_KEY_STORAGE_UNAVAILABLE');P(k);setReview(null)
+      const res=await fetch(`/api/supplier/products/${encodeURIComponent(productId)}/reviewed`,{method:'PATCH',credentials:'include',cache:'no-store',headers:{...authHeaders,'Content-Type':'application/json','Idempotency-Key':k,'X-Listing-Review':chosen.wire.reviewRevision},body:JSON.stringify(chosen.body)}),json=await res.json();if(!live.current)return
+      if(!res.ok||!json.success||json.data?.id!==productId){if(['SUPPLIER_APPROVAL_REQUIRED','EDIT_REVIEW_CHANGED','PRODUCT_EDIT_STALE','PRODUCT_TIER_CHANGED','PRODUCT_VARIANT_CHANGED','CATEGORY_NOT_AVAILABLE'].includes(json.code)){sessionStorage.removeItem(storage);P(null);reuse.current=null;void fetchProduct()}throw Error(json.code||'EDIT_UNCONFIRMED')}
+      sessionStorage.removeItem(storage);P(null);reuse.current=null;
       const saved=json.data as ApiProduct;
       setEditVersion({productId:saved.id,revision:saved.inventoryRevision,updatedAt:saved.updatedAt});
+      setTiers(saved.priceTiers.length?saved.priceTiers.map(t=>({id:t.id,minQty:String(t.minQty),maxQty:t.maxQty==null?'':String(t.maxQty),pricePerUnit:String(t.pricePerUnit)})):[emptyTier()]);
       setVariants(saved.variants.map(v=>({id:v.id,variantName:v.variantName,variantValue:v.variantValue,sku:v.sku??'',stockQuantity:String(v.stockQuantity),priceOverride:v.priceOverride==null?'':String(v.priceOverride)})));
 
       // Task 55-c two-step video attach — AFTER the PATCH succeeded. A
@@ -441,7 +443,7 @@ export function SellerEditProductPage() {
       setModeration((prev) => (prev ? { ...prev, isActive: form.isActive } : prev));
       goBack();
     } catch {
-      const message = 'Network error while updating the product. Check your connection and retry.';
+      const message = t('Edit not confirmed. Read the original before submitting anything again.','পরিবর্তন নিশ্চিত হয়নি। আবার জমার আগে মূল রেকর্ড দেখুন।');
       setError(message);
       toast.error(message);
     } finally {
@@ -449,6 +451,8 @@ export function SellerEditProductPage() {
     }
   };
 
+  async function readOriginal(){if(!pending||loading)return;setLoading(true);setError('');try{const res=await fetch(`/api/supplier/products/${encodeURIComponent(productId)}/reviewed/receipt`,{credentials:'include',cache:'no-store',headers:{...authHeaders,'Idempotency-Key':pending}}),j=await res.json();if(!live.current)return;if(res.status===404&&j.code==='EDIT_ORIGINAL_NOT_FOUND'){A(true);setError(t('No original was found. A later response is still possible.','মূল রেকর্ড পাওয়া যায়নি। ফল পরে আসতে পারে।'));return}if(!res.ok||j.data?.ownerId!==owner||j.data?.productId!==productId||j.data?.product?.id!==productId)throw Error(j.code||'EDIT_UNCONFIRMED');O({name:j.data.product.name,recordedAt:j.data.recordedAt});A(false)}catch(e){if(live.current)setError((e as Error).message)}finally{if(live.current)setLoading(false)}}
+  if(pending)return <section className="mx-auto max-w-xl space-y-3 p-4 [overflow-wrap:anywhere]" data-pending-listing-edit><h1 className="font-bold">{t('Original listing edit','পণ্যের মূল পরিবর্তন')}</h1><p>{t('Checking an original cannot change the listing or resubmit video files.','মূল রেকর্ড দেখা পণ্য পরিবর্তন বা ভিডিও পুনরায় জমা দেয় না।')}</p>{!original&&<button data-recover-listing-edit className="min-h-11 rounded border p-2" disabled={loading} onClick={()=>void readOriginal()}>{t('Read original edit','মূল পরিবর্তন দেখুন')}</button>}{original&&<p data-original-listing-edit role="status">{original.name} · {new Date(original.recordedAt).toLocaleString(bn?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</p>}{error&&<p role="alert">{error}</p>}{(absent||original)&&<button data-reopen-edited-listing className="min-h-11 rounded border p-2" onClick={()=>{reuse.current=original?null:pending;sessionStorage.removeItem(storage);O(null);P(null);setError('');A(false);void fetchProduct()}}>{t('Review current listing','বর্তমান পণ্য পর্যালোচনা')}</button>}</section>
   if (fetching) {
     return <PageLoader />;
   }
@@ -520,7 +524,7 @@ export function SellerEditProductPage() {
               }`}
             >
               {!moderation.isApproved && moderation.isActive
-                ? 'Pending review'
+                ? t('Not approved','অনুমোদিত নয়')
                 : moderation.isApproved && moderation.isActive
                   ? 'Approved'
                   : 'Hidden'}
@@ -530,7 +534,7 @@ export function SellerEditProductPage() {
 
         {moderation && !moderation.isApproved && (
           <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-            This listing is still awaiting admin review — buyers cannot see it yet. You can keep editing it.
+            {t('This product has no current publication approval. It is not visible to buyers.','এই পণ্য বর্তমানে প্রকাশের জন্য অনুমোদিত নয়। ক্রেতারা এটি দেখতে পাবেন না।')}
           </p>
         )}
 
@@ -566,7 +570,8 @@ export function SellerEditProductPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        {review&&<section data-exact-edit-review className="min-w-0 space-y-3 rounded-lg border p-3 [overflow-wrap:anywhere]"><h2 className="font-bold">{t('Review listing changes','পণ্যের পরিবর্তন পর্যালোচনা')}</h2><p>{review.wire.supplier.companyName} · {review.wire.categoryPath.map(c=>c.name).join(' › ')}</p><strong>{String(review.body.name)}</strong><p>{t('Historical orders stay unchanged.','আগের অর্ডার অপরিবর্তিত থাকবে।')}</p>{review.wire.tierChanges.map((x,i)=><p key={i}>{x.existingId?t('Existing tier','বিদ্যমান দামের ধাপ'):t('New tier','নতুন দামের ধাপ')} · {x.proposed.minQty} – {x.proposed.maxQty??'…'} · {x.prior?`৳${x.prior.pricePerUnit} → `:''}৳{x.proposed.pricePerUnit}</p>)}{review.wire.removedTierIds.length>0&&<p>{t('Removed tiers','অপসারিত দামের ধাপ')}: {review.wire.removedTierIds.join(', ')}</p>}{review.wire.removedVariantIds.length>0&&<p>{t('Removed options','অপসারিত অপশন')}: {review.wire.removedVariantIds.join(', ')}</p>}<details><summary>{t('All submitted terms','জমার সব শর্ত')}</summary><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(review.body,null,2)}</pre></details><div className="flex flex-wrap gap-2"><button data-submit-listing-edit type="button" className="min-h-11 rounded bg-primary p-2 text-white" disabled={loading} onClick={()=>void confirmEdit()}>{t('Confirm this edit','এই পরিবর্তন নিশ্চিত করুন')}</button><button type="button" data-cancel-listing-edit className="min-h-11 rounded border p-2" disabled={loading} onClick={()=>setReview(null)}>{t('Back to draft','খসড়ায় ফিরুন')}</button></div></section>}
+        {!review&&<form onSubmit={handleSubmit} className="space-y-6">
           <ProductFormFields
             form={form}
             onFormChange={(patch) => {
@@ -589,18 +594,18 @@ export function SellerEditProductPage() {
           />
 
           <button
-            type="submit"
+            data-preview-listing-edit type="submit"
             disabled={loading}
             className="w-full min-h-11 bg-primary text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-60"
           >
             {loading ? 'Saving…' : (
               <>
                 <Save className="w-5 h-5" />
-                Save Changes
+                {t('Review changes','পরিবর্তন পর্যালোচনা')}
               </>
             )}
           </button>
-        </form>
+        </form>}
 
         {/* Task 92: the certification trust surface — the product's OWN
             supplier files real, verifiable certificates here; the PDP

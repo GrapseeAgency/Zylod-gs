@@ -1,0 +1,5 @@
+// A separate OS process, bound to loopback and restricted to the generated fixture.
+import {readFileSync,realpathSync,writeFileSync} from 'node:fs'
+const [root,tag]=process.argv.slice(2);if(!/^\/tmp\/zylod-saved-register-[\w-]+$/.test(root)||realpathSync(root)!==root||!/^[0-9a-f-]{36}$/.test(tag)||!JSON.parse(readFileSync(root+'/listing-terms.json','utf8')).name)throw Error('Disposable listing fixture required')
+process.env.DATABASE_URL='file:'+root+'/fixture.sqlite';const [{NextRequest},api,receipt]=await Promise.all([import('next/server'),import('../../src/app/api/supplier/products/[id]/reviewed/route'),import('../../src/app/api/supplier/products/[id]/reviewed/receipt/route')])
+const s=Bun.serve({hostname:'127.0.0.1',port:0,fetch(r){const q=new NextRequest(r),parts=q.nextUrl.pathname.split('/'),c={params:Promise.resolve({id:parts[4]})};return parts[6]==='receipt'?receipt.GET(q,c):q.method==='GET'?api.GET(q,c):q.method==='POST'?api.POST(q,c):api.PATCH(q,c)}});writeFileSync(root+'/edit-worker-'+tag,JSON.stringify({url:s.url.origin,pid:process.pid}),{mode:0o600});await new Promise(()=>{})

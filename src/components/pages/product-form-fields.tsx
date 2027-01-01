@@ -49,6 +49,7 @@ export interface ProductFormState {
 }
 
 export interface TierRow {
+  id?:string; // existing supplier-owned tier; new schedule rows have no ID
   minQty: string;
   maxQty: string; // '' = open-ended (null)
   pricePerUnit: string;
