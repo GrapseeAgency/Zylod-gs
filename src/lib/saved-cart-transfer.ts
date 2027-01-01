@@ -1,3 +1,4 @@
+import {exactOrdinaryAmounts} from '@/lib/ordinary-settlement'
 import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
@@ -11,7 +12,6 @@ export class SavedCartError extends Error {
   constructor(public status:number, public code:string, message:string){super(message)}
 }
 const fail=(status:number,code:string,msg:string):never=>{throw new SavedCartError(status,code,msg)}
-const cents=(v:number)=>Math.round(v*100)/100
 const receiptId=(id:string)=>'saved-to-cart:'+id
 type Receipt={savedItemId:string;productId:string;variantId:string|null;savedQuantity:number;addedQuantity:number;previousCartQuantity:number;cartQuantity:number;
   currentUnitPrice:number;cartLineGoods:number;cartId:string;cartItemId:string;unit:string;bundleSize:number|null;reviewKey:string}
@@ -41,11 +41,13 @@ export async function previewSavedMove(tx:Prisma.TransactionClient,buyerId:strin
     try{price=(await resolveUnitPrice(tx,p.id,merged,v)).unitPrice;if(exactPurchaseQuantity(price)===null){price=null;reason='Current price unavailable.'}}
     catch(error){if(error instanceof PricingError)reason=error.message;else throw error}
   }
+  const goods=price===null?null:exactOrdinaryAmounts([{unitPrice:price,quantity:merged}])?.payable??null
+  if(!reason&&goods===null)reason='Combined cart value cannot be recorded exactly.'
   const state={savedItemId:row.id,productId:p.id,productName:current?p.name:null,supplierId:p.supplierId,productSku:current?p.sku:null,
     variantId:row.variantId,variantName:current?v?.variantName??null:null,variantValue:current?v?.variantValue??null:null,variantSku:current?v?.sku??null:null,
     savedQuantity:row.quantity,requestedQuantity:qty,unit:current?p.unit:null,bundleSize:current?p.bundleSize:null,purchasingUnit:current?reviewedPurchaseUnitLabel(p):null,
     currency:current?p.currency:null,moq:current?p.moq:null,maxOrderQty:current?p.maxOrderQty:null,availableStock:available,previousCartQuantity:previous,
-    cartQuantity:merged,currentUnitPrice:price,cartLineGoods:price===null?null:cents(merged*price),ready:reason===null,reason}
+    cartQuantity:merged,currentUnitPrice:price,cartLineGoods:goods,ready:reason===null,reason}
   const key=state.ready?createHash('sha256').update(JSON.stringify([state,cart?.id??null,line?.id??null])).digest('hex'):null
   return {data:{...state,reviewKey:key},cartId:cart?.id??null,cartItemId:line?.id??null}
 }

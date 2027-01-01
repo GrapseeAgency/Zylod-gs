@@ -21,8 +21,8 @@ export async function GET(request: NextRequest) {
 
     const buyerId = authResult.user.id
 
-    // Find or create cart
-    let cart = await db.carts.findFirst({
+    // Reading an empty cart (including app-shell badge refreshes) is not a filing.
+    const cart = await db.carts.findFirst({
       where: { buyerId },
       include: {
         items: {
@@ -41,25 +41,7 @@ export async function GET(request: NextRequest) {
       },
     })
 
-    if (!cart) {
-      cart = await db.carts.create({
-        data: { buyerId },
-        include: {
-          items: {
-            include: {
-              product: {
-                include: {
-                  images: { take: 1 },
-                  priceTiers: { orderBy: { minQty: 'asc' } },
-                  supplier: { select: { id: true, companyName: true } },
-                },
-              },
-              variant: true,
-            },
-          },
-        },
-      })
-    }
+    if (!cart) return NextResponse.json({success:true,data:{cartId:null,totalItems:0,totalAmount:0,totalAmountComplete:true,unpricedItems:0,suppliers:[]}},{headers:{'Cache-Control':'private, no-store'}})
 
     // ─── SERVER TRUTH PRICING ───
     // Every line is priced by the canonical wholesale pricing rule

@@ -1,5 +1,6 @@
 import type {Prisma} from '@prisma/client'
 import {db} from './db'
+import {notificationRevision} from './category-follow-preference'
 import {removalReview} from './saved-register-removal'
 import {catalogCardTerms} from './search-listing-terms'
 import {projectSaved,savedProduct} from './saved-product-projection'
@@ -51,7 +52,7 @@ export async function savedRegister(owner:string,q:URLSearchParams){
    })
   }else if(kind==='categories'){
    const filter={buyerId:owner},rs=await tx.followedCategories.findMany({where:{...filter,...where},orderBy:by,take,include:{category:{select:{id:true,name:true,iconUrl:true,isActive:true}}}})
-   total=await tx.followedCategories.count({where:filter});rows=rs.map(r=>({id:r.id,savedAt:r.createdAt.toISOString(),...(item?{removalReview:removalReview(owner,kind,r)}:{}),source:'explicit_category_follow',notifyOnNew:r.notifyOnNew,category:{id:r.categoryId,active:r.category.isActive,name:r.category.isActive?r.category.name:null,icon:r.category.isActive?r.category.iconUrl:null}}))
+   total=await tx.followedCategories.count({where:filter});const rev=item&&rs[0]?await notificationRevision(tx,owner,rs[0].id):null;rows=rs.map(r=>({id:r.id,savedAt:r.createdAt.toISOString(),...(item?{removalReview:removalReview(owner,kind,r)}:{}),source:'explicit_category_follow',...(item?{notifyRevision:rev}:{}),notifyOnNew:r.notifyOnNew,category:{id:r.categoryId,active:r.category.isActive,name:r.category.isActive?r.category.name:null,icon:r.category.isActive?r.category.iconUrl:null}}))
   }else{
    const filter={buyerId:owner},rs=await tx.wishlists.findMany({where:{...filter,...where},orderBy:by,take,include:{product:savedProduct}})
    total=await tx.wishlists.count({where:filter});rows=rs.map(r=>({id:r.id,savedAt:r.createdAt.toISOString(),...(item?{removalReview:removalReview(owner,kind,r)}:{}),source:'explicit_product_save',product:listing(r.product),selection:'listing_only',storedVariantId:null,quantity:null,...(item?{note:r.note}:{} )}))

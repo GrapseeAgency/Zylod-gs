@@ -32,7 +32,7 @@ import { roundQty } from '@/lib/product-contract'
  *  - requireUserType(['buyer']) → 401 FIRST, then 30/min rate limit.
  *  - Zod body { items: [{ productId, variantId?, quantity ≥1, wishlistItemId? }] },
  *    ≤50 items. wishlistItemId is accepted because the real caller
- *    (bulk-add-to-cart-page.tsx) sends it; it is never trusted for anything.
+ *    (bulk-add-to-cart-page.tsx) sends it; every keyed reviewed saved line must match its actual owner's row.
  *    maxOrderQty is NOT accepted from the client — the server reads the real
  *    one from the product row, same as /api/cart.
  *  - The caller's REAL cart row is resolved exactly like /api/cart
@@ -85,6 +85,7 @@ const bulkBodySchema = z.object({
 type BulkItem = z.infer<typeof bulkBodySchema>['items'][number]
 
 interface BulkItemResult {
+  wishlistItemId?:string
   /** Actual accepted cart row at filing; absent on rejection and older receipts. */
   cartItemId?: string
   productId: string
@@ -185,6 +186,7 @@ export async function POST(request: NextRequest) {
         const variantId = item.variantId ?? null
         const reject = (reason: string, details?: Record<string, unknown>): void => {
           results.push({
+            ...(item.wishlistItemId?{wishlistItemId:item.wishlistItemId}:{}),
             productId: item.productId,
             variantId,
             status: 'rejected',
@@ -194,6 +196,13 @@ export async function POST(request: NextRequest) {
           })
         }
 
+        // The row the buyer selected must still be present. A re-save of the
+        // same product or a different buyer's selection is not the old row.
+        if(item.wishlistItemId){
+          if(!review||!key){reject('Review this saved product and its exact quantity before a keyed cart action.',{code:'cart_review_changed',field:'savedSelection'});continue}
+          const source=await tx.wishlists.findFirst({where:{id:item.wishlistItemId,buyerId,productId:item.productId},select:{id:true}})
+          if(!source){reject('The selected wishlist record is no longer here. No substitute was added.',{code:'cart_review_changed',field:'savedSelection'});continue}
+        }
         const product = await tx.products.findUnique({
           where: { id: item.productId },
           select: {
@@ -307,6 +316,7 @@ export async function POST(request: NextRequest) {
             select:{id:true},
           })
           results.push({
+            ...(item.wishlistItemId?{wishlistItemId:item.wishlistItemId}:{}),
             productId: item.productId,
             variantId,
             status: 'merged',
@@ -327,7 +337,7 @@ export async function POST(request: NextRequest) {
               supplierId: product.supplierId,
             },
           })
-          results.push({ productId: item.productId, variantId, status: 'added', cartItemId:created.id, quantity: item.quantity,...(key?{cartQuoteAtAdd}:{}) })
+          results.push({ ...(item.wishlistItemId?{wishlistItemId:item.wishlistItemId}:{}),productId: item.productId, variantId, status: 'added', cartItemId:created.id, quantity: item.quantity,...(key?{cartQuoteAtAdd}:{}) })
         }
       }
 

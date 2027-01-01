@@ -26,7 +26,7 @@ export interface HomeProduct {
   isFavorited?: boolean
 }
 
-export function ProductCard({ product, action }: { product: HomeProduct; action?: React.ReactNode }) {
+export function ProductCard({ product, action, membershipPending=false }: { product: HomeProduct; action?: React.ReactNode;membershipPending?:boolean }) {
   const { t } = useWebLocale()
   const { navigate } = useNavigationStore()
   const { isAuthenticated } = useAuthStore()
@@ -43,7 +43,7 @@ export function ProductCard({ product, action }: { product: HomeProduct; action?
 
   const toggle = async () => {
     if (!isAuthenticated) { toast.error(t('Sign in to save products')); navigate('login'); return }
-    if (toggling) return
+    if (toggling||membershipPending) return
     setToggling(true)
     try {
       const res = wished
@@ -90,7 +90,7 @@ export function ProductCard({ product, action }: { product: HomeProduct; action?
       </a>
       {action && <div className="px-3 pb-3 sm:px-4">{action}</div>}
       <button type="button" className="absolute top-2 right-2 h-11 w-11 grid place-items-center bg-card text-primary border border-border rounded-full shadow-sm focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
-        onClick={toggle} disabled={toggling} aria-label={t(wished ? 'Remove from wishlist' : 'Save to wishlist')} aria-pressed={wished}>
+        onClick={toggle} disabled={toggling||membershipPending} aria-label={t(wished ? 'Remove from wishlist' : 'Save to wishlist')} aria-pressed={wished}>
         <Heart className={'h-5 w-5 '+(wished ? 'fill-current' : '')} aria-hidden />
       </button>
     </article>

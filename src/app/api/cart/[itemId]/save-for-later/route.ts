@@ -1,3 +1,4 @@
+import {originalTransfer} from '@/lib/saved-transfer-original'
 import {NextRequest,NextResponse} from 'next/server'
 import {requireUserType} from '@/lib/auth'
 import {checkRateLimit,rateLimitResponse} from '@/lib/rate-limit'
@@ -20,3 +21,5 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{itemId:
     console.error('Could not save cart line',e);return NextResponse.json({error:'Could not confirm the cart-to-saved operation.'},{status:500})
   }
 }
+
+export async function GET(r:NextRequest,{params}:{params:Promise<{itemId:string}>}){return originalTransfer(r,(await params).itemId,'save')}

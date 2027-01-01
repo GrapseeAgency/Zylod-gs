@@ -94,7 +94,10 @@ export function FeaturedSection() {
   const { navigate } = useNavigationStore()
   const [products, setProducts] = useState<HomeProduct[] | null>(null) // null = loading
   const [loadFailed, setLoadFailed] = useState(false)
-  const [favoritedIds, setFavoritedIds] = useState<Set<string>>(new Set())
+  const owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null)
+  const [membership,setMembership]=useState<{owner:string;ids:Set<string>;known:Set<string>}|null>(null)
+  const [heartRetry,retryHearts]=useState(0),[heartError,setHeartError]=useState(false)
+  const activeMembership=owner&&membership?.owner===owner?membership:null
   // t228 social-style infinite scroll (same pattern as search-results-page):
   // a sentinel at the grid end fetches the next /api/products page and APPENDS
   // rows (deduped by id) until the API runs out of pages.
@@ -199,33 +202,24 @@ export function FeaturedSection() {
     }
   }, [hasMore, products, handleLoadMore])
 
-  // Signed-in: seed real wishlist hearts onto the loaded (real) products.
-  useEffect(() => {
-    let cancelled = false
-
-    const loadWishlist = async () => {
-      if (!useAuthStore.getState().isAuthenticated) return
-      try {
-        const favRes = await fetch('/api/favorites', { credentials: 'include' })
-        if (favRes.ok && !cancelled) {
-          const favBody = await favRes.json()
-          const list: Array<{ product?: { id?: string } }> = Array.isArray(favBody.data) ? favBody.data : []
-          const favIds = new Set(list.map((f) => f.product?.id).filter(Boolean) as string[])
-          setFavoritedIds(favIds)
-        }
-      } catch {
-        // Keep default wishlist state
-      }
-    }
-
-    loadWishlist()
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  // Look up only visible catalog identities; an arbitrary first page of the buyer's favorites cannot determine these hearts.
+  useEffect(()=>{
+    if(!owner||!products?.length)return
+    const c=new AbortController(),items=products.map(p=>p.id)
+    setHeartError(false)
+    ;(async()=>{const ids=new Set<string>()
+     for(let i=0;i<items.length;i+=50){const batch=items.slice(i,i+50),q=new URLSearchParams({mode:'membership'});batch.forEach(id=>q.append('productId',id))
+      const r=await fetch('/api/favorites?'+q,{credentials:'include',signal:c.signal,cache:'no-store'}),j=await r.json()
+      if(!r.ok||j.data?.ownerId!==owner||!Array.isArray(j.data.productIds))throw Error()
+      for(const id of j.data.productIds)if(batch.includes(id))ids.add(id)
+     }if(!c.signal.aborted)setMembership({owner,ids,known:new Set(items)})
+    })().catch(()=>{if(!c.signal.aborted)setHeartError(true)})
+    return ()=>c.abort()
+  },[owner,products,heartRetry])
 
   return (
     <section aria-labelledby="featured-products-heading">
+      {heartError&&owner&&<button type="button" className="min-h-11 underline" onClick={()=>retryHearts(v=>v+1)}>{t('Retry saved products')}</button>}
       {/* Section header — red bar + title + View All */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
@@ -266,7 +260,7 @@ export function FeaturedSection() {
           <>
             <div className="grid grid-cols-1 min-[340px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 md:gap-3.5 xl:gap-4">
               {products.map((p) => (
-                <ProductCard key={p.id} product={{...p, isFavorited: favoritedIds.has(p.id)}} />
+                <ProductCard key={JSON.stringify([owner,p.id])} membershipPending={Boolean(owner)&&!activeMembership?.known.has(p.id)} product={{...p, isFavorited: activeMembership?.ids.has(p.id)??false}} />
               ))}
             </div>
 

@@ -52,9 +52,10 @@ export async function POST(
 
   let body: any = {}
   try { body = await request.json() } catch {}
-  const notifyOnNew = !!body.notifyOnNew
+  if(!body||typeof body!=='object'||Array.isArray(body)||('notifyOnNew' in body&&typeof body.notifyOnNew!=='boolean'))return NextResponse.json({error:'Choose a true or false notification preference'},{status:422})
+  const notifyOnNew = body.notifyOnNew===true
 
-  const category = await db.categories.findUnique({ where: { id: categoryId }, select: { id: true } })
+  const category = await db.categories.findUnique({ where: { id: categoryId, isActive:true }, select: { id: true } })
   if (!category) {
     return NextResponse.json({ error: 'Category not found' }, { status: 404 })
   }
@@ -62,8 +63,10 @@ export async function POST(
   const record = await db.followedCategories.upsert({
     where: { buyerId_categoryId: { buyerId: auth.user.id, categoryId } },
     create: { buyerId: auth.user.id, categoryId, notifyOnNew },
-    update: { notifyOnNew },
+    update: {}, // Re-following must not silently replace an existing preference.
   })
+
+  if(Object.hasOwn(body,'notifyOnNew')&&record.notifyOnNew!==notifyOnNew)return NextResponse.json({code:'REVIEW_CURRENT_FOLLOW',error:'Review the exact saved follow to change notifications.'},{status:428})
 
   return NextResponse.json({
     success: true,
