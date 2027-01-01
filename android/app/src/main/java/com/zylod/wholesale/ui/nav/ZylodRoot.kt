@@ -146,10 +146,23 @@ object DeepLinkBus {
     var tick by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
+    private var partnerPending:ParsedDeepLink?=null
+    fun takePartner():ParsedDeepLink?=partnerPending.also{partnerPending=null}
     private var resetPending = false
     /** No contact, credential or reset URL enters a saved navigation argument. */
     fun open(uri: android.net.Uri?): Boolean {
+        // Keep partner capability material out of saved navigation arguments and
+        // logs. Only this one-use in-memory handle ever reaches a page route.
+        val partner=uri?.let{com.zylod.wholesale.ui.wishlist.PartnerInvitation.parse(it.toString(),BuildConfig.DEBUG&&BuildConfig.SERVER_ENDPOINTS.toList()==listOf("http://127.0.0.1:3000"))}
+        if(partner!=null){
+            val localId=com.zylod.wholesale.ui.wishlist.OneTimePartnerLinks.put(partner)
+            partnerPending=ParsedDeepLink("shared-wishlist-detail",mapOf("invitation" to localId));tick++;return true
+        }
         val parsed = DeepLinkParser.parse(uri) ?: return false
+        if(parsed.targetPage=="shared-wishlist-detail"){
+            // Do not accept a secret in a query, older unscoped link, or external navigation handle.
+            partnerPending=ParsedDeepLink("shared-wishlist-detail");tick++;return true
+        }
         if (parsed.targetPage == "reset-password") {
             PendingNativeAuth.clearReset()
             val origin = uri?.let { resetLinkOrigin(it.toString(), BuildConfig.SERVER_ENDPOINTS.toList()) }
@@ -236,6 +249,7 @@ fun ZylodRoot() {
         // The supplied finance flows own a fixed primary action; do not stack the marketplace tabs below it.
         "withdraw-money", "withdraw", "payment-pending", "payment-failed", "refund-to-wallet",
         "earnings-dashboard", "commission-history", "revenue-reports", "credit-limit", "credit-score", "buyer-credit",
+        "shared-wishlist", "shared-wishlist-detail", "wishlist-shared", "wishlist-share", "wishlist-share-page", "collection-shared",
         "collections", "create-collection", "edit-collection", "collection-detail",
         "browsing-history", "history-page", "recently-viewed", "recently-viewed-products", "recently-searched", "search-history", "trending-searches", "popular-searches",
         "wishlist", "wishlist-page", "favorites", "favorites-page", "favorite-products", "favorite-suppliers", "buyer-favorites", "favorite-categories", "save-for-later",
@@ -430,6 +444,11 @@ fun ZylodRoot() {
             // must not submit a replacement grant or restore the earlier password.
             if (route == "reset-password") navController.popBackStack()
             navigateResolved(RouteOwnership.resolve("reset-password", "", false))
+        } else if (route!=null&&route!="welcome"&&route!="splash"&&DeepLinkBus.takePartner()?.let{p->
+            // Explicit externally opened read-only catalog; preserve Back and never displace welcome on a fresh install.
+            val handle=p.params["invitation"];openPage("shared-wishlist-detail",if(handle==null)""else"invitation="+handle);true
+        }==true) {
+            // The invitation was consumed without exposing the capability through navigation.
         } else if (readyForOrdinaryAppLink(route,webPageId)) {
             DeepLinkBus.drain().forEach { link ->
                 // t277-1c: RAW values — the openPage contract is "producers

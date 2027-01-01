@@ -189,6 +189,7 @@ private fun savedEntry(q:String):String?{
            if(kind=="categories"&&s.hasNotice)AccountRow(t("বিজ্ঞপ্তি পছন্দের মূল রসিদ","Original notification choice"),null,"ReceiptLong","category-choice-last"){vm.recoverNotice()}
            if(kind=="later" && (ms.hasOriginal||ms.pending!=null))AccountRow(t("কার্টে নেওয়ার মূল রসিদ","Original cart move receipt"),null,"ReceiptLong","saved-last-move"){move.openOriginal()}
            if(kind=="wishlist")TextButton(onClick={confirming=false;panel="bulk"},modifier=Modifier.testTag("saved-open-bulk")){Icon(ZylodIcons.glyph("ShoppingCart"),null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text(t("একসঙ্গে কার্টে নেওয়ার পর্যালোচনা","Review group cart"))}
+           if(kind=="wishlist")TextButton(onClick={open("wishlist-share","")},modifier=Modifier.testTag("saved-prepare-partner")){Text(t("শেয়ারের জন্য তালিকা বাছুন","Choose products for a shared list"))}
            if(kind=="suppliers"){
                var search by remember(owner){mutableStateOf(s.query)};var sort by remember(owner){mutableStateOf(s.sort)}
                OutlinedTextField(search,{if(it.length<=160)search=it},Modifier.fillMaxWidth(),label={Text(t("সরবরাহকারী বা জেলা","Supplier or district"))},singleLine=true)

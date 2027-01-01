@@ -88,6 +88,7 @@ private fun actionName(a:String,l:ZylodLanguage)=when(a){
        ProfileFact(t("সদস্য","Members"),l.digits(folder.recordCount.toString()));if(folder.recordCount==0)Text(t("এখনও পণ্য রাখা হয়নি।","No products have been added."))
        s.members.drop(startAt).take(20).forEachIndexed{i,r->AccountRow(productTitle(r.product,l),shelfQuote(r.product,l),"Inventory","folder-member-"+i){vm.open(folder.id,r.id)}}
        AccountRow(t("নাম ও বিবরণ সম্পাদনা","Edit name and description"),null,"Edit","folder-edit"){vm.open(folder.id,edit=true)}
+       AccountRow(t("শেয়ারের জন্য পণ্য বাছুন","Select members for a read-only link"),null,"Share","folder-share"){open("collection-shared","collectionId="+Uri.encode(folder.id))}
        AccountRow(t("সংগ্রহ মুছুন","Delete this collection"),null,"Delete","folder-delete"){vm.prepare("delete")}}
      else->{Text(t("আপনার সংগ্রহ","Your collections"),Modifier.testTag("folder-list"),style=MaterialTheme.typography.titleLarge)
        Text(t("মোট সংগ্রহ: ","Collections: ")+l.digits(s.total?.toString()?:t("অজানা","Unknown")));if(s.total==0)Text(t("নিজস্ব পণ্য গুছিয়ে রাখতে নতুন সংগ্রহ তৈরি করুন।","Create a collection to organize products."))
