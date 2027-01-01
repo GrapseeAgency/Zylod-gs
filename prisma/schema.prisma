@@ -3821,3 +3821,28 @@ model paymentAttemptProofs {
   @@unique([buyerId, requestKey])
   @@index([orderId, buyerId])
 }
+
+// Explicit, read-only partner sheets. Private account/wishlist/collection metadata
+// is not a public projection. Only independently public products from the approved
+// snapshot can appear, and only until the exact grant expires or is revoked.
+model buyerPartnerSheets {
+  id           String   @id
+  ownerId      String
+  source       String
+  collectionId String?
+  linkToken    String   @unique
+  showPrices   Boolean
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime @default(now())
+  members      buyerPartnerSheetMembers[]
+  @@index([ownerId, createdAt, id])
+  @@index([collectionId])
+}
+model buyerPartnerSheetMembers {
+  sheetId   String
+  productId String
+  memberId  String
+  sheet     buyerPartnerSheets @relation(fields:[sheetId],references:[id],onDelete:Cascade)
+  @@id([sheetId, productId])
+}

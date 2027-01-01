@@ -102,10 +102,17 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     const { targetPage, params: embeddedParams } = parsePage(page)
     const combinedParams = { ...embeddedParams, ...params }
 
+    // A shared-sheet invitation carries its credential only in the URL fragment.
+    // Preserve it during initial same-route hydration, never transfer it to a new
+    // route, a history-state payload, a query parameter, or the request URL.
+    const incoming = new URL(window.location.href)
+    const shareFragment = targetPage==='shared-wishlist-detail' && incoming.searchParams.get('page')===targetPage &&
+      /^#partner=[A-Za-z0-9_-]{43}$/.test(incoming.hash) ? incoming.hash : ''
+
     window.history.replaceState(
       { page: targetPage, params: combinedParams, scrollY: 0 },
       '',
-      window.location.pathname + pageToSearch(targetPage, combinedParams),
+      window.location.pathname + pageToSearch(targetPage, combinedParams) + shareFragment,
     )
 
     set({

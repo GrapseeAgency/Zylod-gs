@@ -1,64 +1,9 @@
-import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
-import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
-import { authenticateRequest } from '@/lib/auth'
-import crypto from 'crypto'
-
-export async function GET(request: NextRequest) {
-  const auth = await authenticateRequest(request)
-  if (!auth.authenticated || !auth.user) {
-    return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
-  }
-  try {
-    const share = await (db as any).wishlistShares.findFirst({
-      where: { buyerId: auth.user.id },
-      orderBy: { createdAt: 'desc' }
-    })
-    return NextResponse.json({ success: true, data: share })
-  } catch (error) {
-    console.error('WishlistShare GET error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
-}
-
-export async function POST(request: NextRequest) {
-  const auth = await authenticateRequest(request)
-  if (!auth.authenticated || !auth.user) {
-    return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
-  }
-  const rl = checkRateLimit(request, 'wishlist-share', 10, 60000)
-  if (!rl.ok) return rateLimitResponse(rl)
-
-  try {
-    const body = await request.json().catch(() => ({}))
-    const { expiresIn, allowAddToCart, showPrices } = body
-    const token = crypto.randomBytes(16).toString('hex')
-    const expiresAt = expiresIn ? new Date(Date.now() + expiresIn * 24 * 60 * 60 * 1000) : null
-    const share = await (db as any).wishlistShares.upsert({
-      where: { buyerId: auth.user.id },
-      create: { buyerId: auth.user.id, token, expiresAt, allowAddToCart: allowAddToCart ?? true, showPrices: showPrices ?? true },
-      update: { token, expiresAt, allowAddToCart: allowAddToCart ?? true, showPrices: showPrices ?? true, updatedAt: new Date() }
-    })
-    return NextResponse.json({ success: true, data: share, message: 'Share link created' })
-  } catch (error) {
-    console.error('WishlistShare POST error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
-}
-
-export async function DELETE(request: NextRequest) {
-  const auth = await authenticateRequest(request)
-  if (!auth.authenticated || !auth.user) {
-    return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
-  }
-  const rl = checkRateLimit(request, 'wishlist-share', 10, 60000)
-  if (!rl.ok) return rateLimitResponse(rl)
-
-  try {
-    await (db as any).wishlistShares.deleteMany({ where: { buyerId: auth.user.id } })
-    return NextResponse.json({ success: true, message: 'Share link revoked' })
-  } catch (error) {
-    console.error('WishlistShare DELETE error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
-}
+import {NextRequest,NextResponse} from 'next/server'
+import {authenticateRequest} from '@/lib/auth'
+import {checkRateLimit,rateLimitResponse} from '@/lib/rate-limit'
+import {partnerWindow} from '@/lib/buyer-partner-sheets'
+const json=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'private, no-store'}})
+export async function GET(r:NextRequest){const a=await authenticateRequest(r);if(!a.authenticated||!a.user)return json({code:'SIGN_IN_REQUIRED'},401);try{const d=await partnerWindow(a.user.id,new URLSearchParams({limit:'1'}));return json({success:true,data:d.rows[0]??null,source:'reviewed_partner_sheets'})}catch{return json({code:'PARTNER_SHEETS_UNAVAILABLE'},503)}}
+async function review(r:NextRequest){const a=await authenticateRequest(r);if(!a.authenticated||!a.user)return json({code:'SIGN_IN_REQUIRED'},401);const g=checkRateLimit(r,'wishlist-share',10,60000);if(!g.ok)return rateLimitResponse(g);return json({code:'REVIEW_EXACT_PARTNER_SHEET_FIRST',reviewRequired:true},428)}
+export const POST=review
+export const DELETE=review
