@@ -8,6 +8,8 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/RefundToWalletScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/PaymentPendingScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/checkout/CheckoutSuccessScreen.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/Attempt*Proof*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/reviews/ReviewPhotoPrep.kt'
       - 'scripts/qa/native-payment-refund-*'
       - '.github/workflows/android-native-payment-refund.yml'
   workflow_dispatch:

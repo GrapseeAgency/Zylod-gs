@@ -11,12 +11,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Fresh JPEG pixels only. No source file name, EXIF coordinates or original byte stream is uploaded. */
-internal suspend fun prepareReviewPhoto(context:Context,uri:Uri):ByteArray=withContext(Dispatchers.IO){
+internal suspend fun prepareReviewPhoto(context:Context,uri:Uri,maxInputBytes:Int=reviewPhotoMaxBytes,maxPixels:Long=256_000_000L,allowWebp:Boolean=true):ByteArray=withContext(Dispatchers.IO){
     require(uri.scheme=="content")
-    val input=context.contentResolver.openInputStream(uri)?.use{boundedReviewPhoto(it)} ?: error("Unavailable")
+    val input=context.contentResolver.openInputStream(uri)?.use{boundedReviewPhoto(it,maxInputBytes)} ?: error("Unavailable")
     val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true}
     BitmapFactory.decodeByteArray(input,0,input.size,opts)
-    require(opts.outMimeType in setOf("image/jpeg","image/png","image/webp") && opts.outWidth in 1..16000 && opts.outHeight in 1..16000)
+    require((opts.outMimeType in setOf("image/jpeg","image/png") || allowWebp && opts.outMimeType=="image/webp") && opts.outWidth in 1..16000 && opts.outHeight in 1..16000 && opts.outWidth.toLong()*opts.outHeight<=maxPixels)
     // A still image is the contract. Reject a PNG animation or animated WebP instead of losing frames.
     if(opts.outMimeType=="image/webp")require(!hasPhotoChunk(input,"ANIM",12,true))
     if(opts.outMimeType=="image/png")require(!hasPhotoChunk(input,"acTL",8,false))
@@ -40,9 +40,9 @@ internal suspend fun prepareReviewPhoto(context:Context,uri:Uri):ByteArray=withC
         }finally{if(upright!==original)upright.recycle()}
     }finally{original.recycle()}
 }
-internal fun boundedReviewPhoto(input:InputStream):ByteArray{
+internal fun boundedReviewPhoto(input:InputStream,maxBytes:Int=reviewPhotoMaxBytes):ByteArray{
     val b=ByteArray(16384);val out=ByteArrayOutputStream()
-    while(true){val n=input.read(b);if(n<0)break;require(n>0 && out.size()+n<=reviewPhotoMaxBytes);out.write(b,0,n)}
+    while(true){val n=input.read(b);if(n<0)break;require(n>0 && out.size()+n<=maxBytes);out.write(b,0,n)}
     return out.toByteArray().also{require(it.isNotEmpty())}
 }
 private fun hasPhotoChunk(bytes:ByteArray,name:String,start:Int,little:Boolean):Boolean{

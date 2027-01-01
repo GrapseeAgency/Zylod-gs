@@ -22,7 +22,8 @@ def main():
   d.route("payment-failed");d.revealtext("নিজের রেকর্ড দেখতে প্রবেশ করুন");capture("114-guest","evidence-problem");tap("auth-primary-action")
   h.by_id("login-identity");tap("reference-more");h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);tap("auth-primary-action");h.by_id("zylod-home")
   d.route("payment-pending?orderId=qa-evidence-order&register=attempts");h.by_id("evidence-list-pending");tap("evidence-attempt-0");d.revealtext("QA-REPORTED-ONE");capture("113","attempt-record")
-  tap("attempt-open-instructions");capture("113-01","attempt-instructions");back();tap("attempt-open-proof");d.revealtext("দাখিলের সময়");capture("113-02","attempt-proof");back()
+  tap("attempt-open-instructions");capture("113-01","attempt-instructions");back();tap("attempt-open-proof");d.revealtext("দাখিলের সময়");capture("113-02","attempt-proof")
+  proof_spec=importlib.util.spec_from_file_location("private_picker",p.with_name("native-payment-refund-private-picker.py"));proof=importlib.util.module_from_spec(proof_spec);proof_spec.loader.exec_module(proof);proof.exercise(d,h,r,c,capture);assert effects()==before
   subprocess.run(["bun","scripts/qa/native-payment-refund-device-seed.mjs","advance"],check=True)
   tap("attempt-open-refresh");d.revealtext("জমা দেওয়া রেফারেন্স গৃহীত হয়নি");capture("113-03-after-change","attempt-refresh");assert effects()==before
   d.route("payment-failed?attemptId=qa-attempt-failed&orderId=qa-evidence-order");d.revealtext("QA-HISTORIC-TWO");capture("114","attempt-record")
