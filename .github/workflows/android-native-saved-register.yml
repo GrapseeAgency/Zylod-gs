@@ -9,6 +9,8 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/SaveForLaterApi.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/SavedMoveWire.kt'
       - 'src/app/api/buyer/saved-register/**'
+      - 'src/lib/buyer-saved-register.ts'
+      - 'src/lib/saved-register-removal.ts'
       - 'scripts/qa/native-saved-register-*'
       - '.github/workflows/android-native-saved-register.yml'
   workflow_dispatch:

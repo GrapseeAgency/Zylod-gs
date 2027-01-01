@@ -9,6 +9,7 @@ on:
       - 'src/app/api/search/popular/**'
       - 'src/app/api/products/recently-viewed/**'
       - 'src/app/api/buyer/history-review/**'
+      - 'src/lib/private-search-history.ts'
       - 'scripts/qa/native-private-history-*'
       - '.github/workflows/android-native-private-history.yml'
   workflow_dispatch:

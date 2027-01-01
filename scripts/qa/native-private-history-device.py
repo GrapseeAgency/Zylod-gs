@@ -27,7 +27,7 @@ def main():
   route("recently-viewed",{"itemId":"view-foreign"});d.revealtext("যাচাই করা টাকা দর নেই")
   route("recently-viewed",{"itemId":"view-hidden"});d.revealid("history-problem")
   route("recently-viewed",{"review":"all"});d.revealtext("বর্তমান তালিকায় না দেখা");capture("124-02-all-review","history-clear-review")
-  assert count("browsingHistory")==4;h.tap(d.revealtext("বাতিল"));d.revealid("history-list-viewed")
+  assert count("browsingHistory")==4;h.tap(d.revealtext("বাতিল"));d.revealid("history-view-grid");d.revealtext("QA cotton")
   route("recently-searched");d.revealtext("২৪");capture("125-owner","history-list-search")
   tap("history-type-voice");d.revealtext("QA cotton");tap("history-row-0");d.revealid("history-search-detail");d.revealtext("কণ্ঠ")
   route("recently-searched",{"itemId":"typed-exact"});d.revealtext("qa-woven");capture("125-01-typed-edit","history-search-detail")
@@ -39,4 +39,12 @@ def main():
   route("recently-searched",{"review":"all"});d.revealtext("বর্তমান তালিকায় না দেখা");capture("125-02-all-review","history-clear-review")
   tap("auth-primary-action");d.revealid("history-original");assert count("searchHistory")==1 and count("browsingHistory")==4 and money()==[0]*4
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,ownerSearchesRemaining=0,otherSearchesRemaining=1,viewRowsUnchanged=4,commercialWrites=0)))
-if __name__=="__main__":main()
+if __name__=="__main__":
+ try:main()
+ except Exception:
+  # Scope failure evidence to seeded state. Never emit tokens, URIs, raw UI text or search phrases.
+  try:
+   tags=sorted({h.rid(n) for n in h.tree() if n.get("package")==h.PKG and h.rid(n).startswith(("history-","saved-","auth-","zylod-home"))})
+   (out/(d.V+"-failure.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"completed":[i["page"] for i in cases],"visibleAppIds":tags}))
+  except Exception:pass
+  raise
