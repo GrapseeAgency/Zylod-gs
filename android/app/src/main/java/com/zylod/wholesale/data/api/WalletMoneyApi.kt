@@ -129,13 +129,6 @@ interface WalletMoneyApi {
     @GET("api/wallet/withdraw")
     suspend fun payoutLedger(): Response<ApiEnvelope<PayoutLedgerDto>>
 
-    /**
-     * POST api/wallet/withdraw — the withdrawal REQUEST (a pending
-     * sellerPayouts row + the hold; no wallet debit). 201 message
-     * surfaces verbatim with payoutId + availableAfter.
-     */
-    @POST("api/wallet/withdraw")
-    suspend fun requestWithdrawal(@Body body: WithdrawBody): Response<FinanceMutationEnvelope<PayoutRequestResultDto>>
 
     /* ─── processed refunds (api/wallet/refund) ──────────────────────────── */
 
