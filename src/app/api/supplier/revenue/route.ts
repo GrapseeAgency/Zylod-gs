@@ -21,9 +21,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
     }
 
+    if(profile.verificationStatus!=='approved')return NextResponse.json({code:'APPROVED_SUPPLIER_REQUIRED'},{status:403})
     const q=request.nextUrl.searchParams
     const data=await supplierBookedLineLedger(profile.id,positivePageParam(q.get('page'),1,10_000_000),positivePageParam(q.get('limit'),500,500))
-    return NextResponse.json({success:true,data})
+    return NextResponse.json({success:true,data:{...data,ownerId:auth.user.id,supplierProfileId:profile.id}},{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Supplier revenue GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

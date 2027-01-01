@@ -1,4 +1,6 @@
 'use client';
+import {SellerFinancialReport} from '@/components/shared/seller-financial-report'
+import {useAuthStore} from '@/store/auth-store'
 
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
@@ -82,7 +84,8 @@ function fulfillmentChip(status: string) {
 
 const MAX_BAR_H = 64;
 
-export function RevenueBreakdownPagePage() {
+export function RevenueBreakdownPagePage(){const {pageParams}=useNavigationStore(),id=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token);return pageParams?.ledger==='lines'?<RecordedLines key={JSON.stringify([id,token])} owner={id??''} token={token??''}/>:<SellerFinancialReport pane="detail"/>}
+function RecordedLines({owner,token}:{owner:string;token:string}) {
   const navigate = useNavigationStore((state) => state.navigate);
   const goBack = useNavigationStore((state) => state.goBack);
   const [page,setPage]=useState(1);
@@ -96,14 +99,14 @@ export function RevenueBreakdownPagePage() {
     const run = async () => {
       try {
         setLoading(true);
-        const res = await fetch('/api/supplier/revenue?page='+page+'&limit=50');
+        const res = await fetch('/api/supplier/revenue?page='+page+'&limit=50',{credentials:'include',cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{}});
         const json = await res.json().catch(() => null);
         if (!alive) return;
         if (res.status === 401) {
           setAuthRequired(true);
           setError('');
           setData(null);
-        } else if (res.ok && json?.success && json?.data) {
+        } else if (res.ok && json?.success && json?.data?.ownerId===owner) {
           if (page > Math.max(1, json.data.pagination.totalPages)) { setPage(Math.max(1,json.data.pagination.totalPages)); return; }
           setData(json.data as RevenueData);
           setError('');
@@ -124,7 +127,7 @@ export function RevenueBreakdownPagePage() {
     };
     run();
     return () => { alive = false; };
-  }, [page]);
+  }, [page,owner,token]);
 
   const peakGross = data ? data.dailySeries.reduce((m,p)=>Math.max(m,p.gross),1) : 1;
 
