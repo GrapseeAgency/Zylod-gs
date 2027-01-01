@@ -92,8 +92,18 @@ try{
  const history=await call(buyer.token,'/api/notifications/delivery-updates')
  assert.equal(history.data.find(n=>n.title==='Synthetic legacy shipment link').order.subOrderId,quotedShip.id)
  assert.equal(history.data.find(n=>n.title==='Synthetic no shipment link').order,null)
- const pref=await call(buyer.token,'/api/notifications/preferences','PATCH',{pushDelivery:false})
- assert.equal(pref.data.pushDelivery,false);assert.equal((await call(buyer.token,'/api/notifications/preferences')).data.pushDelivery,false)
+ // A shipping channel setting is an owner-reviewed change, not marketing consent.
+ const prefPath='/api/notifications/preferences',prior=(await call(buyer.token,prefPath)).data
+ const key=randomUUID(),review={ownerId:buyer.user.id,changes:{pushDelivery:{expected:prior.fields.pushDelivery,value:false}},promotionDecisions:{}}
+ await call(buyer.token,prefPath,'PATCH',{pushDelivery:false},428)
+ const filed=(await call(buyer.token,prefPath,'PATCH',review,201,{'Idempotency-Key':key})).data
+ assert.equal(filed.results.pushDelivery.value,false);assert.equal(filed.ownerId,buyer.user.id)
+ const original=(await call(buyer.token,prefPath,'GET',undefined,200,{'Idempotency-Key':key})).data
+ assert.deepEqual(original,filed)
+ const current=(await call(buyer.token,prefPath)).data
+ assert.equal(current.pushDelivery,false);assert.deepEqual(current.fields.pushDelivery,filed.results.pushDelivery)
+ assert.deepEqual(current.fields.pushPromotions,prior.fields.pushPromotions)
+ assert.deepEqual(current.fields.emailPromotions,prior.fields.emailPromotions)
  assert.equal(await db.payments.count({where:{orderId:{in:[quoted,unquoted]},status:'success'}}),0)
  console.log(`Shipping quote/notification regression: ${count} actual HTTP checks passed; exact configured rates, recorded policy, real shipment links without fabricated carrier, persisted preference, no payment.`)
 }finally{await db.$disconnect()}
