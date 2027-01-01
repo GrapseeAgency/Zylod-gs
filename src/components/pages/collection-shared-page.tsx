@@ -20,8 +20,7 @@ interface SharedItem {
   product: {
     id: string
     name: string
-    basePrice: number
-    currency: string
+    minimumQuote: null|{currency:string;low:number;high:number;unit:string;quantity:number}
     unit: string
     moq: number
     thumbnailUrl?: string | null
@@ -137,7 +136,7 @@ export function CollectionSharedPage() {
                 const prod = item.product
                 return (
                   <button
-                    key={item.id}
+                    key={prod.id}
                     type="button"
                     onClick={() => navigate('product-detail', { productId: prod.id })}
                     className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 overflow-hidden text-left active:scale-[0.99] transition-transform"
@@ -154,7 +153,7 @@ export function CollectionSharedPage() {
                     <div className="p-3">
                       <h3 className="font-medium text-sm line-clamp-2 text-gray-900 dark:text-gray-100 mb-1">{prod.name}</h3>
                       <div className="text-primary font-bold text-sm">
-                        ৳{prod.basePrice?.toLocaleString()} <span className="text-xs font-normal text-gray-500 dark:text-gray-400 dark:text-gray-500">/ {prod.unit}</span>
+                        {prod.minimumQuote ? '৳'+prod.minimumQuote.low.toLocaleString()+(prod.minimumQuote.high!==prod.minimumQuote.low?'–৳'+prod.minimumQuote.high.toLocaleString():'')+' / '+prod.minimumQuote.unit : 'View terms'}
                       </div>
                       {prod.supplier?.companyName && (
                         <div className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1 truncate">{prod.supplier.companyName}</div>

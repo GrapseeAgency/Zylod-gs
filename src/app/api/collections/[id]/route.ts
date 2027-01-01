@@ -38,6 +38,7 @@ export async function GET(
       include: {
         _count: { select: { items: true } },
         items: {
+          where:{product:{isActive:true,isApproved:true}},
           include: {
             product: {
               select: {

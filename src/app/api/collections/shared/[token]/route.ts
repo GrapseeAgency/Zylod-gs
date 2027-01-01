@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { sharedProjection } from '@/lib/collections'
+import {savedProduct} from '@/lib/saved-product-projection'
+import {savedListing} from '@/lib/buyer-saved-register'
 
 /**
  * Task 97: THE SHARED-LINK PROMISE, finally kept. The schema carried a
@@ -24,14 +26,9 @@ export async function GET(
       where: { shareToken: token },
       include: {
         items: {
-          include: {
-            product: {
-              select: {
-                id: true, name: true, slug: true, basePrice: true, currency: true,
-                unit: true, moq: true, thumbnailUrl: true, stockQuantity: true,
-                supplier: { select: { companyName: true } },
-              },
-            },
+          where:{product:{isActive:true,isApproved:true}},
+          select: {
+            product:savedProduct,
           },
           orderBy: { addedAt: 'desc' },
         },
@@ -41,7 +38,7 @@ export async function GET(
     if (!collection || collection.privacy !== 'SHARED') {
       return NextResponse.json({ error: 'Collection not found' }, { status: 404 })
     }
-    return NextResponse.json({ success: true, data: sharedProjection(collection) })
+    return NextResponse.json({ success:true,data:sharedProjection({...collection,items:collection.items.map(({product:p})=>{const listing=savedListing(p);return {product:{id:p.id,name:p.name,slug:p.slug,thumbnailUrl:p.thumbnailUrl,unit:listing.purchasingUnit,moq:listing.moq,requiresVariant:listing.requiresVariant,minimumQuote:listing.minimumQuote,quoteState:listing.quoteState,supplier:{companyName:p.supplier.companyName}}}})}) },{headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}})
   } catch (error) {
     console.error('Shared collection GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

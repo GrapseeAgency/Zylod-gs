@@ -39,6 +39,7 @@ export async function GET(request: NextRequest) {
       include: {
         _count: { select: { items: true } },
         items: {
+          where:{product:{isActive:true,isApproved:true}},
           take: 4,
           include: { product: { select: { thumbnailUrl: true, name: true } } },
           orderBy: { addedAt: 'desc' },

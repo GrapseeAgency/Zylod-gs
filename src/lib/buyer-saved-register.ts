@@ -21,7 +21,7 @@ function readAfter(raw:string|null,owner:string,kind:Shelf):Position|null{
  }catch{throw new ShelfInput('Invalid saved-register position')}
 }
 const publication=(p:Goods)=>!p.isApproved?'not_approved':!p.isActive?'retired':'published'
-function listing(p:Goods){
+export function savedListing(p:Goods){
  const state=publication(p),live=state==='published',basis=live&&isUsableReviewedPurchaseBasis(p),terms=live?catalogCardTerms(p):null
  return {productId:p.id,publication:state,name:live?p.name:null,sku:live?p.sku:null,image:live?p.thumbnailUrl:null,
   supplier:live?p.supplier:null,listedCurrency:live?p.currency:null,moq:basis?p.moq:null,unit:basis?p.unit:null,bundleSize:basis?p.bundleSize:null,
@@ -43,7 +43,7 @@ export async function savedRegister(owner:string,q:URLSearchParams){
    const filter={userId:owner}
    const rs=await tx.savedForLater.findMany({where:{...filter,...where},orderBy:by,take,include:{product:savedProduct}})
    total=await tx.savedForLater.count({where:filter})
-   rows=rs.map(r=>{const p=listing(r.product),s=projectSaved(r).savedTerms,price=s.currentUnitPrice
+   rows=rs.map(r=>{const p=savedListing(r.product),s=projectSaved(r).savedTerms,price=s.currentUnitPrice
     const goods=price===null?null:exactOrdinaryAmounts([{unitPrice:price,quantity:r.quantity}])?.payable??null
     return {id:r.id,savedAt:r.createdAt.toISOString(),...(item?{removalReview:removalReview(owner,kind,r)}:{}),source:'saved_for_later',product:p,storedVariantId:r.variantId,quantity:r.quantity,recordedOrigin:r.movedFrom,
      selectedVariantSku:s.variantSku,selectedVariantName:s.variantName,selectedVariantValue:s.variantValue,
@@ -55,7 +55,7 @@ export async function savedRegister(owner:string,q:URLSearchParams){
    total=await tx.followedCategories.count({where:filter});const rev=item&&rs[0]?await notificationRevision(tx,owner,rs[0].id):null;rows=rs.map(r=>({id:r.id,savedAt:r.createdAt.toISOString(),...(item?{removalReview:removalReview(owner,kind,r)}:{}),source:'explicit_category_follow',...(item?{notifyRevision:rev}:{}),notifyOnNew:r.notifyOnNew,category:{id:r.categoryId,active:r.category.isActive,name:r.category.isActive?r.category.name:null,icon:r.category.isActive?r.category.iconUrl:null}}))
   }else{
    const filter={buyerId:owner},rs=await tx.wishlists.findMany({where:{...filter,...where},orderBy:by,take,include:{product:savedProduct}})
-   total=await tx.wishlists.count({where:filter});rows=rs.map(r=>({id:r.id,savedAt:r.createdAt.toISOString(),...(item?{removalReview:removalReview(owner,kind,r)}:{}),source:'explicit_product_save',product:listing(r.product),selection:'listing_only',storedVariantId:null,quantity:null,...(item?{note:r.note}:{} )}))
+   total=await tx.wishlists.count({where:filter});rows=rs.map(r=>({id:r.id,savedAt:r.createdAt.toISOString(),...(item?{removalReview:removalReview(owner,kind,r)}:{}),source:'explicit_product_save',product:savedListing(r.product),selection:'listing_only',storedVariantId:null,quantity:null,...(item?{note:r.note}:{} )}))
   }
   const base={ownerId:owner,kind,automaticCartAdd:false,orderCreated:false}
   if(item!==null)return rows.length?{...base,row:rows[0]}:null
