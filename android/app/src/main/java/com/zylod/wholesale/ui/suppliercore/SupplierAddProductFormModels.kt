@@ -32,6 +32,7 @@ data class SupplierFormsCategoryOption(val id: String, val label: String)
  * defaults (unit "pcs", everything else ""), plus the category display label
  * the picker needs. Plain honest stateful UI: never cached, never seeded.
  */
+@kotlinx.serialization.Serializable
 data class SupplierFormsFormFields(
     val name: String = "",
     val categoryId: String = "",
@@ -70,6 +71,7 @@ data class SupplierFormsImageRow(
 enum class SupplierFormsImageStatus { UPLOADING, READY, ERROR }
 
 /** One wholesale tier row — "" max = open-ended (null on the wire). */
+@kotlinx.serialization.Serializable
 data class SupplierFormsTierRow(
     val minQty: String = "",
     val maxQty: String = "",
@@ -77,6 +79,7 @@ data class SupplierFormsTierRow(
 )
 
 /** One variant row — "" price override = no override (null on the wire). */
+@kotlinx.serialization.Serializable
 data class SupplierFormsVariantRow(
     val variantName: String = "",
     val variantValue: String = "",
