@@ -1,3 +1,4 @@
+import {exactOrdinaryAmounts} from '@/lib/ordinary-settlement'
 import type {Prisma} from '@prisma/client'
 import {exactPurchaseQuantity} from '@/lib/purchase-quantity'
 import {isUsableReviewedPurchaseBasis,reviewedPurchaseUnitLabel} from '@/lib/purchase-basis-precondition'
@@ -22,5 +23,5 @@ export function projectSaved(row:Prisma.savedForLaterGetPayload<{include:{produc
   if(!reason&&exactPurchaseQuantity(price)===null)reason='Current price unavailable'
   return {...row,product:p,savedTerms:{savedQuantity:qty,variantId:row.variantId,variantName:published?choice?.variantName??null:null,variantValue:published?choice?.variantValue??null:null,
     variantSku:published?choice?.sku??null:null,productSku:published?p.sku:null,purchasingUnit:published?reviewedPurchaseUnitLabel(p):null,
-    currentUnitPrice:reason?null:price,savedLineGoods:reason?null:Math.round(qty*price*100)/100,reason}}
+    currentUnitPrice:reason?null:price,savedLineGoods:reason?null:(exactOrdinaryAmounts([{quantity:qty,unitPrice:price}])?.payable??null),reason}}
 }
