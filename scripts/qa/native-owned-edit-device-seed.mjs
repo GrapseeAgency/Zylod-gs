@@ -3,7 +3,7 @@ import {realpathSync} from 'node:fs'
 import bcrypt from 'bcryptjs'
 const uri=process.env.DATABASE_URL
 assert.equal(process.env.ZYLOD_QA_DISPOSABLE_DB,'1')
-const register=process.argv.includes('--visibility-register');const file=register?'native-listings-manager.db':'native-owned-edit.db';
+const register=process.argv.includes('--visibility-register');const stock=process.argv.includes('--owned-stock');const file=register?'native-listings-manager.db':stock?'native-owned-stock.db':'native-owned-edit.db';
 if(uri==='file:../db/'+file)assert(realpathSync('db/'+file).endsWith('/db/'+file))
 else {const path=uri?.replace(/^file:/,'');assert(/^file:\/tmp\/zylod-native-edit-[\w-]+\/fixture\.db$/.test(uri)&&path===realpathSync(path))}
 const email=process.env.QA_EDIT_EMAIL,pw=process.env.QA_EDIT_PASSWORD;assert(/^editor[a-f0-9]+@example\.invalid$/.test(email)&&pw.length>=12)
@@ -23,6 +23,12 @@ try{
  const order=await db.orders.create({data:{id:'old-order',buyerId:'edit-historical-buyer',orderNumber:'OLD-TOWELS',totalAmount:113.13,paymentStatus:'unpaid'}})
  const leg=await db.subOrders.create({data:{id:'old-shipment',orderId:order.id,supplierId:'edit-owner-shop',status:'delivered',subtotal:113.13}})
  await db.orderItems.create({data:{id:'old-line',subOrderId:leg.id,productId:'edit-cotton',variantId:'edit-blue',quantity:1.25,unitPrice:90.5,totalPrice:113.13}})
+ if(stock){
+   await db.products.update({where:{id:'edit-cotton'},data:{stockAlertThreshold:3}})
+   await db.warehouseLocations.create({data:{id:'stock-dhaka',name:'Dhaka storehouse',supplierId:'edit-owner-shop',addressLine1:'Synthetic demo',city:'Dhaka',district:'Dhaka'}})
+   const loc=await db.warehouseSkuStocks.create({data:{productId:'edit-cotton',variantId:'edit-blue',skuKey:'variant:edit-blue',inventoryRevision:0,locationScope:JSON.stringify([['stock-dhaka',0]]),aggregateQuantity:2.5,unallocatedQuantity:.5,reconciledById:'edit-owner'}})
+   await db.warehouseSkuLocationStocks.create({data:{skuStockId:loc.id,warehouseId:'stock-dhaka',quantity:2}})
+ }
  if(register){
    for(let i=0;i<24;i++){const id='archive-'+String(i).padStart(2,'0');await db.products.create({data:{id,supplierId:'edit-owner-shop',categoryId:'edit-category',name:'Batch '+i,slug:id,description:'Synthetic archive',sku:'LOT-'+i,unit:'pcs',moq:2,basePrice:12.5,stockQuantity:6,currency:'BDT',isApproved:false,isActive:true,createdAt:new Date('2020-01-01T00:00:00Z')}})}
  }
