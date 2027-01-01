@@ -50,6 +50,26 @@ try{
  const partial=(await call(day)).j.data
  assert.deepEqual(partial.dailyBooked[0],{day:'2026-12-10',knownAmount:22.25,total:null,recordCount:3,unknownCount:1})
  await db.subOrders.delete({where:{id:'ambiguous'}})
+ const parent=Array.from({length:64},(_,i)=>'scope-'+String(i).padStart(2,'0')),at=new Date('2026-11-15T18:00:00.000Z')
+ await db.orders.createMany({data:parent.map(id=>({id,buyerId:'buyer',orderNumber:'STATEMENT-'+id,totalAmount:2.5,paymentStatus:'paid'}))})
+ await db.subOrders.createMany({data:parent.map(id=>({id:'ship-'+id,orderId:id,supplierId:'profile-seller',status:'delivered',subtotal:2.5,shippingCost:0,createdAt:at}))})
+ await ship('scope-old-sibling','profile-seller',parent[0],1.25,0,new Date(at.getTime()-1))
+ await db.escrowAccounts.createMany({data:parent.slice(0,31).map((id,i)=>({orderId:id,supplierId:'profile-seller',buyerId:'buyer',amount:2.5,status:i<23?'held':'released',fundingCurrency:i===0?null:'BDT'}))})
+ await db.walletTransactions.createMany({data:parent.slice(23,34).map((id,i)=>({walletId:wallet.id,type:'payout',amount:2.5,balanceAfter:2.5,relatedEntityId:id,postingCurrency:i<9?'BDT':'USD'}))})
+ const url=cmp+'?period=custom&from=2026-11-16&to=2026-11-16',filter=(e:string)=>url+'&evidence='+e
+ const h=(await call(filter('held_record')+'&limit=11')).j.data
+ assert.equal(h.totalOrderCount,23);assert.equal(h.totalShipmentCount,24);assert.equal(h.totalGross,58.75);assert(h.nextCursor);assert.equal(h.items.length,11)
+ assert.equal(h.period.dateField,'latest_owned_non_cancelled_shipment');assert.equal(h.commissionLifecycleAvailable,false);assert.equal(h.totalCommissions,null)
+ assert.equal((await call(filter('released_record'))).j.data.totalOrderCount,8)
+ assert.equal((await call(filter('posted_bdt'))).j.data.totalOrderCount,9)
+ assert.equal((await call(filter('no_record'))).j.data.totalOrderCount,30)
+ assert.equal((await call(filter('held_record'),'other')).j.data.totalOrderCount,0)
+ assert.equal((await call(url+'&evidence=commission_paid')).s,400);assert.equal((await call(cmp+'?period=custom&from=2026-11-31&to=2026-12-01')).s,400)
+ assert.equal((await call(filter('posted_bdt')+'&cursor='+h.nextCursor)).s,400)
+ const edge=h.items.at(-1).id;await db.subOrders.deleteMany({where:{orderId:edge,supplierId:'profile-seller'}})
+ const p2=(await call(filter('held_record')+'&limit=11&cursor='+h.nextCursor)).j.data,p3=(await call(filter('held_record')+'&limit=11&cursor='+p2.nextCursor)).j.data
+ assert.equal(new Set([...h.items,...p2.items,...p3.items].map(x=>x.id)).size,23);assert.equal(p2.totalOrderCount,22)
+ console.log('PASS real complete supplier evidence filters over 64 orders, tied Dhaka midnight, prior-day sibling remains in totals, removed cursor, mixed held/released/stamped/foreign/absent records, no invented commission lifecycle.')
  const root=join(dir,'actors.json');writeFileSync(root,JSON.stringify(a),{mode:0o600})
  console.log('PASS: Dhaka bounds, 2 shipments/1 order, BDT 22.25 booked, 7.25 proven proceeds; foreign/unstamped posts omitted; dual holds leave 10.00 or unknown for USD; operator payout != bank arrival; exact matching supplier statements and zero read-side writes.');console.log('Disposable fixture:',dir)
  if(listening)await new Promise(()=>{})

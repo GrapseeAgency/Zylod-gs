@@ -1,50 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUserType } from '@/lib/auth'
-import {Prisma} from '@prisma/client'
-
-type Cursor={at:string;id:string}
-function pagination(params:URLSearchParams){
- const raw=params.get('limit')??'100'
- if(!/^\d+$/.test(raw)||Number(raw)<1||Number(raw)>100)throw Error('Statement page size must be 1 to 100.')
- const token=params.get('cursor')
- let cursor:Cursor|null=null
- if(token!==null){
-  if(!/^[A-Za-z0-9_-]{1,512}$/.test(token))throw Error('Invalid statement continuation.')
-  try{
-   const x=JSON.parse(Buffer.from(token,'base64url').toString()) as Cursor
-   if(typeof x.id!=='string'||!x.id||x.id.length>128||typeof x.at!=='string'||new Date(x.at).toISOString()!==x.at)throw Error()
-   cursor=x
-  }catch{throw Error('Invalid statement continuation.')}
- }
- return {limit:Number(raw),cursor}
-}
+import {statementFilter,statementWindow} from '@/lib/supplier-statement-window'
 
 export async function GET(request: NextRequest) {
  const auth=await requireUserType(request,['supplier'])
  if(!auth.authenticated||!auth.user)return NextResponse.json({error:'Supplier authentication required'},{status:auth.user?403:401})
- let paging:ReturnType<typeof pagination>
- try{paging=pagination(new URL(request.url).searchParams)}catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Invalid statement page'},{status:400})}
+ let filter:ReturnType<typeof statementFilter>
+ try{filter=statementFilter(request.nextUrl.searchParams,auth.user.id)}catch{return NextResponse.json({error:'Invalid selection, Dhaka date or continuation.'},{status:400})}
  try{
   const profile=await db.supplierProfiles.findUnique({where:{userId:auth.user.id},select:{id:true}})
   if(!profile)return NextResponse.json({error:'Supplier profile required'},{status:403})
-  const exact=request.nextUrl.searchParams.get('orderId')
-  if(exact!==null&&(!exact||exact.length>190||paging.cursor))return NextResponse.json({error:'Invalid order scope'},{status:400})
-  const number=request.nextUrl.searchParams.get('orderNumber')
-  if(number!==null&&(!number.trim()||number.length>190||paging.cursor||exact))return NextResponse.json({error:'Invalid order number'},{status:400})
-  const where={supplierId:profile.id,status:{not:'cancelled'},...(exact?{orderId:exact}:{}),...(number?{order:{orderNumber:number}}:{})}
-  const {limit,cursor}=paging
-  const having:Prisma.subOrdersScalarWhereWithAggregatesInput|undefined=cursor?{OR:[{createdAt:{_max:{lt:new Date(cursor.at)}}},{AND:[{createdAt:{_max:{equals:new Date(cursor.at)}}},{orderId:{lt:cursor.id}}]}]}:undefined
+  const where={supplierId:profile.id,status:{not:'cancelled'}}
   const result=await db.$transaction(async tx=>{
-   // Pick complete parent groups by newest own eligible shipment, with a
-   // stable date+order-key continuation. Never truncate a sibling because
-   // it falls outside the row window.
-   const [parents,totals,parentCount]=await Promise.all([
-    tx.subOrders.groupBy({by:['orderId'],where,having,_max:{createdAt:true},orderBy:[{_max:{createdAt:'desc'}},{orderId:'desc'}],take:limit+1}),
-    tx.subOrders.aggregate({where,_sum:{subtotal:true,shippingCost:true},_count:{id:true}}),
-    tx.$queryRaw<Array<{count:bigint}>>`SELECT COUNT(DISTINCT "orderId") AS "count" FROM "subOrders" WHERE "supplierId"=${profile.id} AND "status"<>'cancelled' ${exact?Prisma.sql`AND orderId=${exact}`:Prisma.empty} ${number?Prisma.sql`AND orderId IN (SELECT id FROM orders WHERE orderNumber=${number})`:Prisma.empty}`,
-   ])
-   const visible=parents.slice(0,limit),ids=visible.map(p=>p.orderId)
+   const window=await statementWindow(tx,auth.user!.id,profile.id,filter),ids=window.ids
    const [rows,escrow,postings]=await Promise.all([
     tx.subOrders.findMany({where:{...where,orderId:{in:ids}},include:{order:{select:{id:true,orderNumber:true,paymentStatus:true}}},orderBy:[{createdAt:'desc'},{id:'desc'}]}),
     tx.escrowAccounts.findMany({where:{supplierId:profile.id,orderId:{in:ids}}}),
@@ -74,11 +43,10 @@ export async function GET(request: NextRequest) {
      grossAmount:ss.reduce((n,r)=>n+r.subtotal+(r.shippingCost??0),0),paymentStatus,fulfillmentStatuses:[...new Set(ss.map(r=>r.status))],
      ratePercent:'Not recorded',commissionAmount:null,commissionStatus:'not_recorded',netPayout:released,heldAmount:held,heldEscrow:heldBook,releasedEscrow:releasedBook,postedProceeds:posted,walletEntryId:released!==null&&released>0&&orderPosts.length===1?orderPosts[0].id:null,bankArrivalConfirmed:false,status}
    })
-   const last=visible.at(-1),hasMore=parents.length>limit
-   return {totalGross:(totals._sum.subtotal??0)+(totals._sum.shippingCost??0),pageGross:items.reduce((n,r)=>n+r.grossAmount,0),totalCommissions:null,commissionStatus:'not_recorded',totalOrderCount:Number(parentCount[0]?.count??0),totalShipmentCount:totals._count.id,items,
-    hasMore,nextCursor:hasMore&&last?Buffer.from(JSON.stringify({at:last._max.createdAt!.toISOString(),id:last.orderId})).toString('base64url'):null,
+   return {totalGross:window.gross,pageGross:items.reduce((n,r)=>n+r.grossAmount,0),totalCommissions:null,commissionStatus:'not_recorded',totalOrderCount:window.totalOrders,totalShipmentCount:window.totalShipments,items,
+    hasMore:window.hasMore,nextCursor:window.next,selectedEvidence:filter.e,period:{mode:filter.p.mode,from:filter.p.from,to:filter.p.to,timeZone:'Asia/Dhaka',dateField:'latest_owned_non_cancelled_shipment'},commissionLifecycleAvailable:false,
     metricNotes:['Booked non-cancelled shipment goods and quoted freight, including unpaid and returned shipments. This is not a cash receipt or net earnings.','No separately approved commission/fee ledger is recorded; no rate, earned commission or waiver is implied. Wallet releases and held escrow are recorded evidence, not proof of external bank settlement.']}
   })
-  return NextResponse.json({success:true,data:result})
+  return NextResponse.json({success:true,data:result},{headers:{'Cache-Control':'private, no-store'}})
  }catch(error){console.error('Commission statement error',error);return NextResponse.json({error:'Unable to load commission statements'},{status:500})}
 }
