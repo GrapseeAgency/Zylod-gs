@@ -73,8 +73,6 @@ export function WebLocaleProvider({ children }: { children: ReactNode }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const operation = useRef(0)
-  const currentOwner = useRef(accountId)
-  currentOwner.current = accountId
 
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
