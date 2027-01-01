@@ -3,6 +3,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {useSearchHistory} from '@/hooks/use-search-history'
 import { useAuthStore } from '@/store/auth-store'
 import { X, Mic, MicOff, Search } from 'lucide-react'
 import { hasNativeVoiceRecognition, recognizeSpeechWithNative } from '@/lib/native-bridge'
@@ -15,9 +17,11 @@ interface VoiceHistoryItem {
 
 type RecognitionState = 'idle' | 'listening' | 'processing' | 'done' | 'unsupported'
 
-export function VoiceSearchPage() {
+export function VoiceSearchPage(){const owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null),token=useAuthStore(s=>s.token);return <Voice key={JSON.stringify([owner,token])} owner={owner??null} token={token}/>}
+function Voice({owner,token}:{owner:string|null;token:string|null}){
+  const bn=useWebLocale().language==='bn',t=(a:string,b:string)=>bn?b:a,local=useSearchHistory('voice'),alive=useRef(false),session=useRef(0)
   const { navigate, goBack } = useNavigationStore()
-  const { isAuthenticated } = useAuthStore()
+  const isAuthenticated=Boolean(owner)
   const [state, setState] = useState<RecognitionState>('idle')
   const [transcript, setTranscript] = useState('')
   const [voiceHistory, setVoiceHistory] = useState<VoiceHistoryItem[]>([])
@@ -25,7 +29,7 @@ export function VoiceSearchPage() {
   const [errorMsg, setErrorMsg] = useState('')
   const recognitionRef = useRef<any>(null)
 
-  const suggestedPhrases = [
+  const suggestedPhrases = bn?['পাইকারি সুতি কাপড়','এক ডজন তোয়ালে','তাঁতের শাড়ি']:[
     'Angle grinder wholesale',
     'Cotton fabric bulk order',
     'Electronics distributor Bangladesh',
@@ -37,27 +41,24 @@ export function VoiceSearchPage() {
     if (!isAuthenticated) return
     setLoadingHistory(true)
     try {
-      const res = await fetch('/api/search/history?type=voice')
+      const res=await fetch('/api/search/history?type=voice&limit=5',{credentials:'include',cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{}})
       if (res.ok) {
         const json = await res.json()
-        setVoiceHistory((json.data || []).slice(0, 5))
+        if(alive.current&&json.meta?.ownerId===owner)setVoiceHistory((json.data||[]).slice(0,5))
       }
     } catch {}
-    setLoadingHistory(false)
+    if(alive.current)setLoadingHistory(false)
   }
 
-  useEffect(() => {
-    const SpeechRecognitionAPI = (typeof window !== 'undefined' && ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition))
-    if (!SpeechRecognitionAPI && !hasNativeVoiceRecognition()) {
-      setState('unsupported')
-      return
-    }
-
-    fetchVoiceHistory()
-  }, [isAuthenticated])
-
+  useEffect(()=>{alive.current=true;const speechApi=(window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if(!speechApi&&!hasNativeVoiceRecognition())setState('unsupported')
+    void fetchVoiceHistory()
+    return()=>{alive.current=false;session.current++;const r=recognitionRef.current;if(r){r.onresult=null;r.onend=null;r.onerror=null;try{r.abort()}catch{/* no active recognizer */}}}
+  },[owner,token])
+  const shownHistory:VoiceHistoryItem[]=owner?voiceHistory:local.items.slice(0,5).map(r=>({id:r.id,query:r.query,createdAt:new Date(r.searchedAt).toISOString()}))
 
   function startListening() {
+    const gen=++session.current
     // Native Android shell — the WebView does not implement the Web Speech API.
     if (hasNativeVoiceRecognition()) {
       setState('listening')
@@ -65,10 +66,10 @@ export function VoiceSearchPage() {
       setErrorMsg('')
       recognizeSpeechWithNative()
         .then((text) => {
-          setTranscript(text)
-          handleFinalResult(text)
+          if(alive.current&&gen===session.current)handleFinalResult(text)
         })
         .catch((err: Error) => {
+          if(!alive.current||gen!==session.current)return
           setErrorMsg(err.message || 'Voice recognition failed')
           setState('idle')
         })
@@ -79,7 +80,7 @@ export function VoiceSearchPage() {
     if (!SpeechRecognitionAPI) return
 
     const recognition = new SpeechRecognitionAPI()
-    recognition.lang = 'en-US'
+    recognition.lang = bn?'bn-BD':'en-US'
     recognition.interimResults = true
     recognition.maxAlternatives = 1
 
@@ -90,6 +91,7 @@ export function VoiceSearchPage() {
     }
 
     recognition.onresult = (event: any) => {
+      if(!alive.current||gen!==session.current)return
       const result = event.results[event.results.length - 1]
       const text = result[0].transcript
       setTranscript(text)
@@ -109,11 +111,7 @@ export function VoiceSearchPage() {
       setState('idle')
     }
 
-    recognition.onend = () => {
-      if (state === 'listening') {
-        setState('idle')
-      }
-    }
+    recognition.onend=()=>{if(alive.current&&gen===session.current)setState(v=>v==='listening'?'idle':v)}
 
     recognitionRef.current = recognition
     recognition.start()
@@ -124,26 +122,18 @@ export function VoiceSearchPage() {
     setState('idle')
   }
 
-  async function handleFinalResult(text: string) {
-    setState('processing')
-    try {
-      await fetch('/api/search/voice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: text }),
-      })
-    } catch {}
-    setState('done')
-    setTimeout(() => {
-      navigate('search-results', { query: text, type: 'voice' })
-    }, 600)
+  function handleFinalResult(text:string){const phrase=text.trim();if(!phrase){setState('idle');return}setTranscript(phrase);setState('done');setErrorMsg('')}
+  function searchReviewed(){const phrase=transcript.trim();if(!phrase||phrase.length>200)return
+    // Results record once under the original account/device. A fragment of speech
+    // (or an example phrase) is not a request to save or publicly rank anything.
+    navigate('search-results',{query:phrase,type:'voice'})
   }
 
   const micSize = 88
   const ringDelays = [0, 0.2, 0.4]
 
   return (
-    <div className="flex flex-col min-h-screen bg-white dark:bg-gray-950 text-gray-900 dark:text-white">
+    <div data-voice-review-page className="flex flex-col min-h-screen bg-white dark:bg-gray-950 text-gray-900 dark:text-white">
       {/* Header */}
       <div className="flex items-center justify-between px-4 pt-12 pb-4">
         <button
@@ -192,7 +182,7 @@ export function VoiceSearchPage() {
               </AnimatePresence>
 
               <motion.button
-                onClick={state === 'listening' ? stopListening : startListening}
+                data-voice-start onClick={state === 'listening' ? stopListening : startListening}
                 className={`relative z-10 flex items-center justify-center rounded-full shadow-2xl transition-colors ${
                   state === 'listening' ? 'bg-red-600 scale-110' : 'bg-red-600 hover:bg-red-700'
                 }`}
@@ -223,14 +213,14 @@ export function VoiceSearchPage() {
                   exit={{ opacity: 0, y: -8 }}
                   className="text-lg font-medium"
                 >
-                  {state === 'idle' && 'Tap to speak'}
-                  {state === 'listening' && 'Listening...'}
+                  {state === 'idle' && t('Tap to speak','কথা বলতে চাপুন')}
+                  {state === 'listening' && t('Listening…','শোনা হচ্ছে…')}
                   {state === 'processing' && 'Processing...'}
-                  {state === 'done' && 'Searching...'}
+                  {state === 'done' && t('Review your words before searching','খোঁজার আগে কথাগুলো দেখে নিন')}
                 </motion.p>
               </AnimatePresence>
 
-              {transcript && (
+              {transcript && state!=='done' && (
                 <motion.p
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -240,6 +230,7 @@ export function VoiceSearchPage() {
                 </motion.p>
               )}
 
+              {state==='done'&&<div data-transcript-review className="mx-auto max-w-sm space-y-2 p-2"><label className="block">{t('Search text','অনুসন্ধানের লেখা')}<textarea data-voice-text className="block w-full rounded-lg border p-2" value={transcript} onChange={e=>setTranscript(e.target.value)}/></label><p className="text-xs">{t('Search sends this phrase to the catalog. Cancel discards it without adding a history record.','খুঁজলে এই কথাটি ক্যাটালগে পাঠানো হবে। বাতিল করলে এটি ইতিহাসে যোগ হবে না।')}</p><button data-confirm-voice disabled={!transcript.trim()||transcript.trim().length>200} onClick={searchReviewed} className="rounded-lg bg-primary px-4 py-2 text-white">{t('Search the catalog','ক্যাটালগে খুঁজুন')}</button> <button data-cancel-voice onClick={()=>{session.current++;setTranscript('');setState('idle')}} className="rounded-lg border px-4 py-2">{t('Cancel','বাতিল')}</button></div>}
               {errorMsg && (
                 <p className="text-sm text-red-600 dark:text-red-400 mt-2">{errorMsg}</p>
               )}
@@ -253,7 +244,7 @@ export function VoiceSearchPage() {
                   {suggestedPhrases.map(phrase => (
                     <button
                       key={phrase}
-                      onClick={() => handleFinalResult(phrase)}
+                      data-voice-example onClick={() => handleFinalResult(phrase)}
                       className="text-xs px-3 py-1.5 bg-gray-100 dark:bg-gray-900/10 hover:bg-gray-200 dark:hover:bg-gray-900/20 rounded-full transition text-gray-700 dark:text-gray-300"
                     >
                       &ldquo;{phrase}&rdquo;
@@ -267,11 +258,11 @@ export function VoiceSearchPage() {
       </div>
 
       {/* Voice history */}
-      {voiceHistory.length > 0 && (
+      {shownHistory.length > 0 && (
         <div className="px-4 pb-10">
           <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mb-2">Recent voice searches</p>
           <div className="space-y-1">
-            {voiceHistory.map(item => (
+            {shownHistory.map(item => (
               <button
                 key={item.id}
                 onClick={() => navigate('search-results', { query: item.query, type: 'voice' })}
