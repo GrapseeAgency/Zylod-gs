@@ -23,9 +23,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(SUPPLIER_PROFILE_REQUIRED, { status: 403 })
     }
 
+    if(profile.verificationStatus!=='approved')return NextResponse.json({code:'APPROVED_SUPPLIER_REQUIRED'},{status:403,headers:{'Cache-Control':'private, no-store'}})
     let window:ReturnType<typeof commercialReportWindow>
     try{window=commercialReportWindow(new URL(request.url).searchParams)}catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Invalid report range'},{status:400})}
-    const lines=await supplierPaidCommercialLines([profile.id,auth.user.id],window.start,window.end)
+    const lines=await supplierPaidCommercialLines([profile.id],window.start,window.end)
     const report=summarizeSupplierCommercialLines(lines,window.chartDays)
     // ─── Restock-watch demand (Task 66): REAL active stockAlerts rows on this
     // supplier's products — the buyers explicitly waiting for goods to come
@@ -79,7 +80,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        overview:report.overview,
+        ownerId:auth.user.id,supplierProfileId:profile.id,overview:report.overview,
         period:window.period,
         metricNotes:[supplierCommercialLineScope,'Quantities combine only equal immutable purchase bases. Legacy mixed unitsSold is a compatibility field, not a physical quantity. Unknown historical basis is not guessed. Restock watches describe current state, not the selected historical period.'],
         salesPerformance:report.salesPerformance,
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
         topProducts:report.products.slice(0,5),
         restockDemand,
       },
-    })
+    },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Supplier analytics GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

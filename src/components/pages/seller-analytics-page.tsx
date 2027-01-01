@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useNavigationStore } from '@/store/navigation-store';
+import {SellerSalesInsights} from '@/components/shared/seller-sales-insights'
 import { useAuthStore } from '@/store/auth-store';
 import { AccountGate } from '@/components/shared/account-gate';
 import { ArrowLeft, TrendingUp, DollarSign, Activity, Users, ShoppingCart, MousePointerClick, BellRing } from 'lucide-react'
@@ -45,13 +46,15 @@ interface AnalyticsData {
   };
 }
 
-export function SellerAnalyticsPage() {
+export function SellerAnalyticsPage(){const owner=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token);return <OwnerSalesPage key={JSON.stringify([owner,token])}/>}
+function OwnerSalesPage() {
+  const [legacyOpen,openLegacy]=useState(false);
   const navigate = useNavigationStore((state) => state.navigate);
   const goBack = useNavigationStore((state) => state.goBack);
   // Honesty fix: these are REAL supplier sales figures (GMV, orders, units) —
   // guests and non-supplier accounts get an account gate, never "৳0 GMV".
-  const { isAuthenticated, user } = useAuthStore();
-  const isAllowedRole = isAuthenticated && (user?.userType === 'supplier' || user?.userType === 'admin');
+  const { isAuthenticated, user,token } = useAuthStore();
+  const isAllowedRole = isAuthenticated && user?.userType === 'supplier';
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -69,24 +72,24 @@ export function SellerAnalyticsPage() {
   }, [isAuthenticated]);
 
   useEffect(() => {
-    if(!isAuthenticated)return;
+    if(!isAuthenticated||!legacyOpen)return;
     if(!query){setData(null);setError('');setLoading(false);return;}
     const controller=new AbortController();let alive=true;
     const fetchAnalytics=async()=>{
       try{
         setLoading(true);setError('');setData(null);
-        const res=await fetch('/api/supplier/analytics?'+query,{signal:controller.signal});
+        const res=await fetch('/api/supplier/analytics?'+query,{signal:controller.signal,credentials:'include',cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{}});
         const json=await res.json().catch(()=>null);
         if(!alive)return;
         if(res.status===401||res.status===403){setAuthRequired(true);return;}
         setAuthRequired(false);
-        if(res.ok&&json?.success&&json?.data)setData(json.data);
+        if(res.ok&&json?.success&&json?.data?.ownerId===user?.id)setData(json.data);
         else setError(json?.error||'Failed to fetch analytics');
       }catch(e){if(alive&&!controller.signal.aborted)setError('Could not reach the analytics service');}
       finally{if(alive)setLoading(false);}
     };
     fetchAnalytics();return()=>{alive=false;controller.abort()};
-  },[isAuthenticated,user?.id,query]);
+  },[isAuthenticated,user?.id,query,legacyOpen,token]);
 
   const wrongRoleGate = (
     <AccountGate
@@ -126,6 +129,8 @@ export function SellerAnalyticsPage() {
       </header>
 
       <main className="p-4 space-y-6 md:p-6 md:max-w-5xl md:mx-auto md:pt-6">
+        <SellerSalesInsights pane="overview"/>
+        <details open={legacyOpen} onToggle={e=>openLegacy(e.currentTarget.open)} className="space-y-3"><summary className="min-h-11 rounded border px-3 py-2">Paid order lines (UTC) · পরিশোধিত অর্ডারের পণ্যের বিবরণ (UTC)</summary>
         <h1 className="hidden md:block text-2xl font-semibold text-gray-900 dark:text-gray-100">Seller Analytics</h1>
         <Tabs value={timeRange} onValueChange={value=>{setTimeRange(value);if(value==='custom')setAppliedCustom(null);}} className="w-full">
           <TabsList className="w-full grid grid-cols-4 bg-gray-200">
@@ -379,6 +384,7 @@ export function SellerAnalyticsPage() {
             </Card>
           </div>
         )}
+        </details>
       </main>
     </motion.div>
   );
