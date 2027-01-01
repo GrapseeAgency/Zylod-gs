@@ -60,6 +60,7 @@ export async function POST(request: NextRequest, {params}: {params:Promise<{id:s
         return {confirmed:true,releasedAmount:0,settlementStatus:'held_for_reconciliation',settlementCode:'funding_requires_review',reason:'Receipt confirmed; marketplace finance must reconcile the funded settlement before release.',notifyUserId:null}
       }
       if (!held.length) return {confirmed:true,releasedAmount:0,settlementStatus:'already_released',reason:'Settlement already released',notifyUserId:null}
+      if(held.some(row=>row.fundingCurrency!=='BDT'))return {confirmed:true,releasedAmount:0,settlementStatus:'held_for_reconciliation',settlementCode:'funding_currency_unconfirmed',reason:'Receipt confirmed. The supplier hold has no confirmed BDT funding; no wallet credit was posted.',notifyUserId:null}
       const profile=await tx.supplierProfiles.findUnique({where:{id:supplierId},select:{userId:true}})
       if (!profile) throw new ConfirmationError('Supplier settlement profile unavailable')
       const amount=held.reduce((sum,h)=>sum+cent(h.amount),0)/100

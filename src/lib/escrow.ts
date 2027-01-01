@@ -1,6 +1,23 @@
 import type { PrismaClient, Prisma } from '@prisma/client'
+import {readBuyerWalletDebitEvidence} from './buyer-wallet-debit-evidence'
 type Tx = Prisma.TransactionClient
 const cents = (n:number) => Math.round(n*100)
+
+// A fully paid order can contain multiple receipts. Only fresh, specifically reviewed
+// fiat amounts or a matched currency-stamped checkout debit establish BDT funding.
+// A single stamped final installment must not relabel earlier unstamped receipts.
+async function allReceiptsInBdt(tx:Tx,orderId:string,buyerId:string){
+ const rows=await tx.payments.findMany({where:{orderId,status:'success'},select:{id:true,orderId:true,amount:true,method:true,status:true,paidAt:true,transactionId:true,gatewayResponse:true}})
+ if(!rows.length)return false
+ const wallet=await readBuyerWalletDebitEvidence(tx,orderId,buyerId,rows)
+ return rows.every(p=>{
+  if(wallet.has(p.id))return true
+  if(!p.transactionId||!['bank_transfer','mobile_banking','cod'].includes(p.method))return false
+  try{const v=JSON.parse(p.gatewayResponse??'null')?.verification
+   return v?.action==='verify'&&['seller','admin'].includes(v.actorType)&&typeof v.actorId==='string'&&!!v.actorId&&v.paymentId===p.id&&v.orderId===orderId&&v.denomination==='BDT'&&v.denominatedAmount===p.amount&&Number.isSafeInteger(Math.round(p.amount*100))&&p.amount>0&&Math.abs(p.amount-Math.round(p.amount*100)/100)<=1e-8
+  }catch{return false}
+ })
+}
 
 /** Only place holds against fully verified, funded consideration. A platform-funded
  * promotion needs a real funding ledger before it can promise seller money above receipts.
@@ -16,7 +33,8 @@ export async function holdEscrowInTx(tx: Tx, orderId: string, buyerId: string, f
   const verified = cents(receipts._sum.amount??0)
   if (verified < cents(order.totalAmount) || verified < [...totals.values()].reduce((a,b)=>a+b,0)) return 0
   if (!totals.size) return 0
-  await tx.escrowAccounts.createMany({data:[...totals].map(([supplierId,amount])=>({orderId,buyerId,supplierId,amount:amount/100,status:'held',fundingCurrency:fundingCurrency??null}))})
+  const currency=fundingCurrency??(await allReceiptsInBdt(tx,orderId,buyerId)?'BDT':null)
+  await tx.escrowAccounts.createMany({data:[...totals].map(([supplierId,amount])=>({orderId,buyerId,supplierId,amount:amount/100,status:'held',fundingCurrency:currency}))})
   return totals.size
 }
 export async function holdEscrow(db: PrismaClient,orderId:string,buyerId:string) {

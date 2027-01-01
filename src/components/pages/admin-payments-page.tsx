@@ -31,7 +31,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { useNavigationStore } from '@/store/navigation-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {formatSettlementBdt} from '@/lib/settlement-display'
 import { useAuthStore } from '@/store/auth-store'
 import { useRealtimeRoom } from '@/hooks/use-realtime-room'
 import { toast } from 'sonner'
@@ -97,7 +97,7 @@ function formatDate(iso: string | null): string {
 
 export function AdminPaymentsPage() {
   const { navigate } = useNavigationStore()
-  const { formatPrice } = useCurrencyStore()
+  const formatPrice = formatSettlementBdt
   const sessionUser = useAuthStore((s) => s.user)
 
   const [loading, setLoading] = useState(true)

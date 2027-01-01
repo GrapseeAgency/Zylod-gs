@@ -127,6 +127,10 @@ export async function POST(
         action,
         actorType: 'admin',
         actorId: auth.user.id,
+        // Record the unit/amount actually reviewed on this BDT order rail.
+        // Historical successful flags and provider callbacks do not gain this stamp.
+        ...(verifying && payment.transactionId && ['bank_transfer','mobile_banking','cod'].includes(payment.method)
+          ? {paymentId:payment.id,orderId:payment.order.id,denomination:'BDT',denominatedAmount:payment.amount} : {}),
         note: note ?? null,
         at: new Date().toISOString(),
       },
