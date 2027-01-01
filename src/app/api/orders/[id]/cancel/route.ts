@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
-import { restorationBasisConflict } from '@/lib/order-restoration-basis'
-import { inventoryChange, InventoryGridError } from '@/lib/inventory-quantity-grid'
+import {applyCancellation,CancelGuardError,ConcurrentCancelError} from '@/lib/order-cancellation-transaction'
+import { InventoryGridError } from '@/lib/inventory-quantity-grid'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
@@ -149,121 +149,7 @@ export async function POST(
       )
     }
 
-    // Items whose stock must come back (only the selected shipments').
-    const items = selected.flatMap((so) => so.items)
-
-    // 5) ONE transaction: cancel + (full-cancel only) void pending payments
-    //    + honest total adjustment + restore stock + audit.
-    const result = await db.$transaction(async (tx) => {
-      const current=await tx.orders.findUniqueOrThrow({where:{id:order.id},include:{subOrders:{select:{id:true,status:true,subtotal:true,shippingCost:true}},payments:{select:{status:true,transactionId:true}}}})
-      if(current.paymentStatus!=='unpaid'||current.payments.some(p=>p.status==='success')) throw new ConcurrentCancelError()
-      if(current.payments.some(p=>p.status==='pending'&&p.transactionId)) throw new CancelGuardError('An external payment claim is awaiting verification; reconcile it before cancellation.')
-      const currentActive=current.subOrders.filter(so=>so.status!=='cancelled')
-      const remainingActive=currentActive.filter(so=>!selected.some(s=>s.id===so.id)).length
-      const isFullCancel=remainingActive===0
-      const currentCharge=currentActive.reduce((n,so)=>n+cents(so.subtotal)+cents(so.shippingCost??0),0)
-      if(!isFullCancel&&cents(current.totalAmount)!==currentCharge) throw new CancelGuardError('This order has unallocated order-level charges or discounts; contact finance to reconcile a partial cancellation.')
-      const basisConflict = await restorationBasisConflict(tx, current.financialSnapshot, items)
-      if (basisConflict) throw new CancelGuardError(basisConflict)
-      // RACE GUARD: only rows still pending|confirmed flip; fewer rows than
-      // selected means a concurrent request won — roll back so stock is
-      // never restored twice.
-      const cancelled = await tx.subOrders.updateMany({
-        where: { id: { in: selected.map((so) => so.id) }, status: { in: [...CANCELLABLE_SUBORDER_STATUSES] } },
-        data: { status: 'cancelled' },
-      })
-      if (cancelled.count !== selected.length) {
-        throw new ConcurrentCancelError()
-      }
-      await tx.deliveryAssignments.updateMany({where:{subOrderId:{in:selected.map(so=>so.id)},status:'active'},data:{status:'cancelled',completedAt:new Date()}})
-
-      const totalBefore=current.totalAmount
-      const totalAfter=isFullCancel?0:currentActive.filter(so=>!selected.some(s=>s.id===so.id)).reduce((n,so)=>n+cents(so.subtotal)+cents(so.shippingCost??0),0)/100
-      let paymentsVoided=0
-      if(isFullCancel){
-        paymentsVoided=(await tx.payments.updateMany({where:{orderId:order.id,status:'pending',transactionId:null},data:{status:'failed'}})).count
-      }else{
-        // Pending instructions without a submitted reference may be adjusted.
-        await tx.payments.updateMany({where:{orderId:order.id,status:'pending',transactionId:null},data:{amount:totalAfter}})
-      }
-      await tx.orders.update({where:{id:order.id},data:{totalAmount:totalAfter}})
-
-      // Restore stock exactly inversely to the orders POST decrement.
-      const stockFeed = new Map<
-        string,
-        { stockQuantity: number; unit: string; bundleSize: number | null; soldCount: number }
-      >()
-      // Task 65: variant goods this cancel puts back on the shelf — each
-      // completes only the watches pinned to THAT variant.
-      const variantFeed = new Map<string, string>() // variantId → productId
-      for (const item of items) {
-        if (!Number.isFinite(item.quantity) || item.quantity <= 0) throw new CancelGuardError('The recorded order quantity must be reconciled before cancellation.')
-        const product = await tx.products.findUnique({
-          where: { id: item.productId },
-          select: { stockQuantity: true, soldCount: true, inventoryRevision: true, unit: true, bundleSize: true },
-        })
-        if (!product) throw new CancelGuardError('The original inventory record must be reconciled before cancellation.')
-        const stock = inventoryChange(product.stockQuantity, item.quantity)
-        const sold = inventoryChange(product.soldCount, -item.quantity)
-        if (item.variantId) {
-          const variant = await tx.productVariants.findFirst({
-            where: { id: item.variantId, productId: item.productId }, select: { stockQuantity: true },
-          })
-          if (!variant) throw new CancelGuardError('The original inventory option must be reconciled before cancellation.')
-          const restored = inventoryChange(variant.stockQuantity, item.quantity)
-          const updated = await tx.productVariants.updateMany({
-            where: { id: item.variantId, productId: item.productId, stockQuantity: restored.matches },
-            data: { stockQuantity: restored.next },
-          })
-          if (updated.count !== 1) throw new ConcurrentCancelError()
-          variantFeed.set(item.variantId, item.productId)
-        }
-        const updated = await tx.products.updateMany({
-          where: { id: item.productId, inventoryRevision: product.inventoryRevision, stockQuantity: stock.matches, soldCount: sold.matches },
-          data: { stockQuantity: stock.next, soldCount: sold.next, inventoryRevision: { increment: 1 } },
-        })
-        if (updated.count !== 1) throw new ConcurrentCancelError()
-        // A multi-line order may restore multiple exact variants of this product.
-        stockFeed.set(item.productId, { stockQuantity: stock.next, unit: product.unit, bundleSize: product.bundleSize, soldCount: sold.next })
-      }
-
-      await tx.auditLogs.create({
-        data: {
-          actorId: auth.user!.id,
-          action: 'order_cancelled',
-          entityType: 'orders',
-          entityId: order.id,
-          metadata: JSON.stringify({
-            orderNumber: order.orderNumber,
-            partial: !isFullCancel,
-            cancelledSubOrderIds: selected.map((so) => so.id),
-            before: {
-              subOrderStatuses: order.subOrders.map((so) => so.status),
-              paymentStatus: order.paymentStatus,
-              totalAmount: totalBefore,
-            },
-            after: {
-              subOrdersCancelled: cancelled.count,
-              remainingActive,
-              paymentsVoided,
-              itemsRestored: items.length,
-              totalAmount: totalAfter,
-            },
-          }),
-        },
-      })
-
-      return {
-        subOrdersCancelled: cancelled.count,
-        remainingActive,
-        paymentsVoided,
-        itemsRestored: items.length,
-        totalBefore,
-        totalAfter,
-        stockFeed,
-        variantFeed,
-      }
-    })
+    const result=await db.$transaction(tx=>applyCancellation(tx,order.id,selected.map(s=>s.id),{kind:'buyer',actor:auth.user!.id}))
 
     // 6) Fire-and-forget broadcasts of REAL persisted state.
     const affectedSupplierIds = [...new Set(selected.map((so) => so.supplierId))]
@@ -282,7 +168,7 @@ export async function POST(
     void Promise.allSettled([
       broadcastToRoom(`order:${order.id}`, 'order:cancelled', cancelPayload),
       ...affectedSupplierIds.map((supplierId) =>
-        broadcastToRoom(`seller:${supplierId}`, 'order:cancelled', cancelPayload)
+        broadcastToRoom(`seller:${supplierId}`, 'order:cancelled', {orderId:order.id,orderNumber:order.orderNumber,shipmentIds:selected.filter(s=>s.supplierId===supplierId).map(s=>s.id),paymentStatus:order.paymentStatus})
       ),
       ...admins.map((admin) =>
         broadcastToRoom(`admin:${admin.id}`, 'order:cancelled', cancelPayload)
@@ -335,8 +221,3 @@ export async function POST(
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
-
-/** Internal control-flow signal: lost the concurrent-cancel race. */
-class ConcurrentCancelError extends Error {}
-class CancelGuardError extends Error {}
-const cents=(n:number)=>Math.round(n*100)

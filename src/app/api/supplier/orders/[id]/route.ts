@@ -112,7 +112,7 @@ export async function GET(
     const order = await db.orders.findUnique({
       where: { id },
       include: {
-        buyer: {
+        buyer: supplierScope ? false : {
           select: {
             id: true,
             email: true,
@@ -142,7 +142,7 @@ export async function GET(
       },
       orderBy: { createdAt: 'asc' },
       include: {
-        trackingHistory: true,
+        trackingHistory: supplierScope?{select:{id:true,status:true,location:true,note:true,trackedAt:true}}:true,
         items: {
           include: {
             product: {
@@ -167,12 +167,21 @@ export async function GET(
     const shippingAddress=recordedOrderDestination(order.shippingAddressSnapshot,order.shippingAddressId)
     const picking=recordedOrderPickingIndex(order.financialSnapshot)
     const bases = recordedOrderPurchaseBases(order.financialSnapshot)
-    return NextResponse.json({
-      success: true,
-      data: { ...order, shippingAddress,shippingAddressEvidence:shippingAddress?'order_snapshot':'not_recorded', subOrders: subOrders.map(so => ({ ...so, items: so.items.map(item => ({
-        ...item, pickingIdentity:originalPickingIdentity(picking,so,item), purchaseBasis: purchaseBasisForOrderItem(bases, item.id, item.quantity),
-      })) })), procurement:await readNegotiatedOrderSource(order,subOrders) }
-    })
+    const visible=subOrders.map(so=>({...so,items:so.items.map(item=>({...item,pickingIdentity:originalPickingIdentity(picking,so,item),purchaseBasis:purchaseBasisForOrderItem(bases,item.id,item.quantity)}))}))
+    const procurement=await readNegotiatedOrderSource(order,subOrders)
+    // A supplier owns its fulfillment rows, not the complete mixed basket.
+    // Keep the old admin projection behind the existing explicit admin gate.
+    const data=supplierScope?{
+      id:order.id,orderNumber:order.orderNumber,createdAt:order.createdAt,
+      scope:'participating_supplier_shipments',supplierProfileId:supplierScope,
+      paymentStatus:order.paymentStatus,paymentStatusScope:'parent_order_flag_not_seller_settlement',
+      totalAmount:null,sellerGoodsSubtotal:Math.round(subOrders.reduce((n,so)=>n+so.subtotal,0)*100)/100,
+      sellerRecordedFreight:subOrders.some(so=>so.shippingCost!==null)?Math.round(subOrders.reduce((n,so)=>n+(so.shippingCost??0),0)*100)/100:null,
+      shipmentsWithoutFreightQuote:subOrders.filter(so=>so.shippingCost===null).length,
+      buyer:{buyerProfile:{fullName:shippingAddress?.contactName??null,businessName:shippingAddress?.companyName??null}},
+      shippingAddress,shippingAddressEvidence:shippingAddress?'order_snapshot':'not_recorded',subOrders:visible,procurement,
+    }:{...order,shippingAddress,shippingAddressEvidence:shippingAddress?'order_snapshot':'not_recorded',subOrders:visible,procurement}
+    return NextResponse.json({success:true,data},{headers:{'Cache-Control':'private, no-store','Vary':'Cookie, Authorization'}})
   } catch (error) {
     console.error('Seller order GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -246,6 +255,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     }
 
+    if (supplierScope && !subOrderId && owned.length > 1) return NextResponse.json({error:"Choose the exact participating shipment."},{status:409})
     const targets = subOrderId
       ? owned.filter((s) => s.id === subOrderId)
       : owned
@@ -260,7 +270,7 @@ export async function PATCH(
         return NextResponse.json({error:'Shipment status must follow fulfillment milestones; use the dedicated cancellation or returns workflow.'},{status:409})
       }
       const codIntent=await db.payments.findFirst({where:{orderId:order.id,method:'cod',status:'pending'},select:{id:true}})
-      if (order.paymentStatus !== 'paid' && !codIntent) return NextResponse.json({error:'Verified payment is required before advancing shipment.'},{status:409})
+      if (order.paymentStatus !== 'paid' && !(order.paymentStatus === 'unpaid' && codIntent)) return NextResponse.json({error:'Verified payment is required before advancing shipment.'},{status:409})
     }
 
     const data: { status?: string; trackingNumber?: string } = {}

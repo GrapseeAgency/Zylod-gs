@@ -21,7 +21,7 @@ export async function supplierOrderHistoryPage(tx: Prisma.TransactionClient, que
       OR lower(o.orderNumber)=lower(${search}) OR lower(s.trackingNumber)=lower(${search})
       OR EXISTS (SELECT 1 FROM buyerProfiles bp WHERE bp.userId=o.buyerId
         AND (instr(lower(bp.fullName),lower(${search}))>0 OR instr(lower(bp.businessName),lower(${search}))>0)))` : Prisma.empty}
-  `, { search, status: JSON.stringify([status,orderId]), kind: 'supplier_order' },
+  `, { search, status: JSON.stringify([status,orderId,supplierId]), kind: 'supplier_order' },
     { page, limit, cursor: query.get('cursor') })
   if (!window) return null
   return { ids: window.ids, pagination: { page: window.page,limit,total: window.total,
