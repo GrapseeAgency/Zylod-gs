@@ -233,6 +233,9 @@ fun ZylodRoot() {
         // scaffold still supplies the system navigation inset and normal Back.
         "invoice-management", "seller-tax-invoices", "order-invoice", "invoice", "order-receipt", "order-invoice-download",
         "transaction-history", "transaction-detail", "payment-history",
+        // The supplied finance flows own a fixed primary action; do not stack the marketplace tabs below it.
+        "withdraw-money", "withdraw", "payment-pending", "payment-failed", "refund-to-wallet",
+        "earnings-dashboard", "commission-history", "revenue-reports",
     ))
 
     // ── Navigation contract (round-4: ONE navigation authority) ────────────

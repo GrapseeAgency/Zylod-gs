@@ -17,6 +17,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zylod.wholesale.ZylodApp
 import com.zylod.wholesale.ui.auth.*
+import com.zylod.wholesale.ui.icons.Icon
+import com.zylod.wholesale.ui.icons.ZylodIcons
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.zylod.wholesale.ui.finance.ledgerMoney
 import com.zylod.wholesale.ui.finance.StatementLabels
 import com.zylod.wholesale.ui.profile.*
@@ -52,6 +55,7 @@ private fun destinationMethod(v:String,l:ZylodLanguage)=when(v.lowercase()){
     var method by remember(owner,rail){mutableStateOf("")};var account by remember(owner,rail){mutableStateOf("")}
     var holder by remember(owner,rail){mutableStateOf("")};var bank by remember(owner,rail){mutableStateOf("")}
     var pick by remember(owner,rail){mutableStateOf(false)}
+    var showFunds by remember(owner,rail){mutableStateOf(false)};var showStatus by remember(owner,rail){mutableStateOf(false)}
     var originalKey by remember(owner,rail){mutableStateOf<String?>(null)}
     val d=WithdrawalDestination.from(method,account,holder,bank)
     LaunchedEffect(f?.key) {
@@ -60,13 +64,14 @@ private fun destinationMethod(v:String,l:ZylodLanguage)=when(v.lowercase()){
     LaunchedEffect(ack?.payoutId){if(ack!=null){account="";holder="";bank="";pick=false}}
     val currentPage=when {owner==null->"gate";ack!=null->"status";f!=null && page=="retry" && s.absent->"retry";f!=null->"resolve";else->page}
     fun back(){when(currentPage){
-        "dest","review","archive","links"->page="entry";"filter","detail"->page="archive";"retry"->page="resolve"; else->onBack?.invoke()
+        "edit"->page="dest";"dest","review","archive","links"->page="entry";"filter","detail"->page="archive";"retry"->page="resolve"; else->onBack?.invoke()
     }}
     fun archive(){page="archive";vm.archive()}
     fun primary(){when(currentPage){
         "gate"->if(s.problem=="login")open("login","") else vm.enter()
         "entry"->if(view==null || s.problem=="stale")vm.refresh() else if(pick && d!=null)page="review" else page="dest"
-        "dest"->{pick=true;page="entry"}
+        "dest"->if(d!=null){pick=true;page="entry"}else page="edit"
+        "edit"->page="dest"
         "review"->if(d!=null)vm.file(money,d)
         "resolve"->vm.recover()
         "retry"->if(f!=null && d!=null)vm.file(BigDecimal.valueOf(f.poisha,2).toPlainString(),d)
@@ -76,12 +81,12 @@ private fun destinationMethod(v:String,l:ZylodLanguage)=when(v.lowercase()){
     val action=when(currentPage){
         "gate"->if(s.problem=="login")t("প্রবেশ করুন","Sign in") else t("আবার দেখুন","Try again")
         "entry"->if(view==null)t("আবার হিসাব দেখুন","Refresh wallet") else t("উত্তোলনের অনুরোধ","Request withdrawal")
-        "dest"->t("নির্বাচন করুন","Select destination");"review"->t("আবেদন নিশ্চিত করুন","Confirm filing")
+        "dest"->if(d==null)t("গন্তব্য লিখুন","Enter destination") else t("নির্বাচন করুন","Select destination");"edit"->t("গন্তব্য পর্যালোচনা করুন","Review destination");"review"->t("আবেদন নিশ্চিত করুন","Confirm filing")
         "resolve"->t("মূল রসিদ যাচাই করুন","Check original receipt");"retry"->t("একই আবেদন নিশ্চিত করুন","Confirm this exact filing")
         else->t("ফিরে যান","Go back")
     }
     val enabled=when(currentPage){
-        "entry"->view==null || s.contactVerified && view.amount(money)!=null; "dest","retry"->s.contactVerified && d!=null
+        "entry"->view==null || s.contactVerified && view.amount(money)!=null; "dest"->s.contactVerified;"edit","retry"->s.contactVerified && d!=null
         "review"->s.contactVerified && d!=null && pick && view?.amount(money)!=null; "gate"->s.problem!="role";else->true
     }
     BackHandler(currentPage !in setOf("gate","entry")){back()}
@@ -103,17 +108,22 @@ private fun destinationMethod(v:String,l:ZylodLanguage)=when(v.lowercase()){
                 if(view?.state=="recorded" && s.contactVerified){
                     AuthReferenceField(t("পরিমাণ","Amount"),money,{money=it},"৳০.০০","withdrawal-amount",keyboard=KeyboardType.Decimal,
                         error=if(money.isNotBlank() && view.amount(money)==null)t("ন্যূনতম ৳৫০; উপলভ্য টাকার মধ্যে পূর্ণ পয়সায় লিখুন।","Enter at least BDT 50, in whole poisha, up to the available balance.") else null)
-                    AccountRow(t("উত্তোলনের গন্তব্য","Withdrawal destination"),if(pick && d!=null)destinationMethod(d.method,l)+" · ••••"+l.digits(d.suffix) else t("ব্যাংক বা মোবাইল হিসাব বেছে নিন","Choose a bank or mobile account"),"AccountBalance","withdrawal-destination"){page="dest"}
+                    AccountRow(t("ব্যাংক অ্যাকাউন্ট","Bank account"),if(pick && d!=null)destinationMethod(d.method,l)+" · ••••"+l.digits(d.suffix) else t("ব্যাংক বা মোবাইল হিসাব বেছে নিন","Choose a bank or mobile account"),"AccountBalance","withdrawal-destination"){page="dest"}
                 } else if(view?.state!="recorded")Text(when(view?.state){
                     "not_opened"->t("কোনো ওয়ালেট রেকর্ড নেই। এই পাতা খুললে ওয়ালেট তৈরি হয় না।","No wallet is recorded. Opening this page does not create one.")
                     "incompatible"->t("নথিভুক্ত মুদ্রা বাংলাদেশি টাকা নয়। কোনো রূপান্তর বা উত্তোলন হবে না।","This wallet is not denominated in BDT. No conversion or withdrawal is available.")
                     else->t("বর্তমান হিসাব ও আটকে রাখা টাকা যাচাই করা যায়নি। কোনো আবেদন পাঠানো হবে না।","Current wallet funds and holds have not been verified. A filing cannot be sent.")
                 },Modifier.testTag("withdrawal-unavailable"))
-                AccountRow(t("আবেদনের ইতিহাস","Filing history"),null,"ReceiptLong","withdrawal-archive-link"){archive()}
             }
-            "dest","retry"->{
-                Heading(if(currentPage=="retry")t("মূল গন্তব্য আবার মিলিয়ে নিন","Match the original destination") else t("উত্তোলনের গন্তব্য","Withdrawal destination"),"withdrawal-destination-step")
-                if(currentPage=="dest")withdrawalMethods.forEach { value->
+            "dest"->{
+                Heading(t("উত্তোলনের গন্তব্য","Withdrawal destination"),"withdrawal-destination-step")
+                ProfileCard{ProfileFact(t("হিসাব","Account"),d?.let{destinationMethod(it.method,l)+" · ••••"+l.digits(it.suffix)} ?: t("নির্বাচিত নেই","Not selected"))}
+                ProfileCard{ProfileFact(t("যাচাই","Verification"),t("ব্যাংক দ্বারা যাচাইকৃত নয়","Not verified by a bank"))}
+                AccountRow(if(d==null)t("নতুন গন্তব্য","New destination") else t("গন্তব্য বদলান","Change destination"),null,"AccountBalance","withdrawal-edit-destination"){page="edit"}
+            }
+            "edit","retry"->{
+                Heading(if(currentPage=="retry")t("মূল গন্তব্য আবার মিলিয়ে নিন","Match the original destination") else t("গন্তব্যের তথ্য","Destination details"),"withdrawal-destination-editor")
+                if(currentPage=="edit")withdrawalMethods.forEach { value->
                     Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=method==value,onClick={method=value;pick=false;account="";holder="";bank=""},modifier=Modifier.testTag("withdrawal-method-"+value));Text(destinationMethod(value,l))}
                 } else ProfileFact(t("মূল মাধ্যম","Original method"),destinationMethod(f?.method.orEmpty(),l))
                 if(method.isNotBlank()){
@@ -132,7 +142,8 @@ private fun destinationMethod(v:String,l:ZylodLanguage)=when(v.lowercase()){
                     ProfileFact(t("গন্তব্য","Destination"),d?.let { destinationMethod(it.method,l)+" · ••••"+l.digits(it.suffix) } ?: t("নির্বাচিত নয়","Not selected"))
                     ProfileFact(t("নেট","Net payout"),t("নিশ্চিত নয়","Not confirmed"))
                 }
-                ProfileCard{
+                TextButton(onClick={showFunds=!showFunds},modifier=Modifier.heightIn(min=48.dp).testTag("withdrawal-review-funds")){Text(t("তহবিল ও হোল্ডের বিবরণ","Funds and holds breakdown"))}
+                if(showFunds)ProfileCard{
                     ProfileFact(t("ক্রেতা হিসেবে আটকে আছে","Buyer holds"),labels.ledgerMoney(view?.buyerHeld,"BDT"))
                     ProfileFact(t("সরবরাহকারী হিসেবে আটকে আছে","Supplier holds"),labels.ledgerMoney(view?.supplierHeld,"BDT"))
                     ProfileFact(t("বর্তমানে উপলভ্য","Currently available"),labels.ledgerMoney(view?.available,"BDT"))
@@ -146,11 +157,15 @@ private fun destinationMethod(v:String,l:ZylodLanguage)=when(v.lowercase()){
             }
             "status"->if(ack!=null){
                 Heading(t("উত্তোলনের অবস্থা","Withdrawal status"),"withdrawal-original")
+                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+                    Surface(color=MaterialTheme.colorScheme.errorContainer,shape=RoundedCornerShape(20.dp)){Box(Modifier.size(60.dp),contentAlignment=Alignment.Center){Icon(ZylodIcons.glyph("Info"),null,Modifier.size(28.dp),tint=MaterialTheme.colorScheme.error)}}
+                }
                 ProfileCard{ProfileFact(t("আবেদন","Original request"),ack.payoutId);ProfileFact(t("দাখিলের সময়","At filing"),railStatus(ack.status,l))
-                    ProfileFact(t("দাখিলের পর হোল্ড","Held after filing"),labels.ledgerMoney(ack.onHoldAfter,"BDT"));ProfileFact(t("দাখিলের পর উপলভ্য","Available after filing"),labels.ledgerMoney(ack.availableAfter,"BDT"))}
+                    ProfileFact(t("বর্তমান অবস্থা","Current status"),detail?.let{railStatus(it.filing.status,l)} ?: t("নিশ্চিত নয়","Unconfirmed"))}
                 Text(t("এটি আবেদনের রসিদ, টাকা পৌঁছানোর প্রমাণ নয়।","This is a filing receipt, not proof that money arrived."))
-                detail?.let { CurrentWithdrawal(it,l,labels) }
                 AccountRow(t("লেনদেনের ইতিহাস","Transaction history"),null,"ReceiptLong","withdrawal-status-history"){open("transaction-history","")}
+                TextButton(onClick={showStatus=!showStatus},modifier=Modifier.heightIn(min=48.dp)){Text(t("দাখিল ও বর্তমান হিসাবের বিবরণ","Original and current details"))}
+                if(showStatus){ProfileCard{ProfileFact(t("দাখিলের পর হোল্ড","Held after filing"),labels.ledgerMoney(ack.onHoldAfter,"BDT"));ProfileFact(t("দাখিলের পর উপলভ্য","Available after filing"),labels.ledgerMoney(ack.availableAfter,"BDT"))};detail?.let{CurrentWithdrawal(it,l,labels)}}
                 if(detail==null)OutlinedButton(onClick=vm::recover){Text(t("বর্তমান অবস্থা আবার পড়ুন","Read current status again"))}
             }
             "archive"->{

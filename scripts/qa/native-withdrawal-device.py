@@ -24,7 +24,7 @@ def main():
    if role=="supplier":tap("reference-more");tap("withdrawal-rail-supplier");h.by_id("withdrawal-entry")
    capture(role,"104-entry","withdrawal-entry");before=counts()
    r.textin("withdrawal-amount","50.01");tap("withdrawal-destination");h.by_id("withdrawal-destination-step");capture(role,"104-01-destination","withdrawal-destination-step")
-   tap("withdrawal-method-bank");r.textin("withdrawal-account","0000001234");r.textin("withdrawal-holder","Test%sOwner");tap("auth-primary-action");h.by_id("withdrawal-entry")
+   tap("withdrawal-edit-destination");h.by_id("withdrawal-destination-editor");tap("withdrawal-method-bank");r.textin("withdrawal-account","0000001234");r.textin("withdrawal-holder","Test%sOwner");tap("auth-primary-action");d.revealtext("••••১২৩৪");tap("auth-primary-action");h.by_id("withdrawal-entry");capture(role,"104-ready","withdrawal-entry")
    tap("auth-primary-action");d.revealtext("যাচাইকৃত ফি নেই");capture(role,"104-02-review","withdrawal-review");assert counts()==before
    tap("auth-primary-action");h.by_id("withdrawal-original");capture(role,"104-03-original","withdrawal-original")
    id=c.execute("select payoutId from withdrawalRequestReceipts where rail=?",(role,)).fetchone()[0]
@@ -33,7 +33,7 @@ def main():
    h.by_id("withdrawal-original");d.revealtext(id)
    if role=="supplier":assert c.execute("select status from sellerPayouts where id=?",(id,)).fetchone()[0]=="pending"
    tap("auth-primary-action");h.by_id("withdrawal-entry")
-   if role=="buyer":tap("withdrawal-archive-link");h.by_id("withdrawal-archive");tap("withdrawal-row-0");d.revealtext(id)
+   if role=="buyer":tap("reference-more");tap("withdrawal-open-archive");h.by_id("withdrawal-archive");tap("withdrawal-row-0");d.revealtext(id)
    assert counts()==([1,2,1,0,0,0] if role=="buyer" else [2,2,2,0,0,0])
   assert c.execute("select balance from wallets").fetchone()[0]==400.05
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],evidence=cases,originals=2,transfers=0,payments=0,walletDebits=0)))
