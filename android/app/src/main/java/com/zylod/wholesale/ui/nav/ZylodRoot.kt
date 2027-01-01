@@ -250,6 +250,7 @@ fun ZylodRoot() {
         "withdraw-money", "withdraw", "payment-pending", "payment-failed", "refund-to-wallet",
         "earnings-dashboard", "commission-history", "revenue-reports", "credit-limit", "credit-score", "buyer-credit",
         "seller-dashboard", "seller-dashboard-page", "seller-home", "seller-registration", "vendor-registration",
+        "seller-storefront", "supplier-storefront", "store-featured-products", "store-story-about",
         "seller-verification", "seller-verification-status", "seller-verification-upload", "supplier-verification-page", "supplier-verification-status",
         "shared-wishlist", "shared-wishlist-detail", "wishlist-shared", "wishlist-share", "wishlist-share-page", "collection-shared",
         "collections", "create-collection", "edit-collection", "collection-detail",

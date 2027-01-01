@@ -847,14 +847,7 @@ object NativePageRegistry {
         "seller-signup" to entry(SellerSignupPageMeta) { onBack, openPage, query -> SellerSignupScreen(onBack = onBack, openPage = openPage, query = query) },
         "seller-store-customization" to entry(SellerStoreCustomizationPageMeta) { onBack, openPage, query -> SellerStoreCustomizationScreen(onBack = onBack, openPage = openPage, query = query) },
         "seller-store-settings" to entry(SellerStoreSettingsPageMeta) { onBack, openPage, query -> SellerStoreSettingsScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t277-1c: "seller-storefront" REMOVED — it rendered the stub (id/
-        // supplierId dropped) while the typed storefront screen is the
-        // SIGNED-IN-SELLER'S OWN store (storefront() with no supplierId — it
-        // answers 404 for public viewers). The public supplier profile now
-        // falls through to WebScreen → the SPA's real seller-storefront page
-        // (chunk-seller.ts:108 — reads supplierId/id and fetches the public
-        // storefront), which is what FavoritesScreen/PickupPointsScreen and
-        // the zylod://supplier/<id> deep link actually mean.
+        "seller-storefront" to entry(SellerStorefrontPageMeta) { onBack, openPage, query -> SellerStorefrontScreen(onBack,openPage,query) },
         "seller-support" to entry(SellerSupportPageMeta) { onBack, openPage, query -> SellerSupportScreen(onBack = onBack, openPage = openPage, query = query) },
         "seller-tax-invoices" to entry(SellerTaxInvoicesPageMeta) { onBack, openPage, query -> SellerTaxInvoicesScreen(onBack = onBack, openPage = openPage, query = query) },
         "seller-terms" to entry(SellerTermsPageMeta) { onBack, openPage, query -> SellerTermsScreen(onBack = onBack, openPage = openPage, query = query) },
