@@ -10,7 +10,8 @@ import {exactOrdinaryAmounts} from './ordinary-settlement'
 export type Shelf='wishlist'|'products'|'later'|'categories'
 type Position={id:string;before:Date}
 const withCategory={select:{...savedProduct.select,category:{select:{id:true,name:true,isActive:true}}}} as const
-type Goods=Prisma.productsGetPayload<typeof withCategory>
+// Historical collection readers intentionally select no category; the owner shelf enriches it.
+type Goods=Prisma.productsGetPayload<typeof savedProduct>&{category?:{id:string;name:string;isActive:boolean}|null}
 export class ShelfInput extends Error{}
 const clean=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=190
 function readAfter(raw:string|null,owner:string,kind:string):Position|null{
