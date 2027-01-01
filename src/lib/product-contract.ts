@@ -160,6 +160,13 @@ export const legacyProductPayloadSchema = z
     isActive: z.boolean().optional(), // existing seller visibility choice on full edit
     thumbnailUrl: z.string().nullable().optional(),
     images: z.array(productImageSchema),
+    // Omission on edit retains stored specifications. Array order is the
+    // reviewed display order; the API assigns contiguous sortOrder values.
+    specifications: z.array(z.object({
+      id:z.string().trim().min(1).max(200).optional(),
+      specName:z.string().trim().min(1).max(80),
+      specValue:z.string().trim().min(1).max(500),
+    }).strict()).max(48).optional(),
     videos: z.array(productVideoSchema).optional(),
     variants: z.array(productVariantSchema).optional(),
     priceTiers: z.array(priceTierSchema),

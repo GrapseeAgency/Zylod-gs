@@ -1,8 +1,10 @@
 import {createHash} from 'node:crypto'
 import {Prisma} from '@prisma/client'
+import {specPlan} from './structured-listing-specifications'
 import {roundQty,type ProductPayload} from './product-contract'
 
-export class ListingReviewIssue extends Error{constructor(readonly status:number,readonly code:string,detail?:string){super(detail??code)}}
+import {ListingReviewIssue} from './listing-review-issue'
+export {ListingReviewIssue}
 type Tx=Pick<Prisma.TransactionClient,'supplierProfiles'|'categories'>
 export async function authoringOwner(tx:Tx,owner:string){
  const s=await tx.supplierProfiles.findUnique({where:{userId:owner},select:{id:true,companyName:true,verificationStatus:true,user:{select:{userType:true,accountStatus:true}}}})
@@ -14,7 +16,8 @@ export async function listingReview(tx:Tx,owner:string,payload:ProductPayload){
  if(payload.expectedInventoryRevision!==undefined||payload.expectedUpdatedAt!==undefined||payload.isActive!==undefined||payload.variants?.some(v=>v.id!==undefined))throw new ListingReviewIssue(422,'CREATE_EXPECTS_NEW_LISTING_ONLY')
  if(payload.variants?.length&&payload.stockQuantity!==roundQty(payload.variants.reduce((a,v)=>a+v.stockQuantity,0)))throw new ListingReviewIssue(422,'VARIANT_STOCK_TOTAL_MISMATCH')
  const supplier=await authoringOwner(tx,owner),categoryPath=await listingCategoryPath(tx,payload.categoryId)
- const basis={ownerId:owner,supplier,categoryPath,payload,listingAfterFiling:'pending_marketplace_moderation',published:false} as const
+ const specifications=specPlan([],payload.specifications)
+ const basis={ownerId:owner,supplier,categoryPath,payload,...(payload.specifications===undefined?{}:{specificationChanges:specifications}),listingAfterFiling:'pending_marketplace_moderation',published:false} as const
  return {...basis,reviewRevision:createHash('sha256').update(JSON.stringify(basis)).digest('hex')}
 }
 

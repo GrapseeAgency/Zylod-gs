@@ -9,18 +9,11 @@ export async function GET(
     const { id } = await params
 
     // Verify product exists
-    const product = await db.products.findUnique({
-      where: { id },
-      select: { id: true, name: true, slug: true },
-    })
-    if (!product) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-    }
-
-    const specifications = await db.productSpecifications.findMany({
-      where: { productId: id },
-      orderBy: { sortOrder: 'asc' },
-    })
+    // Eligibility and actual seller-declared fields must come from one
+    // snapshot; an unapproved or withdrawn listing has no public spec sheet.
+    const product=await db.products.findFirst({where:{id,isActive:true,isApproved:true,supplier:{user:{accountStatus:'active',userType:'supplier'}}},select:{id:true,name:true,slug:true,specifications:{orderBy:[{sortOrder:'asc'},{id:'asc'}],select:{id:true,specName:true,specValue:true,sortOrder:true}}}})
+    if(!product)return NextResponse.json({error:'Product not found'},{status:404,headers:{'Cache-Control':'private, no-store'}})
+    const specifications=product.specifications
 
     // Group specifications by category for better organization
     const groupedSpecs: Record<string, Array<{ specName: string; specValue: string }>> = {}
@@ -80,9 +73,11 @@ export async function GET(
           sortOrder: s.sortOrder,
         })),
         groupedSpecifications: groupedSpecs,
+        evidence: 'seller_declared',
+        independentlyVerified: false,
         totalSpecs: specifications.length,
       },
-    })
+    },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('Product specifications GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

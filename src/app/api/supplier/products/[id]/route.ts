@@ -1,3 +1,4 @@
+import {applySpecs,orderedSpecs,specPlan} from '@/lib/structured-listing-specifications'
 import {ListingReviewIssue} from '@/lib/approved-listing-review'
 import {editOriginal,editReceiptId,editedBasis,validEditKey} from '@/lib/reviewed-seller-edit'
 import {applyTierEdit,planTierEdit,tierIds} from '@/lib/listing-tier-edit'
@@ -33,6 +34,7 @@ import { z } from 'zod'
 const WRITE_LIMIT = { limit: 30, windowMs: 5 * 60_000 }
 
 const productInclude = {
+  specifications:orderedSpecs,
   category: { select: { id: true, name: true, slug: true } },
   priceTiers: { orderBy: { minQty: 'asc' as const } },
   images: { orderBy: { sortOrder: 'asc' as const } },
@@ -184,6 +186,7 @@ export async function PATCH(
       )
     }
     const payload = parsed.data
+    if(!strict&&payload.specifications!==undefined)return NextResponse.json({code:'REVIEW_STRUCTURED_SPECIFICATIONS'},{status:428})
 
     if (payload.categoryId !== existing.categoryId) {
       const category = await db.categories.findUnique({ where: { id: payload.categoryId }, select: { id: true } })
@@ -207,6 +210,7 @@ export async function PATCH(
         if(strict&&key){if(await editOriginal(owner,id,key,tx))throw new ListingReviewIssue(409,'READ_EDIT_ORIGINAL');const review=await editedBasis(tx,owner,current,payload,tierIds(body,payload.priceTiers.length));if(review.reviewRevision!==revision)throw new ListingReviewIssue(409,'EDIT_REVIEW_CHANGED')}
         const plan=await planSellerProductEdit(tx,current,payload)
         const tierPlan=planTierEdit(current.priceTiers,payload.priceTiers,tierIds(body,payload.priceTiers.length),payload.expectedUpdatedAt!==undefined)
+        await applySpecs(tx,id,specPlan(current.specifications,payload.specifications))
         await applyTierEdit(tx,id,tierPlan)
         await tx.productImages.deleteMany({where:{productId:id}})
         await tx.productVideos.deleteMany({where:{productId:id}})

@@ -1,3 +1,4 @@
+import {orderedSpecs} from '@/lib/structured-listing-specifications'
 import { listingVideoCountAllowed, PRODUCT_VIDEO_LIMIT_MESSAGE } from '@/lib/product-media-contract'
 import {listingReview,ListingReviewIssue} from '@/lib/approved-listing-review'
 import { roundQty } from '@/lib/product-contract'
@@ -109,6 +110,7 @@ export async function GET(request: NextRequest) {
       db.products.findMany({
         where,
         include: {
+          specifications:orderedSpecs,
           category: { select: { id: true, name: true, slug: true } },
           priceTiers: { orderBy: { minQty: 'asc' } },
           images: { orderBy: { sortOrder: 'asc' } },
@@ -212,6 +214,7 @@ export async function POST(request: NextRequest) {
 
     if(!payload)return exactError()
     // Receipt recovery above retains the exact original response, including older catalog data.
+    if(!reviewed&&payload.specifications!==undefined)throw new ListingReviewIssue(428,'REVIEW_STRUCTURED_SPECIFICATIONS')
     if (!listingVideoCountAllowed(payload.videos)) {
       return NextResponse.json({error:PRODUCT_VIDEO_LIMIT_MESSAGE,issues:{videos:[PRODUCT_VIDEO_LIMIT_MESSAGE]},code:'PRODUCT_VIDEO_LIMIT'}, {status:400})
     }
@@ -255,6 +258,7 @@ export async function POST(request: NextRequest) {
           isActive: true,
           isCustomizable: payload.isCustomizable ?? false,
           thumbnailUrl,
+          specifications:payload.specifications?.length?{create:payload.specifications.map((s,sortOrder)=>({specName:s.specName,specValue:s.specValue,sortOrder}))}:undefined,
           priceTiers:
             payload.priceTiers.length > 0
               ? {
@@ -300,6 +304,7 @@ export async function POST(request: NextRequest) {
               : undefined,
         },
         include: {
+          specifications:orderedSpecs,
           category: { select: { id: true, name: true, slug: true } },
           priceTiers: { orderBy: { minQty: 'asc' } },
           images: { orderBy: { sortOrder: 'asc' } },
