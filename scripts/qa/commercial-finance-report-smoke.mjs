@@ -80,7 +80,7 @@ try{
  const actual=(await db.subOrders.aggregate({where:{supplierId:profile.id,status:{not:'cancelled'}},_sum:{subtotal:true,shippingCost:true},_count:{id:true}}))
  const total=actual._sum.subtotal+(actual._sum.shippingCost||0)
  const round=n=>Math.round(n*100)/100
- assert.equal(earn.totalOrders,211);assert.equal(earn.bookedShipmentCount,211);assert.equal(round(earn.bookedGrossBDT),round(total));assert.equal(earn.commissionStatus,'not_recorded');assert.equal(earn.netEarnings,0)
+ assert.equal(earn.totalOrders,210);assert.equal(earn.bookedOrderCount,210);assert.equal(earn.bookedShipmentCount,211);assert.equal(round(earn.bookedGrossBDT),round(total));assert.equal(earn.commissionStatus,'not_recorded');assert.equal(earn.netEarnings,0)
  assert(earn.recentSales.some(r=>r.paymentStatus==='unpaid'&&r.status==='pending'))
  assert.equal(com.totalShipmentCount,211);assert.equal(com.totalOrderCount,210);assert.equal(round(com.totalGross),round(total));assert.equal(com.items.length,100);assert.equal(com.items.find(x=>x.id===orderId).grossAmount,12);assert.equal(com.items.find(x=>x.id===orderId).shipmentCount,2);assert.equal(com.items.find(x=>x.id===orderId).commissionStatus,'not_recorded')
  assert(com.hasMore&&com.nextCursor)
