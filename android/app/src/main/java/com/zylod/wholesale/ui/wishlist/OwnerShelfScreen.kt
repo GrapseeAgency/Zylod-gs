@@ -140,6 +140,7 @@ private fun savedEntry(q:String):String?{
     when{
        inSheet->WorksheetPanel(ws,sheet,s.rows,s.next!=null,s.busy,{vm.refresh(more=true)},confirming,{confirming=it},{panel="list"})
        notice!=null->{Text(if(noticeAck!=null)t("বিজ্ঞপ্তি পছন্দের মূল রসিদ","Original notification choice")else t("আগের সিদ্ধান্ত যাচাই","Check previous choice"),Modifier.testTag(if(noticeAck!=null)"category-choice-original"else"category-choice-uncertain"),style=MaterialTheme.typography.titleLarge)
+           if(noticeAck==null)s.noticeTrace?.let{Box(Modifier.size(1.dp).testTag("category-wire-"+it))}
            EvidenceCard{EvidenceFact(t("ক্যাটাগরি","Category"),notice.request.categoryId);EvidenceFact(t("অনুসরণ রেকর্ড","Follow record"),notice.request.itemId)
               noticeAck?.let{r->EvidenceFact(t("তখনকার পছন্দ","Choice at the time"),if(r.value)t("চালু","On")else t("বন্ধ","Off"));EvidenceFact(t("সংস্করণ","Revision"),l.digits(r.newRevision.toString()))}}
            Text(if(noticeAck!=null)t("এটি তখনকার পছন্দের রসিদ। কোনো বিজ্ঞপ্তি পাঠানো বা সরবরাহকারীর চ্যানেলে নিবন্ধন করা হয়নি।","This is the preference as recorded then. No notification was sent and no provider was enrolled.")

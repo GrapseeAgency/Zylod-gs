@@ -37,4 +37,16 @@ def main():
   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");route("collections");d.revealid("folder-original");d.revealtext("সংগ্রহটি মুছুন");tap("auth-primary-action");d.revealid("folder-list")
   route("collection-detail",{"collectionId":folder});d.revealid("folder-gate");assert count("collectionItems")==0 and count("collections")==24 and c.execute("select count(*) from collections where id='other-folder' and userId='fold-other'").fetchone()==(1,)
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,created=1,added=2,removed=1,deleted=1,publicLinks=0,commercialWrites=0)))
-if __name__=="__main__":main()
+if __name__=="__main__":
+ try:main()
+ except Exception:
+  # No personal text, raw IDs, token, key, private URLs or screenshot in failure details.
+  try:
+   known={"folder-gate","folder-original","folder-original-absent","folder-original-unresolved","folder-review","auth-primary-action"}
+   tags=[(h.rid(n),n.get("enabled")) for n in h.tree() if n.get("package")==h.PKG and (h.rid(n) in known or h.rid(n).startswith("folder-wire-"))]
+   with sqlite3.connect("file:"+str(pathlib.Path("db/native-private-collections.db").resolve(strict=True))+"?mode=ro",uri=True) as c:
+    stats=[c.execute("select count(*) from "+t).fetchone()[0] for t in ("collections","collectionItems","wishlists","orders")]
+    ops=c.execute("select json_extract(metadata,'$.action') from auditLogs where action='private_collection_change_filed' order by createdAt").fetchall()
+   print("Completed states, controls, receipt status, action counts:",[x["page"] for x in cases],tags,stats,ops,flush=True)
+  except Exception:pass
+  raise

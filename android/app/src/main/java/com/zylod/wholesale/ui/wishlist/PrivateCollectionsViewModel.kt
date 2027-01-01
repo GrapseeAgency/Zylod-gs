@@ -14,7 +14,7 @@ import kotlinx.serialization.json.*
 
 internal data class FolderUi(val page:String="collections",val owner:String?=null,val busy:Boolean=true,val issue:String?=null,
  val folders:List<PrivateFolder> = emptyList(),val next:String?=null,val total:Int?=null,val current:PrivateFolder?=null,val members:List<PrivateMember> = emptyList(),val selected:PrivateMember?=null,
- val stage:String="list",val name:String="",val description:String="",val products:List<ShelfRow> = emptyList(),val productNext:String?=null,val productTotal:Int?=null,val chosen:Set<String> = emptySet(),
+ val filingTrace:String?=null,val stage:String="list",val name:String="",val description:String="",val products:List<ShelfRow> = emptyList(),val productNext:String?=null,val productTotal:Int?=null,val chosen:Set<String> = emptySet(),
  val review:FolderEdit?=null,val frozen:FrozenFolder?=null,val receipt:FolderOriginal?=null,val absent:Boolean=false,val last:Boolean=false)
 internal class PrivateCollectionsViewModel(private val ctx:Context):ViewModel(){
  private val m=MutableStateFlow(FolderUi());val state=m.asStateFlow();private var generation=0;private var task:Job?=null;private var host="";private var token:String?=null
@@ -30,7 +30,7 @@ internal class PrivateCollectionsViewModel(private val ctx:Context):ViewModel(){
    if(page !in setOf("collections","create-collection","collection-detail","edit-collection")||page in setOf("collection-detail","edit-collection")&&id==null||id!=null&&(id.isBlank()||id.length>190)||member!=null&&(id==null||member.isBlank()||member.length>190)||page=="create-collection"&&id!=null){m.value=m.value.copy(issue="scope",busy=false);return}
    val t=SessionManager.token()?:kotlin.run{m.value=m.value.copy(issue="login",busy=false);return};token=t
    task=viewModelScope.launch{try{val base=ServerConfig.resolve(ctx).trimEnd('/');if(g!=generation||t!=SessionManager.token())return@launch;host=base
-       val w=reviewedOwnerWire(base,t){active(g)};val p=w.create(CurrentProfileApi::class.java).profile();if(!active(g))return@launch
+       val w=isolatedEditWire(base,t){active(g)};val p=w.create(CurrentProfileApi::class.java).profile();if(!active(g))return@launch
        val owner=p.body()?.takeIf{p.isSuccessful&&it.success&&it.data.valid()}?.data?.id?:kotlin.run{m.value=m.value.copy(issue=problem(p.code()),busy=false);return@launch}
        a=w.create(PrivateCollectionApi::class.java);shelf=w.create(SavedShelfApi::class.java);prefix="zylod_folder_original_"+contactDigest(base,owner);m.value=m.value.copy(owner=owner)
        val f=saved(prefix);m.value=m.value.copy(last=saved(prefix+"_last")!=null)
@@ -74,7 +74,7 @@ internal class PrivateCollectionsViewModel(private val ctx:Context):ViewModel(){
     val chosen=if(p.productId in s.chosen)s.chosen-p.productId else if(s.chosen.size<100)s.chosen+p.productId else return;m.value=s.copy(chosen=chosen,issue=null)}
  private suspend fun original(f:FrozenFolder,g:Int){
     val api=a?:return;val s=m.value;m.value=s.copy(stage="receipt",frozen=f,busy=true,issue=null,review=null,receipt=null)
-    try{val r=api.original(f.key);if(!active(g))return;val receipt=r.body()?.takeIf{r.isSuccessful&&it.success&&f.matches(it.data)}?.data
+    try{val r=api.original(f.key);if(!active(g))return;m.value=m.value.copy(filingTrace=(m.value.filingTrace?.substringBefore("_get")?:"previous")+"_get"+r.code());val receipt=r.body()?.takeIf{r.isSuccessful&&it.success&&f.matches(it.data)}?.data
         val absent=receipt==null&&r.code()==404&&err(r)=="COLLECTION_ORIGINAL_NOT_FOUND"&&saved(prefix)==f
         m.value=m.value.copy(busy=false,receipt=receipt,absent=absent,issue=if(receipt==null&&!absent)"original"else null)
     }catch(e:CancellationException){throw e}catch(_:Exception){if(active(g))m.value=m.value.copy(busy=false,issue="original")}}
@@ -85,10 +85,10 @@ internal class PrivateCollectionsViewModel(private val ctx:Context):ViewModel(){
     val ok=runCatching{saved(prefix)==null&&ZylodApp.instance.securePrefs.edit().putString(prefix,ApiClient.json.encodeToString(FrozenFolder.serializer(),f)).commit()}.getOrDefault(false)
     if(!ok){m.value=s.copy(issue="storage");return}
     val g=generation;m.value=s.copy(busy=true,stage="receipt",frozen=f,review=null,receipt=null,issue=null)
-    task=viewModelScope.launch{try{val r=api.file(f.key,body);if(!active(g))return@launch
+    task=viewModelScope.launch{try{val r=api.file(f.key,body);if(!active(g))return@launch;m.value=m.value.copy(filingTrace="post"+r.code())
         val receipt=r.body()?.takeIf{r.isSuccessful&&it.success&&f.matches(it.data)}?.data
         if(receipt==null)original(f,g)else m.value=m.value.copy(busy=false,receipt=receipt)
-    }catch(e:CancellationException){throw e}catch(_:Exception){if(active(g))original(f,g)}}
+    }catch(e:CancellationException){throw e}catch(e:Exception){if(active(g)){m.value=m.value.copy(filingTrace=if(e is java.io.IOException)"transport"else"response");original(f,g)}}}
  }
  fun finish(){val s=m.value;val f=s.frozen?:return;if(!live()||s.busy||s.receipt==null&&!s.absent)return
     val ok=runCatching{val existing=saved(prefix);require(existing==null||existing==f);val e=ZylodApp.instance.securePrefs.edit().remove(prefix)

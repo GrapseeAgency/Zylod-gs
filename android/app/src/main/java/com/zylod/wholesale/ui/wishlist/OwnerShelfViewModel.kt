@@ -17,7 +17,7 @@ internal data class OwnerShelfState(val kind:String="wishlist",val busy:Boolean=
  val shops:List<FollowedShop> = emptyList(),val total:Int?=null,val next:String?=null,val detail:SavedShelfDetail?=null,val selected:String?=null,
  val pending:FrozenShelfRemoval?=null,val receipt:RemovedSavedRecord?=null,val absent:Boolean=false,val refused:Boolean=false,
  val problem:String?=null,val sort:String="recent",val query:String="",val notice:FrozenNotice?=null,val noticeReceipt:NoticeOriginal?=null,
- val noticeAbsent:Boolean=false,val hasNotice:Boolean=false,val category:String?=null,val facets:List<ShelfFacet> = emptyList(),val facetNext:String?=null,val facetError:Boolean=false)
+ val noticeTrace:String?=null,val noticeAbsent:Boolean=false,val hasNotice:Boolean=false,val category:String?=null,val facets:List<ShelfFacet> = emptyList(),val facetNext:String?=null,val facetError:Boolean=false)
 internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
  private val m=MutableStateFlow(OwnerShelfState());val state=m.asStateFlow();private var g=0;private var job:Job?=null
  private var token:String?=null;private var host:String?=null;private var prefKey:String?=null;private var api:SavedShelfApi?=null
@@ -32,7 +32,7 @@ internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
     val t=SessionManager.token()?:run{m.value=m.value.copy(busy=false,problem="login");return};token=t
     job=viewModelScope.launch{try{
        val b=ServerConfig.resolve(ctx).trimEnd('/');if(g!=i||t!=SessionManager.token())return@launch;host=b
-       val w=reviewedOwnerWire(b,t){active(i)};val p=w.create(CurrentProfileApi::class.java).profile()
+       val w=isolatedEditWire(b,t){active(i)};val p=w.create(CurrentProfileApi::class.java).profile()
        if(!active(i))return@launch;val owner=p.body()?.takeIf{p.isSuccessful&&it.success&&it.data.valid()}?.data?.id
        if(owner==null){m.value=m.value.copy(busy=false,problem=problem(p.code()));return@launch}
        val a=w.create(SavedShelfApi::class.java);api=a;val key="owner_saved_register_"+contactDigest(b,owner+"|"+kind);prefKey=key
@@ -115,7 +115,7 @@ internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
        else if(d==null&&m.value.problem=="missing")m.value=m.value.copy(refused=true,problem="changed")}}}
  private fun readNotice(key:String)=ZylodApp.instance.securePrefs.getString(key,null)?.let{ApiClient.json.decodeFromString(FrozenNotice.serializer(),it)}
  private suspend fun originalNotice(a:SavedShelfApi,n:FrozenNotice,i:Int){
-    try{val r=a.noticeOriginal(n.request.itemId,n.key);if(!active(i))return
+    try{val r=a.noticeOriginal(n.request.itemId,n.key);if(!active(i))return;m.value=m.value.copy(noticeTrace=(m.value.noticeTrace?.substringBefore("_get")?:"previous")+"_get"+r.code())
        val ack=r.body()?.takeIf{r.isSuccessful&&it.success&&n.matches(it.data)}?.data
        val absent=ack==null&&r.code()==404&&code(r)=="ORIGINAL_SETTING_NOT_FOUND"
        m.value=m.value.copy(busy=false,notice=n,noticeReceipt=ack,noticeAbsent=absent,problem=if(ack!=null||absent)null else "noticeRead")
@@ -133,10 +133,10 @@ internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
     val stored=runCatching{readNotice(k+"_choice")==null && ZylodApp.instance.securePrefs.edit().putString(k+"_choice",ApiClient.json.encodeToString(FrozenNotice.serializer(),n)).commit()}.getOrDefault(false)
     if(!stored){m.value=s.copy(problem="noticeRead");return}
     val i=g;m.value=s.copy(busy=true,notice=n,noticeReceipt=null,noticeAbsent=false,problem=null)
-    job=viewModelScope.launch{try{val r=a.notice(n.key,n.request);if(!active(i))return@launch
+    job=viewModelScope.launch{try{val r=a.notice(n.key,n.request);if(!active(i))return@launch;m.value=m.value.copy(noticeTrace="post"+r.code())
        val receipt=r.body()?.takeIf{r.isSuccessful&&it.success&&n.matches(it.data)}?.data
        if(receipt==null)originalNotice(a,n,i)else m.value=m.value.copy(busy=false,noticeReceipt=receipt)
-    }catch(e:CancellationException){throw e}catch(_:Exception){if(active(i))originalNotice(a,n,i)}}
+    }catch(e:CancellationException){throw e}catch(e:Exception){if(active(i)){m.value=m.value.copy(noticeTrace=if(e is java.io.IOException)"transport"else"response");originalNotice(a,n,i)}}}
  }
  fun closeNotice(){val s=m.value;val n=s.notice?:return;val k=prefKey?:return
     if(!live()||s.busy||s.noticeReceipt==null&&!s.noticeAbsent)return
