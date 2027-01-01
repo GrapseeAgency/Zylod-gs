@@ -34,8 +34,8 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
   }})
   const browser=await core.chromium.launch({executablePath:process.env.QA_CHROMIUM,headless:true,args:['--disable-dev-shm-usage']})
   try{
-    for(const [width,lang] of [[360,'en'],[1280,'bn']] as const){
-      await db.userSettings.upsert({where:{userId:'supplier-a'},create:{userId:'supplier-a',language:lang},update:{language:lang}})
+    for(const [width,lang] of [[320,'bn'],[360,'en'],[768,'bn'],[1440,'en']] as const){
+      const choice=await fetch(origin+'/api/profile/language',{method:'PATCH',headers:{Authorization:'Bearer '+sellerToken,'Content-Type':'application/json'},body:JSON.stringify({language:lang})});assert.equal(choice.status,200)
       const ctx=await browser.newContext({viewport:{width,height:860}})
       const page=await ctx.newPage()
       await page.route('**/*',r=>new URL(r.request().url()).origin===pageServer.url.origin?r.continue():r.abort())
@@ -76,6 +76,16 @@ export async function run({db,origin,sellerToken,buyerToken}:any){
       await purchase.waitFor()
       await page.locator('[data-statement-order="QA-046"]:visible').waitFor()
       assert(!(await page.locator('body').innerText()).includes('Order #QA-045'))
+      const filter=page.locator('[data-purchase-statement-filters]')
+      await filter.locator('[data-statement-from]').fill('2025-05-01')
+      assert(await filter.locator('[data-statement-filter-apply]').isDisabled())
+      await filter.locator('[data-statement-to]').fill('2025-05-01')
+      await filter.locator('[data-statement-number]').fill('BUY-OTHER')
+      const filtered=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/invoices'&&u.searchParams.get('scope')==='purchases'&&u.searchParams.get('orderNumber')==='BUY-OTHER'&&u.searchParams.get('period')==='custom'})
+      await filter.locator('[data-statement-filter-apply]').click();const response=await filtered;assert.equal(response.status(),200);assert.equal((await response.json()).meta.totalMatching,1)
+      await page.waitForFunction(()=>!document.querySelector('[data-statement-order="QA-046"]'))
+      assert(await page.locator('[data-matching-statements]').innerText()===l('Matching purchases: 1','মিল পাওয়া কেনাকাটা: ১'))
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       await purchase.getByRole('button',{name:'View statement'}).click()
       const ownDialog=page.getByRole('dialog');await ownDialog.locator('[data-statement-line]').first().waitFor()
       const ownCopy=await ownDialog.innerText()

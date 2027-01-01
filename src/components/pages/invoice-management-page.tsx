@@ -5,7 +5,8 @@ import {StatementFreight,StatementFundsRecord,type StatementFunds} from '@/compo
 import {StatementLineItem,type StatementLine} from '@/components/shared/statement-line-item'
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
-import React, { useState, useCallback } from 'react'
+import {useWebLocale} from '@/lib/web-locale'
+import React, { useState, useCallback,useRef,useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -45,11 +46,21 @@ interface MushakDoc extends StatementFunds {
 }
 
 export function InvoiceManagementPage() {
+  const auth=useAuthStore()
+  return <ProcurementRegister key={JSON.stringify([auth.isAuthenticated,auth.user?.id,auth.token])}/>
+}
+function ProcurementRegister() {
   const { goBack, navigate } = useNavigationStore()
   const { token, isAuthenticated, user } = useAuthStore()
 
   const [filter, setFilter] = useState('all')
-  const archive=useStatementArchive(filter)
+  const bn=useWebLocale().language==='bn',t=(en:string,b:string)=>bn?b:en
+  const [draft,setDraft]=useState({from:'',to:'',number:''}),[applied,setApplied]=useState(draft)
+  const [operator,setOperator]=useState(false)
+  const book=operator&&user?.userType==='admin'?'operator':'purchases'
+  const archive=useStatementArchive(filter,false,applied.from,applied.to,applied.number,book==='operator')
+  const controller=useRef<AbortController|null>(null)
+  useEffect(()=>()=>controller.current?.abort(),[])
   const invoices=archive.rows
   const loading=archive.loading && !invoices.length
   const sessionExpired=archive.status===401 || archive.status===403
@@ -61,26 +72,28 @@ export function InvoiceManagementPage() {
   const [mushakError, setMushakError] = useState('')
 
   const openMushak = useCallback(async (orderId: string) => {
+    controller.current?.abort();const c=new AbortController();controller.current=c
     setMushakDoc(null)
     setMushakError('')
     setMushakLoading(true)
     try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/invoice`, {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/invoice?scope=${book}`, {signal:c.signal,
         credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
       const json = await res.json().catch(() => null)
+      if(c.signal.aborted)return
       if (!res.ok || !json?.success) {
         setMushakError(json?.error || `Could not load the order statement (HTTP ${res.status}).`)
         return
       }
       setMushakDoc(json.data as MushakDoc)
     } catch {
-      setMushakError('Network error while loading the order statement. Check your connection and retry.')
+      if(!c.signal.aborted)setMushakError('Network error while loading the order statement. Check your connection and retry.')
     } finally {
-      setMushakLoading(false)
+      if(!c.signal.aborted)setMushakLoading(false)
     }
-  }, [token])
+  }, [token,book])
 
   if (sessionExpired) {
     return (
@@ -126,6 +139,15 @@ export function InvoiceManagementPage() {
           </div>
         </div>
 
+        {user?.userType==='admin'&&<Button type="button" variant="outline" aria-pressed={operator} onClick={()=>{controller.current?.abort();setMushakDoc(null);setMushakLoading(false);setMushakError('');setOperator(v=>!v)}}>{operator?t('View my purchases','আমার কেনাকাটা দেখুন'):t('Open operator register','অপারেটরের রেজিস্টার দেখুন')}</Button>}
+        <form data-purchase-statement-filters className="flex flex-wrap items-end gap-2 rounded-lg border p-3" onSubmit={e=>{e.preventDefault();setApplied({...draft,number:draft.number.trim()})}}>
+          <label>{t('From (Dhaka)','শুরু (ঢাকা)')}<input className="block min-h-11 rounded border bg-background p-2" data-statement-from type="date" value={draft.from} max={draft.to||undefined} onChange={e=>setDraft({...draft,from:e.target.value})}/></label>
+          <label>{t('Through (Dhaka)','শেষ (ঢাকা)')}<input className="block min-h-11 rounded border bg-background p-2" data-statement-to type="date" value={draft.to} min={draft.from||undefined} onChange={e=>setDraft({...draft,to:e.target.value})}/></label>
+          <label>{t('Exact order number','সঠিক অর্ডার নম্বর')}<input className="block min-h-11 w-full rounded border bg-background p-2" data-statement-number value={draft.number} maxLength={190} onChange={e=>setDraft({...draft,number:e.target.value})}/></label>
+          <Button type="submit" data-statement-filter-apply disabled={Boolean(draft.from)!==Boolean(draft.to)||Boolean(draft.from&&draft.from>draft.to)}>{t('Apply filters','ফিল্টার প্রয়োগ করুন')}</Button>
+          <Button type="button" variant="outline" onClick={()=>{const reset={from:'',to:'',number:''};setDraft(reset);setApplied(reset);setFilter('all')}}>{t('Clear filters','ফিল্টার সরান')}</Button>
+          {archive.totalMatching!==null&&<p aria-live="polite" data-matching-statements>{book==='operator'?t('Matching orders: ','মিল পাওয়া অর্ডার: '):t('Matching purchases: ','মিল পাওয়া কেনাকাটা: ')}{archive.totalMatching.toLocaleString(bn?'bn-BD':'en-BD')}</p>}
+        </form>
         {/* Filter Chips */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {[
@@ -203,7 +225,7 @@ export function InvoiceManagementPage() {
                         View statement
                       </Button>
                       <Button
-                        onClick={() => navigate('order-invoice', { orderId: inv.id })}
+                        onClick={() => navigate('order-invoice', { orderId: inv.id,statementScope:book })}
                         variant="outline"
                         className="h-11 w-11 rounded-xl border-slate-200 dark:border-neutral-800 text-xs font-bold text-slate-700 dark:text-neutral-300"
                         title="View printable order statement" aria-label="View printable order statement"
@@ -255,7 +277,7 @@ export function InvoiceManagementPage() {
                               View statement
                             </Button>
                             <Button
-                              onClick={() => navigate('order-invoice', { orderId: inv.id })}
+                              onClick={() => navigate('order-invoice', { orderId: inv.id,statementScope:book })}
                               variant="outline"
                               className="h-11 w-11 rounded-xl border-slate-200 dark:border-neutral-800 text-slate-700 dark:text-neutral-300"
                               title="View printable order statement" aria-label="View printable order statement"

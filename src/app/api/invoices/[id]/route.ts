@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { authenticateRequest } from '@/lib/auth'
-import { buildFinancialStatement, documentScope, findFinancialOrder } from '@/lib/order-financials'
+import { buildFinancialStatement, requestedDocumentScope, findFinancialOrder } from '@/lib/order-financials'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateRequest(request)
@@ -9,7 +9,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const { id } = await params
     const order = await findFinancialOrder(id)
     if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
-    const scope = await documentScope(auth.user, order)
+    const scope = await requestedDocumentScope(auth.user, order, request.nextUrl.searchParams.get('scope'))
     if (scope === false) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     const statement = await buildFinancialStatement(order, scope)
     return NextResponse.json({ success: true, data: statement })

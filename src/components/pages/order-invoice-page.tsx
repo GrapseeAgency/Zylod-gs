@@ -4,9 +4,10 @@ import {StatementLineItem,type StatementLine} from '@/components/shared/statemen
 import { StatementAdjustments } from '@/components/shared/statement-adjustments'
 
 import {statementOrderDate} from '@/lib/statement-order-date'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState,useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { PageLoader } from '@/components/ui/page-loader'
+import {useAuthStore} from '@/store/auth-store'
 import { useNavigationStore } from '@/store/navigation-store'
 import {formatSettlementBdt as formatPrice} from '@/lib/settlement-display'
 import {StatementPrintLayout,StatementProcurement,type StatementProcurementReference} from '@/components/rfq/statement-procurement-reference'
@@ -68,11 +69,13 @@ interface InvoiceApiData extends StatementFunds {
 }
 
 export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Record<string, string> }) {
-  const { navigate, goBack, pageParams: storeParams } = useNavigationStore()
-  const pageParams = _pageParams || storeParams || {}
-  const supplierOnly = pageParams.statementScope === 'supplier'
-  const orderId = pageParams.orderId || pageParams.id || ''
-
+  const params=useNavigationStore(s=>s.pageParams),owner=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token)
+  const selected=_pageParams||params||{},book=selected.statementScope??'',id=selected.orderId||selected.id||''
+  return <InvoiceDocument key={JSON.stringify([owner,token,id,book])} orderId={id} book={book} token={token}/>
+}
+function InvoiceDocument({orderId,book,token}:{orderId:string;book:string;token:string|null}){
+  const {navigate,goBack}=useNavigationStore()
+  const controller=useRef<AbortController|null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [needsAuth, setNeedsAuth] = useState(false)
@@ -82,17 +85,20 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
 
   const loadInvoice = useCallback(async () => {
     if (!orderId) { setLoading(false); return }
+    controller.current?.abort();const c=new AbortController();controller.current=c
     setLoading(true)
     setError('')
     setNeedsAuth(false)
     setNotFound(false)
     setForbidden(false)
     try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/invoice${supplierOnly ? '?scope=supplier' : ''}`, { credentials: 'include' })
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/invoice${book?'?scope='+encodeURIComponent(book):''}`, { credentials: 'include',signal:c.signal,headers:token?{Authorization:'Bearer '+token}:{} })
+      if(c.signal.aborted)return
       if (res.status === 401) { setNeedsAuth(true); setInvoice(null); return }
       if (res.status === 404) { setNotFound(true); setInvoice(null); return }
       if (res.status === 403) { setForbidden(true); setInvoice(null); return }
       const json = await res.json().catch(() => null)
+      if(c.signal.aborted)return
       if (!res.ok || !json?.success) {
         setError(json?.error || `Failed to load invoice (HTTP ${res.status})`)
         setInvoice(null)
@@ -100,14 +106,15 @@ export function OrderInvoicePage({ pageParams: _pageParams }: { pageParams?: Rec
       }
       setInvoice(json.data as InvoiceApiData)
     } catch {
+      if(c.signal.aborted)return
       setError('Network error while loading the invoice. Check your connection and retry.')
       setInvoice(null)
     } finally {
-      setLoading(false)
+      if(!c.signal.aborted)setLoading(false)
     }
-  }, [orderId,supplierOnly])
+  }, [orderId,book,token])
 
-  useEffect(() => { loadInvoice() }, [loadInvoice])
+  useEffect(() => { void loadInvoice();return ()=>controller.current?.abort() }, [loadInvoice])
 
   const handlePrint = () => { window.print() }
 

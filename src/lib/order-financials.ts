@@ -95,6 +95,13 @@ export async function snapshotOrderFinancials(tx: Prisma.TransactionClient, orde
 }
 
 /** Scope by the actual suborder seller, not a product’s current owner. */
+export async function requestedDocumentScope(user:AuthUser,order:FinancialOrder,book:string|null){
+  if(book==='purchases'||book==='management')return (book==='management'&&user.userType==='admin')||order.buyerId===user.id?null:false
+  if(book==='supplier')return documentScope(user,order,true)
+  if(book==='operator')return user.userType==='admin'?null:false
+  return book===null?documentScope(user,order):false
+}
+
 export async function documentScope(user: AuthUser, order: FinancialOrder, supplierOnly = false): Promise<string | null | false> {
   if (!supplierOnly && (user.userType === 'admin' || order.buyerId === user.id)) return null
   if (user.userType !== 'supplier') return false
