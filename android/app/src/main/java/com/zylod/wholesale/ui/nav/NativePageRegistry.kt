@@ -177,7 +177,7 @@ object NativePageRegistry {
         // t282: browsing-history lands on the typed RecentlyViewedScreen —
         // the web maps browsing-history onto recently-viewed-page too
         // (chunk-misc.ts:176); the old row was a curated-bullets stub.
-        "browsing-history" to entry(RecentlyViewedTypedPageMeta) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.RecentlyViewedScreen(onBack = onBack, openPage = openPage) },
+        "browsing-history" to entry(RecentlyViewedTypedPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.wishlist.RecentlyViewedScreen(onBack = onBack, openPage = openPage, query = query) },
         "bulk-add-to-cart" to entry(BulkAddToCartPageMeta) { onBack, openPage, query -> BulkAddToCartScreen(onBack = onBack, openPage = openPage, query = query) },
         "bulk-discounts" to entry(BulkDiscountsPageMeta) { onBack, openPage, query -> BulkDiscountsScreen(onBack = onBack, openPage = openPage, query = query) },
         "bulk-enquiry" to entry(BulkEnquiryPageMeta) { onBack, openPage, query -> BulkEnquiryScreen(onBack = onBack, openPage = openPage, query = query) },
@@ -446,7 +446,7 @@ object NativePageRegistry {
         // t282: history-page lands on the typed RecentlyViewedScreen — the
         // web maps history-page onto recently-viewed-page too
         // (chunk-misc.ts:235); the old row was a generic stub.
-        "history-page" to entry(RecentlyViewedTypedPageMeta) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.RecentlyViewedScreen(onBack = onBack, openPage = openPage) },
+        "history-page" to entry(RecentlyViewedTypedPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.wishlist.RecentlyViewedScreen(onBack = onBack, openPage = openPage, query = query) },
         "home-garden" to entry(HomeGardenPageMeta) { onBack, openPage, query -> HomeGardenScreen(onBack = onBack, openPage = openPage, query = query) },
         "how-it-works" to entry(HowItWorksPageMeta) { onBack, openPage, query -> HowItWorksScreen(onBack = onBack, openPage = openPage, query = query) },
         "image-cache" to entry(ImageCachePageMeta) { onBack, openPage, query -> ImageCacheScreen(onBack = onBack, openPage = openPage, query = query) },
@@ -694,8 +694,8 @@ object NativePageRegistry {
         // maps recently-viewed AND recently-viewed-products onto the same
         // recently-viewed-page component (chunk-misc.ts:251); the old rows
         // rendered curated bullets / the whole catalog as "your history".
-        "recently-viewed" to entry(RecentlyViewedTypedPageMeta) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.RecentlyViewedScreen(onBack = onBack, openPage = openPage) },
-        "recently-viewed-products" to entry(RecentlyViewedProductsTypedPageMeta) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.RecentlyViewedScreen(onBack = onBack, openPage = openPage) },
+        "recently-viewed" to entry(RecentlyViewedTypedPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.wishlist.RecentlyViewedScreen(onBack = onBack, openPage = openPage, query = query) },
+        "recently-viewed-products" to entry(RecentlyViewedProductsTypedPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.wishlist.RecentlyViewedScreen(onBack = onBack, openPage = openPage, query = query) },
         "recommended" to entry(RecommendedPageMeta) { onBack, openPage, query -> RecommendedScreen(onBack = onBack, openPage = openPage, query = query) },
         // t282: the "redeem-points" row is BACK on the typed surface (the
         // t281 note): real balance via GET api/rewards/loyalty, the web's

@@ -495,15 +495,6 @@ object ApiClient {
     fun buyerDashboardApi(baseUrl: String): BuyerDashboardApi =
         cachedApi(baseUrl, "buyer-dashboard") { it.create(BuyerDashboardApi::class.java) }
 
-    // t296 — SEARCH DISCOVERY (GET/DELETE api/search/history + GET/POST
-    // api/search/popular) behind the typed search screen's server-history
-    // and trending rails. AUTH-notes: history is Bearer-authenticated
-    // (guests 401 — the screen keeps device-local recents), the popular
-    // pair is public and ignores the header when present (SupportPublicApi
-    // convention). Same memoization + 401-refresh chain.
-    fun searchDiscoveryApi(baseUrl: String): SearchDiscoveryApi =
-        cachedApi(baseUrl, "search-discovery") { it.create(SearchDiscoveryApi::class.java) }
-
     // t297 — LIVE SEARCH TYPEAHEAD (GET api/search/suggestions?q=&limit=)
     // behind the home screen's search bar dropdown — the route the web home
     // (mobile-search-bar.tsx:79) debounces on every keystroke. PUBLIC route

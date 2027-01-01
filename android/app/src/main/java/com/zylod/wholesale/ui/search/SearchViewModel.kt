@@ -39,11 +39,6 @@ internal data class SearchUiState(
     val category: String? = null,
     val categories: List<CategoryDto> = emptyList(),
     val basis: DiscoveryBasis? = null,
-    val serverHistory: List<String> = emptyList(),
-    val serverHistoryLoading: Boolean = false,
-    val serverHistoryError: Boolean = false,
-    val popular: List<String> = emptyList(),
-    val deletingTerm: String? = null,
     val selection: List<String> = emptyList(),
     val selectedVariants: Map<String,String> = emptyMap(),
 ) {
@@ -53,10 +48,11 @@ internal data class SearchUiState(
 }
 
 @Serializable private data class RecentQueries(val items: List<String> = emptyList())
-@Serializable internal data class SearchHistorySubmission(val query: String, val searchType: String, val resultCount: Int)
+@Serializable internal data class RecordedSearchId(val id:String)
+@Serializable internal data class SearchHistorySubmission(val query: String, val searchType: String, val resultCount: Int, val filters: String?)
 internal interface SearchHistoryWriteApi {
     @POST("api/search/history")
-    suspend fun record(@Body body: SearchHistorySubmission): Response<ApiEnvelope<SearchHistoryRowDto>>
+    suspend fun record(@Body body: SearchHistorySubmission): Response<ApiEnvelope<RecordedSearchId>>
 }
 
 internal class SearchViewModel(private val appContext: Context) : ViewModel() {
@@ -67,10 +63,6 @@ internal class SearchViewModel(private val appContext: Context) : ViewModel() {
     private var appendJob: Job? = null
     private var generation = 0
     private var api: DiscoveryCatalogApi? = null
-    private var historyOwner: String? = null
-    private var historyOrigin: String? = null
-    private var historyGeneration = 0
-    private var historyJob: Job? = null
     private var routeKey: Pair<String,String?>? = null
 
     fun start(initialQuery: String, initialCategory: String?) {
@@ -84,17 +76,12 @@ internal class SearchViewModel(private val appContext: Context) : ViewModel() {
             submit(canonical)
         }
     }
-    fun checkHistoryOwner() {
-        val token = SessionManager.token()
-        if (token != historyOwner || (_state.value.origin != null && historyOrigin != null && _state.value.origin != historyOrigin)) {
-            historyOwner = token; historyOrigin = _state.value.origin
-            historyJob?.cancel(); ++historyGeneration
-            _state.update { it.copy(serverHistory = emptyList(), serverHistoryLoading = false, serverHistoryError = false, deletingTerm = null) }
-            if (token != null) loadServerHistory()
-        }
+    fun syncDeviceRecents() {
+        val next = if (SessionManager.token() == null) readRecent() else emptyList()
+        if (next != _state.value.recent) _state.update { it.copy(recent = next) }
     }
     private fun loadDiscovery() {
-        checkHistoryOwner()
+        syncDeviceRecents()
         if (publicJob?.isActive == true) return
         publicJob = viewModelScope.launch {
             try {
@@ -109,61 +96,16 @@ internal class SearchViewModel(private val appContext: Context) : ViewModel() {
                             _state.update { it.copy(categories = cats.filter { c -> !c.slug.isNullOrBlank() && c.name.isNotBlank() }.distinctBy { c -> c.id }) }
                     } catch (e: CancellationException) { throw e } catch (_: Exception) { }
                 }
-                launch {
-                    try {
-                        val response = retrofit.create(SearchDiscoveryApi::class.java).popular(10)
-                        val rows = response.body()?.takeIf { response.isSuccessful && it.success }?.data
-                        if (rows != null && (_state.value.origin == null || _state.value.origin == base))
-                            _state.update { it.copy(popular = rows.mapNotNull { r -> r.effectiveQuery }.distinct()) }
-                    } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-                }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
     }
     private suspend fun ownerRetrofit(token: String): Retrofit? {
         val base = _state.value.origin ?: normalizeHomeOrigin(ServerConfig.resolve(appContext))
         if (token != SessionManager.token()) return null
-        historyOrigin = base
         val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
             .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer " + token).build()) }.build()
         return Retrofit.Builder().baseUrl(base + "/").client(client)
             .addConverterFactory(ApiClient.json.asConverterFactory("application/json".toMediaType())).build()
-    }
-    private fun loadServerHistory(force: Boolean = false) {
-        val token = SessionManager.token() ?: return
-        if (historyOwner != token || (_state.value.serverHistoryLoading && !force)) return
-        historyJob?.cancel(); val generation = ++historyGeneration
-        _state.update { it.copy(serverHistoryLoading = true, serverHistoryError = false) }
-        historyJob = viewModelScope.launch {
-            try {
-                val retrofit = ownerRetrofit(token) ?: return@launch
-                val response = retrofit.create(SearchDiscoveryApi::class.java).history()
-                if (historyOwner != token || SessionManager.token() != token || generation != historyGeneration) return@launch
-                val rows = response.body()?.takeIf { response.isSuccessful && it.success }?.data
-                _state.update { it.copy(serverHistory = rows?.mapNotNull { r -> r.effectiveQuery }?.distinct()?.take(12) ?: it.serverHistory,
-                    serverHistoryLoading = false, serverHistoryError = rows == null) }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { if (historyOwner == token && SessionManager.token() == token && generation == historyGeneration) _state.update { it.copy(serverHistoryLoading = false, serverHistoryError = true) } }
-        }
-    }
-    fun removeServerHistory(term: String) = deleteHistory(term)
-    fun clearServerHistory() = deleteHistory(null)
-    private fun deleteHistory(term: String?) {
-        val token = SessionManager.token() ?: return
-        if (historyOwner != token || _state.value.deletingTerm != null) return
-        _state.update { it.copy(deletingTerm = term ?: "", serverHistoryError = false) }
-        viewModelScope.launch {
-            try {
-                val retrofit = ownerRetrofit(token) ?: return@launch
-                val response = retrofit.create(SearchDiscoveryApi::class.java).clearHistory(term)
-                if (historyOwner != token || SessionManager.token() != token) return@launch
-                if (response.isSuccessful && response.body()?.success == true) {
-                    historyJob?.cancel(); ++historyGeneration
-                    _state.update { it.copy(deletingTerm = null, serverHistoryLoading=false, serverHistory = if (term == null) emptyList() else it.serverHistory.filterNot { r -> r == term }) }
-                } else _state.update { it.copy(deletingTerm = null, serverHistoryError = true) }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { if (historyOwner == token && SessionManager.token() == token) _state.update { it.copy(deletingTerm = null, serverHistoryError = true) } }
-        }
     }
     fun onQueryChange(raw: String) {
         val draft = raw.take(200)
@@ -194,7 +136,7 @@ internal class SearchViewModel(private val appContext: Context) : ViewModel() {
     fun refresh() {
         val query = canonicalSearchQuery(_state.value.query)
         if (query.isNotBlank()) startQuery(query, explicit = false, debounce = false, preserve = true)
-        else { loadDiscovery(); loadServerHistory() }
+        else loadDiscovery()
     }
     fun toggleComparison(id: String) {
         val current = _state.value
@@ -235,9 +177,9 @@ internal class SearchViewModel(private val appContext: Context) : ViewModel() {
                 if (attempt != generation) return@launch
                 if (_state.value.origin != null && _state.value.origin != base)
                     _state.update { it.copy(results = emptyList(), page = 0, totalPages = 0, selection = emptyList(), selectedVariants = emptyMap(), basis = null,
-                        sort = SearchSort.MATCHES, categories = emptyList(), popular = emptyList()) }
+                        sort = SearchSort.MATCHES, categories = emptyList()) }
                 _state.update { it.copy(origin = base) }
-                checkHistoryOwner()
+                syncDeviceRecents()
                 val bound = ApiClient.retrofit(base).create(DiscoveryCatalogApi::class.java)
                 api = bound
                 fetch(bound, term, 1, attempt, explicit, token)
@@ -269,30 +211,32 @@ internal class SearchViewModel(private val appContext: Context) : ViewModel() {
                 page = p.page, totalPages = p.totalPages, total = p.total, searching = false, loadingMore = false,
                 error = false, offline = false, appendError = false)
         }
-        if (explicit && page == 1) recordExplicit(term, p.total, token)
+        if (explicit && page == 1) recordExplicit(term, p.total, token, s)
     }
     private fun fail(attempt: Int, append: Boolean) {
         if (attempt != generation) return
         _state.update { it.copy(searching = false, loadingMore = false, appendError = append,
             error = !append && it.page == 0, offline = !append && it.page > 0) }
     }
-    private fun recordExplicit(query: String, count: Int, token: String?) {
+    private fun recordExplicit(query: String, count: Int, token: String?, searched: SearchUiState) {
         if (SessionManager.token() != token) return
-        if (token == null) {
-            rememberRecent(query)
-            val base = _state.value.origin ?: return
-            viewModelScope.launch {
-                try { ApiClient.retrofit(base).create(SearchDiscoveryApi::class.java).recordPopular(PopularSearchRecordBody(query)) }
-                catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        if (token == null) { rememberRecent(query); return }
+        val filters = kotlinx.serialization.json.buildJsonObject {
+            searched.category?.let { put("category", kotlinx.serialization.json.JsonPrimitive(it)) }
+            run {
+                // A scoped client-side price/quantity sort is not a catalog-wide order.
+                if (searched.sort.exactBasisRequired) put("localComparableSort", kotlinx.serialization.json.JsonPrimitive(searched.sort.name))
+                else {
+                    put("sortBy", kotlinx.serialization.json.JsonPrimitive(searched.sort.field))
+                    put("sortOrder", kotlinx.serialization.json.JsonPrimitive(searched.sort.order))
+                }
             }
-        } else viewModelScope.launch {
+        }.takeIf { it.isNotEmpty() }?.toString()
+        viewModelScope.launch {
             try {
                 val retrofit = ownerRetrofit(token) ?: return@launch
-                val response = retrofit.create(SearchHistoryWriteApi::class.java).record(SearchHistorySubmission(query, searchType = "text", resultCount = count))
-                // The server history writer also feeds trending; never POST
-                // the public popular counter again for this signed-in submit.
-                if (response.isSuccessful && response.body()?.success == true && SessionManager.token() == token) loadServerHistory(force = true)
-            } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                retrofit.create(SearchHistoryWriteApi::class.java).record(SearchHistorySubmission(query, "text", count, filters))
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
     }
     private fun rememberRecent(query: String) {

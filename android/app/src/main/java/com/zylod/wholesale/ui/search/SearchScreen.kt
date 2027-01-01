@@ -69,10 +69,9 @@ fun SearchScreen(onBack: (() -> Unit)?, openPage: (String, String) -> Unit, init
     val palette = homePalette()
     val language = LocalZylodLanguage.current
     var sortDialog by remember { mutableStateOf<SearchSort?>(null) }
-    var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(initialQuery, initialCategory) {
         vm.start(initialQuery, initialCategory)
-        while (true) { vm.checkHistoryOwner(); delay(500L) }
+        while (true) { vm.syncDeviceRecents(); delay(500L) }
     }
     val filterLink = {
         val query = listOf("search=" + Uri.encode(canonicalSearchQuery(s.query))) +
@@ -172,22 +171,13 @@ fun SearchScreen(onBack: (() -> Unit)?, openPage: (String, String) -> Unit, init
             if (s.searchedQuery.isBlank()) {
                 if (SessionManager.token() != null) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "history") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(zText("আপনার অনুসন্ধানের ইতিহাস", "Your search history"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { confirmClear = true }, enabled = s.serverHistory.isNotEmpty() && s.deletingTerm == null) { Text(zText("সব মুছুন", "Clear all")) }
+                        TextButton(onClick = { openPage("recently-searched", "") }) {
+                            Text(zText("ব্যক্তিগত অনুসন্ধানের ইতিহাস দেখুন", "Open your private search history"))
                         }
                     }
-                    if (s.serverHistoryLoading) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
-                    if (s.serverHistoryError) item(span = { GridItemSpan(maxLineSpan) }) {
-                        SearchMessage(zText("ইতিহাস সিঙ্ক হয়নি।", "Could not synchronize history."))
-                        TextButton(onClick = vm::refresh) { Text(zText("আবার চেষ্টা করুন", "Retry")) }
-                    }
-                    items(s.serverHistory, key = { "history-" + it }, span = { GridItemSpan(maxLineSpan) }) { term ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { submit(term) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(term) }
-                            IconButton(onClick = { vm.removeServerHistory(term) }, enabled = s.deletingTerm == null, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Outlined.Close, zText("ইতিহাস থেকে সরান", "Remove from history"))
-                            }
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "review-clear") {
+                        TextButton(onClick = { openPage("recently-searched", "review=all") }) {
+                            Text(zText("ইতিহাস মুছতে পর্যালোচনা করুন", "Review clearing history"))
                         }
                     }
                 } else if (s.recent.isNotEmpty()) {
@@ -198,11 +188,8 @@ fun SearchScreen(onBack: (() -> Unit)?, openPage: (String, String) -> Unit, init
                         SearchChip(term, false, { submit(term) })
                     }
                 }
-                if (s.popular.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "popular-header") {
-                        Text(zText("সার্ভারে জনপ্রিয় অনুসন্ধান", "Popular searches recorded by the server"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    }
-                    items(s.popular, key = { "popular-" + it }) { term -> SearchChip(term, false, { submit(term) }) }
+                item(span = { GridItemSpan(maxLineSpan) }, key = "explore-catalog") {
+                    TextButton(onClick = { openPage("popular-searches","") }) { Text(zText("প্রকাশিত ক্যাটাগরি দেখুন", "Explore published categories")) }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }, key = "hint") {
                     Text(zText("ক্যাটালগে খুঁজতে শব্দ লিখুন।", "Enter a term to search the catalog."), fontSize = 13.sp, color = palette.muted)
@@ -246,10 +233,7 @@ fun SearchScreen(onBack: (() -> Unit)?, openPage: (String, String) -> Unit, init
                 }
             } }, confirmButton = { TextButton(onClick = { sortDialog = null }) { Text(zText("ফিরে যান", "Back")) } })
     }
-    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text(zText("অনুসন্ধানের ইতিহাস মুছবেন?", "Clear search history?")) },
-        text = { Text(zText("আপনার অ্যাকাউন্টের অনুসন্ধানের ইতিহাস মুছে যাবে।", "Your account's search history will be removed.")) },
-        confirmButton = { TextButton(onClick = { confirmClear = false; vm.clearServerHistory() }) { Text(zText("মুছুন", "Clear")) } },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(zText("বাতিল", "Cancel")) } })
+
 }
 @Composable private fun sortName(sort: SearchSort) = when (sort) {
     SearchSort.MATCHES -> zText("মিলেছে • সর্বশেষ", "Matches • newest")
