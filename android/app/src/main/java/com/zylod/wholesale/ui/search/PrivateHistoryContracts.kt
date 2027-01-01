@@ -11,7 +11,7 @@ import java.math.BigDecimal
 
 internal val searchKinds=listOf("text","voice","image","qr","barcode")
 internal val historyKinds=setOf("search","viewed")
-@Serializable internal data class HistoryMeta(val ownerId:String,val scope:String,val retentionLimit:Int,val totalMatching:Int,val next:String?=null,val publicSearchPublished:Boolean?=null){
+@Serializable internal data class HistoryMeta(val ownerId:String,val scope:String,val retentionLimit:Int,val totalMatching:Int,val next:String?=null,val publicSearchPublished:Boolean?=null,val window:ViewCalendar?=null){
  fun valid(o:String,k:String,count:Int)=o.isNotBlank()&&ownerId==o&&scope==(if(k=="search")"private_account_searches"else"private_account_views")&&retentionLimit>0&&
     totalMatching>=count&&(next==null||count>0&&next.isNotBlank())&&(k!="search"||publicSearchPublished==false)
 }
@@ -40,7 +40,18 @@ internal fun replayParameters(raw:String?,term:String):String?{
  val stockQuantity:Double,val thumbnailUrl:String?,val requiresVariant:Boolean,val supplier:ViewedSupplier,val purchaseTerms:ViewTerms?){
  fun valid()=id.isNotBlank()&&name.isNotBlank()&&isActive&&(purchaseTerms==null||purchaseTerms.valid()&&(!purchaseTerms.available||currency=="BDT"&&unit.isNotBlank()&&(bundleSize==null||bundleSize>=1)&&moq.isFinite()&&moq>0&&stockQuantity>=moq))
 }
-@Serializable internal data class ViewedRecord(val id:String,val viewedAt:String,val product:ViewedProduct){
+internal val viewPeriods=setOf("all","today","yesterday","this_week")
+@Serializable internal data class ViewCalendar(val period:String,val timezone:String,val weekStartsOn:String,val anchorDay:String?,val fromInclusive:String?,val toExclusive:String?){
+ fun valid(want:String,anchor:String?):Boolean=runCatching{
+    if(period!=want||period !in viewPeriods||timezone!="Asia/Dhaka"||weekStartsOn!="sunday")return false
+    if(period=="all")return anchor==null&&anchorDay==null&&fromInclusive==null&&toExclusive==null
+    val day=java.time.LocalDate.parse(anchorDay);if(anchor!=null&&anchor!=anchorDay)return false
+    val from=when(period){"yesterday"->day.minusDays(1);"this_week"->day.minusDays((day.dayOfWeek.value%7).toLong());else->day}
+    val to=if(period=="yesterday")day else day.plusDays(1);val zone=java.time.ZoneOffset.ofHours(6)
+    from.atStartOfDay().toInstant(zone)==java.time.Instant.parse(fromInclusive)&&to.atStartOfDay().toInstant(zone)==java.time.Instant.parse(toExclusive)
+ }.getOrDefault(false)
+}
+@Serializable internal data class ViewedRecord(val id:String,val viewedAt:String,val product:ViewedProduct,val savedMembershipId:String?=null){
  fun valid(one:String?)=id.isNotBlank()&&(one==null||id==one)&&viewedAt.isNotBlank()&&product.valid()
 }
 @Serializable internal data class HistoryWindow<T>(val success:Boolean,val data:List<T>,val meta:HistoryMeta)
@@ -62,7 +73,7 @@ internal fun replayParameters(raw:String?,term:String):String?{
 }
 internal interface PrivateHistoryApi{
  @GET("api/search/history")suspend fun searches(@Query("limit")limit:Int?,@Query("after")after:String?=null,@Query("itemId")id:String?=null,@Query("type")type:String?=null):Response<HistoryWindow<RecordedQuery>>
- @GET("api/products/recently-viewed")suspend fun views(@Query("limit")limit:Int?,@Query("after")after:String?=null,@Query("itemId")id:String?=null):Response<HistoryWindow<ViewedRecord>>
+ @GET("api/products/recently-viewed")suspend fun views(@Query("limit")limit:Int?,@Query("after")after:String?=null,@Query("itemId")id:String?=null,@Query("period")period:String?=null,@Query("anchorDay")anchor:String?=null):Response<HistoryWindow<ViewedRecord>>
  @GET("api/buyer/history-review")suspend fun preview(@Query("kind")kind:String,@Query("scope")scope:String,@Query("itemId")id:String?):Response<OwnerReply<ClearReview>>
  @GET("api/buyer/history-review")suspend fun original(@Query("kind")kind:String,@Query("scope")scope:String,@Query("itemId")id:String?,@Header("Idempotency-Key")key:String):Response<OwnerReply<HistoryClearOriginal>>
  @POST("api/buyer/history-review")suspend fun clear(@Header("Idempotency-Key")key:String,@Body intent:ClearInput):Response<OwnerReply<HistoryClearOriginal>>

@@ -17,7 +17,7 @@ try{
  await db.followedCategories.create({data:{id:'follow-woven',buyerId:'shelf-buyer',categoryId:cat.id}})
  await db.favoriteSuppliers.create({data:{id:'follow-shop',buyerId:'shelf-buyer',supplierId:s.id}})
  for(const id of ['indigo','old',...Array.from({length:22},(_,n)=>'lot-'+n.toString().padStart(2,'0'))]){
-  await db.products.create({data:{id,supplierId:s.id,categoryId:cat.id,name:'QA '+id,sku:'SKU-'+id,slug:'qa-'+id,description:'Synthetic row',basePrice:99.5,currency:'BDT',unit:'pcs',bundleSize:12,moq:1.5,stockQuantity:100,isActive:id!=='old',isApproved:true}})
+  await db.products.create({data:{id,supplierId:s.id,categoryId:cat.id,name:'QA '+id,sku:'SKU-'+id,slug:'qa-'+id,description:'Synthetic row',thumbnailUrl:id==='old'?null:'/images/products/'+(['tshirts','rice','ceramic-dinner-set','led-bulb-9w','cotton-fabric','jute-bags'][id==='indigo'?0:Number(id.slice(-2))%6])+'.png',basePrice:99.5,currency:'BDT',unit:'pcs',bundleSize:12,moq:1.5,stockQuantity:100,isActive:id!=='old',isApproved:true}})
   await db.wishlists.create({data:{id:'wish-'+id,buyerId:'shelf-buyer',productId:id,note:'QA note for '+id,createdAt:new Date('2026-12-01T08:00:00Z')}})
  }
  await db.productVariants.create({data:{id:'blue-option',productId:'indigo',variantName:'Color',variantValue:'Ink',sku:'OPT-INK',stockQuantity:100,priceOverride:74.55}})

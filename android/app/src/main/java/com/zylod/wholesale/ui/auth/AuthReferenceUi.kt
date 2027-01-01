@@ -42,6 +42,7 @@ internal fun AuthReferenceFrame(
     title:String,onBack:(()->Unit)?,action:String,onAction:()->Unit,
     modifier:Modifier=Modifier,enabled:Boolean=true,busy:Boolean=false,
     onMore:(()->Unit)?=null,snackbar:SnackbarHostState?=null,
+    pageFooter:(@Composable ()->Unit)?=null,
     content:@Composable ColumnScope.()->Unit,
 ){
     Scaffold(
@@ -62,7 +63,7 @@ internal fun AuthReferenceFrame(
             }
         },
         bottomBar={
-            Surface(color=MaterialTheme.colorScheme.surface){
+            if(pageFooter!=null)pageFooter() else Surface(color=MaterialTheme.colorScheme.surface){
                 Column{
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     Button(onClick=onAction,enabled=enabled&&!busy,shape=RoundedCornerShape(12.dp),

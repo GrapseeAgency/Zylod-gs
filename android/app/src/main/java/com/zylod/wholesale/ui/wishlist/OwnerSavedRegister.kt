@@ -20,15 +20,16 @@ private fun positive(n:Double?)=n!=null && n.isFinite()&&n>0
 @Serializable internal data class ShelfSupplier(val id:String?=null,val companyName:String?=null)
 @Serializable internal data class ShelfProduct(val productId:String,val publication:String,val name:String?,val sku:String?,val image:String?,
     val supplier:ShelfSupplier?,val listedCurrency:String?,val moq:Double?,val unit:String?,val bundleSize:Double?,val purchasingUnit:String?,
-    val requiresVariant:Boolean?,val minimumQuote:MinimumQuote?,val quoteState:String){
+    val requiresVariant:Boolean?,val minimumQuote:MinimumQuote?,val quoteState:String,val category:SavedProductCategory?=null){
  fun valid():Boolean{
-    if(productId.isBlank())return false
+    if(productId.isBlank()||category!=null&&(category.id.isBlank()||category.name.isBlank()||publication!="published"))return false
     if(publication in setOf("retired","not_approved"))return name==null&&sku==null&&image==null&&supplier==null&&listedCurrency==null&&moq==null&&purchasingUnit==null&&minimumQuote==null&&quoteState==publication
     if(publication!="published"||name.isNullOrBlank()||quoteState.isBlank())return false
     val q=minimumQuote?:return quoteState!="current_at_minimum"
     return q.valid() && quoteState=="current_at_minimum" && listedCurrency=="BDT"&&q.quantity==moq && q.unit==purchasingUnit
  }
 }
+@Serializable internal data class SavedProductCategory(val id:String,val name:String)
 @Serializable internal data class ShelfCategory(val id:String,val active:Boolean,val name:String?,val icon:String?)
 @Serializable internal data class ShelfRow(val id:String,val savedAt:String,val source:String,val product:ShelfProduct?=null,val category:ShelfCategory?=null,
  val notifyOnNew:Boolean?=null,val storedVariantId:String?=null,val quantity:Double?=null,val selection:String?=null,val note:String?=null,
@@ -47,8 +48,8 @@ private fun positive(n:Double?)=n!=null && n.isFinite()&&n>0
     }
  }
 }
-@Serializable internal data class SavedShelfPage(val ownerId:String,val kind:String,val rows:List<ShelfRow>,val totalMatching:Int,val next:String?,val automaticCartAdd:Boolean,val orderCreated:Boolean){
- fun valid(owner:String,scope:String)=owner.isNotBlank()&&ownerId==owner&&kind==scope&&scope in shelfKinds&&!automaticCartAdd&&!orderCreated&&totalMatching>=0&&totalMatching>=rows.size&&
+@Serializable internal data class SavedShelfPage(val ownerId:String,val kind:String,val rows:List<ShelfRow>,val totalMatching:Int,val next:String?,val automaticCartAdd:Boolean,val orderCreated:Boolean,val query:String="",val categoryId:String?=null){
+ fun valid(owner:String,scope:String,term:String="",category:String?=null)=owner.isNotBlank()&&ownerId==owner&&kind==scope&&query==term&&categoryId==category&&(category==null||rows.all{it.product?.category?.id==category})&&scope in shelfKinds&&!automaticCartAdd&&!orderCreated&&totalMatching>=0&&totalMatching>=rows.size&&
      rows.size<=50&&rows.distinctBy{it.id}.size==rows.size&&rows.all{it.valid(kind)}&&(next==null||next.isNotBlank()&&next.length<=1200&&rows.isNotEmpty())
 }
 @Serializable internal data class SavedShelfDetail(val ownerId:String,val kind:String,val row:ShelfRow,val automaticCartAdd:Boolean,val orderCreated:Boolean){
@@ -69,8 +70,14 @@ private fun positive(n:Double?)=n!=null && n.isFinite()&&n>0
  fun valid()=total>=items.size&&items.distinctBy{it.relationshipId}.size==items.size&&items.all{it.relationshipId.isNotBlank()&&it.id.isNotBlank()&&it.name.isNotBlank()&&it.followedAt.isNotBlank()&&it.orderCount>=0&&
       (if(it.available)it.published!=null&&it.published>=0&&it.reviews!=null&&it.reviews>=0&&(it.rating==null||it.rating in 0.0..5.0) else !it.verified&&it.published==null&&it.rating==null&&it.reviews==null)}&&(nextCursor==null || items.isNotEmpty()&&nextCursor.isNotBlank())
 }
+@Serializable internal data class ShelfFacet(val categoryId:String,val name:String,val savedCount:Int)
+@Serializable internal data class ShelfFacets(val ownerId:String,val kind:String,val view:String,val query:String,val rows:List<ShelfFacet>,val totalMatching:Int,val next:String?){
+ fun valid(o:String,k:String,q:String)=o.isNotBlank()&&ownerId==o&&kind==k&&query==q&&view=="category_facets"&&totalMatching>=rows.size&&
+    rows.distinctBy{it.categoryId}.size==rows.size&&rows.all{it.categoryId.isNotBlank()&&it.name.isNotBlank()&&it.savedCount>0}&&(next==null||rows.isNotEmpty()&&next.isNotBlank())
+}
 internal interface SavedShelfApi:ShelfNoticeApi{
- @GET("api/buyer/saved-register")suspend fun list(@Query("kind")kind:String,@Query("limit")limit:Int=20,@Query("after")after:String?=null):Response<OwnerReply<SavedShelfPage>>
+ @GET("api/buyer/saved-register")suspend fun facets(@Query("kind")kind:String,@Query("q")q:String?,@Query("after")after:String?,@Query("view")view:String="category_facets",@Query("limit")limit:Int=12):Response<OwnerReply<ShelfFacets>>
+ @GET("api/buyer/saved-register")suspend fun list(@Query("kind")kind:String,@Query("limit")limit:Int=20,@Query("after")after:String?=null,@Query("q")q:String?=null,@Query("categoryId")category:String?=null):Response<OwnerReply<SavedShelfPage>>
  @GET("api/buyer/saved-register")suspend fun one(@Query("kind")kind:String,@Query("itemId")id:String):Response<OwnerReply<SavedShelfDetail>>
  @POST("api/buyer/saved-register/remove")suspend fun remove(@Header("Idempotency-Key")key:String,@Body reviewed:ShelfRemoval):Response<OwnerReply<RemovedSavedRecord>>
  @GET("api/buyer/saved-register/remove")suspend fun original(@Query("kind")kind:String,@Query("itemId")id:String,@Header("Idempotency-Key")key:String):Response<OwnerReply<RemovedSavedRecord>>

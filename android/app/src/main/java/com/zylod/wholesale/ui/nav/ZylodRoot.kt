@@ -236,6 +236,7 @@ fun ZylodRoot() {
         // The supplied finance flows own a fixed primary action; do not stack the marketplace tabs below it.
         "withdraw-money", "withdraw", "payment-pending", "payment-failed", "refund-to-wallet",
         "earnings-dashboard", "commission-history", "revenue-reports", "credit-limit", "credit-score", "buyer-credit",
+        "browsing-history", "history-page", "recently-viewed", "recently-viewed-products", "recently-searched", "search-history", "trending-searches", "popular-searches",
         "wishlist", "wishlist-page", "favorites", "favorites-page", "favorite-products", "favorite-suppliers", "buyer-favorites", "favorite-categories", "save-for-later",
     ))
 
@@ -685,6 +686,12 @@ fun ZylodRoot() {
     BackHandler(enabled = route == HOME_ROUTE) {
         (context as? android.app.Activity)?.moveTaskToBack(true)
     }
+}
+
+/** Fullscreen registered pages with internal drill-down render tabs only in their root state. */
+@Composable internal fun ShelfDestinationTabs(open:(String,String)->Unit){
+    // Do not fabricate a cart-count badge from the number of saved products.
+    ZylodBottomBar(activeTab="categories",cartBadge=-1){tab->open(tab.pageId,"")}
 }
 
 @Composable

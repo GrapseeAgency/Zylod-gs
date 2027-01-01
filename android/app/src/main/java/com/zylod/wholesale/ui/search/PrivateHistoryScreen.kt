@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +26,8 @@ import com.zylod.wholesale.ui.finance.StatementLabels
 import com.zylod.wholesale.ui.profile.*
 import com.zylod.wholesale.ui.theme.*
 import com.zylod.wholesale.ui.wishlist.shelfPurchaseLabel
+import com.zylod.wholesale.ui.wishlist.ListingImage
+import com.zylod.wholesale.ui.nav.ShelfDestinationTabs
 import kotlinx.serialization.json.*
 import java.math.BigDecimal
 
@@ -52,7 +55,7 @@ private fun historyQuote(p:ViewedProduct,l:ZylodLanguage):String{
  val guest=s.guest&&SessionManager.token()==null;val owner=s.owner?.takeIf{vm.live()&&s.kind==kind};val frozen=s.frozen?.takeIf{it.input.ownerId==owner};val prev=s.preview?.takeIf{it.ownerId==owner}
  val receipt=s.receipt?.takeIf{frozen?.matches(it)==true};val view=s.view?.takeIf{owner!=null};val record=s.search?.takeIf{it.userId==owner}
  var edited by remember(s.selected,owner,record?.query){mutableStateOf(record?.query.orEmpty())}
- var startAt by remember(kind,owner,s.type){mutableIntStateOf(0)};var jump by remember(kind,owner,s.type){mutableStateOf<Int?>(null)}
+ var startAt by remember(kind,owner,s.type,s.period){mutableIntStateOf(0)};var jump by remember(kind,owner,s.type){mutableStateOf<Int?>(null)}
  val rows=if(kind=="search")s.queries.size else s.views.size
  LaunchedEffect(rows,s.busy,jump){val at=jump;if(at!=null&&!s.busy){if(rows>at)startAt=at;jump=null};if(startAt>=rows)startAt=0}
  fun back(){when{frozen!=null&&receipt==null&&!s.absent->onBack?.invoke();frozen!=null||prev!=null||s.guestReview!=null||s.guestCleared!=null->vm.back()
@@ -69,7 +72,7 @@ private fun historyQuote(p:ViewedProduct,l:ZylodLanguage):String{
     s.problem=="login"||guest->open("login","");record!=null->{if(searchRoute!=null)open("product-list",searchRoute)}
     view!=null->open("product-detail","productId="+encodedHistory(view.product.id));owner!=null->vm.read(s.selected);else->start()}}
  val stage=when{frozen!=null->"original";prev!=null||guest&&s.guestReview!=null->"clear";record!=null||view!=null->"detail";else->"list"}
- key(kind,stage,s.selected){AuthReferenceFrame(title,::back,action,perform,enabled=(prev==null||prev.canClear)&&(s.guestReview==null||s.guestReview.orEmpty().isNotEmpty())&&(record==null||prev!=null||frozen!=null||searchRoute!=null),busy=s.busy){
+ key(kind,stage,s.selected){AuthReferenceFrame(title,::back,action,perform,pageFooter=if(kind=="viewed"&&owner!=null&&stage=="list"&&s.problem==null)({ShelfDestinationTabs(open)})else null,enabled=(prev==null||prev.canClear)&&(s.guestReview==null||s.guestReview.orEmpty().isNotEmpty())&&(record==null||prev!=null||frozen!=null||searchRoute!=null),busy=s.busy){
     when{
        frozen!=null->{Text(if(receipt!=null)t("মুছে ফেলার মূল রসিদ","Original removal receipt")else t("আগের অনুরোধ যাচাই","Previous removal"),Modifier.testTag("history-original"),style=MaterialTheme.typography.titleLarge)
           if(receipt!=null){ProfileFact(t("তখন মোছা রেকর্ড","Records removed then"),l.digits(receipt.removedCount.toString()));ProfileFact(t("পরিসর","Scope"),if(receipt.scope=="one")t("একটি রেকর্ড","One record")else t("নিজের সম্পূর্ণ খাতা","Your entire register"))
@@ -103,16 +106,32 @@ private fun historyQuote(p:ViewedProduct,l:ZylodLanguage):String{
              else t("এটি নতুন ক্যাটালগ অনুসন্ধান, আগের ফলের সংখ্যা নিশ্চিত নয়। মূল ব্যক্তিগত রেকর্ড সম্পাদিত হবে না।","This starts a new catalog search. The old result count is unverified and the original record is not edited."))
           OutlinedButton(onClick={vm.review(record.id)},modifier=Modifier.testTag("history-one-clear")){Text(t("এই রেকর্ড সরান","Remove this record"))}}
        view!=null->{Text(t("পণ্য দেখার রেকর্ড","Product viewing record"),Modifier.testTag("history-view-detail"),style=MaterialTheme.typography.titleLarge)
-          Text(view.product.name,fontWeight=FontWeight.Bold);Text(historyQuote(view.product,l));ProfileFact(t("দেখার সময় (ঢাকা)","Viewed in Dhaka time"),labels.orderDate(view.viewedAt)?:t("অজানা","Unknown"))
+          ListingImage(view.product.thumbnailUrl,view.product.name,Modifier.fillMaxWidth().aspectRatio(1.9f));Text(view.product.name,fontWeight=FontWeight.Bold);Text(historyQuote(view.product,l));ProfileFact(t("দেখার সময় (ঢাকা)","Viewed in Dhaka time"),labels.orderDate(view.viewedAt)?:t("অজানা","Unknown"))
           ProfileFact(t("সরবরাহকারী","Supplier"),view.product.supplier.companyName);if(view.product.requiresVariant)Text(t("দেখার রেকর্ডে নির্দিষ্ট বিকল্প বা পরিমাণ সংরক্ষিত নেই।","The view did not save a selected option or quantity."))
+          view.savedMembershipId?.let{id->TextButton(onClick={open("wishlist","itemId="+encodedHistory(id))},modifier=Modifier.testTag("history-exact-saved")){Text(t("পছন্দের রেকর্ড খুলুন","Open exact saved record"))}}
           OutlinedButton(onClick={vm.review(view.id)},modifier=Modifier.testTag("history-one-clear")){Text(t("এই রেকর্ড সরান","Remove this record"))}}
        owner!=null->{Text(if(kind=="search")t("আপনার ব্যক্তিগত অনুসন্ধান","Your private searches")else t("সম্প্রতি দেখা পণ্যের ইতিহাস","Your product viewing history"),Modifier.testTag("history-list-"+kind),style=MaterialTheme.typography.titleLarge)
           Text(t("মিলে যাওয়া রেকর্ড: ","Matching records: ")+l.digits(s.total?.toString()?:t("অজানা","Unknown")))
           if(kind=="search")Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){(listOf<String?>(null)+searchKinds).forEach{v->
               FilterChip(selected=s.type==v,onClick={startAt=0;vm.read(type=v)},label={Text(typeName(v?:"all",l))},modifier=Modifier.testTag("history-type-"+(v?:"all")))}}
+          if(kind=="viewed")Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){viewPeriods.forEach{v->FilterChip(selected=v==s.period,onClick={vm.choosePeriod(v)},label={Text(when(v){"today"->t("আজ","Today");"yesterday"->t("গতকাল","Yesterday");"this_week"->t("এই সপ্তাহ","This week");else->t("সব সময়","All time")})},modifier=Modifier.testTag("history-period-"+v))}}
+          if(kind=="viewed"&&s.anchor!=null)Text(t("ঢাকা সময় · ","Dhaka time · ")+l.digits(s.anchor.orEmpty()),style=MaterialTheme.typography.labelSmall)
           if(rows==0&&!s.busy)Text(t("এখানে কোনো মিল নেই।","No matching records."))
           if(kind=="search")s.queries.drop(startAt).take(20).forEachIndexed{i,r->AccountRow(r.query,typeName(r.searchType,l)+" · "+(labels.orderDate(r.createdAt)?:t("তারিখ অজানা","Date unknown")),"History","history-row-"+i){vm.read(r.id)}}
-          else s.views.drop(startAt).take(20).forEachIndexed{i,r->AccountRow(r.product.name,historyQuote(r.product,l),"Inventory","history-row-"+i){vm.read(r.id)}}
+          else BoxWithConstraints(Modifier.fillMaxWidth().testTag("history-view-grid")){
+              val cols=if(maxWidth<270.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>=1.6f)1 else if(maxWidth>=650.dp)3 else 2
+              Column(verticalArrangement=Arrangement.spacedBy(8.dp)){s.views.drop(startAt).take(20).chunked(cols).forEachIndexed{group,items->
+                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    items.forEachIndexed{i,r->OutlinedCard(Modifier.weight(1f).testTag("history-row-"+(group*cols+i)).clickable{vm.read(r.id)}){
+                        Column(Modifier.padding(7.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                          ListingImage(r.product.thumbnailUrl,r.product.name,Modifier.fillMaxWidth().aspectRatio(1.35f));Text(r.product.name,fontWeight=FontWeight.Bold)
+                          Text(historyQuote(r.product,l),color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodySmall)
+                          Text(labels.orderDate(r.viewedAt)?:t("তারিখ অজানা","Date unknown"),style=MaterialTheme.typography.labelSmall)
+                        }
+                    }};repeat(cols-items.size){Spacer(Modifier.weight(1f))}
+                 }
+              }}
+          }
           Row{if(startAt>0)TextButton(onClick={startAt=(startAt-20).coerceAtLeast(0)}){Text(t("আগের","Previous"))}
               if(startAt+20<rows)TextButton(onClick={startAt+=20}){Text(t("পরের","Next"))}else if(s.next!=null)TextButton(onClick={jump=startAt+20;vm.read(more=true)},enabled=!s.busy){Text(t("আরও রেকর্ড","More records"))}}
           s.retention?.let{Text(t("নতুন রেকর্ড যোগ হলে সর্বশেষ ","When new records are added, up to ")+l.digits(it.toString())+t("টি রাখা হয়।"," recent records are retained."),style=MaterialTheme.typography.bodySmall)}

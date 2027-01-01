@@ -18,8 +18,9 @@ def main():
   assert count("wishlists")==24 and count("savedForLater")==1 and money()==[0]*4
   h.adb("shell","wm","size",str(d.W)+"x"+str(d.H));h.adb("shell","wm","density",str(d.D));h.adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk");h.adb("shell","am","start","-W","-n",h.ACTIVITY);d.consume_welcome();h.by_id("zylod-home")
   d.route("wishlist");d.revealtext("নিজের সংরক্ষিত তালিকা দেখতে প্রবেশ করুন");tap("auth-primary-action");h.by_id("login-identity");tap("reference-more");h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);tap("auth-primary-action");h.by_id("zylod-home")
-  d.route("wishlist");d.revealtext("২৪");capture("121","saved-shelf-wishlist")
-  d.route("wishlist?itemId=wish-indigo");d.revealtext("SKU-indigo");capture("121-01","saved-detail-wishlist")
+  d.route("wishlist");d.revealtext("২৪");d.revealid("saved-catalog-grid");d.revealid("catalog-image-lot-21");capture("121","saved-shelf-wishlist")
+  r.textin("shelf-search","GROUP-BLUE");tap("shelf-run-search");d.revealtext("QA lot-21");d.revealid("catalog-image-lot-21");tap("shelf-category-0");d.revealtext("QA lot-21");capture("121-filtered","saved-catalog-grid");assert count("wishlists")==24
+  d.route("wishlist?itemId=wish-indigo");d.revealid("hero-image-indigo");d.revealtext("SKU-indigo");capture("121-01","saved-detail-wishlist")
   tap("saved-open-remove");d.revealtext("wish-indigo");capture("121-02-review","saved-removal-review");assert count("wishlists")==24 and money()==[0]*4
   tap("auth-primary-action");d.revealid("saved-removal-original");capture("121-02-original","saved-removal-original");assert count("wishlists")==23 and money()==[0]*4
   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("wishlist")
@@ -46,4 +47,13 @@ def main():
   assert money()==[2,0,0,0] and c.execute("select quantity from cartItems where productId='lot-21' and variantId='group-blue'").fetchone()==(1.5,)
   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("wishlist");d.revealid("worksheet-original");assert money()==[2,0,0,0]
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,exactRemoval=1,explicitCartMoves=1,groupCartAdded=1,groupCartRefused=1,orders=0)))
-if __name__=="__main__":main()
+if __name__=="__main__":
+ try:main()
+ except Exception:
+  # Only fixed synthetic fixture counts and application/system nodes, no tokens or private query text.
+  try:
+   with sqlite3.connect("file:"+str(pathlib.Path("db/native-saved-register.db").resolve(strict=True))+"?mode=ro",uri=True) as c:
+    print("QA choice/state:",c.execute("select notifyOnNew from followedCategories where id='follow-woven'").fetchone(),c.execute("select count(*) from auditLogs where action='saved_category_notice_preference'").fetchone(),flush=True)
+   print("QA visible state tags:",[(h.rid(n)[:90],n.get("package","")[:80]) for n in h.tree() if h.rid(n).startswith(("category-","saved-","worksheet-","auth-primary","reference-","android:id/aerr"))][:45],flush=True)
+   (out/(d.V+"-failure.png")).write_bytes(h.adb("exec-out","screencap","-p"))
+  finally:raise

@@ -17,7 +17,7 @@ import kotlinx.serialization.json.*
 @Serializable private data class GuestRecents(val items:List<String> = emptyList())
 internal data class PrivateHistoryState(val kind:String="search",val owner:String?=null,val guest:Boolean=false,val busy:Boolean=true,val problem:String?=null,
  val queries:List<RecordedQuery> = emptyList(),val views:List<ViewedRecord> = emptyList(),val type:String?=null,val next:String?=null,val total:Int?=null,val retention:Int?=null,
- val selected:String?=null,val search:RecordedQuery?=null,val view:ViewedRecord?=null,val preview:ClearReview?=null,val frozen:FrozenClear?=null,val receipt:HistoryClearOriginal?=null,val absent:Boolean=false,val last:Boolean=false,
+ val period:String="all",val anchor:String?=null,val selected:String?=null,val search:RecordedQuery?=null,val view:ViewedRecord?=null,val preview:ClearReview?=null,val frozen:FrozenClear?=null,val receipt:HistoryClearOriginal?=null,val absent:Boolean=false,val last:Boolean=false,
  val local:List<String> = emptyList(),val guestItem:String?=null,val guestReview:List<String>?=null,val guestCleared:Int?=null)
 internal class PrivateHistoryViewModel(private val ctx:Context):ViewModel(){
  private val m=MutableStateFlow(PrivateHistoryState());val state=m.asStateFlow()
@@ -52,17 +52,19 @@ internal class PrivateHistoryViewModel(private val ctx:Context):ViewModel(){
             if(p==null||after!=null&&p.meta.next==after||id!=null&&p.data.size!=1){m.value=m.value.copy(busy=false,problem=cause(r.code()));return}
             m.value=if(id!=null)m.value.copy(busy=false,search=p.data.single())else m.value.copy(busy=false,queries=((if(after==null)emptyList()else s.queries)+p.data).distinctBy{it.id},next=p.meta.next,total=p.meta.totalMatching,retention=p.meta.retentionLimit)
         }else{
-            val r=a.views(limit,after,id);if(!active(i))return;val p=r.body()?.takeIf{r.isSuccessful&&it.success&&it.meta.valid(owner,"viewed",it.data.size)&&it.data.all{v->v.valid(id)}&&it.data.distinctBy{v->v.id}.size==it.data.size}
+            val period=if(id!=null)"all"else s.period;val anchor=s.anchor.takeIf{after!=null};val r=a.views(limit,after,id,period,anchor);if(!active(i))return;val p=r.body()?.takeIf{r.isSuccessful&&it.success&&it.meta.valid(owner,"viewed",it.data.size)&&it.meta.window?.valid(period,anchor)==true&&it.data.all{v->v.valid(id)}&&it.data.distinctBy{v->v.id}.size==it.data.size}
             if(p==null||after!=null&&p.meta.next==after||id!=null&&p.data.size!=1){m.value=m.value.copy(busy=false,problem=cause(r.code()));return}
-            m.value=if(id!=null)m.value.copy(busy=false,view=p.data.single())else m.value.copy(busy=false,views=((if(after==null)emptyList()else s.views)+p.data).distinctBy{it.id},next=p.meta.next,total=p.meta.totalMatching,retention=p.meta.retentionLimit)
+            m.value=if(id!=null)m.value.copy(busy=false,view=p.data.single())else m.value.copy(busy=false,anchor=p.meta.window?.anchorDay,views=((if(after==null)emptyList()else s.views)+p.data).distinctBy{it.id},next=p.meta.next,total=p.meta.totalMatching,retention=p.meta.retentionLimit)
         }
     }catch(e:CancellationException){throw e}catch(_:Exception){if(active(i))m.value=m.value.copy(busy=false,problem="read")}}
  fun read(id:String?=null,type:String?=m.value.type,more:Boolean=false){val s=m.value;val a=api?:return
     if(!live()||s.busy||s.frozen!=null||type!=null&&(type !in searchKinds||s.kind!="search")||more&&(s.next==null||type!=s.type))return
     val i=g;job=viewModelScope.launch{window(a,i,id,if(more)s.next else null,type)}
  }
+ fun choosePeriod(v:String){val s=m.value;if(!live()||s.busy||s.kind!="viewed"||v !in viewPeriods||s.frozen!=null)return
+    m.value=s.copy(period=v,anchor=null,views=emptyList(),next=null,total=null,selected=null,view=null,problem=null);read()}
  fun back(){val s=m.value;if(s.busy)return
-    when{s.frozen!=null->{if(s.receipt!=null||s.absent)finish()};s.preview!=null->m.value=s.copy(preview=null,problem=null)
+    when{s.frozen!=null->{if(s.receipt!=null||s.absent)finish()};s.preview!=null->{m.value=s.copy(preview=null,problem=null);if(s.total==null&&s.selected==null)read()}
         s.guestReview!=null||s.guestCleared!=null->m.value=s.copy(guestReview=null,guestItem=null,guestCleared=null,problem=null)
         s.selected!=null->if(s.total!=null)m.value=s.copy(selected=null,search=null,view=null,problem=null)else read()}
  }

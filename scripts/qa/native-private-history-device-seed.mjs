@@ -15,11 +15,12 @@ try{
  const s=await db.supplierProfiles.create({data:{userId:'hist-seller',companyName:'QA Woven Store',verificationStatus:'approved',...Object.fromEntries(['nidNumber','nidFrontImageUrl','nidBackImageUrl','tradeLicenseNumber','tradeLicenseImageUrl','tinNumber','bankAccountName','bankAccountNumber','bankName','branch'].map(k=>[k,'synthetic fixture only']))}})
  const cat=await db.categories.create({data:{id:'woven',name:'QA Woven fabric',slug:'qa-woven'}})
  await db.users.create({data:{id:'hist-other',userType:'buyer',authProvider:'email',accountStatus:'active'}})
- const day=new Date('2026-12-01T08:00:00Z')
+ const day=new Date('2026-12-01T08:00:00Z');const current=new Date(),yesterday=new Date(current.getTime()-86400000)
  for(const id of ['cotton','foreign','hidden']){
-   await db.products.create({data:{id,supplierId:s.id,categoryId:cat.id,name:'QA '+id,sku:'SKU-'+id,slug:'qa-'+id,description:'Synthetic product',basePrice:74.55,currency:id==='foreign'?'USD':'BDT',unit:'pcs',bundleSize:12,moq:1.5,stockQuantity:70,isActive:true,isApproved:id!=='hidden'}})
-   await db.browsingHistory.create({data:{id:'view-'+id,buyerId:'hist-buyer',productId:id,viewedAt:day}})
+   await db.products.create({data:{id,supplierId:s.id,categoryId:cat.id,name:'QA '+id,sku:'SKU-'+id,slug:'qa-'+id,description:'Synthetic product',thumbnailUrl:id==='hidden'?null:'/images/products/'+(id==='cotton'?'cotton-fabric':'rice')+'.png',basePrice:74.55,currency:id==='foreign'?'USD':'BDT',unit:'pcs',bundleSize:12,moq:1.5,stockQuantity:70,isActive:true,isApproved:id!=='hidden'}})
+   await db.browsingHistory.create({data:{id:'view-'+id,buyerId:'hist-buyer',productId:id,viewedAt:id==='foreign'?yesterday:current}})
  }
+ await db.wishlists.create({data:{id:'saved-cotton',buyerId:'hist-buyer',productId:'cotton'}})
  await db.browsingHistory.create({data:{id:'private-other-view',buyerId:'hist-other',productId:'cotton',viewedAt:day}})
  const common='QA cotton'
  await db.searchHistory.createMany({data:[

@@ -17,7 +17,7 @@ internal data class OwnerShelfState(val kind:String="wishlist",val busy:Boolean=
  val shops:List<FollowedShop> = emptyList(),val total:Int?=null,val next:String?=null,val detail:SavedShelfDetail?=null,val selected:String?=null,
  val pending:FrozenShelfRemoval?=null,val receipt:RemovedSavedRecord?=null,val absent:Boolean=false,val refused:Boolean=false,
  val problem:String?=null,val sort:String="recent",val query:String="",val notice:FrozenNotice?=null,val noticeReceipt:NoticeOriginal?=null,
- val noticeAbsent:Boolean=false,val hasNotice:Boolean=false)
+ val noticeAbsent:Boolean=false,val hasNotice:Boolean=false,val category:String?=null,val facets:List<ShelfFacet> = emptyList(),val facetNext:String?=null,val facetError:Boolean=false)
 internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
  private val m=MutableStateFlow(OwnerShelfState());val state=m.asStateFlow();private var g=0;private var job:Job?=null
  private var token:String?=null;private var host:String?=null;private var prefKey:String?=null;private var api:SavedShelfApi?=null
@@ -26,9 +26,9 @@ internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
  fun leave(){g++;job?.cancel();token=null;host=null;prefKey=null;api=null;m.value=OwnerShelfState()}
  private fun code(r:Response<*>)=runCatching{ApiClient.json.parseToJsonElement(r.errorBody()?.string().orEmpty()).jsonObject["code"]?.jsonPrimitive?.content}.getOrNull()
  private fun problem(status:Int)=when(status){401->"login";403->"denied";404->"missing";429->"throttled";else->"read"}
- fun enter(kind:String,selected:String?=null,sort:String="recent",query:String=""){
-    leave();val i=g;m.value=OwnerShelfState(kind=kind,sort=sort,query=query,selected=selected)
-    if(kind !in shelfKinds+"suppliers"||selected!=null&&(selected.isBlank()||selected.length>190||kind=="suppliers")||sort !in setOf("recent","rating","listings")||query.length>160){m.value=m.value.copy(busy=false,problem="scope");return}
+ fun enter(kind:String,selected:String?=null,sort:String="recent",query:String="",category:String?=null){
+    leave();val i=g;m.value=OwnerShelfState(kind=kind,sort=sort,query=query,selected=selected,category=category)
+    if(kind !in shelfKinds+"suppliers"||selected!=null&&(selected.isBlank()||selected.length>190||kind=="suppliers")||sort !in setOf("recent","rating","listings")||query.length>(if(kind=="suppliers")160 else 100)||query.any(Char::isISOControl)||category!=null&&(kind !in setOf("wishlist","products","later")||category.isBlank()||category.length>190)){m.value=m.value.copy(busy=false,problem="scope");return}
     val t=SessionManager.token()?:run{m.value=m.value.copy(busy=false,problem="login");return};token=t
     job=viewModelScope.launch{try{
        val b=ServerConfig.resolve(ctx).trimEnd('/');if(g!=i||t!=SessionManager.token())return@launch;host=b
@@ -56,13 +56,23 @@ internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
           m.value=if(v==null||v.nextCursor!=null&&v.nextCursor==after)m.value.copy(busy=false,problem=problem(r.code()))else
              m.value.copy(busy=false,shops=((if(more)s.shops else emptyList())+v.items).distinctBy{it.relationshipId},next=v.nextCursor,total=v.total)
        }else{
-          val r=a.list(s.kind,20,after);if(!active(i))return;val v=r.body()?.takeIf{r.isSuccessful&&it.success&&it.data.valid(who,s.kind)}?.data
+          val r=a.list(s.kind,20,after,s.query.ifBlank{null},s.category);if(!active(i))return;val v=r.body()?.takeIf{r.isSuccessful&&it.success&&it.data.valid(who,s.kind,s.query,s.category)}?.data
           m.value=if(v==null||v.next!=null&&after==v.next)m.value.copy(busy=false,problem=problem(r.code()))else
              m.value.copy(busy=false,rows=((if(more)s.rows else emptyList())+v.rows).distinctBy{it.id},next=v.next,total=v.totalMatching)
+          if(!more&&v!=null&&s.kind in setOf("wishlist","products"))loadFacets(a,i,false)
        }
     }catch(e:CancellationException){throw e}catch(_:Exception){if(active(i))m.value=m.value.copy(busy=false,problem="read")}
  }
  fun open(id:String){val a=api?:return;if(!live()||m.value.busy||m.value.pending!=null||id.isBlank())return;val i=g;job=viewModelScope.launch{detail(id,a,i)}}
+ private suspend fun loadFacets(a:SavedShelfApi,i:Int,append:Boolean){
+    val s=m.value;val owner=s.owner?:return;val after=s.facetNext.takeIf{append}
+    m.value=s.copy(busy=true,facetError=false)
+    try{val r=a.facets(s.kind,s.query.ifBlank{null},after);if(!active(i))return
+        val v=r.body()?.takeIf{r.isSuccessful&&it.success&&it.data.valid(owner,s.kind,s.query)&&!(after!=null&&it.data.next==after)}?.data
+        m.value=if(v==null)m.value.copy(busy=false,facetError=true)else m.value.copy(busy=false,facets=((if(append)s.facets else emptyList())+v.rows).distinctBy{it.categoryId},facetNext=v.next)
+    }catch(e:CancellationException){throw e}catch(_:Exception){if(active(i))m.value=m.value.copy(busy=false,facetError=true)}
+ }
+ fun moreFacets(){val s=m.value;val a=api?:return;if(!live()||s.busy||s.facetNext==null&&!s.facetError)return;val i=g;job=viewModelScope.launch{loadFacets(a,i,s.facetNext!=null)}}
  private suspend fun detail(id:String,a:SavedShelfApi,i:Int){
     val s=m.value;val who=s.owner?:return;m.value=s.copy(busy=true,selected=id,detail=null,problem=null)
     try{val r=a.one(s.kind,id);if(!active(i))return;val d=r.body()?.takeIf{r.isSuccessful&&it.success&&it.data.valid(who,s.kind,id)}?.data
@@ -134,7 +144,7 @@ internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
        val edit=ZylodApp.instance.securePrefs.edit().remove(k+"_choice")
        if(s.noticeReceipt!=null)edit.putString(k+"_last_choice",ApiClient.json.encodeToString(FrozenNotice.serializer(),n))
        edit.commit()}.getOrDefault(false)
-    if(stored)enter(s.kind,n.request.itemId,sort=s.sort,query=s.query)
+    if(stored)enter(s.kind,n.request.itemId,sort=s.sort,query=s.query,category=s.category)
  }
- fun finish(){val s=m.value;if(!live()||s.busy || s.receipt==null && !(s.refused&&s.absent)||!save(null))return;enter(s.kind,sort=s.sort,query=s.query)}
+ fun finish(){val s=m.value;if(!live()||s.busy || s.receipt==null && !(s.refused&&s.absent)||!save(null))return;enter(s.kind,sort=s.sort,query=s.query,category=s.category)}
 }
