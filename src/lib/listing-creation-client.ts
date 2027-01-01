@@ -42,7 +42,8 @@ export function useListingCreationIntent(){
     try{setRecord(readRecord(owner))}catch{setStorageError('Cannot safely read your recorded creation intent. Review your listings before trying again.')}
   },[owner])
   useEffect(()=>{sync();const check=(event:StorageEvent)=>{if(event.key===null||event.key===storageKey(owner??''))sync()};window.addEventListener('storage',check);return()=>window.removeEventListener('storage',check)},[sync,owner])
-  const run=useCallback(async(payload?:ProductPayload):Promise<Result>=>{
+  const run=useCallback(async(payload?:ProductPayload,revision?:string):Promise<Result>=>{
+    if(payload&&(!revision||!(/^[0-9a-f]{64}$/).test(revision)))return {ok:false,message:'Review the actual product and category before filing.'}
     if(!owner)return {ok:false,message:'Sign in as a supplier before creating a product.'}
     if(active.current)return {ok:false,message:'Wait for the current listing creation to finish.'}
     active.current=true;setBusy(true)
@@ -67,9 +68,10 @@ export function useListingCreationIntent(){
       const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),45_000)
       try{
         if(useAuthStore.getState().user?.id!==owner)return {ok:false,message:'Account changed; recover the original creation on that account.'}
-        const res=await fetch('/api/supplier/products',{method:'POST',credentials:'include',signal:controller.signal,headers:{'Content-Type':'application/json','Idempotency-Key':intent.key,...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(intent.payload)})
+        const lookup=payload===undefined
+        const res=await fetch('/api/supplier/products/'+(lookup?'receipt':'file'),{method:lookup?'GET':'POST',credentials:'include',cache:'no-store',signal:controller.signal,headers:{'Idempotency-Key':intent.key,...lookup?{}:{'Content-Type':'application/json','X-Listing-Review':revision!},...(token?{Authorization:`Bearer ${token}`}:{})},...lookup?{}:{body:JSON.stringify(intent.payload)}})
         const j=await res.json().catch(()=>null)
-        if(res.ok&&j?.success===true&&typeof j.data?.id==='string'&&j.data.id){
+        if(res.ok&&j?.success===true&&(!lookup||j.ownerId===owner)&&typeof j.data?.id==='string'&&j.data.id){
           const confirmed:ConfirmedListing={status:'confirmed',key:intent.key,productId:j.data.id,productName:typeof j.data.name==='string'?j.data.name:intent.payload.name}
           // If confirmation storage fails, keep the original pending key
           // so a reload can recover the same committed listing again.
@@ -78,9 +80,10 @@ export function useListingCreationIntent(){
           setRecord(confirmed)
           return {ok:true,status:res.status,productId:confirmed.productId,replayed:j.replayed===true,message:j.message||'Product created.'}
         }
-        if(j&&typeof j.error==='string'&&res.status===400){
+        if(lookup&&res.status===404&&j?.code==='LISTING_ORIGINAL_NOT_FOUND')return {ok:false,status:404,message:'No original found. Review the same saved filing before making any further attempt.'}
+        if(!lookup&&j&&(res.status===400||['SUPPLIER_APPROVAL_REQUIRED','CATEGORY_NOT_AVAILABLE','LISTING_REVIEW_CHANGED','CREATE_EXPECTS_NEW_LISTING_ONLY','VARIANT_STOCK_TOTAL_MISMATCH'].includes(j.code))){
           try{if(readRecord(owner)?.key===intent.key)localStorage.removeItem(storageKey(owner))}catch{}
-          sync();return {ok:false,status:res.status,message:j.error,issues:j.issues}
+          sync();return {ok:false,status:res.status,message:j.error||j.code,issues:j.issues}
         }
         sync();return {ok:false,status:res.status,message:j?.error?j.error+' The original creation remains pending.':unknown,issues:j?.issues}
       }catch{sync();return {ok:false,message:unknown}}finally{clearTimeout(timeout)}
@@ -88,7 +91,7 @@ export function useListingCreationIntent(){
     try{return typeof navigator.locks?.request==='function'?await navigator.locks.request(storageKey(owner),work):await work()}
     catch{sync();return {ok:false,message:unknown}}finally{active.current=false;setBusy(false)}
   },[owner,token,sync])
-  const submit=useCallback((payload:ProductPayload)=>run(payload),[run])
+  const submit=useCallback((payload:ProductPayload,revision:string)=>run(payload,revision),[run])
   const recover=useCallback(()=>run(),[run])
   const startAnother=useCallback(async()=>{
     if(!owner||active.current||useAuthStore.getState().user?.id!==owner)return false

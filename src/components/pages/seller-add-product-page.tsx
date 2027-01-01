@@ -21,7 +21,8 @@ import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
 import { AccountGate } from '@/components/shared/account-gate';
 import { parseCatalogInput } from '@/lib/catalog-precision';
-import { productPayloadSchema } from '@/lib/product-contract';
+import {useWebLocale} from '@/lib/web-locale';
+import { productPayloadSchema,type ProductPayload } from '@/lib/product-contract';
 import { useListingCreationIntent } from '@/lib/listing-creation-client';
 import {
   ProductFormFields,
@@ -44,7 +45,11 @@ import {
 } from '@/components/pages/product-form-fields';
 
 
-export function SellerAddProductPage() {
+type Reviewed={ownerId:string;reviewRevision:string;supplier:{id:string;companyName:string};categoryPath:{id:string;name:string}[];payload:ProductPayload}
+export function SellerAddProductPage(){const owner=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token);return <AuthoringForm key={JSON.stringify([owner,token])}/>}
+function AuthoringForm() {
+  const bn=useWebLocale().language==='bn',t=(en:string,b:string)=>bn?b:en
+  const [reviewed,setReviewed]=useState<Reviewed|null>(null),[retryChecked,setRetryChecked]=useState(false),[eligible,allow]=useState<'checking'|'granted'|'denied'|'unavailable'>('checking')
   const { goBack, navigate } = useNavigationStore();
   const token = useAuthStore((s) => s.token);
   const creation=useListingCreationIntent();
@@ -52,7 +57,8 @@ export function SellerAddProductPage() {
   // and non-supplier accounts get an account gate, not a doomed form.
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
-  const isAllowedRole = isAuthenticated && (user?.userType === 'supplier' || user?.userType === 'admin');
+  const isAllowedRole = isAuthenticated && user?.userType === 'supplier';
+  useEffect(()=>{if(!isAllowedRole)return;const c=new AbortController();allow('checking');fetch('/api/supplier/products/review',{credentials:'include',cache:'no-store',signal:c.signal,headers:token?{Authorization:'Bearer '+token}:{}}).then(async r=>{const j=await r.json();if(!c.signal.aborted)allow(r.ok&&j.data?.ownerId===user?.id?'granted':[401,403].includes(r.status)?'denied':'unavailable')}).catch(()=>{if(!c.signal.aborted)allow('unavailable')});return()=>c.abort()},[isAllowedRole,user?.id,token])
   const [gateLoading, setGateLoading] = useState(true);
 
   // Deep links can mount before the boot session probe settles.
@@ -184,6 +190,7 @@ export function SellerAddProductPage() {
     return failures;
   };
 
+  const preview=async(payload:ProductPayload)=>{setLoading(true);setError('');try{const r=await fetch('/api/supplier/products/review',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json',...token?{Authorization:'Bearer '+token}:{}},body:JSON.stringify(payload)}),j=await r.json();if(!r.ok||j.data?.ownerId!==user?.id||!j.data.reviewRevision||!j.data.payload){setServerIssues(j.issues??{});throw Error(j.code||'REVIEW_UNAVAILABLE')}setReviewed(j.data)}catch(e){setError((e as Error).message)}finally{setLoading(false)}}
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading || creation.busy || creation.record) return;
@@ -210,12 +217,14 @@ export function SellerAddProductPage() {
       return;
     }
 
-    setLoading(true);
-    setError('');
-    setServerIssues({});
-    setCreatedWithVideoErrors(null);
+    await preview(parsed.data)
+  }
+  const fileReviewed=async()=>{
+    if(!reviewed||loading||creation.busy)return
+    const chosen=reviewed;setLoading(true);setReviewed(null)
+    setError('');setServerIssues({});setCreatedWithVideoErrors(null);
     try {
-      const result=await creation.submit(parsed.data)
+      const result=await creation.submit(chosen.payload,chosen.reviewRevision)
       if(!result.ok||!result.productId){
         setError(result.message);if(result.issues)setServerIssues(result.issues)
         toast.error(result.message);return
@@ -249,12 +258,12 @@ export function SellerAddProductPage() {
   const recoverListing=async()=>{
     if(loading||creation.busy)return
     setLoading(true);setError('')
-    try{const result=await creation.recover();if(result.ok)toast.success(result.message);else{setError(result.message);toast.error(result.message)}}finally{setLoading(false)}
+    try{const result=await creation.recover();setRetryChecked(result.status===404);if(result.ok)toast.success(result.message);else{setError(result.message);toast.error(result.message)}}finally{setLoading(false)}
   }
   const startAnotherListing=async()=>{
     if(loading||creation.busy)return
     if(!await creation.startAnother()){toast.error('Review the recorded listing before starting another.');return}
-    setForm(EMPTY_PRODUCT_FORM);setTiers([emptyTier()]);setVariants([]);setImages([]);setVideos([])
+    setRetryChecked(false);setReviewed(null);setForm(EMPTY_PRODUCT_FORM);setTiers([emptyTier()]);setVariants([]);setImages([]);setVideos([])
     setError('');setServerIssues({});setCreatedWithVideoErrors(null)
   }
 
@@ -262,7 +271,7 @@ export function SellerAddProductPage() {
     return (
       <AccountGate
         title="Seller sign-in required"
-        message="Adding a product publishes to your supplier catalog. Sign in with a supplier account to continue."
+        message="Sign in as an approved supplier to prepare a private listing for marketplace moderation."
       />
     );
   }
@@ -299,11 +308,11 @@ export function SellerAddProductPage() {
           <section role="status" className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
             <p className="text-sm font-medium">Unconfirmed listing: {creation.record.payload.name}</p>
             <p className="text-sm">Recover the exact original submission, not a new copy. Its recorded media links are retained; deferred video files can be attached from the existing listing after recovery.</p>
-            <button type="button" onClick={()=>void recoverListing()} disabled={loading||creation.busy} className="min-h-11 rounded-lg bg-amber-800 px-4 font-medium text-white disabled:opacity-60">{loading||creation.busy?'Checking listing…':'Recover previous listing'}</button>
+            <button data-recover-listing type="button" onClick={()=>void recoverListing()} disabled={loading||creation.busy} className="min-h-11 rounded-lg bg-amber-800 px-4 font-medium text-white disabled:opacity-60">{loading||creation.busy?'Checking listing…':'Recover previous listing'}</button>
           </section>
         )}
         {creation.record?.status==='confirmed'&&(
-          <section role="status" className="space-y-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
+          <section data-listing-original-confirmed role="status" className="space-y-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
             <p className="text-sm font-semibold">Listing already created: {creation.record.productName}</p>
             <p className="text-sm">Open your listings to review its current moderation state and media. Attach any deferred video files to that listing instead of publishing it again.</p>
             <div className="flex flex-wrap gap-2">
@@ -356,7 +365,10 @@ export function SellerAddProductPage() {
           </div>
         )}
 
-        {!creation.record&& <form onSubmit={handleSubmit} className="space-y-6">
+        {eligible!=='granted'&&<p role="status" data-authoring-gate={eligible} className="rounded-lg border p-4">{eligible==='checking'?t('Checking marketplace approval…','মার্কেটপ্লেস অনুমোদন যাচাই হচ্ছে…'):eligible==='denied'?t('An active, approved supplier account is required to submit a listing.','পণ্য জমা দিতে সক্রিয়, অনুমোদিত সরবরাহকারী অ্যাকাউন্ট প্রয়োজন।'):t('Approval could not be confirmed. Reload to check again.','অনুমোদন নিশ্চিত করা যায়নি। আবার দেখতে পৃষ্ঠা লোড করুন।')}</p>}
+        {retryChecked&&creation.record?.status==='pending'&&!reviewed&&eligible==='granted'&&<button data-review-same-listing className="rounded border p-3" onClick={()=>{if(creation.record?.status==='pending')void preview(creation.record.payload)}}>{t('Review the same saved filing','একই সংরক্ষিত আবেদন পর্যালোচনা')}</button>}
+        {reviewed&&<section data-approved-listing-review className="min-w-0 space-y-3 rounded-xl border bg-background p-4 [overflow-wrap:anywhere]"><h2 className="font-bold">{t('Review your listing','পণ্য জমার আগে পর্যালোচনা')}</h2><p>{reviewed.supplier.companyName} · {reviewed.categoryPath.map(x=>x.name).join(' › ')}</p><strong>{reviewed.payload.name}</strong><p>{reviewed.payload.description}</p><p>{t('Price per purchasable unit','ক্রয়যোগ্য এককের দাম')}: ৳{reviewed.payload.basePrice} / {reviewed.payload.bundleSize??1} {reviewed.payload.unit} · MOQ {reviewed.payload.moq} · {t('Stock','মজুত')} {reviewed.payload.stockQuantity}</p>{reviewed.payload.sku&&<p>SKU: {reviewed.payload.sku}</p>}{reviewed.payload.variants?.map((v,i)=><p key={i}>{v.variantName}: {v.variantValue} · {v.sku??'—'} · {t('Stock','মজুত')} {v.stockQuantity} · ৳{v.priceOverride??reviewed.payload.basePrice}</p>)}{reviewed.payload.priceTiers.map((x,i)=><p key={i}>{x.minQty} – {x.maxQty??'…'}: ৳{x.pricePerUnit}</p>)}<p>{t('This submits a listing for marketplace review. Buyers cannot see it yet.','এটি মার্কেটপ্লেসের পর্যালোচনায় জমা হবে। ক্রেতারা এখনো পণ্যটি দেখতে পাবেন না।')}</p><details><summary>{t('All submitted terms and media','জমা দেওয়ার সব শর্ত ও মিডিয়া')}</summary><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(reviewed.payload,null,2)}</pre></details><div className="flex flex-wrap gap-2"><button data-file-reviewed-listing type="button" disabled={loading||creation.busy} className="min-h-11 rounded-lg bg-primary p-2 text-white" onClick={()=>void fileReviewed()}>{t('Submit for moderation','পর্যালোচনায় জমা দিন')}</button><button type="button" className="min-h-11 rounded-lg border p-2" onClick={()=>setReviewed(null)}>{t('Back to draft','খসড়ায় ফিরুন')}</button></div></section>}
+        {!creation.record&&!reviewed&&eligible==='granted'&& <form onSubmit={handleSubmit} className="space-y-6">
           <ProductFormFields
             form={form}
             onFormChange={handleFormChange}
@@ -376,12 +388,12 @@ export function SellerAddProductPage() {
           <button
             type="submit"
             disabled={loading||creation.busy||!!creation.record}
-            className="w-full min-h-11 bg-primary text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-60"
+            data-preview-listing className="w-full min-h-11 bg-primary text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-60"
           >
-            {loading ? 'Publishing…' : (
+            {loading ? t('Checking…','দেখা হচ্ছে…') : (
               <>
                 <Save className="w-5 h-5" />
-                Publish Product
+                {t('Review listing','পণ্য পর্যালোচনা')}
               </>
             )}
           </button>

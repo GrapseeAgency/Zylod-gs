@@ -1,4 +1,5 @@
 import { listingVideoCountAllowed, PRODUCT_VIDEO_LIMIT_MESSAGE } from '@/lib/product-media-contract'
+import {listingReview,ListingReviewIssue} from '@/lib/approved-listing-review'
 import { roundQty } from '@/lib/product-contract'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -163,7 +164,9 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const key=request.headers.get('Idempotency-Key'),actorId=auth.user.id
+  const reviewed=request.nextUrl.pathname.replace(/\/$/,'').endsWith('/products/file'),revision=request.headers.get('X-Listing-Review'),key=request.headers.get('Idempotency-Key'),actorId=auth.user.id
+  if(reviewed&&auth.user.userType!=='supplier')return NextResponse.json({code:'SUPPLIER_ROLE_REQUIRED'},{status:403})
+  if(reviewed&&(!key||!revision||!/^[0-9a-f]{64}$/.test(revision)))return NextResponse.json({code:'REVIEW_REQUIRED'},{status:428})
   if(key!==null&&!/^[A-Za-z0-9_-]{16,100}$/.test(key))return NextResponse.json({error:'Invalid listing creation intent key'},{status:400})
   // Receipt reads get a separate bounded budget. A new keyed or legacy
   // creation still counts against the existing seller-product write limit.
@@ -221,6 +224,7 @@ export async function POST(request: NextRequest) {
         const prior=await tx.sellerProductCreateReceipts.findUnique({where:{supplierId_requestKey:{supplierId:profile.id,requestKey:currentAttempt.key}}})
         if(prior)return {replayed:true as const,prior}
       }
+      if(reviewed){const latest=await listingReview(tx,actorId,payload);if(revision!==latest.reviewRevision||latest.supplier.id!==profile.id)throw new ListingReviewIssue(409,'LISTING_REVIEW_CHANGED')}
       const currentSupplier=await tx.supplierProfiles.findUnique({where:{userId:actorId},select:{id:true}})
       if(!currentSupplier||currentSupplier.id!==profile.id)throw new CatalogCreateConflict('Your seller profile changed. Reload your supplier account before creating a listing.')
       const category=await tx.categories.findUnique({where:{id:payload.categoryId},select:{id:true}})
@@ -334,6 +338,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(created.response,{status:201})
   } catch (error) {
     if(attempt){try{const previous=await recoverCreation(attempt);if(previous)return previous}catch{}}
+    if(error instanceof ListingReviewIssue)return NextResponse.json({code:error.code,error:error.message},{status:error.status})
     if(error instanceof CatalogCreateConflict)return NextResponse.json({error:error.message},{status:400})
     if(attempt){
       console.warn('Listing creation outcome not confirmed; retry explicit intent')
