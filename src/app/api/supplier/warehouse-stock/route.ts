@@ -1,7 +1,7 @@
 import { warehouseSkuPage } from '@/lib/warehouse-sku-page'
 import { readPurchaseInputJson } from '@/lib/purchase-input-json'
 import { exactNonNegativePurchaseQuantity } from '@/lib/purchase-quantity'
-import { inventorySteps } from '@/lib/inventory-quantity-grid'
+import {maxQty,ticks,precise,skuKey,productSelect,aggregateIsConsistent,locationScope,shapeSku} from '@/lib/warehouse-stock-snapshot'
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -18,12 +18,6 @@ import { roundQty } from '@/lib/product-contract'
  */
 class StockConflict extends Error {
   constructor(message: string, public status = 409, public code = 'WAREHOUSE_RECONCILE_REQUIRED') { super(message) }
-}
-const maxQty = 1_000_000_000
-const ticks = (quantity: number) => Math.round(quantity * 100)
-const precise = (quantity: number) => {
-  if (!Number.isFinite(quantity) || quantity < 0 || quantity > maxQty) return false
-  try { inventorySteps(quantity); return true } catch { return false }
 }
 const quantitySchema = z.number().min(0).max(maxQty).refine(precise, 'Use a nonnegative quantity with at most two decimal places')
 const idSchema = z.string().trim().min(1).max(255)
@@ -53,8 +47,6 @@ const bodySchema = z.object({
   reason: z.string().trim().min(5).max(500),
   updates: z.array(updateSchema).min(1).max(50),
 }).strict()
-const skuKey = (variantId: string | null) => variantId ? 'variant:' + variantId : 'base'
-
 async function scope(user: AuthUser, request: NextRequest) {
   const requested = request.nextUrl.searchParams.get('supplierId')
   if (user.userType === 'admin') {
@@ -67,63 +59,6 @@ async function scope(user: AuthUser, request: NextRequest) {
   if (!supplier) throw new StockConflict('Complete supplier registration before managing stock', 403)
   if (requested && requested !== supplier.id) throw new StockConflict('Supplier not found', 404)
   return supplier.id
-}
-
-const productSelect = {
-  id: true, supplierId: true, name: true, sku: true, unit: true, bundleSize: true,
-  isActive: true, isApproved: true, stockQuantity: true, inventoryRevision: true,
-  variants: { orderBy: { id: 'asc' as const }, select: { id: true, sku: true, variantName: true, variantValue: true, stockQuantity: true } },
-  warehouseSkuStocks: {
-    include: { locations: { include: { warehouse: { select: { id: true, name: true, supplierId: true, isActive: true } } } } },
-  },
-} satisfies Prisma.productsSelect
-type Product = Prisma.productsGetPayload<{ select: typeof productSelect }>
-type Variant = Product['variants'][number]
-const aggregateIsConsistent = (p: Product) => precise(p.stockQuantity) &&
-  p.variants.every(v => precise(v.stockQuantity)) &&
-  (!p.variants.length || p.variants.reduce((sum, v) => sum + ticks(v.stockQuantity), 0) === ticks(p.stockQuantity))
-
-type Location = { id: string; name: string; isActive: boolean; locationRevision: number }
-const locationScope = (warehouses: Location[]) => JSON.stringify(warehouses.filter(w => w.isActive).map(w => [w.id, w.locationRevision]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))))
-function recordedLocationIds(value: string | undefined): Set<string> {
-  try {
-    const rows = JSON.parse(value ?? '[]')
-    return new Set(Array.isArray(rows) ? rows.filter(x => Array.isArray(x) && typeof x[0] === 'string').map(x => x[0]) : [])
-  } catch { return new Set() }
-}
-function shapeSku(p: Product, variant: Variant | null, warehouses: Location[]) {
-  const record = p.warehouseSkuStocks.find(r => r.skuKey === skuKey(variant?.id ?? null))
-  const currentStock = variant?.stockQuantity ?? p.stockQuantity
-  const validAggregate = aggregateIsConsistent(p)
-  const recordedLocations = record?.locations ?? []
-  const recordedSum = recordedLocations.reduce((sum, l) => sum + ticks(l.quantity), 0) + ticks(record?.unallocatedQuantity ?? 0)
-  const recordMatches = record && record.variantId === (variant?.id ?? null) &&
-    record.inventoryRevision === p.inventoryRevision && record.locationScope === locationScope(warehouses) && ticks(currentStock) === ticks(record.aggregateQuantity) &&
-    recordedSum === ticks(record.aggregateQuantity) &&
-    precise(record.aggregateQuantity) && precise(record.unallocatedQuantity) &&
-    recordedLocations.every(l => precise(l.quantity) && l.warehouse.supplierId === p.supplierId && l.warehouse.isActive)
-  const status = !validAggregate ? 'aggregate_mismatch' : !record ? 'unrecorded' : recordMatches ? 'current' : 'needs_reconciliation'
-  const priorIds = recordedLocationIds(record?.locationScope)
-  const knownLocations = warehouses.filter(w => w.isActive || priorIds.has(w.id) || recordedLocations.some(l => l.warehouseId === w.id))
-  // For stale/unknown counts never present historical numbers as current.
-  return {
-    productId: p.id, variantId: variant?.id ?? null, productName: p.name,
-    variantLabel: variant ? [variant.variantName, variant.variantValue].filter(Boolean).join(' · ') : null,
-    sku: variant ? variant.sku : p.sku, unit: p.unit, bundleSize: p.bundleSize,
-    listingActive: p.isActive, listingApproved: p.isApproved,
-    aggregateQuantity: roundQty(currentStock), productAggregateQuantity: roundQty(p.stockQuantity),
-    inventoryRevision: p.inventoryRevision, allocationRevision: record?.allocationRevision ?? null,
-    status,
-    lastReconciledAt: record?.reconciledAt ?? null, lastReconciledQuantity: record?.aggregateQuantity ?? null,
-    lastRecordedUnallocated: record?.unallocatedQuantity ?? null,
-    currentUnallocatedQuantity: status === 'current' ? record!.unallocatedQuantity : null,
-    varianceFromLastCount: record ? roundQty(currentStock - recordedSum / 100) : null,
-    locations: knownLocations.map(w => {
-      const count = recordedLocations.find(l => l.warehouseId === w.id)?.quantity ?? (priorIds.has(w.id) ? 0 : null)
-      return { warehouseId: w.id, name: w.name, active: w.isActive, lastRecordedQuantity: count,
-        currentQuantity: status === 'current' && w.isActive ? count : null }
-    }),
-  }
 }
 
 function handleError(error: unknown) {
