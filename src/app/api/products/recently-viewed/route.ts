@@ -1,3 +1,4 @@
+import {dhakaViewWindow} from '@/lib/dhaka-view-window'
 import {privateHistoryPosition,historyPosition} from '@/lib/private-search-history'
 import { catalogCardTerms } from '@/lib/search-listing-terms'
 import { NextRequest, NextResponse } from 'next/server'
@@ -101,19 +102,23 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
     const limit = Number(searchParams.get('limit') ?? 20)
-    if(!Number.isSafeInteger(limit)||limit<1||limit>50||[...searchParams.keys()].some(k=>!['limit','cursor','itemId','after'].includes(k)||searchParams.getAll(k).length!==1))return NextResponse.json({code:'INVALID_HISTORY_QUERY'},{status:400})
+    if(!Number.isSafeInteger(limit)||limit<1||limit>50||[...searchParams.keys()].some(k=>!['limit','cursor','itemId','after','period','anchorDay'].includes(k)||searchParams.getAll(k).length!==1))return NextResponse.json({code:'INVALID_HISTORY_QUERY'},{status:400})
     const cursor = searchParams.get('cursor')
 
     const item=searchParams.get('itemId'),after=searchParams.get('after'),owner=auth.user.id
     if((cursor!==null&&(!cursor||cursor.length>190))||(after!==null&&cursor)||(item!==null&&(!item||item.length>190||after||cursor)))return NextResponse.json({code:'INVALID_HISTORY_QUERY'},{status:400})
-    let pos;try{pos=privateHistoryPosition(after,owner,'viewed')}catch{return NextResponse.json({code:'INVALID_HISTORY_POSITION'},{status:400})}
-    const base={buyerId:owner,product:{isActive:true,isApproved:true}}
+    let window;try{window=dhakaViewWindow(searchParams.get('period')??'all',searchParams.get('anchorDay'))}catch{return NextResponse.json({code:'INVALID_DHAKA_WINDOW'},{status:400})}
+    if(window.period!=='all'&&(item||cursor))return NextResponse.json({code:'EXACT_VIEW_WINDOW_REQUIRED'},{status:400})
+    const scope=window.period==='all'?'viewed':'viewed:'+window.period+':'+window.anchorDay
+    let pos;try{pos=privateHistoryPosition(after,owner,scope)}catch{return NextResponse.json({code:'INVALID_HISTORY_POSITION'},{status:400})}
+    const base={buyerId:owner,product:{isActive:true,isApproved:true},...(window.fromInclusive&&window.toExclusive?{viewedAt:{gte:window.fromInclusive,lt:window.toExclusive}}:{})}
     const [totalMatching,rows] = await db.$transaction([db.browsingHistory.count({where:base}),db.browsingHistory.findMany({
-      where: { buyerId: owner,product:{isActive:true,isApproved:true},...(item?{id:item}:{}),...(pos?{OR:[{viewedAt:{lt:pos.date}},{viewedAt:pos.date,id:{lt:pos.id}}]}:{}) },
+      where: { ...base,...(item?{id:item}:{}),...(pos?{OR:[{viewedAt:{lt:pos.date}},{viewedAt:pos.date,id:{lt:pos.id}}]}:{}) },
       include: {
         product: {
           select: {
             id: true,
+            wishlists:{where:{buyerId:owner},select:{id:true},take:1},
             name: true,
             slug: true,
             basePrice: true,
@@ -145,12 +150,12 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: rows.map(shapeRow),
+      data: rows.map(r=>({...shapeRow(r),savedMembershipId:r.product.wishlists[0]?.id??null})),
       meta: {
-        count: rows.length,totalMatching,
+        count: rows.length,totalMatching,window,
         hasMore,
         nextCursor: hasMore ? rows[rows.length - 1].id : null,
-        next:hasMore?historyPosition(owner,'viewed',rows[rows.length-1],rows[rows.length-1].viewedAt):null,ownerId:owner,scope:'private_account_views',retentionLimit:HISTORY_CAP,
+        next:hasMore?historyPosition(owner,scope,rows[rows.length-1],rows[rows.length-1].viewedAt):null,ownerId:owner,scope:'private_account_views',retentionLimit:HISTORY_CAP,
       },
     },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
