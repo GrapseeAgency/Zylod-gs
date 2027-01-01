@@ -49,7 +49,7 @@ fun PaymentPendingScreen(
     query: String,
 ) {
     // From a specific confirmation, the register must not substitute another order.
-    if(query.isNotBlank()){
+    if(query.isNotBlank() && query.removePrefix("?").split("&").none { it.startsWith("register=") || it.startsWith("attemptId=") }){
         com.zylod.wholesale.ui.checkout.CheckoutSuccessScreen("payment-pending",onBack,openPage,query)
         return
     }

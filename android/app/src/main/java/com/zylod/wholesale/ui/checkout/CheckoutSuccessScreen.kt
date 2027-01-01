@@ -104,6 +104,10 @@ private enum class ConfirmPanel{Order,Payment,Receipt,Delivery}
                StatementNotice(t("বর্তমান অবস্থা দেখতে আবার পড়ুন। এতে নতুন পেমেন্ট, অর্ডার বা ডেলিভারি তৈরি হয় না।","Refresh the current status without creating a payment, order, or delivery."))
                if(pageId!="payment-pending"&&evidence?.kind in setOf(ConfirmationMoney.MANUAL_PENDING,ConfirmationMoney.COD_UNPAID,ConfirmationMoney.UNPAID))
                     StatementButton(t("এই অর্ডারের পেমেন্ট অবস্থা দেখুন","Open this order’s payment status")){open("payment-pending")}
+               StatementButton(t("এই অর্ডারের অপেক্ষমাণ পেমেন্ট রেকর্ড","Pending attempts on this order")){
+                   openPage("payment-pending","orderId="+Uri.encode(order.id)+"&register=attempts")
+               }
+               StatementButton(t("এই অর্ডারের ব্যর্থ পেমেন্ট রেকর্ড","Failed attempts on this order")){open("payment-failed")}
                StatementButton(t("আবার দেখুন","Read again")){vm.load(id)}
              }
              ConfirmPanel.Delivery->{
