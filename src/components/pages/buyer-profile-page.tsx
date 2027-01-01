@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
-import { useCurrencyStore } from '@/store/currency-store'
+import {useTradeCreditDisclosure} from '@/hooks/use-trade-credit-disclosure'
 import { AccountGate } from '@/components/shared/account-gate'
 import { AccountVerificationCard } from './account-verification-card'
 import {
@@ -48,12 +48,7 @@ interface SavedSupplier {
   verificationStatus?: string
 }
 
-interface TradeCredit {
-  limit: number
-  used: number
-  available: number
-  tier: string
-}
+
 
 // ─── STAT MINI CARD ───────────────────────────────────────────────────────────
 function StatMiniCard({
@@ -132,7 +127,7 @@ export function BuyerProfilePage() {
   const { t }=useWebLocale()
   const { navigate } = useNavigationStore()
   const { user, token, isAuthenticated } = useAuthStore()
-  const { formatPrice } = useCurrencyStore()
+  const credit=useTradeCreditDisclosure('limit')
 
   // Tab state
   const [activeTab, setActiveTab] = useState<
@@ -142,7 +137,7 @@ export function BuyerProfilePage() {
   // Profile Data
   const [profileData, setProfileData] = useState<any>(null)
   const [savedSuppliers, setSavedSuppliers] = useState<SavedSupplier[]>([])
-  const [tradeCredit, setTradeCredit] = useState<TradeCredit | null>(null)
+
   const [completion, setCompletion] = useState<{ overallCompletionPct: number; sections: { name: string; label: string; isComplete: boolean }[] } | null>(null)
   const [savedError,setSavedError]=useState('')
   const [avatarUrl, setAvatarUrl] = useState<string | null>(user?.avatarUrl || null)
@@ -218,34 +213,13 @@ export function BuyerProfilePage() {
     }catch(e){setSavedSuppliers([]);setSavedError(e instanceof Error?e.message:'Could not load followed suppliers.')}
   },[token,isAuthenticated,user?.id,user?.userType])
 
-  const fetchTradeCredit = useCallback(async () => {
-    if (!isAuthenticated || user?.userType!=='buyer') return
-    try {
-      const res = await fetch('/api/profile/credits', {
-        credentials:'include',
-        ...(token?{headers:{Authorization:`Bearer ${token}`}}:{}),
-      })
-      if (res.ok) {
-        const json = await res.json()
-        setTradeCredit(json.data || null)
-      }
-    } catch {
-      // Graceful
-    }
-  }, [token,isAuthenticated,user?.id,user?.userType])
-
   useEffect(() => {
     fetchProfile()
     fetchSavedSuppliers()
-    fetchTradeCredit()
     fetchCompletion()
-  }, [fetchProfile, fetchSavedSuppliers, fetchTradeCredit, fetchCompletion])
+  }, [fetchProfile, fetchSavedSuppliers, fetchCompletion])
 
   const buyerName = profileData?.buyerProfile?.businessName || profileData?.buyerProfile?.fullName || user?.fullName || 'Wholesale Buyer'
-  const creditUsed = tradeCredit?.used ?? 0
-  const creditLimit = tradeCredit?.limit ?? 0
-  const creditAvailable = tradeCredit?.available ?? 0
-  const creditPct = creditLimit > 0 ? Math.min(100, (creditUsed / creditLimit) * 100) : 0
   const totalOrdersCount = profileData?.stats?.totalOrders ?? null
   const emailVerified=profileData?.isEmailVerified??user?.isEmailVerified??false
   const phoneVerified=profileData?.isPhoneVerified??user?.isPhoneVerified??false
@@ -454,7 +428,7 @@ export function BuyerProfilePage() {
                     />
                     <StatMiniCard
                       icon={CreditCard}
-                      value={creditLimit>0?formatPrice(creditAvailable):t('Unavailable')}
+                      value={credit.state==='unavailable'?t('Unavailable'):credit.state==='checking'?'…':'—'}
                       label={t("Trade Credit")}
                       color="emerald"
                     />
