@@ -26,7 +26,7 @@ private fun actionName(a:String,l:ZylodLanguage)=when(a){
 }
 @Composable internal fun PrivateCollectionsScreen(page:String,onBack:(()->Unit)?,open:(String,String)->Unit,query:String){
  val ctx=LocalContext.current.applicationContext;val l=LocalZylodLanguage.current;val t=l::choose
- val uri=remember(query){Uri.parse("https://collection.invalid/?"+query.removePrefix("?"))};val names=uri.queryParameterNames
+ val uri=remember(query){query.removePrefix("?").let{raw->Uri.parse("https://collection.invalid/"+if(raw.isEmpty())""else"?"+raw)}};val names=uri.queryParameterNames
  val a=uri.getQueryParameter("collectionId");val b=uri.getQueryParameter("id");val one=uri.getQueryParameter("memberId")
  val valid=names.all{it in setOf("id","collectionId","memberId")&&uri.getQueryParameters(it).size==1}&&(a==null||b==null||a==b)
  val id=a?:b;val vm:PrivateCollectionsViewModel=viewModel(key="private-folders-"+page){PrivateCollectionsViewModel(ctx)};val s by vm.state.collectAsStateWithLifecycle()

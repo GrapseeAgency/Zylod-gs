@@ -26,4 +26,8 @@ class PrivateHistoryContractTest {
     assertTrue(p.valid());assertFalse(p.copy(currency="USD").valid());assertFalse(p.copy(stockQuantity=1.0).valid())
     assertTrue(p.copy(currency="USD",purchaseTerms=ViewTerms(false,null,null)).valid()); assertFalse(ViewTerms(false,74.55,null).valid())
  }
+ @Test fun dhakaWeekStartsSundayAndMidnightIsExclusive(){
+    val w=ViewCalendar("this_week","Asia/Dhaka","sunday","2026-06-15","2026-06-13T18:00:00.000Z","2026-06-15T18:00:00.000Z")
+    assertTrue(w.valid("this_week","2026-06-15"));assertFalse(w.valid("today",null));assertFalse(w.copy(anchorDay="2026-02-31").valid("this_week",null));assertFalse(w.copy(toExclusive="2026-06-15T17:59:59.999Z").valid("this_week",null))
+ }
 }

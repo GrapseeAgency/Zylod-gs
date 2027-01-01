@@ -43,7 +43,7 @@ private fun historyQuote(p:ViewedProduct,l:ZylodLanguage):String{
 }
 @Composable internal fun AccountHistoryScreen(kind:String,onBack:(()->Unit)?,open:(String,String)->Unit,query:String=""){
  val ctx=LocalContext.current.applicationContext;val l=LocalZylodLanguage.current;val t=l::choose;val labels=remember(l){StatementLabels(l==ZylodLanguage.Bengali)}
- val uri=remember(query){Uri.parse("https://history.invalid/?"+query.removePrefix("?"))}
+ val uri=remember(query){query.removePrefix("?").let{raw->Uri.parse("https://history.invalid/"+if(raw.isEmpty())""else"?"+raw)}}
  val invalid=uri.queryParameterNames.any{it !in setOf("itemId","type","review")||uri.getQueryParameters(it).size!=1}||uri.getQueryParameter("review")?.let{it!="all"}==true
  val first=uri.getQueryParameter("itemId");val type=uri.getQueryParameter("type");val wanted=if(invalid)"invalid"else kind
  val vm:PrivateHistoryViewModel=viewModel(key="private-history-"+kind){PrivateHistoryViewModel(ctx)};val s by vm.state.collectAsStateWithLifecycle()

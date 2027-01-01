@@ -45,10 +45,14 @@ internal val viewPeriods=setOf("all","today","yesterday","this_week")
  fun valid(want:String,anchor:String?):Boolean=runCatching{
     if(period!=want||period !in viewPeriods||timezone!="Asia/Dhaka"||weekStartsOn!="sunday")return false
     if(period=="all")return anchor==null&&anchorDay==null&&fromInclusive==null&&toExclusive==null
-    val day=java.time.LocalDate.parse(anchorDay);if(anchor!=null&&anchor!=anchorDay)return false
-    val from=when(period){"yesterday"->day.minusDays(1);"this_week"->day.minusDays((day.dayOfWeek.value%7).toLong());else->day}
-    val to=if(period=="yesterday")day else day.plusDays(1);val zone=java.time.ZoneOffset.ofHours(6)
-    from.atStartOfDay().toInstant(zone)==java.time.Instant.parse(fromInclusive)&&to.atStartOfDay().toInstant(zone)==java.time.Instant.parse(toExclusive)
+    val label=anchorDay?:return false;if(!Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(label)||anchor!=null&&anchor!=label)return false
+    val utc=java.util.TimeZone.getTimeZone("UTC");val date=java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).apply{timeZone=utc;isLenient=false}
+    val day=date.parse(label)?:return false;if(date.format(day)!=label)return false
+    val weekday=java.util.Calendar.getInstance(utc,java.util.Locale.US).apply{time=day}.get(java.util.Calendar.DAY_OF_WEEK)-java.util.Calendar.SUNDAY
+    val start=day.time-6*3_600_000L;val dur=86_400_000L;val from=start-when(period){"yesterday"->dur;"this_week"->weekday*dur;else->0L}
+    val to=start+if(period=="yesterday")0 else dur
+    val iso=java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US).apply{timeZone=utc}
+    iso.format(java.util.Date(from))==fromInclusive&&iso.format(java.util.Date(to))==toExclusive
  }.getOrDefault(false)
 }
 @Serializable internal data class ViewedRecord(val id:String,val viewedAt:String,val product:ViewedProduct,val savedMembershipId:String?=null){
