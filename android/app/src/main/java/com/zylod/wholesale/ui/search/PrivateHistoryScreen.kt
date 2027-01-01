@@ -75,6 +75,12 @@ private fun historyQuote(p:ViewedProduct,l:ZylodLanguage):String{
  key(kind,stage,s.selected){AuthReferenceFrame(title,::back,action,perform,pageFooter=if(kind=="viewed"&&owner!=null&&stage=="list"&&s.problem==null)({ShelfDestinationTabs(open)})else null,enabled=(prev==null||prev.canClear)&&(s.guestReview==null||s.guestReview.orEmpty().isNotEmpty())&&(record==null||prev!=null||frozen!=null||searchRoute!=null),busy=s.busy){
     when{
        frozen!=null->{Text(if(receipt!=null)t("মুছে ফেলার মূল রসিদ","Original removal receipt")else t("আগের অনুরোধ যাচাই","Previous removal"),Modifier.testTag(if(receipt!=null)"history-original"else if(s.absent)"history-original-absent"else "history-original-unresolved"),style=MaterialTheme.typography.titleLarge)
+          if(receipt==null&&s.wireOutcome!=null)Text(when(s.wireOutcome){
+               "post409"->t("পর্যালোচনার পর ইতিহাস বদলেছে।","History changed after review.")
+               "post401","post403"->t("এই হিসাবে অনুমতি নিশ্চিত করা যায়নি।","Account permission could not be confirmed.")
+               "post429"->t("অনুরোধের সীমা প্রযোজ্য।","Request limit reached.")
+               else->t("মুছে ফেলার নিশ্চয়তা মেলেনি।","Removal was not acknowledged.")
+          },Modifier.testTag("history-wire-"+s.wireOutcome))
           if(receipt!=null){ProfileFact(t("তখন মোছা রেকর্ড","Records removed then"),l.digits(receipt.removedCount.toString()));ProfileFact(t("পরিসর","Scope"),if(receipt.scope=="one")t("একটি রেকর্ড","One record")else t("নিজের সম্পূর্ণ খাতা","Your entire register"))
              Text(t("এই রসিদে অনুসন্ধানের শব্দ নেই। পরে যোগ হওয়া রেকর্ড মোছা হয় না। অন্য অ্যাকাউন্ট বা প্রকাশ্য তথ্য বদলায়নি।","The receipt contains no search phrase. It does not remove later records or change public data or other accounts."))}
           else Text(if(s.absent)t("এই চাবিতে মূল রসিদ নেই। বর্তমান তথ্য আবার দেখে সিদ্ধান্ত নিন।","No original receipt was found. Review the current selection again.")else t("শুধু রসিদ পড়া হবে, কোনো তথ্য মোছা হবে না।","Only the original receipt will be read. Nothing will be deleted."))}

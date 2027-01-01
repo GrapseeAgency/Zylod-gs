@@ -47,6 +47,10 @@ if __name__=="__main__":
   # Scope failure evidence to seeded state. Never emit tokens, URIs, raw UI text or search phrases.
   try:
    tags=sorted({h.rid(n) for n in h.tree() if n.get("package")==h.PKG and h.rid(n).startswith(("history-","saved-","auth-","zylod-home"))})
+   with sqlite3.connect("file:"+str(pathlib.Path("db/native-private-history.db").resolve(strict=True))+"?mode=ro",uri=True) as db:
+    stats=[db.execute("select count(*) from "+t).fetchone()[0] for t in ("searchHistory","browsingHistory")]
+    stamps=db.execute("select count(*) from auditLogs where action='private_history_selection_cleared'").fetchone()[0]
+   print("Completed selected history states, known confirmation status, row and original counts:",[i["page"] for i in cases],[t for t in tags if t.startswith(("history-original","history-wire-"))],stats,stamps,flush=True)
    (out/(d.V+"-failure.json")).write_text(json.dumps({"sha":os.environ["GITHUB_SHA"],"completed":[i["page"] for i in cases],"visibleAppIds":tags}))
   except Exception:pass
   raise

@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths:
+      - 'android/app/src/test/java/com/zylod/wholesale/data/api/ReviewedEditConnectionTest.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/data/api/ReviewedOwnerWire.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/wishlist/PartnerSheet*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/*Share*Screen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/nav/ZylodRoot.kt'

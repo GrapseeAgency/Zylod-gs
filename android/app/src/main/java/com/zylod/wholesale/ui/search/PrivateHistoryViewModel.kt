@@ -15,7 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 @Serializable private data class GuestRecents(val items:List<String> = emptyList())
-internal data class PrivateHistoryState(val kind:String="search",val owner:String?=null,val guest:Boolean=false,val busy:Boolean=true,val problem:String?=null,
+internal data class PrivateHistoryState(val kind:String="search",val wireOutcome:String?=null,val owner:String?=null,val guest:Boolean=false,val busy:Boolean=true,val problem:String?=null,
  val queries:List<RecordedQuery> = emptyList(),val views:List<ViewedRecord> = emptyList(),val type:String?=null,val next:String?=null,val total:Int?=null,val retention:Int?=null,
  val period:String="all",val anchor:String?=null,val selected:String?=null,val search:RecordedQuery?=null,val view:ViewedRecord?=null,val preview:ClearReview?=null,val frozen:FrozenClear?=null,val receipt:HistoryClearOriginal?=null,val absent:Boolean=false,val last:Boolean=false,
  val local:List<String> = emptyList(),val guestItem:String?=null,val guestReview:List<String>?=null,val guestCleared:Int?=null)
@@ -36,7 +36,7 @@ internal class PrivateHistoryViewModel(private val ctx:Context):ViewModel(){
     val t=SessionManager.token();if(t==null){val local=if(kind=="search")runCatching{guestItems()}.getOrDefault(emptyList())else emptyList()
         m.value=PrivateHistoryState(kind=kind,guest=true,busy=false,local=local,guestReview=if(clearAll&&kind=="search")local else null,problem=if(id!=null||kind=="viewed")"login"else null);return}
     token=t;job=viewModelScope.launch{try{val b=ServerConfig.resolve(ctx).trimEnd('/');if(i!=g||SessionManager.token()!=t)return@launch;host=b
-        val w=reviewedOwnerWire(b,t){active(i)};val p=w.create(CurrentProfileApi::class.java).profile();if(!active(i))return@launch
+        val w=isolatedEditWire(b,t){active(i)};val p=w.create(CurrentProfileApi::class.java).profile();if(!active(i))return@launch
         val owner=p.body()?.takeIf{p.isSuccessful&&it.success&&it.data.valid()}?.data?.id?:run{m.value=m.value.copy(busy=false,problem=cause(p.code()));return@launch}
         val a=w.create(PrivateHistoryApi::class.java);api=a;pref="private_history_original_"+contactDigest(b,owner+"|"+kind);m.value=m.value.copy(owner=owner)
         val f=stored(pref);m.value=m.value.copy(frozen=f,last=stored(pref+"_last")!=null)
@@ -107,8 +107,8 @@ internal class PrivateHistoryViewModel(private val ctx:Context):ViewModel(){
     val i=g;m.value=s.copy(busy=true,preview=null,frozen=f,problem=null)
     job=viewModelScope.launch{try{val r=a.clear(f.key,f.input);if(!active(i))return@launch
         val ack=r.body()?.takeIf{r.isSuccessful&&it.success&&f.matches(it.data)}?.data
-        if(ack==null)readOriginal(a,i,f)else m.value=m.value.copy(busy=false,receipt=ack)
-    }catch(e:CancellationException){throw e}catch(_:Exception){if(active(i))readOriginal(a,i,f)}}
+        if(ack==null){val status=r.code();m.value=m.value.copy(wireOutcome=if(status in 100..599)"post"+status else "post_unknown");readOriginal(a,i,f)}else m.value=m.value.copy(busy=false,receipt=ack)
+    }catch(e:CancellationException){throw e}catch(_:Exception){if(active(i)){m.value=m.value.copy(wireOutcome="post_transport");readOriginal(a,i,f)}}}
  }
  fun finish(){val s=m.value;val f=s.frozen?:return;if(!live()||s.busy||s.receipt==null&&!s.absent)return
     val ok=runCatching{val p=stored(pref);require(p==null||p==f);val ed=ZylodApp.instance.securePrefs.edit().remove(pref)
