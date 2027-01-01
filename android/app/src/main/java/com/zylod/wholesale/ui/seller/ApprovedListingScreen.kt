@@ -59,7 +59,7 @@ internal fun <T> List<T>.up(i:Int)=toMutableList().apply{if(i in 1 until size)ad
 }
 @Composable internal fun ApprovedListingScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
  val ctx=LocalContext.current.applicationContext;val l=LocalZylodLanguage.current;val t=l::choose
- val uri=remember(query){Uri.parse("https://author.invalid/?"+query.removePrefix("?"))}
+ val uri=remember(query){Uri.parse(sellerRouteUri(query))}
  val entry=if(uri.queryParameterNames.all{it=="view"&&uri.getQueryParameters(it).size==1})uri.getQueryParameter("view")?:"landing" else "invalid"
  val vm:ApprovedListingViewModel=viewModel(key="approved-listing-author"){ApprovedListingViewModel(ctx)};val s by vm.state.collectAsStateWithLifecycle()
  val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){vm.picked(it)}

@@ -41,7 +41,7 @@ internal fun phaseName(v:String,l:ZylodLanguage)=when(v){
 }
 @Composable internal fun SellerListingsScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
  val ctx=LocalContext.current.applicationContext;val l=LocalZylodLanguage.current;val t=l::choose
- val u=remember(query){Uri.parse("https://list.invalid/?"+query.removePrefix("?"))}
+ val u=remember(query){Uri.parse(sellerRouteUri(query))}
  val ids=listOfNotNull(u.getQueryParameter("id"),u.getQueryParameter("productId")).distinct()
  val valid=u.queryParameterNames.all{it in setOf("id","productId","state","q")&&u.getQueryParameters(it).size==1}&&ids.size<=1;val id=if(valid)ids.firstOrNull()else ""
  val filter=u.getQueryParameter("state")?:"all";val term=u.getQueryParameter("q").orEmpty()

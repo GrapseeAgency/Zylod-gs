@@ -21,7 +21,7 @@ import com.zylod.wholesale.ui.theme.*
 
 @Composable internal fun ReviewedListingEditScreen(onBack:(()->Unit)?,openPage:(String,String)->Unit,query:String){
  val ctx=LocalContext.current.applicationContext;val l=LocalZylodLanguage.current;val t=l::choose
- val u=remember(query){Uri.parse("https://editor.invalid/?"+query.removePrefix("?"))};val ids=listOfNotNull(u.getQueryParameter("id"),u.getQueryParameter("productId")).distinct()
+ val u=remember(query){Uri.parse(sellerRouteUri(query))};val ids=listOfNotNull(u.getQueryParameter("id"),u.getQueryParameter("productId")).distinct()
  val ok=u.queryParameterNames.all{it in setOf("id","productId","view")&&u.getQueryParameters(it).size==1}&&ids.size<=1
  val id=if(ok)ids.firstOrNull()else "";val initial=u.getQueryParameter("view")?:"main"
  val vm:ReviewedListingEditViewModel=viewModel(key="exact-supplier-product-editor"){ReviewedListingEditViewModel(ctx)};val s by vm.state.collectAsStateWithLifecycle()
