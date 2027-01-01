@@ -9,6 +9,8 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/WalletApi.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/PaymentRegisterReads.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/PaymentHistory*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/finance/PaymentWindowProgress.kt'
+      - 'android/app/src/test/java/com/zylod/wholesale/ui/finance/PaymentWindowProgressTest.kt'
       - 'android/app/src/test/java/com/zylod/wholesale/ui/finance/OrderPaymentRegisterTest.kt'
       - 'src/lib/buyer-payment-register.ts'
       - 'src/app/api/payments/history/**'

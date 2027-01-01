@@ -52,15 +52,13 @@ internal fun StatementLabels.attemptStatus(s:String?)=when(s){
     val scroll=rememberLazyListState()
     var chooseHint by remember{mutableStateOf(false)}
     var window by rememberSaveable {mutableIntStateOf(0)}
-    var awaiting by remember {mutableStateOf<Int?>(null)}
+    var awaiting by remember {mutableStateOf<PaymentWindowRequest?>(null)}
     val start=(window*20).coerceAtMost(((rows.size-1).coerceAtLeast(0)/20)*20)
     val pageRows=rows.drop(start).take(20)
-    LaunchedEffect(awaiting,rows.size,list.reading,list.code){
-        val wanted=awaiting?:return@LaunchedEffect
-        if(!list.reading){
-            if(wanted*20<rows.size && list.code==null)window=wanted
-            awaiting=null
-        }
+    LaunchedEffect(awaiting,rows.size,list.reading,list.code,list.next){
+        val change=awaiting?.result(rows.size,list.reading,list.code,list.next?.id)?:return@LaunchedEffect
+        if(change>=0)window=change
+        awaiting=null
     }
     LaunchedEffect(start,list.filters){scroll.scrollToItem(0)}
     fun apply(f:PaymentReadFilters){window=0;awaiting=null;chosen=null;vm.clearSelection();vm.filter(f);panel="list"}
@@ -78,7 +76,7 @@ internal fun StatementLabels.attemptStatus(s:String?)=when(s){
                             TextButton(enabled=start>0 && !list.reading,onClick={awaiting=null;window=start/20-1}){Text(l.t("আগের","Previous"))}
                             Text(range,style=MaterialTheme.typography.labelMedium)
                             TextButton(enabled=!list.reading && (start+20<rows.size||list.next!=null),onClick={
-                                if(start+20<rows.size)window=start/20+1 else {awaiting=start/20+1;vm.more()}
+                                if(start+20<rows.size)window=start/20+1 else list.next?.let{position->awaiting=PaymentWindowRequest(start/20+1,position.id);vm.more()}
                             }){Text(l.t("পরের","Next"))}
                         }
                     }
