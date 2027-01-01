@@ -26,7 +26,7 @@ interface EarningsData {
   totalOrders: number;
   commissionRate: string;
   currency: string;
-  recentSales: { total: number; date: string;shipmentId:string;orderNumber:string;status:string;paymentStatus:string }[];
+  recentSales: { total: number|null; date: string;shipmentId:string;orderNumber:string;status:string;paymentStatus:string }[];
 }
 
 interface CommissionRow {
@@ -49,8 +49,8 @@ interface CommissionsData {
   items: CommissionRow[];
 }
 
-const bdt = (n: number) =>
-  `৳${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const bdt = (n: number|null) =>
+  n===null ? 'Not established / নিশ্চিত নয়' : `৳${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric',timeZone:'UTC' });
