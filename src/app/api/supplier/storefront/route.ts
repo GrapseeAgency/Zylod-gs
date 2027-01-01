@@ -1,6 +1,6 @@
 import { storeRatingSummary } from '@/lib/store-rating-summary'
 import {featuredIds} from '@/lib/store-featured-ids'
-import {sectionObject} from '@/lib/storefront-sections'
+import {sectionObject,storyKeys,readStoreStory} from '@/lib/storefront-sections'
 import {saveStorefront,storefrontWriteFailure} from '@/lib/save-storefront-sections'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
@@ -14,55 +14,13 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const supplierId = searchParams.get('supplierId')
 
-    let targetSupplierId: string | null = supplierId
-    let viewerBuyerId: string | null = null
-
-    if (!targetSupplierId) {
-      const auth = await authenticateRequest(request)
-      if (auth.authenticated && auth.user) {
-        // With a session and no explicit supplierId → the caller's OWN storefront.
-        const profile = await db.supplierProfiles.findFirst({
-          where: { userId: auth.user.id },
-          select: { id: true },
-        })
-        targetSupplierId = profile ? profile.id : null
-      }
-    }
-
-    // Task 105: optional session identity — a signed-in buyer learns which
-    // review row is theirs (the only caller who can, and only via their own
-    // id). Guests get `mine: false` everywhere; nothing about other buyers
-    // ever leaves.
-    if (!viewerBuyerId) {
-      try {
-        const auth = await authenticateRequest(request)
-        if (auth.authenticated && auth.user?.userType === 'buyer') {
-          viewerBuyerId = auth.user.id
-        }
-      } catch {
-        // public route — an unreadable session is just a guest
-      }
-    }
-
-    // HONEST 404 — no session (or session without a supplier profile) and no
-    // explicit supplierId means there is nothing to show. The old
-    // "first supplier in the DB" fallback is gone: guests must never be
-    // served an arbitrary supplier's store as if it were theirs.
-    if (!targetSupplierId) {
-      return NextResponse.json(
-        { error: supplierId ? 'Supplier not found' : 'No storefront specified — pass ?supplierId= to view a store' },
-        { status: 404 }
-      )
-    }
-
+    const isPublic=searchParams.has('supplierId')
+    if([...searchParams.keys()].some(k=>k!=='supplierId'||searchParams.getAll(k).length!==1)||isPublic&&(!supplierId||supplierId.trim()!==supplierId||supplierId.length>190))
+      return NextResponse.json({code:'EXACT_SUPPLIER_PROFILE_REQUIRED'},{status:400})
+    const auth=await authenticateRequest(request).catch(()=>null),viewerBuyerId=auth?.authenticated&&auth.user?.userType==='buyer'?auth.user.id:null
+    if(!isPublic&&(!auth?.authenticated||!auth.user||auth.user.userType!=='supplier'))return NextResponse.json({code:'OWNER_SUPPLIER_SIGN_IN_REQUIRED'},{status:auth?.authenticated?403:401,headers:{'Cache-Control':'private, no-store'}})
     const supplier = await db.supplierProfiles.findFirst({
-      where: {
-        ...(supplierId?{user:{accountStatus:'active'}}:{}),
-        OR: [
-          { id: targetSupplierId },
-          { userId: targetSupplierId }
-        ]
-      },
+      where:isPublic?{id:supplierId!,user:{accountStatus:'active',userType:'supplier'}}:{userId:auth!.user!.id,user:{accountStatus:'active',userType:'supplier'}},
       include: {
         storeCustomization: true,
         products: {
@@ -117,8 +75,12 @@ export async function GET(request: NextRequest) {
     const byId=new Map(eligible.map(p=>[p.id,p])),featuredProducts=(savedIds??[]).flatMap(id=>byId.has(id)?[byId.get(id)!]:[])
     // A visitor only receives currently published collection IDs. Keep the owner's
     // full ordered selection so they can explicitly remove a withdrawn item.
-    const customization=supplier.storeCustomization&&supplierId&&sections&&Object.hasOwn(sections,'featuredProductIds')
-      ?{...supplier.storeCustomization,customSections:JSON.stringify({...sections,featuredProductIds:featuredProducts.map(p=>p.id)})}:supplier.storeCustomization
+    // Owner editors may round-trip other private settings. Anonymous and buyer
+    // reads expose only known, typed public story fields and eligible featured IDs.
+    const store=supplier.storeCustomization,story=readStoreStory(store?.customSections)
+    const publicSections:Record<string,unknown>={}
+    if(sections&&story){for(const field of storyKeys)if(Object.hasOwn(sections,field))publicSections[field]=story[field];if(Object.hasOwn(sections,'featuredProductIds'))publicSections.featuredProductIds=featuredProducts.map(p=>p.id)}
+    const customization=store&&isPublic?{bannerUrl:store.bannerUrl,logoUrl:store.logoUrl,theme:store.theme,layout:store.layout,font:store.font,showRatings:store.showRatings,showContactInfo:store.showContactInfo,showCategories:store.showCategories,customSections:sections?JSON.stringify(publicSections):null}:store
 
     /* PUBLIC PROJECTION — this endpoint serves guests. The old code returned
        the raw supplierProfiles row, leaking KYC data (NID, trade license,
@@ -126,8 +88,8 @@ export async function GET(request: NextRequest) {
        supplierReviews.buyer. Only public storefront fields may leave here. */
     const ratings = await storeRatingSummary(supplier.id)
     const publicData = {
-      id: supplier.id,
-      companyName: supplier.companyName,
+      id:supplier.id,scope:isPublic?'public_storefront':'owner_storefront',canonicalPath:'/?page=seller-storefront&supplierId='+encodeURIComponent(supplier.id),
+      publicContact:{accountContactPublished:false,privateInquiryAvailable:true,requiresBuyerAccount:true,canCurrentViewerInquire:!!viewerBuyerId},companyName: supplier.companyName,
       verificationStatus: supplier.verificationStatus,
       ...ratings,
       memberSince: supplier.createdAt,
@@ -153,7 +115,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: publicData
-    })
+    },{headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}})
   } catch (error) {
     console.error('Storefront GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

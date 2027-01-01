@@ -6,6 +6,7 @@ import {PublicCompanyStory} from '@/components/supplier/store-company-story'
 import {StoreInquiryAction} from '@/components/supplier/store-inquiry-action'
 
 import React, { useEffect, useState } from 'react';
+import {useAuthStore} from '@/store/auth-store'
 import { useNavigationStore } from '@/store/navigation-store';
 import { ArrowLeft, Edit, Package, Share2, Star, ImageOff, Store, AlertCircle, ShieldCheck, BadgePercent } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -56,11 +57,12 @@ function StoreInitials({ name, className }: { name: string; className: string })
 }
 
 export const SellerStorefrontPage = () => {
-  const viewedSupplierId=useNavigationStore(s=>s.pageParams.supplierId||s.pageParams.id||'')
+  const viewedSupplierId=useNavigationStore(s=>s.pageParams.supplierId||s.pageParams.id||''),owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null),token=useAuthStore(s=>s.token)
   const initialTab=useNavigationStore(s=>s.pageParams.tab==='featured'?'featured':'products')
-  return <StorefrontBody key={viewedSupplierId+':'+initialTab} viewedSupplierId={viewedSupplierId} initialTab={initialTab}/>
+  return <StoreView key={JSON.stringify([viewedSupplierId,owner,token,initialTab])} viewedSupplierId={viewedSupplierId} token={token} initialTab={initialTab}/>
 }
-function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;initialTab:string}){
+function StoreView({viewedSupplierId,token,initialTab}:{viewedSupplierId:string;token:string|null;initialTab:string}){
+  const [shareResult,setShareResult]=useState(''),controller=React.useRef<AbortController|null>(null)
   const {goBack,navigate}=useNavigationStore();
   const [data, setData] = useState<StorefrontData | null>(null);
   const [error, setError] = useState('');
@@ -70,13 +72,15 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
   // write — the header aggregates and the list re-render from the same
   // source of truth (the storefront API), never local guesses.
   const fetchStore = React.useCallback(async () => {
+    controller.current?.abort();const c=new AbortController;controller.current=c;setLoading(true);setError('');setData(null)
     try {
       const url = viewedSupplierId
         ? `/api/supplier/storefront?supplierId=${encodeURIComponent(viewedSupplierId)}`
         : '/api/supplier/storefront';
-      const res = await fetch(url, { credentials: 'include' });
+      const res = await fetch(url, {credentials:'include',cache:'no-store',signal:c.signal,headers:token?{Authorization:'Bearer '+token}:{}});
       const json = await res.json();
-      if (res.ok && json.success && json.data) {
+      if(c.signal.aborted)return
+      if (res.ok && json.success && json.data?.id && (!viewedSupplierId||json.data.id===viewedSupplierId)) {
         setError('');
         setData(json.data);
       } else {
@@ -84,15 +88,15 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
         setError(json.error || 'Store profile not available');
       }
     } catch (e) {
-      console.error(e);
+      if(c.signal.aborted)return;console.error(e);
       setError('Could not reach the store service');
     } finally {
-      setLoading(false);
+      if(!c.signal.aborted)setLoading(false);
     }
-  }, [viewedSupplierId]);
+  }, [viewedSupplierId,token]);
 
   useEffect(() => {
-    fetchStore();
+    void fetchStore();return()=>controller.current?.abort()
   }, [fetchStore]);
 
   const companyName = data?.companyName ?? '';
@@ -106,7 +110,8 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
   const campaignSupplierId = data?.id || viewedSupplierId;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950 dark:bg-gray-900 pb-20 md:pb-8">
+    <div data-rendered-store={data?.id??''} className="min-h-screen bg-gray-50 dark:bg-gray-950 dark:bg-gray-900 pb-20 md:pb-8">
+      {shareResult==='copied'&&<p role="status" className="px-4">{language==='bn'?'প্রকাশ্য দোকানের লিংক কপি হয়েছে।':'Public store link copied.'}</p>}
       {/* Banner Area — neutral gradient when no real banner is set */}
       <div className="relative h-48 bg-gradient-to-r from-gray-200 to-gray-300 dark:from-gray-800 dark:to-gray-700">
         {loading ? (
@@ -125,18 +130,19 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
           </button>
           <div className="flex gap-2">
             {/* Edit only makes sense on the signed-in supplier's OWN storefront */}
-            {!viewedSupplierId && (
+            {!viewedSupplierId && data?.id && (
               <button className="p-2 bg-black/50 text-white rounded-full backdrop-blur-sm" onClick={() => navigate('store-banner-editor')}>
                 <Edit className="w-5 h-5" />
               </button>
             )}
-            <button
+            <button data-share-public-store aria-label="Share public storefront" disabled={!data?.id}
               onClick={async () => {
+                if(!data?.id)return;const shareUrl=new URL('/',window.location.origin);shareUrl.search=new URLSearchParams({page:'seller-storefront',supplierId:data.id}).toString();setShareResult('')
                 try {
                   if (typeof navigator !== 'undefined' && navigator.share) {
-                    await navigator.share({ title: data?.companyName || 'Zylod storefront', url: window.location.href })
+                    await navigator.share({ title: data?.companyName || 'Zylod storefront', url: shareUrl.href })
                   } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
-                    await navigator.clipboard.writeText(window.location.href)
+                    await navigator.clipboard.writeText(shareUrl.href);setShareResult('copied')
                     toast.success('Storefront link copied to clipboard')
                   } else {
                     toast.info('Sharing not supported on this device')
@@ -146,7 +152,6 @@ function StorefrontBody({viewedSupplierId,initialTab}:{viewedSupplierId:string;i
                 }
               }}
               className="p-2 bg-black/50 text-white rounded-full backdrop-blur-sm"
-              aria-label="Share this storefront"
             >
               <Share2 className="w-5 h-5" />
             </button>

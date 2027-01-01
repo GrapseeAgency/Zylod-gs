@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
       `suppliers:list:${request.nextUrl.search}`,
       { ttlMs: 60_000, staleMs: 30 * 60_000 },
       async () => {
-        const where: Record<string, unknown> = {}
+        const where: Record<string, unknown> = {user:{accountStatus:'active',userType:'supplier'}}
         if (verificationStatus) where.verificationStatus = verificationStatus
         if (search) {
           where.companyName = { contains: search }
