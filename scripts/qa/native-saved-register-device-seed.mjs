@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import {realpathSync} from 'node:fs'
 import bcrypt from 'bcryptjs'
-assert(process.env.ZYLOD_QA_DISPOSABLE_DB==='1'&&process.env.DATABASE_URL==='file:../db/native-saved-register.db'&&realpathSync('db/native-saved-register.db').endsWith('/db/native-saved-register.db'))
+assert.equal(process.env.ZYLOD_QA_DISPOSABLE_DB,'1')
+const url=process.env.DATABASE_URL??'',device='file:../db/native-saved-register.db'
+if(url===device)assert(realpathSync('db/native-saved-register.db').endsWith('/db/native-saved-register.db'))
+else {const local=url.replace(/^file:/,'');assert(/^file:\/tmp\/zylod-native-shelf-[A-Za-z0-9_-]+\/fixture[.]db$/.test(url)&&local===realpathSync(local))}
 const {db}=await import('../../src/lib/db.ts')
 try{
  assert.equal(await db.users.count(),0);const email=process.env.QA_SHELF_EMAIL,pw=process.env.QA_SHELF_PASSWORD
@@ -9,7 +12,7 @@ try{
  await db.users.create({data:{id:'shelf-buyer',email,userType:'buyer',authProvider:'email',passwordHash:await bcrypt.hash(pw,10),isEmailVerified:true,accountStatus:'active'}})
  await db.buyerProfiles.create({data:{userId:'shelf-buyer',fullName:'Synthetic buyer'}})
  await db.users.create({data:{id:'shelf-seller',userType:'supplier',authProvider:'email',accountStatus:'active'}})
- const s=await db.supplierProfiles.create({data:{userId:'shelf-seller',companyName:'QA Woven Store'}})
+ const s=await db.supplierProfiles.create({data:{userId:'shelf-seller',companyName:'QA Woven Store',verificationStatus:'approved',...Object.fromEntries(['nidNumber','nidFrontImageUrl','nidBackImageUrl','tradeLicenseNumber','tradeLicenseImageUrl','tinNumber','bankAccountName','bankAccountNumber','bankName','branch'].map(k=>[k,'synthetic fixture only']))}})
  const cat=await db.categories.create({data:{id:'woven',name:'QA Woven fabric',slug:'qa-woven'}})
  await db.followedCategories.create({data:{id:'follow-woven',buyerId:'shelf-buyer',categoryId:cat.id}})
  await db.favoriteSuppliers.create({data:{id:'follow-shop',buyerId:'shelf-buyer',supplierId:s.id}})

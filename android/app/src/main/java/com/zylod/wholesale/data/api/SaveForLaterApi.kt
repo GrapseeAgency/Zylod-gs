@@ -45,17 +45,11 @@ import retrofit2.http.Path
  * drift degrades into the screen mappers; timestamps ISO verbatim; money raw
  * Double; MOQ/stock Double (apiQty renders).
  */
-interface SaveForLaterApi {
+interface SaveForLaterApi : SavedMoveWire {
 
     /** GET api/save-for-later — the signed-in buyer's saved-for-later rows. */
     @GET("api/save-for-later")
     suspend fun list(): Response<SaveForLaterEnvelope>
-
-    @retrofit2.http.POST("api/save-for-later/{itemId}/move-to-cart")
-    suspend fun reviewMove(@Path("itemId") itemId:String,@retrofit2.http.Body body:SavedMoveBody):Response<SavedMoveReviewEnvelope>
-
-    @retrofit2.http.POST("api/save-for-later/{itemId}/move-to-cart")
-    suspend fun confirmMove(@Path("itemId") itemId:String,@retrofit2.http.Body body:SavedMoveBody):Response<SavedMoveReceiptEnvelope>
 
     /** DELETE api/save-for-later/{itemId} — remove one row by ROW id. */
     @DELETE("api/save-for-later/{itemId}")
@@ -144,21 +138,3 @@ data class SaveForLaterSupplierDto(
     val isVerified: Boolean
         get() = verificationStatus == "APPROVED" || verificationStatus == "VERIFIED"
 }
-
-@Serializable data class SavedMoveBody(val action:String,val quantity:String?=null,val reviewKey:String?=null)
-@Serializable data class SavedMoveReviewEnvelope(val success:Boolean=false,val data:SavedMoveReview?=null)
-@Serializable data class SavedMoveReceiptEnvelope(val success:Boolean=false,val replayed:Boolean=false,val data:SavedMoveReceipt?=null)
-@Serializable data class SavedMoveReview(
-    val savedItemId:String?=null,val productId:String?=null,val productName:String?=null,val productSku:String?=null,
-    val variantId:String?=null,val variantName:String?=null,val variantValue:String?=null,val variantSku:String?=null,
-    val savedQuantity:Double?=null,val requestedQuantity:Double?=null,val unit:String?=null,val bundleSize:Double?=null,
-    val purchasingUnit:String?=null,val currency:String?=null,val moq:Double?=null,val maxOrderQty:Double?=null,
-    val availableStock:Double?=null,val previousCartQuantity:Double?=null,val cartQuantity:Double?=null,
-    val currentUnitPrice:Double?=null,val cartLineGoods:Double?=null,val ready:Boolean=false,val reason:String?=null,val reviewKey:String?=null,
-)
-@Serializable data class SavedMoveReceipt(
-    val savedItemId:String?=null,val productId:String?=null,val variantId:String?=null,val savedQuantity:Double?=null,
-    val addedQuantity:Double?=null,val previousCartQuantity:Double?=null,val cartQuantity:Double?=null,
-    val currentUnitPrice:Double?=null,val cartLineGoods:Double?=null,val cartId:String?=null,val cartItemId:String?=null,
-    val unit:String?=null,val bundleSize:Double?=null,val reviewKey:String?=null,
-)

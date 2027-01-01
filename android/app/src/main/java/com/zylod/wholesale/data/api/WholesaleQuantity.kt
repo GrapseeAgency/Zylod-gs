@@ -12,17 +12,6 @@ private const val MAX_CART_QUANTITY = 10_000.0
 fun exactQuantityText(value: Double): String =
     if (value.isFinite()) BigDecimal.valueOf(value).stripTrailingZeros().toPlainString() else ""
 
-fun normalizedQuantityInput(raw: String): String = buildString {
-    raw.trim().forEach { char ->
-        val digit = Character.digit(char, 10)
-        append(when {
-            digit >= 0 -> ('0'.code + digit).toChar()
-            char == '\u066B' -> '.'
-            else -> char
-        })
-    }
-}
-
 fun parseWholesaleQuantity(raw: String): Double? {
     val normalized = normalizedQuantityInput(raw)
     if (!Regex("(?:[0-9]+(?:\\.[0-9]{0,2})?|\\.[0-9]{1,2})").matches(normalized)) return null

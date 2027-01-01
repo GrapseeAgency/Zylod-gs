@@ -32,23 +32,6 @@ internal fun SaveForLaterRowDto.savedPurchase():SavedPurchaseProjection {
     )
 }
 
-internal fun moveDecimal(n:Double?):String?=exactDecimal(n)
-internal fun savedMoveQuantity(raw:String):String? {
-    val n=com.zylod.wholesale.data.api.normalizedQuantityInput(raw)
-    if(n.length>36 || !Regex("(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)").matches(n)) return null
-    return n.toBigDecimalOrNull()?.stripTrailingZeros()?.takeIf{it.signum()>0 && it.scale()<=2}?.toPlainString()
-}
-internal fun SavedMoveReview.authorizable():Boolean {
-    if(!ready || reviewKey.isNullOrBlank() || savedItemId.isNullOrBlank() || productId.isNullOrBlank() || purchasingUnit.isNullOrBlank() || currency!="BDT") return false
-    val added=moveDecimal(requestedQuantity)?.let(::savedMoveQuantity)?.toBigDecimalOrNull() ?: return false
-    val previous=moveDecimal(previousCartQuantity)?.toBigDecimalOrNull() ?: return false
-    val combined=moveDecimal(cartQuantity)?.toBigDecimalOrNull() ?: return false
-    return (previous+added).compareTo(combined)==0 && moveDecimal(currentUnitPrice)!=null && moveDecimal(cartLineGoods)!=null && moveDecimal(savedQuantity)!=null
-}
 internal fun SavedMoveReview.matches(row:SaveForLaterRowDto,typed:String?) =
     savedItemId==row.id && productId==row.productId && variantId==row.variantId && moveDecimal(savedQuantity)==moveDecimal(row.quantity) &&
         moveDecimal(requestedQuantity)==(typed ?: moveDecimal(row.quantity))
-internal fun SavedMoveReceipt.verifies(prior:SavedMoveReview) =
-    prior.authorizable() && !cartId.isNullOrBlank() && !cartItemId.isNullOrBlank() && savedItemId==prior.savedItemId && productId==prior.productId &&
-        variantId==prior.variantId && savedQuantity==prior.savedQuantity && addedQuantity==prior.requestedQuantity && previousCartQuantity==prior.previousCartQuantity &&
-        cartQuantity==prior.cartQuantity && currentUnitPrice==prior.currentUnitPrice && cartLineGoods==prior.cartLineGoods && unit==prior.unit && bundleSize==prior.bundleSize && reviewKey==prior.reviewKey

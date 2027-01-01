@@ -4,9 +4,10 @@ on:
     branches: [main]
     paths:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/wishlist/OwnerS*.kt'
-      - 'android/app/src/main/java/com/zylod/wholesale/ui/wishlist/SavedMoveReview*.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/wishlist/SavedMove*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/wishlist/Shelf*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/data/api/SaveForLaterApi.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/data/api/SavedMoveWire.kt'
       - 'src/app/api/buyer/saved-register/**'
       - 'scripts/qa/native-saved-register-*'
       - '.github/workflows/android-native-saved-register.yml'

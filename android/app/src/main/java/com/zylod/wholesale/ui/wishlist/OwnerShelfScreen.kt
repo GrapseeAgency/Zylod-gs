@@ -35,11 +35,12 @@ import com.zylod.wholesale.ui.theme.*
 import java.math.BigDecimal
 
 private fun decimals(n:Double?,l:ZylodLanguage)=n?.takeIf{it.isFinite()}?.let{l.digits(BigDecimal.valueOf(it).stripTrailingZeros().toPlainString())}?:l.choose("নথিভুক্ত নেই","Not recorded")
-internal fun nativeShelfUnit(p:ShelfProduct,l:ZylodLanguage):String{
- val raw=p.unit?:return l.choose("একক অনিশ্চিত","Unit unconfirmed")
- if(l!=ZylodLanguage.Bengali)return p.purchasingUnit?:raw
+internal fun nativeShelfUnit(p:ShelfProduct,l:ZylodLanguage)=shelfPurchaseLabel(p.unit,p.purchasingUnit,p.bundleSize,l)
+internal fun shelfPurchaseLabel(unit:String?,label:String?,bundle:Double?,l:ZylodLanguage):String{
+ val raw=unit?:return l.choose("একক অনিশ্চিত","Unit unconfirmed")
+ if(l!=ZylodLanguage.Bengali)return label?:raw
  val u=when(raw.lowercase()){ "pcs","piece","pieces"->"পিস";"kg"->"কেজি";"g","gram"->"গ্রাম";"l","liter","litre"->"লিটার";"set"->"সেট";"box"->"বাক্স";"dozen"->"ডজন";else->raw}
- return if((p.bundleSize?:0.0)>1)decimals(p.bundleSize,l)+" "+u+" / প্যাক"else u
+ return if((bundle?:0.0)>1)decimals(bundle,l)+" "+u+" / প্যাক"else u
 }
 private fun shelfName(k:String,l:ZylodLanguage)=when(k){"wishlist"->l.choose("পছন্দের তালিকা","Wishlist");"products"->l.choose("প্রিয় পণ্য","Favorite products");"suppliers"->l.choose("প্রিয় সরবরাহকারী","Favorite suppliers");"categories"->l.choose("প্রিয় ক্যাটাগরি","Favorite categories");else->l.choose("পরে কিনব","Saved for later")}
 private fun productTitle(p:ShelfProduct,l:ZylodLanguage)=p.name?:if(p.publication=="retired")l.choose("প্রত্যাহার করা পণ্য","Retired listing")else l.choose("প্রকাশিত নয়","Unpublished listing")
@@ -84,6 +85,7 @@ private fun savedEntry(q:String):String?{
     auth.registerOnSharedPreferenceChangeListener(listen);cfg.registerOnSharedPreferenceChangeListener(listen);vm.enter(kind,initial)
     onDispose{auth.unregisterOnSharedPreferenceChangeListener(listen);cfg.unregisterOnSharedPreferenceChangeListener(listen);vm.leave()}}
  LaunchedEffect(owner,kind){if(owner!=null&&kind=="later")move.resume()}
+ LaunchedEffect(ms.visible,ms.receipt?.reviewKey){if(!ms.visible && ms.receipt!=null && kind=="later"){panel="list";vm.refresh()}}
  LaunchedEffect(pending?.key,receipt?.removedAt){if(pending!=null)panel="original"}
  LaunchedEffect(d?.row?.id){if(d!=null && pending==null)panel="detail"}
  if(ms.visible && owner!=null&&kind=="later")SavedMoveReviewPanel(ms,move){open("cart","")}
@@ -145,6 +147,7 @@ private fun savedEntry(q:String):String?{
            if(first in setOf("products","categories","suppliers"))Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                listOf("products","suppliers","categories").forEach{v->FilterChip(selected=kind==v,onClick={kind=v},label={Text(shelfName(v,l))},modifier=Modifier.testTag("shelf-tab-"+v))}}
            s.total?.let{EvidenceFact(t("মোট সংরক্ষণ","Matching saved records"),l.digits(it.toString()))}
+           if(kind=="later" && (ms.hasOriginal||ms.pending!=null))AccountRow(t("কার্টে নেওয়ার মূল রসিদ","Original cart move receipt"),null,"ReceiptLong","saved-last-move"){move.openOriginal()}
            if(kind=="wishlist")AccountRow(t("পছন্দের পণ্য একসঙ্গে কার্টে","Review group cart"),null,"ShoppingCart","saved-open-bulk"){panel="bulk"}
            if(kind=="suppliers"){
                var search by remember(owner){mutableStateOf(s.query)};var sort by remember(owner){mutableStateOf(s.sort)}

@@ -29,6 +29,8 @@ def main():
   d.route("save-for-later");d.revealtext("১১১.৮৩");capture("123","saved-shelf-later");tap("saved-shelf-row-0");d.revealtext("OPT-INK");capture("123-01","saved-detail-later")
   tap("saved-move-review");d.revealid("saved-reviewed-total");capture("123-02","saved-reviewed-total");assert count("savedForLater")==1 and money()==[0]*4
   tap("saved-confirm-move");d.revealid("saved-move-receipt");capture("123-02-moved","saved-move-receipt")
+  h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("save-for-later");tap("saved-last-move")
+  d.revealtext("আগের মূল রসিদ। আবার যোগ হয়নি।");capture("123-02-original","saved-move-receipt")
   assert count("savedForLater")==0 and money()==[1,0,0,0] and c.execute("select productId,variantId,quantity from cartItems").fetchone()==("indigo","blue-option",1.5)
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,exactRemoval=1,explicitCartMoves=1,orders=0)))
 if __name__=="__main__":main()
