@@ -129,35 +129,6 @@ interface FinanceApi : CommercialStatementReads, PaymentRegisterReads {
     @GET("api/payment-methods/mobile-banking")
     suspend fun mobileBanking(): Response<ApiEnvelope<List<MobileBankingDto>>>
 
-    /* ─── trade credit (api/credits) ───────────────────────────────────── */
-
-    /**
-     * GET api/credits/limit — find-or-create the session buyer's ACTIVE
-     * creditLines row (credits/limit/route.ts GET): a buyer with no row yet
-     * gets one created server-side (৳250,000 limit), so a 200 ALWAYS carries
-     * a real facility — the native gauge never renders a fabricated zero.
-     * 401 'Authentication required' for guests.
-     */
-    @GET("api/credits/limit")
-    suspend fun creditLimit(): Response<ApiEnvelope<CreditLineDto>>
-
-    /**
-     * POST api/credits/limit — the underwriting request (rate limit 10/min).
-     * REQUIRED requestedLimit (the route parses it with parseFloat and
-     * answers 400 'Invalid credit limit amount' on <=0/NaN) and reason.
-     * Success 200 { success, message, data: CreditLimitRequestResultDto } —
-     * the message text surfaces verbatim, the referenceId rides inline.
-     */
-    @POST("api/credits/limit")
-    suspend fun requestCreditLimitIncrease(@Body body: CreditLimitRequestBody): Response<FinanceMutationEnvelope<CreditLimitRequestResultDto>>
-
-    /**
-     * GET api/credits/score — the computed commercial rating (score toward
-     * maxScore 850, tier, risk rating + the 4 factor rows). 401 for guests.
-     */
-    @GET("api/credits/score")
-    suspend fun creditScore(): Response<ApiEnvelope<CreditScoreDto>>
-
     /* ─── payments (api/payments) ──────────────────────────────────────── */
 
     /**
@@ -419,85 +390,6 @@ data class FinanceDeleteEnvelope(
 @Serializable
 data class FinanceSetDefaultBody(
     val isDefault: Boolean,
-)
-
-/* ─── trade credit (api/credits) ─────────────────────────────────────────── */
-
-/**
- * data of GET api/credits/limit (credits/limit/route.ts:32-44 projection
- * verbatim). Money fields are Prisma Float columns → Double. The route is
- * find-or-create, so a 200 always carries a live facility row.
- */
-@Immutable
-@Serializable
-data class CreditLineDto(
-    val id: String? = null,
-    val creditLimit: Double? = null,
-    val usedCredit: Double? = null,
-    val availableCredit: Double? = null,
-    val currency: String? = null,
-    val interestFreeGracePeriod: String? = null,
-    val nextSettlementDate: String? = null,
-    val status: String? = null,
-) {
-    /** Stable identity for the gauge's keyed content. */
-    val stableKey: String
-        get() = id?.takeIf(String::isNotBlank) ?: "credit-line-${hashCode()}"
-}
-
-/**
- * Outgoing POST api/credits/limit body — the route's exact field set
- * (credits/limit/route.ts:64). requestedLimit + reason have NO Kotlin
- * default (always serialized, ReturnSubmitBody convention); the server
- * parseFloat()es the limit and 400s on <=0/NaN. bankSolvencyDocUrl is the
- * route's optional third field — omitted (explicitNulls) when blank.
- */
-@Immutable
-@Serializable
-data class CreditLimitRequestBody(
-    val requestedLimit: Double,
-    val reason: String,
-    val bankSolvencyDocUrl: String? = null,
-)
-
-/**
- * data of the POST api/credits/limit success — status is always
- * 'under_review' and referenceId is the CRE-REQ-… token the screen shows
- * inline (no dialog, no fabricated confirmation).
- */
-@Immutable
-@Serializable
-data class CreditLimitRequestResultDto(
-    val requestedLimit: Double? = null,
-    val status: String? = null,
-    val referenceId: String? = null,
-)
-
-/** One credit-rating factor row (credits/score/route.ts factors[] shape). */
-@Immutable
-@Serializable
-data class CreditFactorDto(
-    val name: String? = null,
-    val impact: String? = null,
-    val description: String? = null,
-)
-
-/**
- * data of GET api/credits/score (credits/score/route.ts:26-42 verbatim):
- * score toward maxScore (850), the tier title, risk rating, the three
- * percentage/aggregate lines and the 4 factor rows.
- */
-@Immutable
-@Serializable
-data class CreditScoreDto(
-    val score: Int? = null,
-    val maxScore: Int = 850,
-    val tier: String? = null,
-    val riskRating: String? = null,
-    val repaymentTimeliness: String? = null,
-    val tradeHistoryLength: String? = null,
-    val creditUtilization: String? = null,
-    val factors: List<CreditFactorDto> = emptyList(),
 )
 
 /* ─── payments (api/payments) ────────────────────────────────────────────── */

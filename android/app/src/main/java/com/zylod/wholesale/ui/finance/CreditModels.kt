@@ -1,8 +1,6 @@
 package com.zylod.wholesale.ui.finance
 
 import com.zylod.wholesale.data.api.CommissionBookDto
-import com.zylod.wholesale.data.api.CreditLineDto
-import com.zylod.wholesale.data.api.CreditScoreDto
 import com.zylod.wholesale.data.api.FailedPaymentRowDto
 import com.zylod.wholesale.data.api.InvoiceRowDto
 import com.zylod.wholesale.data.api.LegalDocumentDto
@@ -29,10 +27,10 @@ object CreditCacheKeys {
     /** The ONE prefs file the whole native shell uses (FinanceCacheKeys.PREFS twin). */
     const val PREFS = "zylod_config"
 
-    /** Last successful GET api/credits/limit facility. */
+    /** Legacy unscoped facility. Migration deletion only. */
     const val CREDIT_LIMIT = "native_credit_limit_cache"
 
-    /** Last successful GET api/credits/score rating. */
+    /** Legacy unscoped rating. Migration deletion only. */
     const val CREDIT_SCORE = "native_credit_score_cache"
 
     /** Last successful GET api/payments/history list, tagged with its status filter. */
@@ -70,14 +68,6 @@ object CreditCacheKeys {
 }
 
 /* ─── offline cache envelopes (the raw wire DTOs — offline render matches live) ─── */
-
-/** Saved credit-line snapshot (GET api/credits/limit). */
-@kotlinx.serialization.Serializable
-data class CachedCreditLine(val line: CreditLineDto? = null)
-
-/** Saved credit-score snapshot (GET api/credits/score). */
-@kotlinx.serialization.Serializable
-data class CachedCreditScoreCard(val score: CreditScoreDto? = null)
 
 /** Saved payment-history snapshot, tagged with the status filter it belongs to. */
 @kotlinx.serialization.Serializable

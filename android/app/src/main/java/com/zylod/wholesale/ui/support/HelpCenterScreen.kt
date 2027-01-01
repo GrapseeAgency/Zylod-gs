@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import com.zylod.wholesale.ui.theme.LocalZylodLanguage
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -87,6 +89,7 @@ fun HelpCenterScreen(
     openPage: (pageId: String, query: String) -> Unit,
     query: String,
 ) {
+    val t = LocalZylodLanguage.current::choose
     val context = LocalContext.current
     val vm: HelpCenterViewModel = viewModel(key = "native-support-helpcenter-$pageId") {
         HelpCenterViewModel(context.applicationContext, pageId)
@@ -97,6 +100,7 @@ fun HelpCenterScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.testTag("support-center-native-help"),
         topBar = { HelpCenterSpacerBar() },
     ) { padding ->
         Column(
@@ -134,7 +138,7 @@ fun HelpCenterScreen(
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Outlined.ArrowBack,
-                                    "Go back",
+                                    t("ফিরে যান","Go back"),
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -142,14 +146,14 @@ fun HelpCenterScreen(
                             Spacer(Modifier.width(12.dp))
                         }
                         Text(
-                            "Help & Support Center",
+                            t("সহায়তা কেন্দ্র","Help & Support Center"),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     }
                     Text(
-                        "How can we help you?",
+                        t("কীভাবে সাহায্য করতে পারি?","How can we help you?"),
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimary,
@@ -157,7 +161,7 @@ fun HelpCenterScreen(
                         modifier = Modifier.padding(top = 20.dp),
                     )
                     Text(
-                        "Search Bangladesh wholesale policies, FAQs, or contact our Dhaka team",
+                        t("প্রকাশিত পাইকারি নীতি, সাধারণ প্রশ্ন ও সহায়তার পদ্ধতি খুঁজুন।","Search published wholesale policies, FAQs and support options."),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
                         textAlign = TextAlign.Center,
@@ -167,7 +171,7 @@ fun HelpCenterScreen(
                         value = state.searchQuery,
                         onValueChange = vm::setSearch,
                         placeholder = {
-                            Text("Search help, policies, payments, disputes...", fontSize = 13.sp)
+                            Text(t("সহায়তা, নীতি, পেমেন্ট বা অভিযোগ খুঁজুন…","Search help, policies, payments, disputes..."), fontSize = 13.sp)
                         },
                         leadingIcon = {
                             Icon(
