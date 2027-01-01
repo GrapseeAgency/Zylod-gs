@@ -118,7 +118,7 @@ private fun quoted(q:MinimumQuote?,l:ZylodLanguage)=q?.let{"৳"+decimals(it.low
  val l=LocalZylodLanguage.current;val t=l::choose;val id=uri.getQueryParameter("invitation")
  val invitation=remember(id){if(uri.queryParameterNames==setOf("invitation")&&uri.getQueryParameters("invitation").size==1)OneTimePartnerLinks.take(id)else null}
  val ctx=LocalContext.current
- val qa=com.zylod.wholesale.BuildConfig.DEBUG&&com.zylod.wholesale.BuildConfig.SERVER_ENDPOINTS.toList()==listOf("http://127.0.0.1:3000")
+ val qa=partnerFixtureEnabled(com.zylod.wholesale.BuildConfig.DEBUG,com.zylod.wholesale.BuildConfig.SERVER_ENDPOINTS.toList())
  val sameOrigin=invitation!=null&&shareableOrigin(ServerConfig.cached(ctx),qa)==invitation.origin
  val media=remember{coil.ImageLoader.Builder(ctx.applicationContext).okHttpClient{OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()}.build()}
  DisposableEffect(media){onDispose{media.shutdown()}}

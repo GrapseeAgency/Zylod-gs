@@ -24,6 +24,11 @@ class PartnerSheetContractTest{
    val host="https://zylod.com";assertEquals(host+"/images/products/cotton.jpg",partnerMediaUrl(host,"/images/products/cotton.jpg"))
    listOf("/images/products/../private","https://wrong.test/images/products/x","//wrong.test/images/products/x","/private/"+secret,"/images/products/a?token=x","/images/products/a#partner="+secret,"%2f..%2fx").forEach{assertNull(partnerMediaUrl(host,it))}
  }
+ @Test fun onlyAnIsolatedGradleEmulatorMayReadItsOwnFixtureInvitation(){
+   val host="http://10.0.2.2:3000";assertTrue(partnerFixtureEnabled(true,listOf(host)));assertFalse(partnerFixtureEnabled(false,listOf(host)));assertFalse(partnerFixtureEnabled(true,listOf(host,"https://zylod.com")))
+   assertEquals(host,PartnerInvitation.parse("zylod://shared-wishlist-detail#partner="+secret,true)!!.origin)
+   assertNotNull(partnerUrl(host,secret,true));assertNull(partnerUrl(host,secret,false));assertNull(partnerUrl("http://127.0.0.1:3000",secret,true));assertNull(partnerUrl("http://10.0.2.3:3000",secret,true))
+ }
  @Test fun inactiveGrantCannotTransmitABearerOrBeRestoredAsActive(){
    assertFalse(SelectedPartnerLink("o","a","revoked","date",secret,true).valid("o","a"));assertTrue(SelectedPartnerLink("o","a","expired","date",null,true).valid("o","a"))
    assertNull(partnerUrl("https://random.dev",secret,false));assertNull(partnerUrl("http://127.0.0.1:3000",secret,false))

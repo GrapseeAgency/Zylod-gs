@@ -153,7 +153,7 @@ object DeepLinkBus {
     fun open(uri: android.net.Uri?): Boolean {
         // Keep partner capability material out of saved navigation arguments and
         // logs. Only this one-use in-memory handle ever reaches a page route.
-        val partner=uri?.let{com.zylod.wholesale.ui.wishlist.PartnerInvitation.parse(it.toString(),BuildConfig.DEBUG&&BuildConfig.SERVER_ENDPOINTS.toList()==listOf("http://127.0.0.1:3000"))}
+        val partner=uri?.let{com.zylod.wholesale.ui.wishlist.PartnerInvitation.parse(it.toString(),com.zylod.wholesale.ui.wishlist.partnerFixtureEnabled(BuildConfig.DEBUG,BuildConfig.SERVER_ENDPOINTS.toList()))}
         if(partner!=null){
             val localId=com.zylod.wholesale.ui.wishlist.OneTimePartnerLinks.put(partner)
             partnerPending=ParsedDeepLink("shared-wishlist-detail",mapOf("invitation" to localId));tick++;return true

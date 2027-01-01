@@ -9,13 +9,17 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 
+internal const val emulatorPartnerOrigin="http://10.0.2.2:3000"
+/** The Gradle designQaLoopbackOnly endpoint is the emulator's host alias, not Android's own localhost.
+ * A normal debug build with any other candidate is NOT eligible for this scheme. */
+internal fun partnerFixtureEnabled(debug:Boolean,bases:List<String>)=debug&&bases==listOf(emulatorPartnerOrigin)
 private fun idOk(s:String?)=s!=null&&s.isNotBlank()&&s.length<=190
 internal fun partnerToken(s:String?)=s!=null&&s.matches(Regex("[A-Za-z0-9_-]{43}"))
 internal fun shareableOrigin(raw:String?,qa:Boolean=false):String?=runCatching{
  if(raw==null)return null
  val u=URI(raw);if(u.rawUserInfo!=null||u.rawQuery!=null||u.rawFragment!=null||u.rawPath.orEmpty() !in setOf("","/"))return null
  if(u.scheme=="https"&&u.host in setOf("zylod.com","www.zylod.com")&&u.port in setOf(-1,443))"https://"+u.host
- else if(qa&&u.scheme=="http"&&u.host=="127.0.0.1"&&u.port==3000)"http://127.0.0.1:3000"else null
+ else if(qa&&u.scheme=="http"&&u.host=="10.0.2.2"&&u.port==3000)emulatorPartnerOrigin else null
 }.getOrNull()
 internal fun partnerUrl(origin:String,token:String,qa:Boolean)=shareableOrigin(origin,qa)?.takeIf{partnerToken(token)}?.let{it+"/?page=shared-wishlist-detail#partner="+token}
 /** Public product media only. Never send invitation fragments, credentials, query strings or a redirect to another host. */
@@ -31,7 +35,7 @@ internal class PartnerInvitation private constructor(val origin:String,val secre
  override fun toString()="PartnerInvitation(redacted)"
  companion object{fun parse(raw:String,localFixture:Boolean=false):PartnerInvitation?=runCatching{
     val u=URI(raw);val f=u.rawFragment?:return null;if(!f.startsWith("partner="))return null;val token=f.removePrefix("partner=");if(!partnerToken(token))return null
-    if(localFixture&&u.scheme=="zylod"&&u.rawAuthority=="shared-wishlist-detail"&&u.rawPath.isNullOrEmpty()&&u.rawQuery==null)return PartnerInvitation("http://127.0.0.1:3000",token)
+    if(localFixture&&u.scheme=="zylod"&&u.rawAuthority=="shared-wishlist-detail"&&u.rawPath.isNullOrEmpty()&&u.rawQuery==null)return PartnerInvitation(emulatorPartnerOrigin,token)
     if(u.rawQuery!="page=shared-wishlist-detail"||u.rawPath.orEmpty() !in setOf("","/"))return null
     shareableOrigin(u.scheme+"://"+u.rawAuthority,localFixture)?.let{PartnerInvitation(it,token)}
  }.getOrNull()}

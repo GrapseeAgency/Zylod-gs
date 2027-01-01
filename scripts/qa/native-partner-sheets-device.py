@@ -24,7 +24,7 @@ def main():
   route("wishlist-share");d.revealtext("নিজের শেয়ার দেখতে প্রবেশ");tap("auth-primary-action");h.by_id("login-identity");tap("reference-more");h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);tap("auth-primary-action");h.by_id("zylod-home")
   route("collection-detail",{"collectionId":"private-fabric"});d.revealtext("QA private fabric");tap("folder-share");d.revealtext("QA private fabric");capture("126-03-selected-source","partner-picker")
   # The IDs on this shelf represent exact descending selected membership IDs, not product IDs.
-  tap("partner-choice-0");tap("partner-choice-2");tap("partner-days-1");tap("auth-primary-action");d.revealtext("লিংক পেয়েছেন এমন যে কেউ");capture("128-01-hidden-price-preview","partner-preview");assert count("buyerPartnerSheets")==0
+  tap("partner-choice-0");tap("partner-choice-2");tap("partner-days-1");assert d.revealid("auth-primary-action").get("enabled")=="true","Exactly selected rows must enable preview on the isolated emulator";tap("auth-primary-action");d.revealtext("লিংক পেয়েছেন এমন যে কেউ");capture("128-01-hidden-price-preview","partner-preview");assert count("buyerPartnerSheets")==0
   h.tap(d.revealtext("বাতিল"));d.revealid("partner-picker");assert count("buyerPartnerSheets")==0
   tap("auth-primary-action");d.revealid("partner-preview");tap("auth-primary-action");capture("128-issued","partner-original");assert count("buyerPartnerSheets")==1 and count("buyerPartnerSheetMembers")==2
   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");route("wishlist-shared");d.revealid("partner-original");d.revealtext("মূল রসিদ")

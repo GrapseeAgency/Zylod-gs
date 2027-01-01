@@ -21,7 +21,7 @@ internal class PartnerSheetViewModel(private val ctx:Context):ViewModel(){
  private val m=MutableStateFlow(GrantUi());val state=m.asStateFlow();private var g=0;private var task:Job?=null;private var token:String?=null;private var host="";private var prefix="";private var api:GrantApi?=null;private var saved:SavedShelfApi?=null;private var folders:PrivateCollectionApi?=null
  fun live()=token!=null&&token==SessionManager.token()&&host.isNotBlank()&&host==ServerConfig.cached(ctx)?.trimEnd('/')
  private fun current(i:Int)=g==i&&live()
- val localFixture get()=BuildConfig.DEBUG&&BuildConfig.SERVER_ENDPOINTS.toList()==listOf("http://127.0.0.1:3000")
+ val localFixture get()=partnerFixtureEnabled(BuildConfig.DEBUG,BuildConfig.SERVER_ENDPOINTS.toList())
  private fun problem(code:Int)=when(code){401->"login";403->"denied";404->"missing";409->"changed";429->"throttle";else->"read"}
  private fun stored(k:String)=ZylodApp.instance.securePrefs.getString(k,null)?.let{ApiClient.json.decodeFromString(FrozenSheetGrant.serializer(),it).also{x->require(x.valid()&&x.owner==m.value.owner)}}
  fun leave(){g++;task?.cancel();token=null;host="";prefix="";api=null;saved=null;folders=null;m.value=GrantUi()}
