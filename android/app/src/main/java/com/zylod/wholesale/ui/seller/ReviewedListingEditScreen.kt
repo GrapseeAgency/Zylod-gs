@@ -94,24 +94,39 @@ import com.zylod.wholesale.ui.theme.*
 }
 @Composable private fun EditTermsPanel(d:EditTerms,update:(EditTerms)->Unit,l:ZylodLanguage){
  val t=l::choose;val f=d.form;fun form(v:SupplierFormsFormFields)=update(d.copy(form=v))
+ var section by remember { mutableStateOf("base") }
+ val controls=listOf("base" to t("মূল্য ও সীমা","Price and limits"),"options" to (t("বিকল্প","Options")+" ("+l.digits(d.options.size.toString())+")"),"tiers" to (t("মূল্যের স্তর","Price tiers")+" ("+l.digits(d.bands.size.toString())+")"),"specs" to (t("বৈশিষ্ট্য","Specifications")+" ("+l.digits(d.specs.size.toString())+")"))
+ Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+   controls.chunked(2).forEach{pair->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){pair.forEach{(id,label)->FilterChip(selected=section==id,onClick={section=id},label={Text(label)},modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("edit-section-"+id))}}}
+ }
+ when(section){
+ "base"->{
  Input(t("সাধারণ মূল্য (৳)","Base price (BDT)"),f.basePrice,"edit-price",{form(f.copy(basePrice=it))},true)
  Input(t("ন্যূনতম অর্ডার","Minimum order"),f.moq,"edit-moq",{form(f.copy(moq=it))},true)
  Input(t("সর্বোচ্চ অর্ডার (ঐচ্ছিক)","Maximum order (optional)"),f.maxOrderQty,"edit-max",{form(f.copy(maxOrderQty=it))},true)
  if(d.options.isEmpty())Input(t("স্টক","Stock"),f.stockQuantity,"edit-stock",{form(f.copy(stockQuantity=it))},true)
  Input(t("কম স্টকের সীমা","Low-stock threshold"),f.stockAlertThreshold,"edit-threshold",{form(f.copy(stockAlertThreshold=it))},true)
  TextButton({form(f.copy(isCustomizable=!f.isCustomizable))}){Text(if(f.isCustomizable)t("কাস্টমাইজ করা যায়","Customizable")else t("কাস্টমাইজ করা যায় না","Not customizable"))}
+}
+ "options"->{
  d.options.forEachIndexed{i,row->val v=row.value;fun put(a:SupplierFormsVariantRow)=update(d.copy(options=d.options.repl(i,row.copy(value=a))))
     Text(t("বিকল্প ","Option ")+l.digits((i+1).toString()));Input(t("ধরন","Type"),v.variantName,"edit-opt-name-"+i,{put(v.copy(variantName=it))});Input(t("মান","Value"),v.variantValue,"edit-opt-value-"+i,{put(v.copy(variantValue=it))})
     Input("SKU",v.sku,"edit-opt-sku-"+i,{put(v.copy(sku=it))});Input(t("বিকল্পের মজুত","Option stock"),v.stockQuantity,"edit-opt-stock-"+i,{put(v.copy(stockQuantity=it))},true);Input(t("আলাদা মূল্য","Override price"),v.priceOverride,"edit-opt-price-"+i,{put(v.copy(priceOverride=it))},true)
     Link(t("এই বিকল্প বাদ দিন","Remove this option"),"edit-remove-option-"+i){update(d.copy(options=d.options.filterIndexed{j,_->j!=i}))}}
  Link(t("বিকল্প যোগ করুন","Add option"),"edit-add-option"){update(d.copy(options=d.options+EditOption()))}
+}
+ "tiers"->{
  d.bands.forEachIndexed{i,row->val v=row.value;fun put(a:SupplierFormsTierRow)=update(d.copy(bands=d.bands.repl(i,row.copy(value=a))))
     Text(t("মূল্যের স্তর ","Tier ")+l.digits((i+1).toString()));Input(t("সর্বনিম্ন","Minimum"),v.minQty,"edit-tier-min-"+i,{put(v.copy(minQty=it))},true);Input(t("সর্বোচ্চ","Maximum"),v.maxQty,"edit-tier-max-"+i,{put(v.copy(maxQty=it))},true);Input(t("প্রতি এককের মূল্য","Unit price"),v.pricePerUnit,"edit-tier-price-"+i,{put(v.copy(pricePerUnit=it))},true)
     Link(t("এই স্তর বাদ দিন","Remove this tier"),"edit-remove-tier-"+i){update(d.copy(bands=d.bands.filterIndexed{j,_->j!=i}))}}
  Link(t("মূল্যের স্তর যোগ করুন","Add tier"),"edit-add-tier"){update(d.copy(bands=d.bands+EditBand()))}
+}
+ "specs"->{
  d.specs.forEachIndexed{i,row->val v=row.value;fun put(a:AuthorSpec)=update(d.copy(specs=d.specs.repl(i,row.copy(value=a))))
     Input(t("বৈশিষ্ট্যের নাম","Specification name"),v.specName,"edit-spec-name-"+i,{put(v.copy(specName=it))});Input(t("বৈশিষ্ট্যের মান","Specification value"),v.specValue,"edit-spec-value-"+i,{put(v.copy(specValue=it))})
     if(i>0)Link(t("এক ধাপ আগে","Move up"),"edit-spec-up-"+i){update(d.copy(specs=d.specs.up(i)))}
     Link(t("বৈশিষ্ট্য বাদ দিন","Remove this specification"),"edit-remove-spec-"+i){update(d.copy(specs=d.specs.filterIndexed{j,_->j!=i}))}}
  if(d.specs.size<48)Link(t("বৈশিষ্ট্য যোগ করুন","Add specification"),"edit-add-spec"){update(d.copy(specs=d.specs+EditSpec()))}
+ }
+ }
 }
