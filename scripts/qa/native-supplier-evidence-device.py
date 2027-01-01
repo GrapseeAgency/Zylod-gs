@@ -28,7 +28,8 @@ def main():
    time.sleep(.5)
   else:raise AssertionError("System document destination chooser did not open")
   back();d.revealtext("সংরক্ষণ বাতিল");back();tap("report-tax-link");capture("139-03","seller-report-tax");tap("report-issued");d.revealtext("সরবরাহকারীর চালান")
-  d.route("commission-history");capture("117","settlement-archive");tap("settlement-filter-link");r.textin("settlement-number","QA-ORDER-116");capture("117-01","settlement-filter");tap("auth-primary-action");tap("settlement-row-0");d.revealtext("৳৭.২৫");capture("117-02","settlement-detail")
+  d.route("commission-history");capture("117","settlement-archive");tap("settlement-filter-link");tap("settlement-evidence-no_record");tap("auth-primary-action");d.revealtext("কোনো মিল পাওয়া যায়নি।")
+  tap("settlement-filter-link");tap("settlement-evidence-posted_bdt");tap("settlement-period-custom");r.textin("settlement-from","2026-12-10");r.textin("settlement-to","2026-12-10");r.textin("settlement-number","QA-ORDER-116");capture("117-01","settlement-filter");tap("auth-primary-action");d.revealtext("২০২৬-১২-১০");tap("settlement-row-0");d.revealtext("৳৭.২৫");capture("117-02","settlement-detail")
   d.revealtext("qa-earn-bdt-post");tap("settlement-ledger");d.revealtext("৳৭.২৫");assert effects()==original
  (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,recordedShipments=2,orders=1,settlementWalletPosting="qa-earn-bdt-post",walletCurrency="USD",confirmedBankArrival=False,filePicker="real Android chooser cancelled")))
 if __name__=="__main__":main()

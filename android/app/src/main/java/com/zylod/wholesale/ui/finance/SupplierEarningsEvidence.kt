@@ -79,9 +79,24 @@ internal fun dailyMatches(w:DailyWindow,rows:List<DailyBooked>):Boolean{
             "in_escrow","evidence_incomplete","released_to_wallet","refund_status_recorded","returned_shipments","awaiting_reconciliation","awaiting_payment")
     }
 }
+internal val settlementEvidence=listOf("all","held_record","released_record","posted_bdt","no_record")
+internal data class SettlementSelection(val evidence:String="all",val dates:EarningsWindow=EarningsWindow("all")){
+    fun valid()=evidence in settlementEvidence && dates.valid()
+    fun accepts(x:SettlementRow)=when(evidence){
+        "all"->true; "held_record"->x.heldEscrow.recordCount>0; "released_record"->x.releasedEscrow.recordCount>0
+        "posted_bdt"->(x.postedProceeds.knownAmount?:0.0)>0
+        "no_record"->x.heldEscrow.recordCount==0 && x.releasedEscrow.recordCount==0 && x.postedProceeds.recordCount==0
+        else->false
+    }
+}
+@Serializable internal data class SettlementDates(val mode:String,val from:String?,val to:String?,val timeZone:String,val dateField:String){
+    fun matches(s:SettlementSelection)=dateField=="latest_owned_non_cancelled_shipment" && EarningsDates(mode,from,to,timeZone).matches(s.dates)
+}
 @Serializable internal data class SettlementPage(val totalOrderCount:Int,val totalShipmentCount:Int,val commissionStatus:String,val totalCommissions:Double?,
-    val items:List<SettlementRow>,val hasMore:Boolean,val nextCursor:String?){
-    fun valid(order:String?,number:String?)=totalOrderCount>=items.size&&totalShipmentCount>=totalOrderCount&&commissionStatus=="not_recorded"&&
+    val items:List<SettlementRow>,val hasMore:Boolean,val nextCursor:String?,val totalGross:Double,val selectedEvidence:String,
+    val period:SettlementDates,val commissionLifecycleAvailable:Boolean){
+    fun valid(order:String?,number:String?,s:SettlementSelection=SettlementSelection())=s.valid() && period.matches(s) && selectedEvidence==s.evidence &&
+        !commissionLifecycleAvailable && totalGross.isFinite() && totalGross>=0 && items.all(s::accepts) && totalOrderCount>=items.size&&totalShipmentCount>=totalOrderCount&&commissionStatus=="not_recorded"&&
         totalCommissions==null&&items.all{it.valid(order,number)}&&items.distinctBy{it.id}.size==items.size&&
         (if(order!=null||number!=null)items.size<=1 && !hasMore else true) &&
         (if(hasMore)items.isNotEmpty()&&!nextCursor.isNullOrBlank() else nextCursor==null)
@@ -89,5 +104,6 @@ internal fun dailyMatches(w:DailyWindow,rows:List<DailyBooked>):Boolean{
 internal interface SupplierEarningsApi{
     @GET("api/finance/earnings")suspend fun earnings(@Query("period")mode:String,@Query("from")from:String?,@Query("to")to:String?):Response<OwnerReply<SupplierEarnings>>
     @GET("api/finance/commissions")suspend fun statements(@Query("orderId")order:String?,@Query("orderNumber")number:String?,
-        @Query("limit")limit:Int=20,@Query("cursor")cursor:String?=null):Response<OwnerReply<SettlementPage>>
+        @Query("limit")limit:Int=20,@Query("cursor")cursor:String?=null,@Query("evidence")evidence:String="all",@Query("period")period:String="all",
+        @Query("from")from:String?=null,@Query("to")to:String?=null):Response<OwnerReply<SettlementPage>>
 }

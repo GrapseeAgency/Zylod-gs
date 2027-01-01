@@ -29,6 +29,16 @@ fun main(args:Array<String>)=runBlocking{
     val filter=a.statements(null,"ORDER-split").body()!!.data;check(filter.valid(null,"ORDER-split") && filter.items.single().id=="split" && filter.totalShipmentCount==2)
     val exact=a.statements("split",null).body()!!.data.items.single();check(exact.valid("split") && exact.netPayout==7.25 && exact.walletEntryId=="good")
     val old=a.statements("prior",null).body()!!.data.items.single();check(old.netPayout==null && old.walletEntryId==null && old.status=="evidence_incomplete")
+    val day=EarningsWindow("custom","2026-11-16","2026-11-16")
+    for((e,count) in listOf("held_record" to 22,"released_record" to 8,"posted_bdt" to 9,"no_record" to 30)){
+       val picked=SettlementSelection(e,day);var cursor:String?=null;val found=mutableSetOf<String>()
+       do{ val rr=a.statements(null,null,5,cursor,e,day.mode,day.from,day.to);check(rr.isSuccessful)
+           val pg=rr.body()!!.data;check(pg.valid(null,null,picked) && pg.totalOrderCount==count)
+           pg.items.forEach{check(found.add(it.id))};cursor=pg.nextCursor
+       }while(cursor!=null)
+       check(found.size==count);if(e=="no_record")check("scope-32" !in found && "scope-33" !in found)
+    }
+    check(a.statements("split",null,evidence="no_record",period=w.mode,from=w.from,to=w.to).body()!!.data.items.isEmpty())
     val ids=mutableSetOf<String>();var next:String?=null;var total=0
     do{val page=a.statements(null,null,1,next).body()!!.data;check(page.valid(null,null));total=page.totalOrderCount
        page.items.forEach { check(ids.add(it.id)) };next=page.nextCursor}while(next!=null);check(ids.size==total && "split" in ids && "prior" in ids)

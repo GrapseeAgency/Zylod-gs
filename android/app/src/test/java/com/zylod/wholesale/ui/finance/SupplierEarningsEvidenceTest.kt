@@ -30,6 +30,14 @@ class SupplierEarningsEvidenceTest{
     assertTrue(row.valid("order"));assertFalse(row.valid("different"));assertFalse(row.copy(netPayout=22.25).valid());assertFalse(row.copy(postedProceeds=unknown).valid())
     assertFalse(row.copy(netPayout=null,postedProceeds=unknown).valid());assertTrue(row.copy(netPayout=null,postedProceeds=unknown,walletEntryId=null,status="evidence_incomplete").valid())
  }
+ @Test fun settlementSelectionsCannotBeRebrandedAsCommissionStatuses(){
+    val post=SupplierMeasure(0.0,null,1,1);val r=SettlementRow("id","O","2026-12-10",1,2.5,"paid",listOf("delivered"),null,"not_recorded",null,0.0,none,none,post,false,"evidence_incomplete",null)
+    val s=SettlementSelection("no_record",w);val period=SettlementDates("custom",w.from,w.to,"Asia/Dhaka","latest_owned_non_cancelled_shipment")
+    val p=SettlementPage(0,0,"not_recorded",null,emptyList(),false,null,0.0,"no_record",period,false)
+    assertTrue(p.valid(null,null,s));assertFalse(p.copy(commissionLifecycleAvailable=true).valid(null,null,s));assertFalse(p.copy(selectedEvidence="all").valid(null,null,s))
+    assertFalse(s.copy(evidence="commission_paid").valid());assertFalse(s.accepts(r));assertFalse(s.copy(evidence="posted_bdt").accepts(r))
+    assertFalse(p.copy(period=period.copy(dateField="paidAt")).valid(null,null,s));assertFalse(p.copy(period=period.copy(to="2026-12-11")).valid(null,null,s))
+ }
  @Test fun localCsvIsARealSummaryWithUnknownTotalsBlank(){
     val csv=supplierReportCsv(v,w);assertTrue(csv.contains("7.25,,3,2"));assertTrue(csv.contains("22.25,22.25,2,0"));assertTrue(csv.contains("2026-12-10"))
     assertFalse(csv.contains("null"));assertFalse(csv.contains("USD,7.25"));assertThrows(IllegalArgumentException::class.java){supplierReportCsv(v,w.copy(to="2026-12-11"))}
