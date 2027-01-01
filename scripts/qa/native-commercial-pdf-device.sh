@@ -4,12 +4,25 @@ set -euo pipefail
 # Screenshots, reports and files below contain generated synthetic data only.
 server=
 restore_fixture() {
+  local test_status=$?
+  trap - EXIT
   if test -n "${server:-}"; then kill "$server" 2>/dev/null || true; fi
   previous="${RUNNER_TEMP:?}/zylod-register-home-${QA_STATEMENT_HEIGHT:?}"
   if test -f "$previous"; then
     original=$(cat "$previous")
-    case "$original" in com.android.launcher/*|com.android.launcher3/*|com.google.android.apps.launcher/*|com.google.android.apps.nexuslauncher/*) adb shell cmd package set-home-activity --user 0 "$original" >/dev/null;; esac
+    case "$original" in
+      com.android.launcher/*|com.android.launcher3/*|com.google.android.apps.launcher/*|com.google.android.apps.nexuslauncher/*) ;;
+      *) echo 'Refusing unknown saved HOME component.' >&2; exit 1;;
+    esac
+    if ! adb shell cmd package set-home-activity --user 0 "$original" >/dev/null; then
+      echo 'Stock HOME restoration failed.' >&2; exit 1
+    fi
+    resolved=$(adb shell cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -n 1)
+    test "$resolved" = "$original" || { echo 'Stock HOME did not resolve after restoring the recorded component.' >&2; exit 1; }
+    echo 'Recorded stock HOME restored.'
+
   fi
+  exit "$test_status"
 }
 trap restore_fixture EXIT
 bash scripts/qa/native-register-emulator-ready.sh "${QA_STATEMENT_HEIGHT:?Expected physical height}"
