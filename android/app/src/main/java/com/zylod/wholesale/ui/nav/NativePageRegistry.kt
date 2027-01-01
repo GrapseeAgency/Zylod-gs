@@ -867,10 +867,10 @@ object NativePageRegistry {
         // t281 5-b: "seller-verification" — the curated stub shadowed the TYPED
         // ui/sellerops SellerVerificationStatusScreen (the register flow's
         // verification handoff: SupplierRegisterScreen/SupplierGuide CTAs).
-        "seller-verification" to entry(SellerVerificationPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.sellerops.SellerVerificationStatusScreen(pageId = "seller-verification", onBack = onBack, openPage = openPage, query = query) },
+        "seller-verification" to entry(SellerVerificationPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.screens.SellerVerificationScreen(onBack,openPage,query) },
         "seller-verification-guide" to entry(SellerVerificationGuidePageMeta) { onBack, openPage, query -> SellerVerificationGuideScreen(onBack = onBack, openPage = openPage, query = query) },
-        "seller-verification-status" to entry(SellerVerificationStatusPageMeta) { onBack, openPage, query -> SellerVerificationStatusScreen(onBack = onBack, openPage = openPage, query = query) },
-        "seller-verification-upload" to entry(SellerVerificationUploadPageMeta) { onBack, openPage, query -> SellerVerificationUploadScreen(onBack = onBack, openPage = openPage, query = query) },
+        "seller-verification-status" to entry(SellerVerificationStatusPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.screens.SellerVerificationStatusScreen(onBack,openPage,query) },
+        "seller-verification-upload" to entry(SellerVerificationUploadPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.screens.SellerVerificationUploadScreen(onBack,openPage,query) },
         "server-diagnostics" to entry(ServerDiagnosticsPageMeta) { onBack, openPage, query -> ServerDiagnosticsScreen(onBack = onBack, openPage = openPage, query = query) },
         // t281 5-b: "service-status" — the curated stub shadowed the TYPED
         // ui/support ServiceStatusScreen (GET api/support/status + diagnostics).
@@ -949,8 +949,8 @@ object NativePageRegistry {
         "supplier-resources" to entry(SupplierResourcesPageMeta) { onBack, openPage, query -> SupplierResourcesScreen(onBack = onBack, openPage = openPage, query = query) },
         "supplier-samples" to entry(SupplierSamplesPageMeta) { onBack, openPage, query -> SupplierSamplesScreen(onBack = onBack, openPage = openPage, query = query) },
         "supplier-storefront" to entry(SupplierStorefrontPageMeta) { onBack, openPage, query -> SupplierStorefrontScreen(onBack = onBack, openPage = openPage, query = query) },
-        "supplier-verification-page" to entry(SupplierVerificationPagePageMeta) { onBack, openPage, query -> SupplierVerificationPageScreen(onBack = onBack, openPage = openPage, query = query) },
-        "supplier-verification-status" to entry(SupplierVerificationStatusPageMeta) { onBack, openPage, query -> SupplierVerificationStatusScreen(onBack = onBack, openPage = openPage, query = query) },
+        "supplier-verification-page" to entry(SupplierVerificationPagePageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.screens.SupplierVerificationPageScreen(onBack,openPage,query) },
+        "supplier-verification-status" to entry(SupplierVerificationStatusPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.screens.SupplierVerificationStatusScreen(onBack,openPage,query) },
         "supplier-warehouse" to entry(SupplierWarehousePageMeta) { onBack, openPage, query -> SupplierWarehouseScreen(onBack = onBack, openPage = openPage, query = query) },
         "suppliers" to entry(SuppliersPageMeta) { onBack, openPage, query -> SuppliersScreen(onBack = onBack, openPage = openPage, query = query) },
         "support" to entry(SupportPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.support.HelpCenterScreen(pageId = "support", onBack = onBack, openPage = openPage, query = query) },
