@@ -46,7 +46,10 @@ internal class WithdrawalViewModel(private val ctx:Context):ViewModel(){
             if(profile.code()==401){mutable.value=WithdrawalUi(false,problem="login");return@launch}
             val o=profile.body()?.takeIf { profile.isSuccessful && it.success && it.data.valid() }?.data?:error("profile")
             if(o.userType !in setOf("buyer","supplier")){mutable.value=WithdrawalUi(false,problem="role");return@launch}
-            val roles=buildList { if(o.userType=="buyer")add("buyer");if(o.userType=="supplier" || !o.supplierProfile?.id.isNullOrBlank())add("supplier") }; val role=preferred?.takeIf { it in roles } ?: o.userType; val a=wire.create(WithdrawalApi::class.java)
+            val roles=buildList { if(o.userType=="buyer")add("buyer");if(o.userType=="supplier" || !o.supplierProfile?.id.isNullOrBlank())add("supplier") }; val railChoice="withdrawal_104_rail_"+contactDigest(host,o.id)
+            val prefs=ZylodApp.instance.securePrefs
+            val role=(preferred ?: prefs.getString(railChoice,null))?.takeIf { it in roles } ?: o.userType
+            if(preferred!=null && preferred in roles)require(prefs.edit().putString(railChoice,role).commit()); val a=wire.create(WithdrawalApi::class.java)
             val key="reviewed_withdrawal_104_"+contactDigest(host,o.id+"|"+role)
             val frozen=ZylodApp.instance.securePrefs.getString(key,null)?.let { ApiClient.json.decodeFromString(FrozenWithdrawal.serializer(),it) }
             require(frozen==null || frozen.valid() && frozen.owner==o.id && frozen.rail==role)

@@ -29,10 +29,9 @@ def main():
    tap("auth-primary-action");h.by_id("withdrawal-original");capture(role,"104-03-original","withdrawal-original")
    id=c.execute("select payoutId from withdrawalRequestReceipts where rail=?",(role,)).fetchone()[0]
    d.revealtext(id)
-   if role=="buyer":
-    h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("withdraw-money")
-    h.by_id("withdrawal-original");d.revealtext(id)
-   else:assert c.execute("select status from sellerPayouts where id=?",(id,)).fetchone()[0]=="pending"
+   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("withdraw-money")
+   h.by_id("withdrawal-original");d.revealtext(id)
+   if role=="supplier":assert c.execute("select status from sellerPayouts where id=?",(id,)).fetchone()[0]=="pending"
    tap("auth-primary-action");h.by_id("withdrawal-entry")
    if role=="buyer":tap("withdrawal-archive-link");h.by_id("withdrawal-archive");tap("withdrawal-row-0");d.revealtext(id)
    assert counts()==([1,2,1,0,0,0] if role=="buyer" else [2,2,2,0,0,0])
