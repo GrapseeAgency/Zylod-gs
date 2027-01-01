@@ -1,5 +1,8 @@
 package com.zylod.wholesale.ui.finance
 
+import android.content.Context
+import android.content.SharedPreferences
+import com.zylod.wholesale.ZylodApp
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -85,13 +88,17 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
     val ctx=LocalContext.current.applicationContext
     val seller=pageId=="seller-tax-invoices"
     val vm:InvoicesViewModel=viewModel(key="commercial-archive-$pageId"){InvoicesViewModel(ctx,seller)}
-    val s by vm.state.collectAsStateWithLifecycle()
+    val wireState by vm.state.collectAsStateWithLifecycle()
+    val s=if(wireState.rows.isNotEmpty()&&!vm.live())ArchiveState() else wireState
+    val entry=remember(query){statementQuery(query)}
     val tick by SessionManager.expiredTick.collectAsStateWithLifecycle()
     val l=statementLabels()
     var panel by rememberSaveable {mutableStateOf("list")}
     var selected by rememberSaveable{mutableStateOf<String?>(null)}
     var needsChoice by remember{mutableStateOf(false)}
-    var draft by rememberSaveable{mutableStateOf("all")}
+    var draft by remember{mutableStateOf("all")};var dPeriod by remember{mutableStateOf("all")}
+    var dFrom by remember{mutableStateOf("")};var dTo by remember{mutableStateOf("")};var dNumber by remember{mutableStateOf("")}
+    fun newFilter()=StatementFilters(draft,dPeriod,if(dPeriod=="custom")statementDay(dFrom)else null,if(dPeriod=="custom")statementDay(dTo)else null,dNumber.trim().takeIf{it.isNotEmpty()})
     val scroll=rememberLazyListState()
     val selectedRow=s.rows.find{it.id==selected}
     val detailVm:InvoiceDetailViewModel=viewModel(key="commercial-archive-record-$pageId"){InvoiceDetailViewModel(ctx)}
@@ -101,11 +108,18 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
         if(panel=="record" && selected!=null){detailVm.load(selected!!,seller);detailStarted=true}
     }
     val record=detail.record?.takeIf{detailStarted && detailVm.isCurrent(it) && it.matches(selected.orEmpty(),seller)}
-    LaunchedEffect(tick){vm.enter()}
+    DisposableEffect(vm,entry){
+        val auth=ZylodApp.instance.securePrefs;val cfg=ctx.getSharedPreferences(CreditCacheKeys.PREFS,Context.MODE_PRIVATE)
+        val e=cfg.edit().remove(CreditCacheKeys.INVOICES);cfg.all.keys.filter{it.startsWith(CreditCacheKeys.INVOICE_DETAIL_PREFIX)}.forEach{e.remove(it)};e.apply()
+        val listener=SharedPreferences.OnSharedPreferenceChangeListener{_,k->if(k=="auth_token" || k=="native_base_url"){
+            selected=null;dNumber="";dFrom="";dTo="";panel="list";vm.enter(entry)}}
+        auth.registerOnSharedPreferenceChangeListener(listener);cfg.registerOnSharedPreferenceChangeListener(listener);vm.enter(entry)
+        onDispose{auth.unregisterOnSharedPreferenceChangeListener(listener);cfg.unregisterOnSharedPreferenceChangeListener(listener);vm.leave()}
+    }
     val back:()->Unit={if(panel!="list")panel="list" else onBack?.invoke()}
     BackHandler(enabled=panel!="list"){panel="list"}
     val title=if(seller)l.t("সরবরাহকারীর চালান","Supplier statements")else l.t("ইনভয়েস পরিচালনা","Invoice management")
-    val chooseFilter={draft=s.status;panel="filter"}
+    val chooseFilter={draft=s.status;dPeriod=s.filters.period;dFrom=s.filters.from.orEmpty();dTo=s.filters.to.orEmpty();dNumber=s.filters.orderNumber.orEmpty();panel="filter"}
     fun open(id:String,page:String){openPage(page,"orderId="+Uri.encode(id)+(if(seller)"&statementScope=supplier" else ""))}
     val actions:List<Pair<String,()->Unit>> = if(panel=="list")listOf(
         l.t("ফিল্টার","Filters") to chooseFilter,
@@ -114,7 +128,7 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
     Scaffold(topBar={StatementHeader(title,l,back,actions=actions)},bottomBar={
         Surface{Box(Modifier.fillMaxWidth().padding(14.dp)){
             when(panel){
-                "filter"->StatementButton(l.t("নির্বাচন করুন","Apply filter")){selected=null;vm.filter(draft,s.recent);panel="list"}
+                "filter"->StatementButton(l.t("নির্বাচন করুন","Apply filter"),newFilter().valid()){selected=null;vm.filter(newFilter());panel="list"}
                 "record"->StatementButton(l.t("ফিরে যান","Go back")){panel="list"}
                 else->StatementButton(l.t("ইনভয়েস দেখুন","View invoice")){
                     // Keep one stable accessible action. Changing the color
@@ -140,7 +154,17 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
                         }
                     }
                 }
-                StatementSection{StatementFact(l.t("সময়","Period"),if(s.recent)l.t("গত ৩০ দিন","Last 30 days")else l.t("সব তারিখ","All dates"));HorizontalDivider();StatementFact(l.t("ব্যবসা","Business"),if(seller)l.t("আপনার চালান","Your shipments")else l.t("এই অ্যাকাউন্ট","This account"))}
+                Text(l.t("ঢাকা সময়ের তারিখ","Dates in Dhaka time"),fontWeight=FontWeight.Bold)
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    for((mode,label) in listOf("all" to l.t("সব তারিখ","All dates"),"last30" to l.t("গত ৩০ দিন","Last 30 days"),"custom" to l.t("তারিখ সীমা","Date range"))){
+                        FilterChip(selected=dPeriod==mode,onClick={dPeriod=mode},label={Text(label)})}}
+                if(dPeriod=="custom"){
+                    OutlinedTextField(dFrom,{if(it.length<=32)dFrom=it},Modifier.fillMaxWidth().testTag("statement-from"),label={Text(l.t("শুরু (বছর-মাস-দিন)","From (YYYY-MM-DD)"))},singleLine=true)
+                    OutlinedTextField(dTo,{if(it.length<=32)dTo=it},Modifier.fillMaxWidth().testTag("statement-to"),label={Text(l.t("শেষ (বছর-মাস-দিন)","To (YYYY-MM-DD)"))},singleLine=true)
+                    if(!newFilter().valid())Text(l.t("সঠিক শুরু ও শেষ তারিখ দিন। শেষ দিনটিও অন্তর্ভুক্ত।","Enter valid dates in order. The end date is included."))}
+                OutlinedTextField(dNumber,{if(it.length<=190)dNumber=it},Modifier.fillMaxWidth().testTag("statement-order-lookup"),
+                    label={Text(l.t("সম্পূর্ণ অর্ডার নম্বর (ঐচ্ছিক)","Exact order number (optional)"))},singleLine=true)
+                StatementSection{StatementFact(l.t("বই","Book"),if(seller)l.t("শুধু নিজের বিক্রয়ের চালান","Only your sales shipments")else l.t("শুধু নিজের কেনাকাটা","Only your purchases"))}
             }
         }else if(panel=="record" && record==null){
             Column(Modifier.fillMaxSize().padding(insets).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -166,10 +190,13 @@ import com.zylod.wholesale.ui.theme.LocalZylodLanguage
         }else LazyColumn(state=scroll,modifier=Modifier.fillMaxSize().padding(insets),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             item{Text(l.t("অর্ডার ও ব্যবসার চালান","Order and business statements"),style=MaterialTheme.typography.titleLarge)}
             item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                FilterChip(selected=!s.recent && s.status=="all",onClick={selected=null;vm.filter("all",false)},label={Text(l.t("সকল","All"))})
-                FilterChip(selected=s.recent,onClick={selected=null;vm.filter("all",true)},label={Text(l.t("সাম্প্রতিক","Recent"))})
-                FilterChip(selected=s.status!="all",onClick=chooseFilter,label={Text(l.t("অন্যান্য","Other"))})
+                FilterChip(selected=s.filters==StatementFilters(),onClick={selected=null;vm.filter(StatementFilters())},label={Text(l.t("সকল","All"))})
+                FilterChip(selected=s.recent,onClick={selected=null;vm.filter(StatementFilters(period="last30"))},label={Text(l.t("সাম্প্রতিক","Recent"))})
+                FilterChip(selected=s.status!="all" || s.filters.period=="custom" || s.filters.orderNumber!=null,onClick=chooseFilter,label={Text(l.t("অন্যান্য","Other"))})
             }}
+            s.totalMatching?.let{total->item{Text(l.t("মিলে যাওয়া চালান","Matching statements")+": "+l.digits(total.toString()),Modifier.testTag("statement-matching"))}}
+            s.filters.orderNumber?.let{number->item{StatementFact(l.t("নির্দিষ্ট অর্ডার","Exact order"),number)}}
+            if(s.filters.period=="custom")item{Text(l.digits(s.filters.from.orEmpty())+" – "+l.digits(s.filters.to.orEmpty())+" · "+l.t("ঢাকা","Dhaka"))}
             if(s.recent)item{Text(l.t("গত ৩০ দিন, ঢাকা সময়","Last 30 days, Dhaka time"),style=MaterialTheme.typography.bodySmall)}
             if(needsChoice && s.rows.isNotEmpty())item{StatementNotice(l.t("বিস্তারিত দেখতে একটি চালান বেছে নিন।","Choose a statement from the list to see its details."))}
             items(s.rows,key={it.id}){row->

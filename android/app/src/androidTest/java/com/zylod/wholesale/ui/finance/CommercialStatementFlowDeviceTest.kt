@@ -213,6 +213,14 @@ class CommercialStatementFlowDeviceTest{
             assertTrue(nodes("বিবরণীর কপি সংরক্ষণ").isEmpty())
         }
     }
+    @Test fun exactProcurementLookupKeepsTheDhakaDayAndStatus(){
+        signInFixture("statement-buyer@example.invalid")
+        withRegisteredFinanceLink(pageIntent("invoice-management&status=partial&period=custom&from=2025-05-01&to=2025-05-01&orderNumber=QA-003")){
+            shows("মিলে যাওয়া চালান: ১");shows("INV-QA-003")
+            assertTrue(nodes("INV-QA-004").isEmpty());capture("118-exact-day-and-order")
+            click("INV-QA-003");click("ইনভয়েস দেখুন");shows("ইনভয়েস রেকর্ড");shows("INV-QA-003")
+        }
+    }
     @Test fun wholesaleBuyerSeesAndRechecksOwnPurchases(){
         signInFixture("statement-supplier@example.invalid")
         withRegisteredFinanceLink(pageIntent("invoice-management")){

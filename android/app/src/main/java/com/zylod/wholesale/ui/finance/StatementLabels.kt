@@ -8,6 +8,7 @@ import java.util.Locale
 /** Formats the recorded amounts, never parses a user-entered order or invents an issuer. */
 internal class StatementLabels(val bn:Boolean) {
     fun t(bengali:String,english:String)=if(bn)bengali else english
+    fun digits(text:String)=if(!bn)text else text.map{if(it in '0'..'9')('০'.code+it.code-'0'.code).toChar()else it}.joinToString("")
     private fun number(n:Double?,money:Boolean):String {
         if(n==null || !n.isFinite())return t("নথিভুক্ত নেই","Not recorded")
         val formatted=NumberFormat.getNumberInstance(Locale.forLanguageTag(if(bn)"bn-BD" else "en-BD")).apply{

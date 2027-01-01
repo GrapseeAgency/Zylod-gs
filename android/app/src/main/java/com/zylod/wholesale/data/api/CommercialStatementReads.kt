@@ -12,13 +12,14 @@ interface CommercialStatementReads {
     @GET("api/invoices")
     suspend fun statementArchive(@Query("status") status:String="all", @Query("scope") scope:String?=null,
         @Query("limit") limit:Int=20, @Query("cursor") cursor:String?=null, @Query("before") before:String?=null,
-        @Query("period") period:String?=null,@Query("view") view:String="summary",@Query("sort") sort:String="order_date"):Response<CommercialArchive>
+        @Query("period") period:String?=null,@Query("view") view:String="summary",@Query("sort") sort:String="order_date",
+        @Query("from") from:String?=null,@Query("to") to:String?=null,@Query("orderNumber") orderNumber:String?=null):Response<CommercialArchive>
     @GET("api/orders/{id}/receipt")
     suspend fun commercialReceipt(@Path("id") id:String, @Query("scope") scope:String?=null):Response<CommercialDocumentResponse>
     @GET("api/orders/{id}/invoice")
     suspend fun commercialStatement(@Path("id") id:String, @Query("scope") scope:String?=null):Response<CommercialDocumentResponse>
 }
-@Serializable data class CommercialPosition(val hasMore:Boolean=false,val nextCursor:String?=null,val nextBefore:String?=null)
+@Serializable data class CommercialPosition(val hasMore:Boolean=false,val nextCursor:String?=null,val nextBefore:String?=null,val totalMatching:Int?=null)
 @Serializable data class CommercialSummary(val id:String="",val invoiceNumber:String="",val orderNumber:String="",
     val documentType:String="",val date:String?=null,val grandTotal:Double?=null,val paymentStatus:String?=null)
 @Serializable data class CommercialArchive(val success:Boolean=false,val data:List<CommercialSummary>?=null,val meta:CommercialPosition?=null)
@@ -36,5 +37,5 @@ interface CommercialStatementReads {
     val heldSupplierProceeds:Double?=null,val releasedSupplierProceeds:Double?=null,val refundedSupplierProceeds:Double?=null,
     val freightEvidence:CommercialFreight?=null,val paymentMethod:String?=null,val shippingAddress:ReceiptAddress?=null,val issuedPdfStatus:String?=null) {
     fun matches(reference:String,supplier:Boolean):Boolean = reference.isNotBlank() && (id==reference || orderNumber==reference) &&
-        currency=="BDT" && documentType in setOf("supplier_order_statement","order_statement") && (!supplier || documentType=="supplier_order_statement")
+        currency=="BDT" && documentType==(if(supplier)"supplier_order_statement" else "order_statement")
 }

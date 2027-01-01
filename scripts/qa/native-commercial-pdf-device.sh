@@ -24,7 +24,7 @@ adb shell am instrument -w -r -e class com.zylod.wholesale.ui.finance.Commercial
 grep -Eq 'OK \(1 test\)' "$out/statement-pdf-verdict.txt"
 labels=(118-archive 118-01-filter 118-02-record 069-receipt 069-01-payment 069-02-privacy
         056-invoice 056-01-details 056-02-share-review 056-reconciliation
-        070-download 070-01-preview 070-02-failure 070-saved 118-wholesaler-purchases 118-wholesaler-sale 118-refresh-interrupted 118-detail-retry)
+        070-download 070-01-preview 070-02-failure 070-saved 118-wholesaler-purchases 118-wholesaler-sale 118-refresh-interrupted 118-detail-retry 118-exact-day-and-order)
 h=${QA_STATEMENT_HEIGHT:?Expected physical framebuffer height}
 case "$h" in 1920|2400) ;; *) exit 2 ;; esac
   adb shell wm size | tr -d '\r' | grep -F "Physical size: 1080x$h"
@@ -35,7 +35,7 @@ case "$h" in 1920|2400) ;; *) exit 2 ;; esac
     adb shell run-as com.zylod.wholesale.debug rm -f "cache/qa-statement-images/$n.png"
   done
   flow_ok=true
-  for method in archiveFilterRecordReceiptsAndActualChosenPdf missingSelectedRecordShowsDownloadFailure wholesaleBuyerSeesAndRechecksOwnPurchases sameWholesalerSeesOnlyOwnSellerShipment; do
+  for method in archiveFilterRecordReceiptsAndActualChosenPdf missingSelectedRecordShowsDownloadFailure wholesaleBuyerSeesAndRechecksOwnPurchases sameWholesalerSeesOnlyOwnSellerShipment exactProcurementLookupKeepsTheDhakaDayAndStatus; do
     # Independent signed-in persona/entry cases get independent real app
     # processes. Warm Back, cancellation and the picker are still exercised
     # inside the uninterrupted buyer journey rather than replaced by relaunches.
