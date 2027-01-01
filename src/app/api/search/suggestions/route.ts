@@ -10,7 +10,7 @@ import {catalogSearchTerms} from '@/lib/catalog-search-aliases'
  *   - products (name/brand/sku contains)
  *   - categories (name contains)
  *   - suppliers (company name contains)
- *   - fallbackSuggestions: popular/trending searches related to the query
+ *   - fallbackSuggestions: independently published product labels; never account history
  */
 export async function GET(request: NextRequest) {
   try {
@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
     const contains = { contains: q }
     const terms=catalogSearchTerms(q),spellings=await exactOptionSkuSpellings(q)
 
-    const [products, categories, suppliers, popular] = await Promise.all([
+    const [products, categories, suppliers] = await Promise.all([
       db.products.findMany({
         where: {
           isActive: true, isApproved: true,
@@ -51,24 +51,18 @@ export async function GET(request: NextRequest) {
         select: { id: true, companyName: true, ratingAvg: true },
         take: 4,
       }),
-      db.popularSearches.findMany({
-        where: { query: contains },
-        orderBy: [{ trendingScore: 'desc' }, { searchCount: 'desc' }],
-        select: { query: true },
-        take: limit,
-      }),
     ])
 
     // Top product-name completions when nothing else matches
-    let fallbackSuggestions = popular.map(p => p.query)
-    if (fallbackSuggestions.length === 0 && products.length === 0 && categories.length === 0 && suppliers.length === 0) {
+    let fallbackSuggestions:string[] = []
+    if (products.length === 0 && categories.length === 0 && suppliers.length === 0) {
       const anyProducts = await db.products.findMany({
         where: { isActive: true, isApproved: true },
         orderBy: [{soldCount:'desc'},{id:'asc'}],
         select: { name: true },
         take: limit,
       })
-      fallbackSuggestions = anyProducts.map(p => p.name.split(' - ')[0])
+      fallbackSuggestions = [...new Set(anyProducts.map(p => p.name))]
     }
 
     return NextResponse.json({

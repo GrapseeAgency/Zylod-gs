@@ -1,3 +1,4 @@
+import {privateHistoryPosition,historyPosition} from '@/lib/private-search-history'
 import { catalogCardTerms } from '@/lib/search-listing-terms'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -99,11 +100,16 @@ export async function GET(request: NextRequest) {
 
   try {
     const { searchParams } = new URL(request.url)
-    const limit = Math.min(parseInt(searchParams.get('limit') || '20', 10) || 20, 50)
+    const limit = Number(searchParams.get('limit') ?? 20)
+    if(!Number.isSafeInteger(limit)||limit<1||limit>50||[...searchParams.keys()].some(k=>!['limit','cursor','itemId','after'].includes(k)||searchParams.getAll(k).length!==1))return NextResponse.json({code:'INVALID_HISTORY_QUERY'},{status:400})
     const cursor = searchParams.get('cursor')
 
-    const rows = await db.browsingHistory.findMany({
-      where: { buyerId: auth.user.id,product:{isActive:true,isApproved:true} },
+    const item=searchParams.get('itemId'),after=searchParams.get('after'),owner=auth.user.id
+    if((cursor!==null&&(!cursor||cursor.length>190))||(after!==null&&cursor)||(item!==null&&(!item||item.length>190||after||cursor)))return NextResponse.json({code:'INVALID_HISTORY_QUERY'},{status:400})
+    let pos;try{pos=privateHistoryPosition(after,owner,'viewed')}catch{return NextResponse.json({code:'INVALID_HISTORY_POSITION'},{status:400})}
+    const base={buyerId:owner,product:{isActive:true,isApproved:true}}
+    const [totalMatching,rows] = await db.$transaction([db.browsingHistory.count({where:base}),db.browsingHistory.findMany({
+      where: { buyerId: owner,product:{isActive:true,isApproved:true},...(item?{id:item}:{}),...(pos?{OR:[{viewedAt:{lt:pos.date}},{viewedAt:pos.date,id:{lt:pos.id}}]}:{}) },
       include: {
         product: {
           select: {
@@ -131,8 +137,9 @@ export async function GET(request: NextRequest) {
       orderBy: [{ viewedAt: 'desc' },{id:'desc'}],
       take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    })
+    })])
 
+    if(item&&!rows.length)return NextResponse.json({code:'HISTORY_ITEM_NOT_FOUND'},{status:404,headers:{'Cache-Control':'private, no-store'}})
     const hasMore = rows.length > limit
     if (hasMore) rows.pop()
 
@@ -140,11 +147,12 @@ export async function GET(request: NextRequest) {
       success: true,
       data: rows.map(shapeRow),
       meta: {
-        count: rows.length,
+        count: rows.length,totalMatching,
         hasMore,
         nextCursor: hasMore ? rows[rows.length - 1].id : null,
+        next:hasMore?historyPosition(owner,'viewed',rows[rows.length-1],rows[rows.length-1].viewedAt):null,ownerId:owner,scope:'private_account_views',retentionLimit:HISTORY_CAP,
       },
-    })
+    },{headers:{'Cache-Control':'private, no-store'}})
   } catch (error) {
     console.error('RecentlyViewed GET error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -234,6 +242,7 @@ export async function DELETE(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
     const productId = searchParams.get('productId')
+    if([...searchParams.keys()].some(k=>k!=='productId')||searchParams.getAll('productId').length>1||productId!==null&&!productId.trim())return NextResponse.json({code:'REVIEW_EXACT_HISTORY_SELECTION'},{status:400})
 
     // Both branches are scoped by the session user. A productId the caller
     // never viewed (or that belongs to someone else) deletes 0 rows — the

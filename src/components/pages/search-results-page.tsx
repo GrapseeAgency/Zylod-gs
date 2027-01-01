@@ -1,5 +1,6 @@
 'use client'
 
+import {historySearchContext} from '@/lib/history-search-context'
 import {optionDetailParams,optionSkuLabel,type OptionSkuMatch} from '@/lib/catalog-option-match'
 import { searchListingTerms } from '@/lib/search-listing-terms'
 import { useWebLocale } from '@/lib/web-locale'
@@ -173,6 +174,7 @@ export function SearchResultsPage() {
 
   useEffect(() => {
     let mounted = true
+    const authAtStart=useAuthStore.getState(),startOwner=authAtStart.isAuthenticated?authAtStart.user?.id:null,startToken=authAtStart.token
     requestGeneration.current++
     setLoadingMore(false);setHasMore(false);setPage(1);setVisibleCount(10);setProducts([])
     const fetchResults = async () => {
@@ -206,15 +208,11 @@ export function SearchResultsPage() {
             const pag = prodData?.pagination
             setHasMore(pag ? pag.page < pag.totalPages : false)
           }
-          // ─── Record the search (t292: the missing writer for the whole
-          // search-history circuit). Fire-and-forget: a guest's POST 401s
-          // and leaves no server row (buyer-scoped by design, same doctrine
-          // as the Task 104 PDP recording); a failure here must never
-          // disturb the results themselves. The server also bumps
-          // popularSearches for text searches, so the trending page finally
-          // reflects real buyer searches.
-          if (activeSearch.trim()) {
-            const { isAuthenticated, token } = useAuthStore.getState()
+          // Do not attribute an old request to a newly signed-in account, publish
+          // an account query as a trend, or write it into the guest's device store.
+          const current=useAuthStore.getState()
+          if (mounted&&activeSearch.trim()&&startOwner===(current.isAuthenticated?current.user?.id:null)&&startToken===current.token) {
+            const {isAuthenticated,token}=current
             // Voice/image flows land here with pageParams.type set (voice-search
             // navigates with { query, type: 'voice' }) — record the real type,
             // not 'text', so the ?type=voice history filters stay truthful.
@@ -227,7 +225,7 @@ export function SearchResultsPage() {
                   'Content-Type': 'application/json',
                   ...(token ? { Authorization: `Bearer ${token}` } : {}),
                 },
-                body: JSON.stringify({ query: activeSearch.trim(), searchType: recordedType, resultCount: items.length }),
+                body: JSON.stringify({query:activeSearch.trim(),searchType:recordedType,resultCount:prodData?.pagination?.total??items.length,filters:JSON.stringify(historySearchContext(searchFilters)??{})}),
               }).catch(() => { /* history is optional context, never a blocker */ })
             } else {
               // Guests (t293): the API is buyer-scoped 401-by-design, so their

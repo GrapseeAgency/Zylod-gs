@@ -1,19 +1,19 @@
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
+import {recordPrivateSearch} from '@/lib/private-search-history'
 import { authenticateRequest } from '@/lib/auth'
 
 /**
  * POST /api/search/voice
- * Processes voice transcript, logs searchHistory, and boosts popular search score.
+ * Keeps a submitted transcript only in the signed-in account history, never in public suggestions.
  */
 export async function POST(request: NextRequest) {
   try {
     const auth = await authenticateRequest(request)
     const body = await request.json()
-    const query = (body.query || '').trim()
+    const query = typeof body?.query==='string'?body.query.trim():''
 
-    if (!query) {
+    if (!query||query.length>200) {
       return NextResponse.json({ error: 'Query is required' }, { status: 400 })
     }
 
@@ -22,44 +22,13 @@ export async function POST(request: NextRequest) {
     if (!rl.ok) return rateLimitResponse(rl)
 
 
-    // Save to search history if authenticated
-    if (auth.authenticated && auth.user) {
-      await db.searchHistory.create({
-        data: {
-          userId: auth.user.id,
-          query,
-          searchType: 'voice',
-          resultCount: 1,
-        }
-      })
-    }
-
-    // Update popular searches
-    const qLower = query.toLowerCase().slice(0, 100)
-    const existing = await db.popularSearches.findFirst({ where: { query: qLower } })
-    if (existing) {
-      await db.popularSearches.update({
-        where: { id: existing.id },
-        data: {
-          searchCount: { increment: 1 },
-          trendingScore: { increment: 2.0 },
-          lastSearchedAt: new Date(),
-        }
-      })
-    } else {
-      await db.popularSearches.create({
-        data: {
-          query: qLower,
-          searchCount: 1,
-          trendingScore: 2.0,
-          lastSearchedAt: new Date(),
-        }
-      })
-    }
+    const owner=auth.authenticated?auth.user?.id:null
+    if(owner)await recordPrivateSearch(owner,{query,searchType:'voice',resultCount:0,selectedItemId:null,selectedItemType:null,filters:null})
 
     return NextResponse.json({
       success: true,
-      message: 'Voice search recorded',
+      message: owner?'Saved in your private search history.':'Not saved to an account.',
+      savedPrivately:Boolean(owner),publicSearchPublished:false,
       query
     })
   } catch (error) {

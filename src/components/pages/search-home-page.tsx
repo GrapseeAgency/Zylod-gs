@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigationStore } from '@/store/navigation-store'
 import { useAuthStore } from '@/store/auth-store'
+import { useWebLocale } from '@/lib/web-locale'
 import { useSearchHistory } from '@/hooks/use-search-history'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -20,14 +21,6 @@ interface SearchHistoryItem {
   createdAt: string
 }
 
-interface PopularSearch {
-  id: string
-  query: string
-  searchCount: number
-  trendingScore: number
-  category?: string
-}
-
 interface Category {
   id: string
   name: string
@@ -35,20 +28,23 @@ interface Category {
   iconUrl?: string
 }
 
-export function SearchHomePage() {
+export function SearchHomePage(){
+ const owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null),token=useAuthStore(s=>s.token)
+ return <Home key={JSON.stringify([owner,token])} owner={owner??null} token={token}/>
+}
+function Home({owner,token}:{owner:string|null;token:string|null}){
+  const bn=useWebLocale().language==='bn',t=(a:string,b:string)=>bn?b:a
   const { navigate, goBack } = useNavigationStore()
   // Dual-source doctrine (t291/t293): buyers read the real account history
   // from the server; guests read their own device-local store (the API is
   // buyer-scoped 401-by-design — device-local is the only honest guest
   // history). Popular searches and categories are public.
-  const isAuthenticated = useAuthStore(s => s.isAuthenticated)
+  const isAuthenticated = Boolean(owner)
   const { items: localHistory, remove: removeLocal, clear: clearLocal } = useSearchHistory()
   const [query, setQuery] = useState('')
   const [history, setHistory] = useState<SearchHistoryItem[]>([])
-  const [popular, setPopular] = useState<PopularSearch[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [loadingHistory, setLoadingHistory] = useState(true)
-  const [loadingPopular, setLoadingPopular] = useState(true)
   const [loadingCategories, setLoadingCategories] = useState(true)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -56,7 +52,6 @@ export function SearchHomePage() {
     inputRef.current?.focus()
     if (isAuthenticated) fetchHistory()
     else setLoadingHistory(false)
-    fetchPopular()
     fetchCategories()
   }, [])
 
@@ -69,29 +64,15 @@ export function SearchHomePage() {
   async function fetchHistory() {
     setLoadingHistory(true)
     try {
-      const res = await fetch('/api/search/history')
+      const res = await fetch('/api/search/history?limit=8',{cache:'no-store',credentials:'include',headers:token?{Authorization:'Bearer '+token}:{}})
       if (res.ok) {
         const json = await res.json()
-        setHistory(json.data || [])
+        setHistory(json.meta?.ownerId===owner ? json.data || [] : [])
       }
     } catch {
       // unauthenticated — just skip history
     } finally {
       setLoadingHistory(false)
-    }
-  }
-
-  async function fetchPopular() {
-    setLoadingPopular(true)
-    try {
-      const res = await fetch('/api/search/popular')
-      if (res.ok) {
-        const json = await res.json()
-        setPopular(json.data || [])
-      }
-    } catch {
-    } finally {
-      setLoadingPopular(false)
     }
   }
 
@@ -109,30 +90,8 @@ export function SearchHomePage() {
     }
   }
 
-  async function deleteHistoryItem(term: string) {
-    if (!isAuthenticated) {
-      // Guest: mutate the device-local store (id = `${type}:${query}` —
-      // remove every row for this query, any type, matching the rail's
-      // per-term remove semantics).
-      for (const row of localHistory.filter(h => h.query === term)) removeLocal(row.id)
-      return
-    }
-    setHistory(prev => prev.filter(h => h.query !== term))
-    try {
-      await fetch(`/api/search/history?term=${encodeURIComponent(term)}`, { method: 'DELETE' })
-    } catch {}
-  }
-
-  async function clearAllHistory() {
-    if (!isAuthenticated) {
-      clearLocal()
-      return
-    }
-    setHistory([])
-    try {
-      await fetch('/api/search/history', { method: 'DELETE' })
-    } catch {}
-  }
+  function manageItem(id:string){if(owner)navigate('search-history',{itemId:id});else removeLocal(id)}
+  function manageAll(){if(owner)navigate('search-history');else if(window.confirm(t('Clear the searches saved on this device?','এই ডিভাইসের সংরক্ষিত অনুসন্ধান মুছবেন?')))clearLocal()}
 
   function handleSearch(q: string) {
     if (!q.trim()) return
@@ -187,10 +146,10 @@ export function SearchHomePage() {
               <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-200">Recent Searches</h2>
               {!loadingHistory && historyRows.length > 0 && (
                 <button
-                  onClick={clearAllHistory}
+                  onClick={manageAll}
                   className="text-xs text-red-600 font-medium"
                 >
-                  Clear All
+                  {owner?t("Manage history","ইতিহাস পরিচালনা করুন"):t("Clear device history","ডিভাইসের ইতিহাস মুছুন")}
                 </button>
               )}
             </div>
@@ -216,7 +175,7 @@ export function SearchHomePage() {
                       <Clock className="w-4 h-4 text-gray-400 dark:text-gray-500 flex-shrink-0" />
                       <span className="flex-1 text-sm text-gray-700 dark:text-gray-300">{item.query}</span>
                       <button
-                        onClick={e => { e.stopPropagation(); deleteHistoryItem(item.query) }}
+                        onClick={e => { e.stopPropagation(); manageItem(item.id) }}
                         className="opacity-0 group-hover:opacity-100 transition p-1"
                       >
                         <X className="w-3.5 h-3.5 text-gray-400 dark:text-gray-500" />
@@ -229,45 +188,8 @@ export function SearchHomePage() {
           </section>
         )}
 
-        {/* Popular Searches */}
-        <section className="px-4 pt-5">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-200 flex items-center gap-1.5">
-              <Flame className="w-4 h-4 text-red-500" />
-              Popular Searches
-            </h2>
-          </div>
-          {loadingPopular ? (
-            <div className="flex flex-wrap gap-2">
-              {[1, 2, 3, 4, 5].map(i => (
-                <Skeleton key={i} className="h-8 w-24 rounded-full" />
-              ))}
-            </div>
-          ) : popular.length === 0 ? (
-            <p className="text-sm text-gray-400 dark:text-gray-500">No trending searches yet</p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {popular.map((item, idx) => (
-                <motion.button
-                  key={item.id}
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: idx * 0.05 }}
-                  onClick={() => handleSearch(item.query)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 dark:bg-gray-900 hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-700 dark:hover:text-red-300 rounded-full text-sm text-gray-700 dark:text-gray-300 transition"
-                >
-                  <TrendingUp className="w-3 h-3" />
-                  <span>{item.query}</span>
-                  {item.searchCount > 100 && (
-                    <span className="text-xs text-gray-400 dark:text-gray-500">{(item.searchCount / 1000).toFixed(1)}k</span>
-                  )}
-                </motion.button>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Trending Categories */}
+        <section className="px-4 pt-5"><button className="rounded-xl border px-4 py-3 text-start" onClick={()=>navigate('popular-searches')}>{t('Browse the public catalog','প্রকাশ্য ক্যাটালগ দেখুন')}</button></section>
+        {/* Catalog categories */}
         <section className="pt-6">
           <div className="px-4 flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-200">Browse Categories</h2>
