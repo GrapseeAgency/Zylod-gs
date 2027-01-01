@@ -23,26 +23,37 @@ while true; do
   test "$SECONDS" -lt "$deadline" || { echo 'Android boot/package manager not ready.' >&2; exit 1; }
   sleep 1
 done
-home=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -n 1)
-case "$home" in */*) ;; *) echo 'No emulator launcher resolved.' >&2; exit 1;; esac
-# Keep the Pixel Launcher and its offline search/feed refresh out of these two
-# app-only tests. A real recurring Pixel Launcher ANR previously covered a
-# functioning statement screen. The test APK's HOME is deliberately inert;
-# there is no crash/dialog dismissal and document picker coverage is unchanged.
-case "$home" in com.android.launcher3/*|com.google.android.apps.nexuslauncher/*) ;; *) echo 'Unrecognized original emulator HOME; unchanged.' >&2; exit 1;; esac
+# sys.boot_completed can be true while FallbackHome/SetupWizard is still
+# resolving an implicit HOME. Never replace a wizard or ambiguous chooser.
+# Wait for the actual unlocked, stock system launcher. A component name, not
+# a screenshot/UI hierarchy, is sufficient to diagnose a platform gate.
+resolved_home() { adb shell cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -n 1; }
+deadline=$((SECONDS+120))
+previous=""
+while true; do
+  home=$(resolved_home); pkg=${home%%/*}
+  if test "$home" != "$previous"; then printf 'Original HOME candidate: %.180s\n' "$home"; previous=$home; fi
+  case "$home" in
+    com.android.launcher/*|com.android.launcher3/*|com.google.android.apps.launcher/*|com.google.android.apps.nexuslauncher/*)
+      if adb shell pm list packages -s "$pkg" | tr -d '\r' | grep -Fxq "package:$pkg"; then break; fi ;;
+  esac
+  test "$SECONDS" -lt "$deadline" || { echo 'No recognized stock system HOME after boot; unchanged.' >&2; exit 1; }
+  sleep 2
+done
 printf '%s\n' "$home" > "${RUNNER_TEMP:?}/zylod-register-home-$h"
 out=android/app/build/outputs/apk
 adb install -r "$out/debug/app-debug.apk"
 adb install -r -t "$out/androidTest/debug/app-debug-androidTest.apk"
 testhome=com.zylod.wholesale.debug.test/com.zylod.wholesale.qa.EmulatorHome
 adb shell cmd package set-home-activity --user 0 "$testhome" | tr -d '\r' | grep -F Success
-home=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -n 1)
+home=$(resolved_home)
 test "$home" = "$testhome"
 pkg=${home%%/*}
 # Wait until Android itself reports the launcher launch completed. Check its
 # active window repeatedly; an Android error overlay is not home readiness.
 report=$(timeout 35s adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME -n "$home" | tr -d '\r')
 printf '%s\n' "$report" | grep -q '^Status: ok'
+deadline=$((SECONDS+90))
 samples=0
 while test "$samples" -lt 3; do
   focus=$(adb shell dumpsys window | tr -d '\r' | grep -m1 'mCurrentFocus=' || true)

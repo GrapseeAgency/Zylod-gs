@@ -8,7 +8,7 @@ restore_fixture() {
   previous="${RUNNER_TEMP:?}/zylod-register-home-${QA_STATEMENT_HEIGHT:?}"
   if test -f "$previous"; then
     original=$(cat "$previous")
-    case "$original" in com.android.launcher3/*|com.google.android.apps.nexuslauncher/*) adb shell cmd package set-home-activity --user 0 "$original" >/dev/null;; esac
+    case "$original" in com.android.launcher/*|com.android.launcher3/*|com.google.android.apps.launcher/*|com.google.android.apps.nexuslauncher/*) adb shell cmd package set-home-activity --user 0 "$original" >/dev/null;; esac
   fi
 }
 trap restore_fixture EXIT
