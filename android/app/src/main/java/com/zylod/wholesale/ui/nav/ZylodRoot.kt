@@ -249,7 +249,7 @@ fun ZylodRoot() {
         // The supplied finance flows own a fixed primary action; do not stack the marketplace tabs below it.
         "withdraw-money", "withdraw", "payment-pending", "payment-failed", "refund-to-wallet",
         "earnings-dashboard", "commission-history", "revenue-reports", "credit-limit", "credit-score", "buyer-credit",
-        "seller-dashboard", "seller-dashboard-page", "seller-home",
+        "seller-dashboard", "seller-dashboard-page", "seller-home", "seller-registration", "vendor-registration",
         "seller-verification", "seller-verification-status", "seller-verification-upload", "supplier-verification-page", "supplier-verification-status",
         "shared-wishlist", "shared-wishlist-detail", "wishlist-shared", "wishlist-share", "wishlist-share-page", "collection-shared",
         "collections", "create-collection", "edit-collection", "collection-detail",

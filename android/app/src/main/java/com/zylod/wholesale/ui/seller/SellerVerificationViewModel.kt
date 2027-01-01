@@ -43,16 +43,10 @@ internal class SellerVerificationViewModel(private val ctx:Context):ViewModel(){
    m.value=if(v==null)s.copy(busy=false,error=stale(r.code()),rows=emptyList(),register=null)else s.copy(busy=false,error=null,register=v,rows=((if(more)s.rows else emptyList())+v.rows).distinctBy{it.id},next=v.next,stage=if(s.id!=null)"detail"else if(s.page=="upload")"select"else"register")
  }
  fun next(){val s=m.value;if(s.next==null||s.id!=null)return;launchAction{i->m.value=s.copy(busy=true);read(i,true)}}
- private fun checkedBitmap(data:ByteArray):Bitmap?{
-   val o=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(data,0,data.size,o)
-   if(o.outWidth<=0||o.outHeight<=0||o.outWidth.toLong()*o.outHeight>24_000_000L)return null
-   var scale=1;while(maxOf(o.outWidth,o.outHeight)/scale>1400)scale*=2
-   return BitmapFactory.decodeByteArray(data,0,data.size,BitmapFactory.Options().apply{inSampleSize=scale})
- }
  fun pick(uri:Uri?){if(uri==null)return;val s=m.value;val v=s.register?:return;if(uri.scheme!="content"||s.type==null||s.stage!="select"||!v.privateStorageAvailable)return
    launchAction{i->forget();m.value=s.copy(busy=true,error=null,mime=null,bytes=null,image=null)
       val b=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)?.use{readTaxImage(it,v.maximumBytes)}};if(!ok(i)){b?.fill(0);return@launchAction}
-      val mime=b?.let(::evidenceMime);val bitmap=b?.takeIf{mime in v.acceptedMimeTypes}?.let{withContext(Dispatchers.Default){checkedBitmap(it)}};if(!ok(i)){b?.fill(0);return@launchAction}
+      val mime=b?.let(::evidenceMime);val bitmap=b?.takeIf{mime in v.acceptedMimeTypes}?.let{withContext(Dispatchers.Default){boundedPrivateImage(it)}};if(!ok(i)){b?.fill(0);return@launchAction}
       if(b==null||mime==null||bitmap==null){b?.fill(0);m.value=m.value.copy(busy=false,error="format");return@launchAction}
       content=b;m.value=m.value.copy(busy=false,mime=mime,bytes=b.size,image=bitmap,error=null)}
  }
@@ -92,7 +86,7 @@ internal class SellerVerificationViewModel(private val ctx:Context):ViewModel(){
         val data=body.byteStream().use{readTaxImage(it,taxFileMax)}?:return@use null
         if(evidenceMime(data)!=mime||doc.byteLength!=null&&doc.byteLength!=data.size.toLong()){data.fill(0);null}else data
       }}
-      val decoded=b?.let{try{withContext(Dispatchers.Default){checkedBitmap(it)}}finally{it.fill(0)}};if(!ok(i))return@launchAction
+      val decoded=b?.let{try{withContext(Dispatchers.Default){boundedPrivateImage(it)}}finally{it.fill(0)}};if(!ok(i))return@launchAction
       m.value=m.value.copy(busy=false,image=decoded,stage=if(decoded==null)"detail"else"image",error=if(decoded==null)"file"else null)}
  }
  fun closeFile(){if(!m.value.busy)m.value=m.value.copy(image=null,stage="detail",error=null)}

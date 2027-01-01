@@ -34,7 +34,7 @@ internal fun documentName(kind:String,l:ZylodLanguage)=when(kind){
  "bank_statement"->l.choose("ব্যাংক স্টেটমেন্ট","Bank statement");"utility_bill"->l.choose("ইউটিলিটি বিল","Utility bill");else->l.choose("অন্য নথি","Other document")}
 internal fun verificationStatus(value:String?,l:ZylodLanguage)=when(value){"approved"->l.choose("বাজারে অনুমোদিত","Marketplace approved");"verified"->l.choose("বাজারের পর্যালোচনায় গৃহীত","Accepted in marketplace review")
  "pending"->l.choose("পর্যালোচনার অপেক্ষায়","Pending review");"under_review"->l.choose("পর্যালোচনাধীন","Under marketplace review");"rejected"->l.choose("পর্যালোচনায় গৃহীত হয়নি","Not accepted in review");null->l.choose("নথিভুক্ত নেই","Not recorded");else->l.choose("অন্য নথিভুক্ত অবস্থা","Other recorded status")}
-@Composable private fun PrivateImageWindow(active:Boolean){
+@Composable internal fun PrivateImageWindow(active:Boolean){
  val ctx=LocalContext.current;DisposableEffect(ctx,active){var c:Context?=ctx;while(c is ContextWrapper&&c !is Activity){val next=c.baseContext;if(next===c)break;c=next}
  val w=(c as? Activity)?.window;val already=((w?.attributes?.flags?:0) and WindowManager.LayoutParams.FLAG_SECURE)!=0
  if(active&&!already)w?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
