@@ -1,3 +1,4 @@
+import {publicShopAccount} from '@/lib/public-shop-account'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -60,8 +61,8 @@ export async function POST(
     }
     const { rating, comment } = parsed.data
 
-    const supplier = await db.supplierProfiles.findUnique({
-      where: { id },
+    const supplier = await db.supplierProfiles.findFirst({
+      where: { id,...publicShopAccount },
       select: { id: true, companyName: true },
     })
     if (!supplier) {
@@ -93,6 +94,7 @@ export async function POST(
     }
 
     const review = await db.$transaction(async (tx) => {
+      if (!await tx.supplierProfiles.findFirst({where:{id:supplier.id,...publicShopAccount},select:{id:true}}))return null
       const created = await tx.supplierReviews.create({
         data: { supplierId: supplier.id, buyerId, rating, comment: comment ?? null },
       })
@@ -116,6 +118,7 @@ export async function POST(
       return created
     })
 
+    if(!review)return NextResponse.json({error:'Supplier not found'},{status:404})
     await db.auditLogs.create({
       data: {
         actorId: buyerId,

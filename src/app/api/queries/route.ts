@@ -1,3 +1,4 @@
+import {publicShopAccount} from '@/lib/public-shop-account'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -13,6 +14,7 @@ import { parseFiledQueryContext, queryReplyHistory, replyHistoryInclude, replyWi
 import { privateInquiryPage } from '@/lib/private-inquiry-page'
 import { positivePageParam } from '@/lib/procurement-history-page'
 import { PrivateQueryError, privateQueryError, recordQueryNotice, publishQueryNotice } from '@/lib/private-query-write'
+import { inquiryOriginalExists, recordInquiryOriginal, validInquiryKey } from '@/lib/private-inquiry-original'
 import { broadcastToRoom } from '@/lib/realtime-broadcast'
 
 /**
@@ -72,7 +74,7 @@ export async function POST(request: NextRequest) {
 
     const buyerId = auth.user.id
     const requestKey = request.headers.get('Idempotency-Key') || null
-    if (requestKey && !/^[A-Za-z0-9_-]{16,100}$/.test(requestKey)) return NextResponse.json({ error: 'Invalid inquiry retry key.' }, { status: 400 })
+    if (requestKey && !validInquiryKey(requestKey)) return NextResponse.json({ error: 'Invalid inquiry retry key.' }, { status: 400 })
     if(recoverOnly&&!requestKey)throw new PrivateQueryError('Use the original inquiry retry key to recover a filing.',400)
     // Spread the historical schema keys in their existing parse order before
     // appending any opt-in submitted selection; recovery is not new intent.
@@ -98,6 +100,7 @@ export async function POST(request: NextRequest) {
           if (existing.requestHash !== requestHash) throw new PrivateQueryError('This inquiry retry key belongs to a different question.')
           return { row: existing, notice: null, targetSupplierId: null, replayed: true }
         }
+        if(requestKey && await inquiryOriginalExists(tx,buyerId,requestKey))throw new PrivateQueryError('This inquiry was already filed. Read its original receipt with the original store and key.',409,'inquiry_original_exists')
         if(recoverOnly)throw new PrivateQueryError('No recorded inquiry matches this attempt. Review the current listing before filing.',409,'inquiry_receipt_not_found')
         let targetSupplierId = supplierId, filedProduct: RfqSku | null = null, filedSelection:SampleSelection|null=null
         if (productId) {
@@ -116,13 +119,14 @@ export async function POST(request: NextRequest) {
           filedSelection=actual.selection
         }
         if (!targetSupplierId) throw new PrivateQueryError('A store or a product is required', 400)
-        const supplier = await tx.supplierProfiles.findUnique({ where: { id: targetSupplierId }, select: { id: true, companyName: true, userId: true } })
+        const supplier = await tx.supplierProfiles.findFirst({ where: { id: targetSupplierId,...publicShopAccount }, select: { id: true, companyName: true, userId: true } })
         if (!supplier) throw new PrivateQueryError('Store not found', 404)
         const requestSnapshot = JSON.stringify({ version: 1, product: filedProduct, selection:filedSelection, supplierName: supplier.companyName })
         const row = await tx.sellerCustomerQueries.create({ data: {
           supplierId: targetSupplierId, buyerId, productId: productId ?? null, queryType, subject, message, status: 'open',
           requestKey, requestHash, requestSnapshot,
         } })
+        if(requestKey)await recordInquiryOriginal(tx,buyerId,requestKey,row)
         await tx.auditLogs.create({ data: { actorId: buyerId, action: 'buyer_query_created', entityType: 'sellerCustomerQueries', entityId: row.id,
           metadata: JSON.stringify({ supplierId: targetSupplierId, queryType, subject, productId: productId ?? null, filedProduct }) } })
         const notice = await recordQueryNotice(tx, { userId: supplier.userId, title: `New ${queryType.replace('_', ' ')} from a buyer`,

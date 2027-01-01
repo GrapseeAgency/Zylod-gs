@@ -3,6 +3,8 @@ import { db } from '@/lib/db'
 import { authenticateRequest } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
+import {publicShopAccount} from '@/lib/public-shop-account'
+
 const limit=20
 const fields={id:true,buyerId:true,rating:true,comment:true,createdAt:true} as const
 function position(raw:string|null,supplier:string){
@@ -25,7 +27,7 @@ export async function GET(request:NextRequest,{params}:{params:Promise<{id:strin
     const auth=await authenticateRequest(request)
     const buyer=auth.authenticated&&auth.user?.userType==='buyer'?auth.user.id:null
     const result=await db.$transaction(async tx=>{
-      if(!await tx.supplierProfiles.findUnique({where:{id},select:{id:true}}))return null
+      if(!await tx.supplierProfiles.findFirst({where:{id,...publicShopAccount},select:{id:true}}))return null
       const aggregate=await tx.supplierReviews.aggregate({where:{supplierId:id},_avg:{rating:true},_count:{_all:true}})
       const batch=await tx.supplierReviews.findMany({where:{supplierId:id,...(cursor?{OR:[{createdAt:{lt:cursor.date}},{createdAt:cursor.date,id:{lt:cursor.id}}]}:{})},
         take:limit+1,orderBy:[{createdAt:'desc'},{id:'desc'}],select:fields})

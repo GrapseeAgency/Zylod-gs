@@ -1,3 +1,4 @@
+import {publicShopAccount} from '@/lib/public-shop-account'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { storeRatingSummary } from '@/lib/store-rating-summary'
@@ -7,7 +8,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   try {
     const {id}=await params
     const seller=await db.supplierProfiles.findFirst({
-      where:{id,user:{accountStatus:'active',userType:'supplier'}},
+      where:{id,...publicShopAccount},
       select:{id:true,companyName:true,verificationStatus:true,createdAt:true,
         warehouseAddress:{select:{city:true,district:true}},
         warehouseLocations:{where:{isActive:true},select:{city:true,district:true}},

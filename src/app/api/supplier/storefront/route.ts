@@ -1,3 +1,4 @@
+import {publicShopAccount} from '@/lib/public-shop-account'
 import { storeRatingSummary } from '@/lib/store-rating-summary'
 import {featuredIds} from '@/lib/store-featured-ids'
 import {sectionObject,storyKeys,readStoreStory} from '@/lib/storefront-sections'
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
     const auth=await authenticateRequest(request).catch(()=>null),viewerBuyerId=auth?.authenticated&&auth.user?.userType==='buyer'?auth.user.id:null
     if(!isPublic&&(!auth?.authenticated||!auth.user||auth.user.userType!=='supplier'))return NextResponse.json({code:'OWNER_SUPPLIER_SIGN_IN_REQUIRED'},{status:auth?.authenticated?403:401,headers:{'Cache-Control':'private, no-store'}})
     const supplier = await db.supplierProfiles.findFirst({
-      where:isPublic?{id:supplierId!,user:{accountStatus:'active',userType:'supplier'}}:{userId:auth!.user!.id,user:{accountStatus:'active',userType:'supplier'}},
+      where:isPublic?{id:supplierId!,...publicShopAccount}:{userId:auth!.user!.id,...publicShopAccount},
       include: {
         storeCustomization: true,
         products: {
