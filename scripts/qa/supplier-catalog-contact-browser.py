@@ -34,6 +34,9 @@ with sync_playwright() as pw:
     # The route permits five new questions per minute. Respect the normal
     # server interval; the UI retains the same question and operation key.
     time.sleep(int(response.headers.get('retry-after','60'))+1)
+    with p.expect_response(lambda r:urlparse(r.url).path=='/api/queries/receipt' and r.request.method=='GET') as original:
+     dialog.locator('[data-read-inquiry-original]').click()
+    assert original.value.status==404 and original.value.request.headers.get('idempotency-key')==response.request.headers.get('idempotency-key')
     retry=dialog.get_by_role('button',name='একই অনুসন্ধান আবার চেষ্টা করুন' if bn else 'Retry same inquiry')
     with p.expect_response(lambda r:urlparse(r.url).path=='/api/queries' and r.request.method=='POST') as again:
      retry.focus();p.keyboard.press('Enter')

@@ -13,9 +13,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  ArrowLeft, Search, Plus, Edit, Eye, EyeOff, Trash2, RefreshCw,
+  ArrowLeft, Search, Plus, Edit, Eye, EyeOff, RefreshCw,
   AlertTriangle, LogIn, Package, UploadCloud } from 'lucide-react';
 import { toast } from 'sonner';
+import {ListingPublicationRegister,type ListingOpenRequest} from './listing-publication-register';
 import { useNavigationStore } from '@/store/navigation-store';
 import { useAuthStore } from '@/store/auth-store';
 import { useRealtimeRoom, type RealtimeRoomMessage } from '@/hooks/use-realtime-room';
@@ -23,9 +24,7 @@ import {useWebLocale} from '@/lib/web-locale';
 import {isUsableReviewedPurchaseBasis,normalizeReviewedPurchaseBasis} from '@/lib/purchase-basis-precondition';
 
 import {newGroupPoolsAvailable} from '@/lib/merchandising-availability';
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog';
+
 
 interface ApiProduct {
   id: string;
@@ -46,7 +45,7 @@ type ListingTab = 'all' | 'pending' | 'approved' | 'inactive' | 'out_of_stock';
 
 const TABS: Array<{ id: ListingTab; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'pending', label: 'Pending review' },
+  { id: 'pending', label: 'Not approved' },
   { id: 'approved', label: 'Approved' },
   { id: 'inactive', label: 'Hidden' },
   { id: 'out_of_stock', label: 'Out of stock' },
@@ -65,7 +64,7 @@ function ModerationChip({ product }: { product: ApiProduct }) {
   if (!product.isApproved) {
     return (
       <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-        {t('Pending review')}
+        {t('Not approved')}
       </span>
     );
   }
@@ -77,8 +76,8 @@ function ModerationChip({ product }: { product: ApiProduct }) {
 }
 
 export function ProductListingsManagerPage() {
-  const owner=useAuthStore(s=>s.user?.id)
-  return <OwnedListingManager key={owner??'guest'}/>
+  const owner=useAuthStore(s=>s.user?.id),token=useAuthStore(s=>s.token)
+  return <OwnedListingManager key={JSON.stringify([owner,token])}/>
 }
 function OwnedListingManager() {
   const {t,language}=useWebLocale()
@@ -114,9 +113,7 @@ function OwnedListingManager() {
   },[searchQuery])
   const setActiveTab=(status:ListingTab)=>setPaging(v=>v.status===status?v:{...v,status,cursors:[null]})
 
-  const [actingId, setActingId] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState<ApiProduct | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [publication,openPublication]=useState<ListingOpenRequest>(null);
   const seqRef = useRef(0);
 
   const fetchProducts = useCallback(async (background = false) => {
@@ -186,7 +183,7 @@ function OwnedListingManager() {
       if (d.entityType !== 'product') return;
       const approved = d.decision === 'approved';
       if (approved) {
-        toast.success('A product was approved — it is live for buyers now', {
+        toast.success('A product approval was recorded; check its visibility', {
           description: typeof d.reason === 'string' && d.reason ? d.reason : undefined,
         });
       } else {
@@ -201,60 +198,6 @@ function OwnedListingManager() {
     [fetchProducts]
   );
   useRealtimeRoom(!needsAuth && sellerRoom ? [sellerRoom] : [], { onEvent: handleLiveModeration });
-
-  const handleToggleVisibility = async (product: ApiProduct) => {
-    if (actingId) return;
-    setActingId(product.id);
-    try {
-      const res = await fetch(`/api/supplier/products/${product.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({ isActive: !product.isActive }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        const message = json?.error || `Could not update visibility (HTTP ${res.status})`;
-        toast.error(message);
-        return;
-      }
-      const updated=json.data as {id:string;isActive:boolean};
-      await fetchProducts(true);
-      toast.success(updated.isActive ? 'Listing shown again (still subject to approval state)' : 'Listing hidden from the storefront');
-    } catch {
-      toast.error('Network error — visibility change was not saved.');
-    } finally {
-      setActingId('');
-    }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!confirmDelete) return;
-    setDeleting(true);
-    try {
-      const res = await fetch(`/api/supplier/products/${confirmDelete.id}`, {
-        method: 'DELETE',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        credentials: 'include',
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        const message = json?.error || `Could not remove the listing (HTTP ${res.status})`;
-        toast.error(message);
-        return;
-      }
-      toast.success(json.message || 'Listing removed from the storefront');
-      setConfirmDelete(null);
-      fetchProducts(true);
-    } catch {
-      toast.error('Network error — the listing was not removed.');
-    } finally {
-      setDeleting(false);
-    }
-  };
 
   const current=receivedKey===viewKey&&searchQuery.trim()===paging.q
   const filteredProducts=current?products:[]
@@ -360,6 +303,7 @@ function OwnedListingManager() {
           </div>
         </div>
 
+        <ListingPublicationRegister request={publication} refreshCatalog={()=>void fetchProducts(true)}/>
         {/* Desktop tabs */}
         <div className="hidden md:flex gap-2">
           {TABS.map((tab) => (
@@ -452,20 +396,9 @@ function OwnedListingManager() {
                     <Edit className="w-4 h-4 mb-1" />
                     <span className="text-xs font-medium">Edit</span>
                   </button>
-                  <button
-                    onClick={() => handleToggleVisibility(product)}
-                    disabled={actingId === product.id}
-                    className="min-h-11 flex flex-col items-center justify-center p-2 text-gray-600 dark:text-gray-400 dark:text-gray-500 hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800 rounded-lg disabled:opacity-50"
-                  >
-                    {product.isActive ? <EyeOff className="w-4 h-4 mb-1" /> : <Eye className="w-4 h-4 mb-1" />}
-                    <span className="text-xs font-medium">{product.isActive ? 'Hide' : 'Show'}</span>
-                  </button>
-                  <button
-                    onClick={() => setConfirmDelete(product)}
-                    className="min-h-11 flex flex-col items-center justify-center p-2 text-red-500 hover:bg-red-50 rounded-lg"
-                  >
-                    <Trash2 className="w-4 h-4 mb-1" />
-                    <span className="text-xs font-medium">Remove</span>
+                  <button data-manage-listing-visibility={product.id} onClick={()=>{openPublication(v=>({id:product.id,sequence:(v?.sequence??0)+1}));requestAnimationFrame(()=>document.querySelector('[data-publication-register]')?.scrollIntoView({block:'start'}))}} className="min-h-11 flex flex-col items-center justify-center p-2 rounded-lg border">
+                    {product.isActive?<EyeOff className="w-4 h-4 mb-1"/>:<Eye className="w-4 h-4 mb-1"/>}
+                    <span className="text-xs font-medium">{language==='bn'?'দৃশ্যমানতা':'Visibility'}</span>
                   </button>
                 </div>
               </div>
@@ -479,7 +412,7 @@ function OwnedListingManager() {
                 </p>
                 {!searchQuery && (
                   <p className="text-xs text-gray-500 dark:text-gray-400 dark:text-gray-500 mt-1">
-                    Publish your first product — it will appear here as “Pending review” until an admin approves it.
+                    Submit your first listing for marketplace review. Only approved, active listings are public.
                   </p>
                 )}
               </div>
@@ -492,35 +425,7 @@ function OwnedListingManager() {
         <button className="min-h-11 rounded-lg border px-4 text-sm disabled:opacity-50" disabled={pageNumber<=1||loading} onClick={earlier}>{t('Previous listings')}</button>
         <button className="min-h-11 rounded-lg border px-4 text-sm disabled:opacity-50" disabled={!current||!nextCursor||loading||!!error} onClick={later}>{t('Next listings')}</button>
       </nav>}
-      {/* Soft-delete confirmation — order history is preserved; the listing is hidden */}
-      <Dialog open={confirmDelete !== null} onOpenChange={(open) => !open && setConfirmDelete(null)}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Remove this listing?</DialogTitle>
-            <DialogDescription>
-              “{confirmDelete?.name}” will be hidden from the storefront. This is a soft removal — past order
-              history is preserved and the listing can be shown again by editing it.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(null)}
-              className="min-h-11 px-4 border border-gray-300 text-gray-700 dark:text-gray-300 rounded-lg text-sm font-medium hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmDelete}
-              disabled={deleting}
-              className="min-h-11 px-4 bg-red-600 text-white rounded-lg text-sm font-medium hover:bg-red-700 disabled:opacity-60"
-            >
-              {deleting ? 'Removing…' : 'Remove listing'}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+
     </motion.div>
   );
 }

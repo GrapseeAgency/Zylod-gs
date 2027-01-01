@@ -27,6 +27,7 @@ export function InquiryRequestDialog({open,onOpenChange,supplierId,supplierName,
  const [subject,setSubject]=useState(''),[message,setMessage]=useState('')
  const [pending,setPending]=useState<Pending|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const [confirmed,setConfirmed]=useState<string|null>(null)
+ const [original,setOriginal]=useState<{supplierProfileId:string;filedAt:string}|null>(null),[missing,setMissing]=useState(false)
  const isBuyer=user?.userType==='buyer'
  const productId=product?.id??'',initialVariant=product?.selectedVariantId??''
  const current=useReviewedServiceListing(open&&!!isBuyer&&!!productId,productId)
@@ -38,7 +39,7 @@ export function InquiryRequestDialog({open,onOpenChange,supplierId,supplierName,
  const scope=user?.id&&(product?.id||supplierId)?'zylod-inquiry-retry:'+user.id+':'+(product?.id?'product:'+product.id:'supplier:'+supplierId):null
  const scopeRef=useRef(scope),sending=useRef<string|null>(null);scopeRef.current=scope
  useEffect(()=>{
-  setSubject('');setMessage('');setQueryType('pre_order');setError('');setConfirmed(null);setBusy(false)
+  setSubject('');setMessage('');setQueryType('pre_order');setError('');setConfirmed(null);setOriginal(null);setMissing(false);setBusy(false)
   setUnreadable(false);setStorageWarning(false);setPending(null)
   if(!scope)return
   let raw:string|null
@@ -50,9 +51,26 @@ export function InquiryRequestDialog({open,onOpenChange,supplierId,supplierName,
   }catch{setUnreadable(true)}
  },[scope,productId])
  useEffect(()=>{if(open)setConfirmed(null)},[open])
- function clearPending(){setPending(null);setUnreadable(false);if(scope)try{sessionStorage.removeItem(scope)}catch{/* ephemeral storage unavailable */}}
+ function clearPending(){setPending(null);setMissing(false);setUnreadable(false);if(scope)try{sessionStorage.removeItem(scope)}catch{/* ephemeral storage unavailable */}}
+ const earlierStore=pending?.expectedItem?.supplierId??(!productId?supplierId:null)
+ async function readOriginal(){
+  if(!scope||!pending||busy||sending.current===scope||!isBuyer||!earlierStore)return
+  sending.current=scope;setBusy(true);setError('');setMissing(false)
+  try{
+   const r=await fetch('/api/queries/receipt?'+new URLSearchParams({supplierId:earlierStore}),{credentials:'include',cache:'no-store',headers:{'Idempotency-Key':pending.key}})
+   const j=await r.json()
+   if(scopeRef.current!==scope)return
+   if(r.status===404&&j.code==='INQUIRY_ORIGINAL_NOT_FOUND'){
+    setMissing(true);setError(t('No original was found. No question was sent. Check your inquiry history before deciding whether to file.'));return
+   }
+   const d=j.data
+   if(!r.ok||j.success!==true||d?.ownerId!==user?.id||d?.supplierProfileId!==earlierStore||typeof d.inquiryId!=='string'||!d.inquiryId||!['immutable_filing','retained_legacy_inquiry'].includes(d.source)||typeof d.filedAt!=='string'||new Date(d.filedAt).toISOString()!==d.filedAt)throw Error()
+   setOriginal({supplierProfileId:d.supplierProfileId,filedAt:d.filedAt});setConfirmed(d.inquiryId);setSubject('');setMessage('');clearPending()
+  }catch{if(scopeRef.current===scope)setError(t('The original could not be verified. No new question was sent.'))}
+  finally{if(sending.current===scope)sending.current=null;if(scopeRef.current===scope)setBusy(false)}
+ }
  async function submit(){
-  if(!scope||sending.current===scope||!isBuyer||busy||unreadable||(!pending&&productId&&(!item||stale))||subject.trim().length<3||message.trim().length<5)return
+  if(!scope||sending.current===scope||!isBuyer||busy||unreadable||(pending&&!missing)||(!pending&&productId&&(!item||stale))||subject.trim().length<3||message.trim().length<5)return
   sending.current=scope;setBusy(true);setError('')
   const reviewed=pending?(pending.expectedItem??null):item
   const body={...(product?.id?{productId:product.id}:{}),...(supplierId?{supplierId}:{}),queryType,subject:subject.trim(),message:message.trim(),...(reviewed?{...(reviewed.variantId?{variantId:reviewed.variantId}:{}),expectedItem:reviewed}:{})}
@@ -63,7 +81,7 @@ export function InquiryRequestDialog({open,onOpenChange,supplierId,supplierName,
     setError(t('The previous result is not confirmed. Re-enter the same question to retry, or review your inquiries before starting a different one.'));return
    }
    const operation=pending??{key:crypto.randomUUID(),hash,version:2 as const,...(reviewed?{expectedItem:reviewed}:{})}
-   setPending(operation)
+   setOriginal(null);setMissing(false);setPending(operation)
    try{sessionStorage.setItem(scope,JSON.stringify(operation))}catch{setStorageWarning(true)}
    const res=await fetch('/api/queries',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Idempotency-Key':operation.key},body:JSON.stringify(pending&&pending.version!==2?{...body,recoverOnly:true}:body)})
    const data=await res.json().catch(()=>null)
@@ -79,9 +97,9 @@ export function InquiryRequestDialog({open,onOpenChange,supplierId,supplierName,
    // An existing-key conflict or server/network failure may still involve a
    // previously committed inquiry; keep the same key until consciously reviewed.
    if(res.status>=400&&res.status<500&&![408,409,429].includes(res.status))clearPending()
-   setError(data?.error||t('Could not confirm that your inquiry was recorded. Retry the same question.'))
+   setError(data?.error||t('The original could not be verified. No new question was sent.'))
   }catch{
-   if(scopeRef.current===scope)setError(t('Could not confirm that your inquiry was recorded. Retry the same question.'))
+   if(scopeRef.current===scope)setError(t('The earlier submission is unconfirmed. Check its original before sending another.'))
   }finally{if(sending.current===scope)sending.current=null;if(scopeRef.current===scope)setBusy(false)}
  }
  return <Dialog open={open} onOpenChange={next=>{if(!busy)onOpenChange(next)}}>
@@ -92,6 +110,7 @@ export function InquiryRequestDialog({open,onOpenChange,supplierId,supplierName,
    </DialogHeader>
    {!isBuyer?<div className="space-y-3"><p className="text-sm">{t('Sign in as a buyer to send a private inquiry.')}</p><Button onClick={()=>{onOpenChange(false);navigate('login')}}>{t('Sign In')}</Button></div>:confirmed?<div className="space-y-3">
     <p className="font-semibold">{t('Private inquiry recorded')}</p><p className="text-xs font-mono break-all">{confirmed}</p>
+    {original&&<p data-private-inquiry-original className="text-sm break-words">{t('Original shop reference')}: <span className="font-mono">{original.supplierProfileId}</span><br/>{new Date(original.filedAt).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</p>}
     <Button onClick={()=>{setConfirmed(null);onOpenChange(false);navigate('buyer-queries')}}>{t('View my private inquiries')}</Button>
     <Button variant="outline" onClick={()=>{setConfirmed(null);onOpenChange(false)}}>{t('Close')}</Button>
    </div>:<div className="space-y-3">
@@ -112,18 +131,19 @@ export function InquiryRequestDialog({open,onOpenChange,supplierId,supplierName,
     {storageWarning&&<p role="status" className="text-xs">{t('Could not save recovery details for a reload. Keep this page open to retry.')}</p>}
     {unreadable&&<div role="alert" className="space-y-2 text-sm"><p>{t('Earlier recovery details cannot be read. Check request history before you explicitly start another.')}</p><Button type="button" variant="outline" onClick={()=>{onOpenChange(false);navigate('buyer-queries')}}>{t('Review my inquiries')}</Button><Button type="button" variant="outline" onClick={()=>{clearPending();refresh()}}>{t('Start a different inquiry')}</Button></div>}
     {pending&&!busy&&<div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-2 text-xs text-amber-900 dark:text-amber-200">
-     <p>{t('A previous submission is not confirmed. Retry the same question before creating another.')}</p>
+     <p>{t('The earlier submission is unconfirmed. Check its original before sending another.')}</p>
      {pending.expectedItem&&<p className="break-words">{pending.expectedItem.productName} · {pending.expectedItem.productSku??t('Not recorded')} · {serviceUnitText(pending.expectedItem,language==='bn')}{pending.expectedItem.variantId?' · '+[pending.expectedItem.variantName,pending.expectedItem.variantValue,pending.expectedItem.variantSku].filter(Boolean).join(' · '):''}</p>}
      <div className="flex flex-wrap gap-2">
+      {earlierStore&&<Button type="button" data-read-inquiry-original className="min-h-11" disabled={busy} onClick={()=>void readOriginal()}>{t('Check original inquiry')}</Button>}
       <Button type="button" variant="outline" disabled={busy} className="min-h-11" onClick={()=>{onOpenChange(false);navigate('buyer-queries')}}>{t('Review my inquiries')}</Button>
       <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={()=>{clearPending();refresh()}}>{t('Start a different inquiry')}</Button>
      </div>
     </div>}
-    <div className="space-y-1"><Label htmlFor="private-ask-type">{t('What is this about?')}</Label><select id="private-ask-type" value={queryType} onChange={e=>setQueryType(e.target.value as InquiryType)} disabled={busy} className="min-h-11 border rounded-lg bg-background w-full px-3 text-sm"><option value="pre_order">{t('Pre-order question')}</option><option value="custom_request">{t('Custom order request')}</option><option value="complaint">{t('Complaint')}</option></select></div>
+    {(!pending||missing)&&<><div className="space-y-1"><Label htmlFor="private-ask-type">{t('What is this about?')}</Label><select id="private-ask-type" value={queryType} onChange={e=>setQueryType(e.target.value as InquiryType)} disabled={busy} className="min-h-11 border rounded-lg bg-background w-full px-3 text-sm"><option value="pre_order">{t('Pre-order question')}</option><option value="custom_request">{t('Custom order request')}</option><option value="complaint">{t('Complaint')}</option></select></div>
     <div className="space-y-1"><Label htmlFor="private-ask-subject">{t('Subject')}</Label><Input id="private-ask-subject" value={subject} onChange={e=>setSubject(e.target.value)} maxLength={160} disabled={busy} className="min-h-11"/></div>
-    <div className="space-y-1"><Label htmlFor="private-ask-message">{t('Message')}</Label><textarea id="private-ask-message" value={message} onChange={e=>setMessage(e.target.value)} rows={4} maxLength={2000} disabled={busy} className="w-full rounded-lg border bg-background px-3 py-2 text-sm"/></div>
+    <div className="space-y-1"><Label htmlFor="private-ask-message">{t('Message')}</Label><textarea id="private-ask-message" value={message} onChange={e=>setMessage(e.target.value)} rows={4} maxLength={2000} disabled={busy} className="w-full rounded-lg border bg-background px-3 py-2 text-sm"/></div></>}
     {error&&<p role="alert" className="text-sm text-destructive break-words">{error}</p>}
-    <DialogFooter><Button variant="outline" disabled={busy} className="min-h-11" onClick={()=>onOpenChange(false)}>{t('Cancel')}</Button><Button className="min-h-11" disabled={busy||!scope||unreadable||(!pending&&!!productId&&(!item||stale))||subject.trim().length<3||message.trim().length<5} onClick={()=>void submit()}>{t(busy?'Sending…':pending?'Retry same inquiry':'Send private inquiry')}</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" disabled={busy} className="min-h-11" onClick={()=>onOpenChange(false)}>{t('Cancel')}</Button>{(!pending||missing)&&<Button className="min-h-11" disabled={busy||!scope||unreadable||(!pending&&!!productId&&(!item||stale))||subject.trim().length<3||message.trim().length<5} onClick={()=>void submit()}>{t(busy?'Sending…':pending?'Retry same inquiry':'Send private inquiry')}</Button>}</DialogFooter>
    </div>}
   </DialogContent>
  </Dialog>

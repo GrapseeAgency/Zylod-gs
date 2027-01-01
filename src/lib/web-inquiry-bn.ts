@@ -1,4 +1,9 @@
 export const bnInquiryMessages:Record<string,string>={
+ "No original was found. No question was sent. Check your inquiry history before deciding whether to file.":"মূল রেকর্ড পাওয়া যায়নি। নতুন কোনো প্রশ্ন পাঠানো হয়নি। জমা দেওয়ার আগে আপনার অনুসন্ধানের ইতিহাস দেখুন।",
+ "The original could not be verified. No new question was sent.":"মূল রেকর্ড যাচাই করা যায়নি। নতুন কোনো প্রশ্ন পাঠানো হয়নি।",
+ "The earlier submission is unconfirmed. Check its original before sending another.":"আগের প্রশ্ন জমা পড়েছে কি না নিশ্চিত নয়। আবার পাঠানোর আগে মূল রেকর্ড দেখুন।",
+ "Check original inquiry":"অনুসন্ধানের মূল রেকর্ড দেখুন",
+ "Original shop reference":"মূল দোকানের রেফারেন্স",
  "This private question is not public product Q&A, an order, payment or accepted quote.":"এটি বিক্রেতাকে করা ব্যক্তিগত প্রশ্ন; প্রকাশ্য প্রশ্নোত্তর, অর্ডার, পেমেন্ট বা গৃহীত দরপ্রস্তাব নয়।",
  "The product changed before this question was filed. Reload and review the current item.":"প্রশ্নটি নথিভুক্ত হওয়ার আগে পণ্যের তথ্য বদলেছে। আবার লোড করে বর্তমান পণ্য ও একক যাচাই করুন।",
  "No earlier inquiry receipt was found. No new question was sent. Review before filing again.":"আগের প্রশ্নের রসিদ পাওয়া যায়নি। নতুন কোনো প্রশ্ন পাঠানো হয়নি। আবার জমা দেওয়ার আগে তথ্য মিলিয়ে নিন।",

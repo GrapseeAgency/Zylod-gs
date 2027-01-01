@@ -1,4 +1,8 @@
 export const bnSupplierCatalogMessages:Record<string,string>={
+ "Not approved":"অনুমোদিত নয়",
+ "A product approval was recorded; check its visibility":"পণ্যের অনুমোদন নথিভুক্ত হয়েছে; দৃশ্যমানতা দেখুন",
+ "Submit your first listing for marketplace review. Only approved, active listings are public.":"মার্কেটপ্লেস পর্যালোচনার জন্য প্রথম পণ্য জমা দিন। শুধু অনুমোদিত ও সক্রিয় পণ্য প্রকাশ্য হয়।",
+
  "Sign in to save this supplier":"সরবরাহকারী সংরক্ষণ করতে সাইন ইন করুন","Save supplier":"সরবরাহকারী সংরক্ষণ করুন","Supplier saved.":"সরবরাহকারী সংরক্ষণ করা হয়েছে।","Unfollow supplier":"সরবরাহকারীকে অনুসরণ বন্ধ করুন","Confirm unfollow":"অনুসরণ বন্ধের নিশ্চয়তা দিন",
  "Supplier removed from saved list.":"সংরক্ষিত তালিকা থেকে সরবরাহকারী সরানো হয়েছে।","The saved relationship changed. Checking current status.":"সংরক্ষিত অনুসরণের তথ্য বদলেছে। বর্তমান অবস্থা যাচাই করা হচ্ছে।","Confirmation was interrupted. Checking current saved status.":"নিশ্চিতকরণে বিঘ্ন ঘটেছে। সংরক্ষণের বর্তমান অবস্থা যাচাই করা হচ্ছে।",
  "Retry saved status":"সংরক্ষণের অবস্থা আবার দেখুন","Checking saved status…":"সংরক্ষণের অবস্থা যাচাই করা হচ্ছে…","Saved suppliers":"সংরক্ষিত সরবরাহকারী","Sign in as a buyer to see the suppliers you saved.":"আপনার সংরক্ষিত সরবরাহকারী দেখতে ক্রেতা হিসেবে সাইন ইন করুন।",

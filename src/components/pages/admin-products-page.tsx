@@ -36,6 +36,9 @@ interface ApiProduct {
   supplierName: string
   categoryName: string
   reviewCount: number
+  moderation:string
+  latestStaffReason:string|null
+  updatedAt:string
   createdAt: string
   images: ApiProductImage[]
   videos: ApiProductVideo[]
@@ -144,6 +147,7 @@ export function AdminProductsPage() {
         credentials: 'include',
         body: JSON.stringify({
           productId: p.id,
+          expectedUpdatedAt:p.updatedAt,
           action,
           reason: action === 'reject' && tab === 'pending' ? (reason.trim() || undefined) : undefined,
         }),
@@ -210,7 +214,7 @@ export function AdminProductsPage() {
           onClick={() => switchTab('pending')}
           className={`h-9 px-4 rounded-xl text-xs font-bold transition ${tab === 'pending' ? 'bg-primary text-white shadow-md' : 'bg-white dark:bg-gray-900 border border-slate-200 dark:border-neutral-800 dark:border-neutral-700 text-slate-600 dark:text-neutral-400 dark:text-neutral-300'}`}
         >
-          Pending approval
+          Unpublished listings
         </button>
         <button
           onClick={() => switchTab('approved')}
@@ -259,7 +263,7 @@ export function AdminProductsPage() {
               <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto" />
               <h2 className="text-sm font-black">No products waiting for review</h2>
               <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">
-                {q ? `No pending products match "${q}".` : "New supplier listings appear here as soon as they're submitted."}
+                {q ? `No unpublished products match "${q}".` : "Listings without current publication approval appear here."}
               </p>
             </>
           ) : (
@@ -267,7 +271,7 @@ export function AdminProductsPage() {
               <Package className="h-10 w-10 text-slate-300 mx-auto" />
               <h2 className="text-sm font-black">No approved products yet</h2>
               <p className="text-xs text-slate-500 dark:text-neutral-400 dark:text-neutral-500 max-w-sm mx-auto">
-                {q ? `No approved products match "${q}".` : 'Products you approve from the Pending tab appear here.'}
+                {q ? `No approved products match "${q}".` : 'Products you approve from the Unpublished tab appear here.'}
               </p>
             </>
           )}
@@ -279,7 +283,7 @@ export function AdminProductsPage() {
             const images = Array.isArray(p.images) ? p.images : []
             const videos = Array.isArray(p.videos) ? p.videos : []
             return (
-              <div key={p.id} className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 overflow-hidden">
+              <div key={p.id} data-admin-moderation-row={p.id} className="bg-white dark:bg-gray-900 rounded-2xl border border-slate-200 dark:border-neutral-800 overflow-hidden">
                 {/* Row */}
                 <div className="p-4 flex flex-wrap items-center gap-3">
                   <div className="flex items-center gap-2 min-w-[220px] flex-1">
@@ -289,6 +293,7 @@ export function AdminProductsPage() {
                     <div className="min-w-0">
                       <p className="text-xs font-black text-slate-800 dark:text-neutral-200 truncate">{p.name}</p>
                       <p className="text-[10px] text-slate-400 dark:text-neutral-500 dark:text-neutral-400 truncate">{p.supplierName || '--'}</p>
+                      <p data-recorded-moderation={p.moderation} className="break-words text-xs">{({approved:'Approval recorded',submitted:'Submitted for review',rejected:'Staff rejection recorded',withdrawn:'Staff withdrew publication approval',decision_unclassified:'Earlier negative decision; kind unknown',unrecorded:'No filing or decision recorded',conflicting:'Recorded decisions conflict'} as Record<string,string>)[p.moderation]??'No decision confirmed'}{p.latestStaffReason&&': '+p.latestStaffReason}</p>
                     </div>
                   </div>
                   <div className="text-right min-w-[110px] ml-auto">

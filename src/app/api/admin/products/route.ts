@@ -1,3 +1,5 @@
+import {recordProductDecision} from '@/lib/product-moderation-decision'
+import {ListingIssue,selectedModerationEvidence} from '@/lib/supplier-listing-register'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
@@ -59,7 +61,10 @@ export async function GET(request: NextRequest) {
       db.products.count({ where }),
     ])
 
+    const decisions=await selectedModerationEvidence(products.map(p=>p.id))
     const data = products.map(p => ({
+      moderation:decisions.get(p.id)?.moderation??'unrecorded',
+      latestStaffReason:decisions.get(p.id)?.latestStaffReason??null,
       id: p.id,
       name: p.name,
       slug: p.slug,
@@ -71,6 +76,7 @@ export async function GET(request: NextRequest) {
       categoryName: p.category.name,
       reviewCount: p._count.reviews,
       createdAt: p.createdAt,
+      updatedAt:p.updatedAt,
       images: p.images.map(img => ({ id: img.id, imageUrl: img.imageUrl, sortOrder: img.sortOrder })),
       videos: p.videos.map(v => ({
         id: v.id,
@@ -96,6 +102,7 @@ const moderationActionSchema = z.object({
   productId: z.string().min(1, 'productId is required'),
   action: z.enum(['approve', 'reject']),
   reason: z.string().trim().max(500).optional(),
+  expectedUpdatedAt:z.string().datetime({offset:true}).optional(),
 })
 
 /**
@@ -125,64 +132,24 @@ export async function PATCH(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { productId, action, reason } = parsed.data
+    const { productId, action, reason, expectedUpdatedAt } = parsed.data
 
-    // Real before-state — required for honest audit logging and for the
-    // seller broadcast (supplierId comes from the DB row, never the client).
-    const existing = await db.products.findUnique({
-      where: { id: productId },
-      select: { id: true, name: true, supplierId: true, isApproved: true },
-    })
-    if (!existing) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-    }
-
-    const newIsApproved = action === 'approve'
-    if (existing.isApproved === newIsApproved) {
-      return NextResponse.json(
-        { error: `Product is already ${newIsApproved ? 'approved' : 'not approved'}` },
-        { status: 409 }
-      )
-    }
-
-    const product = await db.products.update({
-      where: { id: productId },
-      data: { isApproved: newIsApproved },
-    })
-
-    // Task 68: approval flips move the product in/out of every cached public
-    // surface (products list, brand facets, category tree counts) — drop them
-    // before the audit row so a failing audit can never leave stale truth.
+    const {product,supplierId,decision}=await recordProductDecision(productId,auth.user.id,action,reason,expectedUpdatedAt)
+    // Invalidate only after the actual state and audit have committed.
     invalidateCacheKeys('products:list:', 'brands:list:', 'categories:tree')
-
-    // Audit log with the REAL before/after values.
-    await db.auditLogs.create({
-      data: {
-        actorId: auth.user.id,
-        action: `product_${action}`,
-        entityType: 'products',
-        entityId: productId,
-        metadata: JSON.stringify({
-          reason: reason ?? null,
-          productName: existing.name,
-          supplierId: existing.supplierId,
-          before: { isApproved: existing.isApproved },
-          after: { isApproved: product.isApproved },
-        }),
-      },
-    })
 
     // Real-time seller feed update — fire-and-forget; the DB write above is
     // the source of truth and the socket service being down never fails this.
-    await broadcastToRoom(`seller:${existing.supplierId}`, 'moderation:decision', {
+    await broadcastToRoom(`seller:${supplierId}`, 'moderation:decision', {
       entityType: 'product',
       entityId: productId,
-      decision: newIsApproved ? 'approved' : 'rejected',
+      decision,
       reason: reason ?? null,
     })
 
     return NextResponse.json({ success: true, data: product })
   } catch (error) {
+    if(error instanceof ListingIssue)return NextResponse.json({error:error.message,code:error.code},{status:error.status})
     console.error('Admin products PATCH error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
