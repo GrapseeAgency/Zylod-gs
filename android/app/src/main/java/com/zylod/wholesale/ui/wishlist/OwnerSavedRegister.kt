@@ -33,7 +33,7 @@ private fun positive(n:Double?)=n!=null && n.isFinite()&&n>0
 @Serializable internal data class ShelfRow(val id:String,val savedAt:String,val source:String,val product:ShelfProduct?=null,val category:ShelfCategory?=null,
  val notifyOnNew:Boolean?=null,val storedVariantId:String?=null,val quantity:Double?=null,val selection:String?=null,val note:String?=null,
  val recordedOrigin:String?=null,val selectedVariantSku:String?=null,val selectedVariantName:String?=null,val selectedVariantValue:String?=null,
- val savedQuote:SavedLineQuote?=null,val moveReviewAvailable:Boolean?=null,val moveBlocker:String?=null,val removalReview:String?=null){
+ val savedQuote:SavedLineQuote?=null,val moveReviewAvailable:Boolean?=null,val moveBlocker:String?=null,val removalReview:String?=null,val notifyRevision:Int?=null){
  val entity get()=product?.productId?:category?.id
  fun valid(kind:String,expected:String?=null):Boolean{
     if(id.isBlank()||savedAt.isBlank()||expected!=null&&(id!=expected||removalReview?.matches(Regex("[a-f0-9]{64}"))!=true))return false
@@ -69,7 +69,7 @@ private fun positive(n:Double?)=n!=null && n.isFinite()&&n>0
  fun valid()=total>=items.size&&items.distinctBy{it.relationshipId}.size==items.size&&items.all{it.relationshipId.isNotBlank()&&it.id.isNotBlank()&&it.name.isNotBlank()&&it.followedAt.isNotBlank()&&it.orderCount>=0&&
       (if(it.available)it.published!=null&&it.published>=0&&it.reviews!=null&&it.reviews>=0&&(it.rating==null||it.rating in 0.0..5.0) else !it.verified&&it.published==null&&it.rating==null&&it.reviews==null)}&&(nextCursor==null || items.isNotEmpty()&&nextCursor.isNotBlank())
 }
-internal interface SavedShelfApi{
+internal interface SavedShelfApi:ShelfNoticeApi{
  @GET("api/buyer/saved-register")suspend fun list(@Query("kind")kind:String,@Query("limit")limit:Int=20,@Query("after")after:String?=null):Response<OwnerReply<SavedShelfPage>>
  @GET("api/buyer/saved-register")suspend fun one(@Query("kind")kind:String,@Query("itemId")id:String):Response<OwnerReply<SavedShelfDetail>>
  @POST("api/buyer/saved-register/remove")suspend fun remove(@Header("Idempotency-Key")key:String,@Body reviewed:ShelfRemoval):Response<OwnerReply<RemovedSavedRecord>>

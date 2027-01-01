@@ -16,7 +16,8 @@ import retrofit2.Response
 internal data class OwnerShelfState(val kind:String="wishlist",val busy:Boolean=true,val owner:String?=null,val rows:List<ShelfRow> = emptyList(),
  val shops:List<FollowedShop> = emptyList(),val total:Int?=null,val next:String?=null,val detail:SavedShelfDetail?=null,val selected:String?=null,
  val pending:FrozenShelfRemoval?=null,val receipt:RemovedSavedRecord?=null,val absent:Boolean=false,val refused:Boolean=false,
- val problem:String?=null,val sort:String="recent",val query:String="")
+ val problem:String?=null,val sort:String="recent",val query:String="",val notice:FrozenNotice?=null,val noticeReceipt:NoticeOriginal?=null,
+ val noticeAbsent:Boolean=false,val hasNotice:Boolean=false)
 internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
  private val m=MutableStateFlow(OwnerShelfState());val state=m.asStateFlow();private var g=0;private var job:Job?=null
  private var token:String?=null;private var host:String?=null;private var prefKey:String?=null;private var api:SavedShelfApi?=null
@@ -37,12 +38,13 @@ internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
        val a=w.create(SavedShelfApi::class.java);api=a;val key="owner_saved_register_"+contactDigest(b,owner+"|"+kind);prefKey=key
        val f=ZylodApp.instance.securePrefs.getString(key,null)?.let{ApiClient.json.decodeFromString(FrozenShelfRemoval.serializer(),it)}
        require(f==null||f.valid()&&f.request.kind==kind&&f.request.ownerId==owner)
-       m.value=m.value.copy(owner=owner,pending=f)
-       when{f!=null->readOriginal(f,a,i);selected!=null->detail(selected,a,i);else->load(a,i,false)}
+       val n=if(kind=="categories")readNotice(key+"_choice")else null;require(n==null||n.valid()&&n.request.ownerId==owner)
+       m.value=m.value.copy(owner=owner,pending=f,notice=n,hasNotice=kind=="categories"&&ZylodApp.instance.securePrefs.contains(key+"_last_choice"))
+       when{n!=null->originalNotice(a,n,i);f!=null->readOriginal(f,a,i);selected!=null->detail(selected,a,i);else->load(a,i,false)}
     }catch(e:CancellationException){throw e}catch(_:Exception){if(g==i)m.value=m.value.copy(busy=false,problem="read")}}
  }
  fun refresh(more:Boolean=false){val s=m.value;val a=api?:return
-    if(!live()||s.busy||s.pending!=null||more&&s.next==null)return
+    if(!live()||s.busy||s.pending!=null||s.notice!=null||more&&s.next==null)return
     val i=g;job=viewModelScope.launch{load(a,i,more)}
  }
  private suspend fun load(a:SavedShelfApi,i:Int,more:Boolean){
@@ -101,5 +103,38 @@ internal class OwnerShelfViewModel(private val ctx:Context):ViewModel(){
     val i=g;job=viewModelScope.launch{detail(f.request.itemId,a,i);if(active(i)){val d=m.value.detail
        if(d!=null&&(d.row.removalReview!=f.request.review||d.row.entity!=f.entity))m.value=m.value.copy(refused=true,problem="changed")
        else if(d==null&&m.value.problem=="missing")m.value=m.value.copy(refused=true,problem="changed")}}}
+ private fun readNotice(key:String)=ZylodApp.instance.securePrefs.getString(key,null)?.let{ApiClient.json.decodeFromString(FrozenNotice.serializer(),it)}
+ private suspend fun originalNotice(a:SavedShelfApi,n:FrozenNotice,i:Int){
+    try{val r=a.noticeOriginal(n.request.itemId,n.key);if(!active(i))return
+       val ack=r.body()?.takeIf{r.isSuccessful&&it.success&&n.matches(it.data)}?.data
+       val absent=ack==null&&r.code()==404&&code(r)=="ORIGINAL_SETTING_NOT_FOUND"
+       m.value=m.value.copy(busy=false,notice=n,noticeReceipt=ack,noticeAbsent=absent,problem=if(ack!=null||absent)null else "noticeRead")
+    }catch(e:CancellationException){throw e}catch(_:Exception){if(active(i))m.value=m.value.copy(busy=false,problem="noticeRead")}
+ }
+ fun recoverNotice(){val s=m.value;val a=api?:return;val k=prefKey?:return
+    if(!live()||s.busy||s.kind!="categories"||s.pending!=null)return
+    val n=runCatching{s.notice?:readNotice(k+"_last_choice")}.getOrNull()?.takeIf{it.valid()&&it.request.ownerId==s.owner}?:return
+    val i=g;m.value=s.copy(busy=true,notice=n,noticeAbsent=false,noticeReceipt=null,problem=null)
+    job=viewModelScope.launch{originalNotice(a,n,i)}
+ }
+ fun setNotice(v:SavedShelfDetail){val s=m.value;val a=api?:return;val k=prefKey?:return
+    if(!live()||s.busy||s.kind!="categories"||s.pending!=null||s.notice!=null||s.detail!==v||s.owner!=v.ownerId)return
+    val n=FrozenNotice.review(v)?:return
+    val stored=runCatching{readNotice(k+"_choice")==null && ZylodApp.instance.securePrefs.edit().putString(k+"_choice",ApiClient.json.encodeToString(FrozenNotice.serializer(),n)).commit()}.getOrDefault(false)
+    if(!stored){m.value=s.copy(problem="noticeRead");return}
+    val i=g;m.value=s.copy(busy=true,notice=n,noticeReceipt=null,noticeAbsent=false,problem=null)
+    job=viewModelScope.launch{try{val r=a.notice(n.key,n.request);if(!active(i))return@launch
+       val receipt=r.body()?.takeIf{r.isSuccessful&&it.success&&n.matches(it.data)}?.data
+       if(receipt==null)originalNotice(a,n,i)else m.value=m.value.copy(busy=false,noticeReceipt=receipt)
+    }catch(e:CancellationException){throw e}catch(_:Exception){if(active(i))originalNotice(a,n,i)}}
+ }
+ fun closeNotice(){val s=m.value;val n=s.notice?:return;val k=prefKey?:return
+    if(!live()||s.busy||s.noticeReceipt==null&&!s.noticeAbsent)return
+    val stored=runCatching{val pending=readNotice(k+"_choice");require(pending==null||pending==n)
+       val edit=ZylodApp.instance.securePrefs.edit().remove(k+"_choice")
+       if(s.noticeReceipt!=null)edit.putString(k+"_last_choice",ApiClient.json.encodeToString(FrozenNotice.serializer(),n))
+       edit.commit()}.getOrDefault(false)
+    if(stored)enter(s.kind,n.request.itemId,sort=s.sort,query=s.query)
+ }
  fun finish(){val s=m.value;if(!live()||s.busy || s.receipt==null && !(s.refused&&s.absent)||!save(null))return;enter(s.kind,sort=s.sort,query=s.query)}
 }

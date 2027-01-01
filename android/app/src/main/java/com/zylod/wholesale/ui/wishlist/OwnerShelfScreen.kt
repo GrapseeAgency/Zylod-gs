@@ -89,15 +89,20 @@ private fun savedEntry(q:String):String?{
  LaunchedEffect(pending?.key,receipt?.removedAt){if(pending!=null)panel="original"}
  LaunchedEffect(d?.row?.id){if(d!=null && pending==null)panel="detail"}
  if(ms.visible && owner!=null&&kind=="later")SavedMoveReviewPanel(ms,move){open("cart","")}
+ val notice=s.notice?.takeIf{it.request.ownerId==owner&&kind=="categories"};val noticeAck=s.noticeReceipt?.takeIf{notice?.matches(it)==true}
  fun back(){when{
+    notice!=null->{if(noticeAck!=null||s.noticeAbsent){panel="list";vm.closeNotice()}else onBack?.invoke()}
+
     receipt!=null->{panel="list";vm.finish()}
     pending!=null->onBack?.invoke()
-    panel in setOf("remove","bulk","sort")->{panel=if(d!=null)"detail"else"list"}
+    panel in setOf("remove","bulk","sort","notice-review")->{panel=if(d!=null)"detail"else"list"}
     s.selected!=null->{if(initial!=null)onBack?.invoke()else{panel="list";vm.list()}}
     else->onBack?.invoke()
  }}
  BackHandler(panel!="list"||s.selected!=null||pending!=null){back()}
  fun primary(){when{
+    notice!=null->{if(noticeAck!=null||s.noticeAbsent){panel="list";vm.closeNotice()}else vm.recoverNotice()}
+    panel=="notice-review"&&d!=null->vm.setNotice(d)
     s.problem=="login"->open("login","");receipt!=null->back();pending!=null&&s.refused->vm.finish()
     pending!=null&&panel!="remove"->vm.recover()
     panel=="remove"&&d!=null->vm.remove(d)
@@ -111,13 +116,23 @@ private fun savedEntry(q:String):String?{
  var start by remember(kind,owner){mutableIntStateOf(0)}
  LaunchedEffect(s.sort,s.query,s.total){val count=if(kind=="suppliers")s.shops.size else s.rows.size;if(start>=count)start=0}
  val title=if(page=="favorites")t("প্রিয় তালিকা","Favorites")else shelfName(kind,l)
- val primaryLabel=when{s.problem=="login"->t("প্রবেশ করুন","Sign in");receipt!=null->t("তালিকায় ফিরুন","Return to list")
+ val primaryLabel=when{notice!=null&&noticeAck==null&&!s.noticeAbsent->t("মূল রসিদ যাচাই","Check original receipt")
+    notice!=null->t("বর্তমান পছন্দ দেখুন","Read current choice");panel=="notice-review"->t("পছন্দটি নিশ্চিত করুন","Confirm this choice");s.problem=="login"->t("প্রবেশ করুন","Sign in");receipt!=null->t("তালিকায় ফিরুন","Return to list")
     pending!=null&&s.refused->t("তালিকা আবার পড়ুন","Read shelf again");pending!=null&&panel!="remove"->t("মূল রসিদ পড়ুন","Read original receipt")
     panel=="remove"->t("নিশ্চিতভাবে সরান","Confirm removal");panel=="bulk"->t("তালিকায় ফিরুন","Return to list")
     s.problem in setOf("scope","denied")->t("ফিরে যান","Go back");s.problem!=null->t("আবার পড়ুন","Read again")
     row?.product?.publication=="published"->t("পণ্যের বিস্তারিত","Product details");row?.category?.active==true->t("ক্যাটাগরির পণ্য","Category products");d!=null->t("ফিরে যান","Go back");else->t("তালিকা নতুন করে পড়ুন","Refresh shelf")}
  key(kind,panel,s.selected){AuthReferenceFrame(title,::back,primaryLabel,::primary,busy=s.busy){
     when{
+       notice!=null->{Text(if(noticeAck!=null)t("বিজ্ঞপ্তি পছন্দের মূল রসিদ","Original notification choice")else t("আগের সিদ্ধান্ত যাচাই","Check previous choice"),Modifier.testTag(if(noticeAck!=null)"category-choice-original"else"category-choice-uncertain"),style=MaterialTheme.typography.titleLarge)
+           EvidenceCard{EvidenceFact(t("ক্যাটাগরি","Category"),notice.request.categoryId);EvidenceFact(t("অনুসরণ রেকর্ড","Follow record"),notice.request.itemId)
+              noticeAck?.let{r->EvidenceFact(t("তখনকার পছন্দ","Choice at the time"),if(r.value)t("চালু","On")else t("বন্ধ","Off"));EvidenceFact(t("সংস্করণ","Revision"),l.digits(r.newRevision.toString()))}}
+           Text(if(noticeAck!=null)t("এটি তখনকার পছন্দের রসিদ। কোনো বিজ্ঞপ্তি পাঠানো বা সরবরাহকারীর চ্যানেলে নিবন্ধন করা হয়নি।","This is the preference as recorded then. No notification was sent and no provider was enrolled.")
+                else if(s.noticeAbsent)t("এই সিদ্ধান্তের মূল রসিদ পাওয়া যায়নি। কিছু না পাঠিয়ে বর্তমান পছন্দ আবার দেখুন।","No original receipt was found. Reopen the current choice without resubmitting.")else t("রসিদ পড়লে পছন্দ বদলাবে না।","Reading the receipt does not change the preference."))}
+       panel=="notice-review"&&d!=null&&row?.category!=null->{Text(t("ক্যাটাগরির বিজ্ঞপ্তি পছন্দ","Category notification choice"),Modifier.testTag("category-choice-review"),style=MaterialTheme.typography.titleLarge)
+           EvidenceCard{EvidenceFact(t("ক্যাটাগরি","Category"),row.category.name?:row.category.id);EvidenceFact(t("এখন","Current"),if(row.notifyOnNew==true)t("চালু","On")else t("বন্ধ","Off"))
+                EvidenceFact(t("আপনার নতুন পছন্দ","Your proposed choice"),if(row.notifyOnNew==true)t("বন্ধ","Off")else t("চালু","On"))}
+           Text(t("শুধু এই অনুসরণে নতুন পণ্যের পছন্দ বদলাবে। এটি ফোনে পুশ চালু করে না, কোনো বার্তা পাঠায় না।","Only the new-product preference on this follow changes. This does not enable device push or send a message."))}
        receipt!=null->{Text(t("সরানোর মূল রসিদ","Original removal receipt"),Modifier.testTag("saved-removal-original"),style=MaterialTheme.typography.titleLarge)
          EvidenceCard{EvidenceFact(t("সংরক্ষিত রেকর্ড","Saved row"),receipt.itemId);HorizontalDivider();EvidenceFact(t("পণ্য বা ক্যাটাগরি","Item"),receipt.entityId)}
          Text(t("শুধু এই তালিকা থেকে সরেছে। কার্ট বা অর্ডার বদলায়নি। পুনরায় সংরক্ষণ করলে সেটি আলাদা রেকর্ড।","Only this saved row was removed. The cart and orders did not change. Saving it again makes a separate record."))}
@@ -138,6 +153,7 @@ private fun savedEntry(q:String):String?{
                   enabled=row.moveReviewAvailable==true,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("saved-move-review")){Text(t("কার্টে নেওয়ার আগে পর্যালোচনা","Review move to cart"))}
                row.note?.takeIf{it.isNotBlank()}?.let{Text(t("নিজের নোট","Your private note"),fontWeight=FontWeight.Bold);Text(it)}
            }
+           if(kind=="categories"&&FrozenNotice.review(d)!=null)AccountRow(t("বিজ্ঞপ্তির পছন্দ বদলান","Change notification choice"),null,"Notifications","category-choice-open"){panel="notice-review"}
            row.category?.let{c->EvidenceCard{EvidenceFact(t("ক্যাটাগরি","Category"),c.name?:t("বন্ধ","Inactive"));EvidenceFact(t("নতুন পণ্যের বিজ্ঞপ্তি","New product notifications"),if(row.notifyOnNew==true)t("পছন্দ চালু","Preference on")else t("পছন্দ বন্ধ","Preference off"))}}
            AccountRow(t("তালিকা থেকে সরান","Remove from shelf"),null,"Delete","saved-open-remove"){panel="remove"}}
        panel=="bulk"->{Text(t("পছন্দের পণ্য একসঙ্গে কার্টে","Move selected products to cart"),Modifier.testTag("saved-bulk-review"),style=MaterialTheme.typography.titleLarge)
@@ -147,6 +163,7 @@ private fun savedEntry(q:String):String?{
            if(first in setOf("products","categories","suppliers"))Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                listOf("products","suppliers","categories").forEach{v->FilterChip(selected=kind==v,onClick={kind=v},label={Text(shelfName(v,l))},modifier=Modifier.testTag("shelf-tab-"+v))}}
            s.total?.let{EvidenceFact(t("মোট সংরক্ষণ","Matching saved records"),l.digits(it.toString()))}
+           if(kind=="categories"&&s.hasNotice)AccountRow(t("বিজ্ঞপ্তি পছন্দের মূল রসিদ","Original notification choice"),null,"ReceiptLong","category-choice-last"){vm.recoverNotice()}
            if(kind=="later" && (ms.hasOriginal||ms.pending!=null))AccountRow(t("কার্টে নেওয়ার মূল রসিদ","Original cart move receipt"),null,"ReceiptLong","saved-last-move"){move.openOriginal()}
            if(kind=="wishlist")AccountRow(t("পছন্দের পণ্য একসঙ্গে কার্টে","Review group cart"),null,"ShoppingCart","saved-open-bulk"){panel="bulk"}
            if(kind=="suppliers"){
