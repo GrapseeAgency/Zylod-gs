@@ -12,9 +12,9 @@ import {parseAddressSnapshot} from '@/lib/addresses'
  * insights, and pending verifications for the supplier dashboard.
  */
 export async function GET(request: NextRequest) {
-  const auth = await requireUserType(request, ['supplier', 'admin'])
+  const auth = await requireUserType(request, ['supplier'])
   if (!auth.authenticated || !auth.user) {
-    return NextResponse.json({ error: 'Supplier authentication required' }, { status: 401 })
+    return NextResponse.json({ error: 'Supplier authentication required' }, { status: auth.user?403:401 })
   }
 
   try {
@@ -28,14 +28,10 @@ export async function GET(request: NextRequest) {
       select: { id: true, companyName: true, verificationStatus: true, ratingAvg: true },
     })
 
-    // Task 50-b scoping fix: products/subOrders are keyed by supplierProfiles.id
-    // (the canonical FK — the seller CRUD writes profile.id). Query with the
-    // same OR-convention as /api/supplier/products + /inventory so legacy
-    // user-keyed rows still count, but profile-keyed rows are never missed.
-    const supplierScopeIds = [
-      ...(supplierProfile ? [supplierProfile.id] : []),
-      supplierId,
-    ]
+    if(!supplierProfile)return NextResponse.json({code:'SUPPLIER_PROFILE_REQUIRED',error:'A seller profile is required.'},{status:403})
+    if(supplierProfile.verificationStatus!=='approved')return NextResponse.json({code:'SUPPLIER_APPROVAL_REQUIRED',verificationStatus:supplierProfile.verificationStatus,error:'Seller approval is required.'},{status:403})
+    // Product and shipment foreign keys point to the seller profile, not the user id.
+    const supplierScopeIds=[supplierProfile.id]
 
     const [
       productsCount,
@@ -191,12 +187,12 @@ export async function GET(request: NextRequest) {
           totalBuyers:buyerOrderCount.size,
         },
         supplier: {
-          companyName: supplierProfile?.companyName || 'Your Store',
-          verificationStatus: supplierProfile?.verificationStatus || 'pending',
+          companyName: supplierProfile.companyName,
+          verificationStatus: supplierProfile.verificationStatus,
           ratingAvg: supplierProfile?.ratingAvg || 0,
           // Task 62: the canonical room id for the seller's live room (used by
           // the dashboard's restock-demand live tick).
-          supplierId: supplierProfile?.id || null,
+          supplierId: supplierProfile.id,
         },
         recentSubOrders: allSubOrders.slice(0, 8).map((so) => ({
           id: so.id,

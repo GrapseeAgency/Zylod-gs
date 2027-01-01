@@ -1,5 +1,6 @@
 'use client';
 
+import {ApprovedSellerConsole} from './approved-seller-console'
 import { AccountGate } from '@/components/shared/account-gate'
 import { useAuthStore } from '@/store/auth-store'
 import { useWebLocale } from '@/lib/web-locale'
@@ -85,7 +86,8 @@ const STATUS_BADGE: Record<string, string> = {
   returned: 'bg-red-50 text-red-700 border-red-200',
 };
 
-export const SellerDashboardPage = () => {
+export const SellerDashboardPage=()=><ApprovedSellerConsole><SellerDashboardContent/></ApprovedSellerConsole>
+const SellerDashboardContent = () => {
   const { navigate } = useNavigationStore();
   const { t } = useWebLocale();
   const { user, isAuthenticated } = useAuthStore();
