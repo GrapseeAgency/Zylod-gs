@@ -28,10 +28,10 @@ internal class PrivateCollectionsViewModel(private val ctx:Context):ViewModel(){
  fun enter(page:String,id:String?,member:String?=null){
    leave();val g=generation;initial=id;initialMember=member;m.value=FolderUi(page=page)
    if(page !in setOf("collections","create-collection","collection-detail","edit-collection")||page in setOf("collection-detail","edit-collection")&&id==null||id!=null&&(id.isBlank()||id.length>190)||member!=null&&(id==null||member.isBlank()||member.length>190)||page=="create-collection"&&id!=null){m.value=m.value.copy(issue="scope",busy=false);return}
-   val t=SessionManager.token()?:run{m.value=m.value.copy(issue="login",busy=false);return};token=t
+   val t=SessionManager.token()?:kotlin.run{m.value=m.value.copy(issue="login",busy=false);return};token=t
    task=viewModelScope.launch{try{val base=ServerConfig.resolve(ctx).trimEnd('/');if(g!=generation||t!=SessionManager.token())return@launch;host=base
        val w=reviewedOwnerWire(base,t){active(g)};val p=w.create(CurrentProfileApi::class.java).profile();if(!active(g))return@launch
-       val owner=p.body()?.takeIf{p.isSuccessful&&it.success&&it.data.valid()}?.data?.id?:run{m.value=m.value.copy(issue=problem(p.code()),busy=false);return@launch}
+       val owner=p.body()?.takeIf{p.isSuccessful&&it.success&&it.data.valid()}?.data?.id?:kotlin.run{m.value=m.value.copy(issue=problem(p.code()),busy=false);return@launch}
        a=w.create(PrivateCollectionApi::class.java);shelf=w.create(SavedShelfApi::class.java);prefix="zylod_folder_original_"+contactDigest(base,owner);m.value=m.value.copy(owner=owner)
        val f=saved(prefix);m.value=m.value.copy(last=saved(prefix+"_last")!=null)
        when{f!=null->original(f,g);page=="create-collection"->m.value=m.value.copy(stage="create",busy=false);id==null->folders(false,g);else->contents(id,member,false,g,page=="edit-collection")}

@@ -6,6 +6,7 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/wishlist/PartnerSheet*.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/*Share*Screen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/nav/ZylodRoot.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/wishlist/PrivateCollection*.kt'
       - 'src/app/api/buyer/partner-sheets/**'
       - 'src/lib/buyer-partner-sheets.ts'
       - 'scripts/qa/native-partner-sheets-*'
