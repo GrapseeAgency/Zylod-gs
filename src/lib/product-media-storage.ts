@@ -1,3 +1,4 @@
+import {originalAssetFile,publicAssetInfo,assetVault} from './reviewed-public-asset'
 import path from 'node:path'
 import { constants } from 'node:fs'
 import { access, mkdir, open, realpath, stat } from 'node:fs/promises'
@@ -65,11 +66,14 @@ async function servePublicMedia(request: Request, family: PublicFamily, filename
   const legacy = filenamePattern.exec(filename)?.[2]
   // A reviewed photo may have a deterministic receipt name; catalog names stay unchanged.
   const keyed = family === 'review-media' ? /^r-[0-9a-f]{64}\.(jpg|png)$/.exec(filename)?.[1] : undefined
-  const ext = (legacy || keyed) as keyof typeof types | undefined
+  const reviewed=family!=='review-media'?originalAssetFile.exec(filename)?.[2]:undefined
+  const ext = (legacy || keyed || reviewed) as keyof typeof types | undefined
   if (!ext || (family !== 'review-media' && (ext === 'gif' || ext === 'mov' || (family === 'videos') !== (ext === 'mp4' || ext === 'webm')))) return unavailable()
   let file
   try {
-    const dir = await realpath(publicDirectory(family)).catch(error=>{
+    const info=reviewed&&family!=='review-media'?await publicAssetInfo(filename,family):null
+    if(reviewed&&!info)return unavailable()
+    const dir = reviewed?await assetVault():await realpath(publicDirectory(family)).catch(error=>{
       if(configuredDirectory(family)) return null
       throw error
     })
@@ -77,9 +81,9 @@ async function servePublicMedia(request: Request, family: PublicFamily, filename
     if(!await separateFromPrivateStore(dir)) return unavailable()
     file = await open(path.join(dir, filename), constants.O_RDONLY | constants.O_NOFOLLOW)
     const stat = await file.stat()
-    if (!stat.isFile()) return unavailable()
+    if (!stat.isFile()||(info&&stat.size!==info.size)) return unavailable()
     const headers = new Headers({ 'Content-Type': types[ext], 'Content-Length': String(stat.size),
-      'Cache-Control': 'public, max-age=0, must-revalidate', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' })
+      'Cache-Control': reviewed?'private, no-store':'public, max-age=0, must-revalidate', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' })
     let start = 0, end = stat.size - 1, status = 200
     const range = request.headers.get('range')
     const matched = range?.match(/^bytes=(\d*)-(\d*)$/)
