@@ -11,9 +11,14 @@ const blank:Filters={direction:'all',type:'all',search:'',from:'',to:''}
 type Position={id:string;before:string}
 type Data={key:object;rows:WalletEntry[];total:number;next:Position|null;loading:boolean;error:number|null}
 export function TransactionHistoryPage(){
+ const params=useNavigationStore(s=>s.pageParams)
+ const fromRefunds=params.source==='refund-register'&&params.type==='refund'&&params.direction==='credit'
+ return <History key={fromRefunds?'refund-credit':'all'} initial={fromRefunds?{...blank,type:'refund',direction:'credit'}:blank}/>
+}
+function History({initial}:{initial:Filters}){
  const {language}=useWebLocale(),bn=language==='bn',l=(b:string,e:string)=>bn?b:e
  const {goBack,navigate}=useNavigationStore(),{user,token,isAuthenticated}=useAuthStore()
- const [draft,setDraft]=useState<Filters>(blank),[filters,setFilters]=useState<Filters>(blank)
+ const [draft,setDraft]=useState<Filters>(initial),[filters,setFilters]=useState<Filters>(initial)
  const key=useMemo(()=>({user:user?.id,token,filters,isAuthenticated}),[user?.id,token,filters,isAuthenticated])
  const [state,setState]=useState<Data|null>(null),abort=useRef<AbortController|null>(null)
  const load=useCallback(async(position:Position|null)=>{
