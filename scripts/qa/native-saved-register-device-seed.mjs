@@ -21,5 +21,6 @@ try{
   await db.wishlists.create({data:{id:'wish-'+id,buyerId:'shelf-buyer',productId:id,note:'QA note for '+id,createdAt:new Date('2026-12-01T08:00:00Z')}})
  }
  await db.productVariants.create({data:{id:'blue-option',productId:'indigo',variantName:'Color',variantValue:'Ink',sku:'OPT-INK',stockQuantity:100,priceOverride:74.55}})
+ await db.productVariants.create({data:{id:'group-blue',productId:'lot-21',variantName:'Color',variantValue:'Blue',sku:'GROUP-BLUE',stockQuantity:60,priceOverride:37.25}})
  await db.savedForLater.create({data:{id:'kept-option',userId:'shelf-buyer',productId:'indigo',variantId:'blue-option',quantity:1.5,movedFrom:'cart'}})
 }finally{await db.$disconnect()}

@@ -35,5 +35,15 @@ def main():
   h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("save-for-later");tap("saved-last-move")
   d.revealtext("আগের মূল রসিদ। আবার যোগ হয়নি।");capture("123-02-original","saved-move-receipt")
   assert count("savedForLater")==0 and money()==[1,0,0,0] and c.execute("select productId,variantId,quantity from cartItems").fetchone()==("indigo","blue-option",1.5)
- (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,exactRemoval=1,explicitCartMoves=1,orders=0)))
+  d.route("wishlist");tap("saved-open-bulk");d.revealid("worksheet-title");tap("worksheet-choose-wish-lot-21");d.revealtext("QA lot-21");tap("worksheet-option-0");r.textin("worksheet-quantity","1.5");d.revealtext("৫৫.৮৮");tap("auth-primary-action")
+  tap("worksheet-choose-wish-lot-20");r.textin("worksheet-quantity","1.5");d.revealtext("১৪৯.২৫");tap("auth-primary-action");tap("auth-primary-action");d.revealid("worksheet-final");capture("121-03","worksheet-final")
+  assert money()==[1,0,0,0]
+  # Mimic an owner withdrawing only the reviewed second row on another device.
+  # Disposable DB path/emulator guards above apply; do not alter any orders or payments.
+  with sqlite3.connect(pathlib.Path("db/native-saved-register.db").resolve(strict=True)) as change:
+   assert change.execute("delete from wishlists where id='wish-lot-20' and productId='lot-20' and buyerId='shelf-buyer'").rowcount==1
+  tap("auth-primary-action");d.revealid("worksheet-original");d.revealtext("মূল সংরক্ষণ বদলে গেছে।");capture("121-03-receipt","worksheet-original")
+  assert money()==[2,0,0,0] and c.execute("select quantity from cartItems where productId='lot-21' and variantId='group-blue'").fetchone()==(1.5,)
+  h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("wishlist");d.revealid("worksheet-original");assert money()==[2,0,0,0]
+ (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,exactRemoval=1,explicitCartMoves=1,groupCartAdded=1,groupCartRefused=1,orders=0)))
 if __name__=="__main__":main()
