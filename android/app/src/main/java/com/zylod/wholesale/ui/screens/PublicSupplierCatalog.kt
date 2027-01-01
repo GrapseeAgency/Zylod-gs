@@ -42,7 +42,7 @@ import androidx.compose.ui.layout.ContentScale
 
 @Serializable internal data class PublicSupplierProfile(val id:String,val companyName:String,val verificationStatus:String?=null,
     val accountStatus:String?=null,val warehouseCity:String?=null,val warehouseDistrict:String?=null,val memberSince:String?=null,
-    val productCount:Int?=null,val ratingCount:Int?=null,val ratingAvg:Double?=null)
+    val productCount:Int?=null,val ratingCount:Int?=null,val ratingAvg:Double?=null,val publicShopEligibility:String?=null)
 @Serializable internal data class SupplierCategoryFacet(val id:String,val slug:String,val path:String,val count:Int)
 @Serializable internal data class SupplierCategoryWindow(val total:Int,val items:List<SupplierCategoryFacet>,val nextCursor:String?=null)
 internal interface PublicSupplierCatalogApi {
@@ -51,7 +51,11 @@ internal interface PublicSupplierCatalogApi {
     @GET("api/products") suspend fun products(@Query("supplierId") id:String,@Query("categoryId") categoryId:String?,@Query("category") categorySlug:String?,
         @Query("search") search:String?,@Query("sortBy") sort:String,@Query("sortOrder") order:String,@Query("page") page:Int,@Query("limit") limit:Int=12):Response<ApiEnvelope<List<JsonObject>>>
 }
-internal fun exactActiveSupplier(profile:PublicSupplierProfile?,id:String)=profile?.takeIf{it.id==id&&it.accountStatus=="active"&&it.companyName.isNotBlank()}
+internal fun exactActiveSupplier(profile:PublicSupplierProfile?,id:String)=profile?.takeIf{it.id==id&&it.companyName.isNotBlank()&&when(it.publicShopEligibility){
+    null->it.accountStatus=="active"
+    "active_supplier_profile"->it.accountStatus==null||it.accountStatus=="active"
+    else->false
+}}
 internal fun exactSupplierProduct(raw:JsonObject,id:String):DiscoveryProduct?{
     val supplier=(raw["supplier"]as?JsonObject)?.get("id")as?JsonPrimitive
     if(supplier?.contentOrNull!=id)return null

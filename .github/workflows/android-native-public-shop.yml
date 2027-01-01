@@ -8,6 +8,8 @@ on:
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/*StorefrontScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/StoreStoryAboutScreen.kt'
       - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/StoreFeaturedProductsScreen.kt'
+      - 'android/app/src/main/java/com/zylod/wholesale/ui/screens/PublicSupplierCatalog.kt'
+      - 'src/app/api/suppliers/*/route.ts'
       - 'src/app/api/supplier/storefront/**'
       - 'src/app/api/suppliers/*/review-window/**'
       - 'src/app/api/queries/**'
