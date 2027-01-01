@@ -248,8 +248,7 @@ object NativePageRegistry {
         "collection-shared" to entry(CollectionSharedPageMeta) { onBack, openPage, query -> CollectionSharedScreen(onBack = onBack, openPage = openPage, query = query) },
         "collections" to entry(CollectionsPageMeta) { onBack, openPage, query -> CollectionsScreen(onBack = onBack, openPage = openPage, query = query) },
         "commission" to entry(CommissionPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.wallet.WalletScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "commission-history" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real commission history.
+        "commission-history" to entry(CommissionHistoryPageMeta) { onBack, openPage, query -> CommissionHistoryScreen(onBack,openPage,query) },
         "community-guidelines" to entry(CommunityGuidelinesPageMeta) { onBack, openPage, query -> CommunityGuidelinesScreen(onBack = onBack, openPage = openPage, query = query) },
         "company-milestones" to entry(CompanyMilestonesPageMeta) { onBack, openPage, query -> CompanyMilestonesScreen(onBack = onBack, openPage = openPage, query = query) },
         "company-values" to entry(CompanyValuesPageMeta) { onBack, openPage, query -> CompanyValuesScreen(onBack = onBack, openPage = openPage, query = query) },
@@ -365,8 +364,7 @@ object NativePageRegistry {
         // t292: the earnings fragment renders the typed wallet hub (the web's
         // generic finance page serves this id with the real wallet experience).
         "earnings" to entry(EarningsPageMeta) { onBack, openPage, query -> com.zylod.wholesale.ui.wallet.WalletScreen(onBack = onBack, openPage = openPage, query = query) },
-        // t281 5-b: the "earnings-dashboard" row REMOVED — bullet stub;
-        // WebScreen → the SPA's real earnings dashboard.
+        "earnings-dashboard" to entry(EarningsDashboardPageMeta) { onBack, openPage, query -> EarningsDashboardScreen(onBack,openPage,query) },
         "eco-friendly-products" to entry(EcoFriendlyProductsPageMeta) { onBack, openPage, query -> EcoFriendlyProductsScreen(onBack = onBack, openPage = openPage, query = query) },
         // t282: the "edit-address" row is BACK on the typed surface — the
         // AddAddressViewModel edit-mode (PUT/DELETE api/addresses/{id} + the
