@@ -766,7 +766,7 @@ object NativePageRegistry {
         // t282: the row feeds the REAL /api/save-for-later rows now (the old
         // row streamed api/wishlist?limit=50 — wishlist rows under this
         // title); Move-to-Cart + per-row remove are the web page's actions.
-        "save-for-later" to entry(SaveForLaterTypedPageMeta) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.SaveForLaterScreen(onBack = onBack, openPage = openPage) },
+        "save-for-later" to entry(SaveForLaterTypedPageMeta) { back, open, q -> com.zylod.wholesale.ui.wishlist.OwnerShelfScreen("save-for-later",back,open,q) },
         "save-for-later-detail" to entry(SaveForLaterDetailPageMeta) { onBack, openPage, query -> SaveForLaterDetailScreen(onBack = onBack, openPage = openPage, query = query) },
         // t292: the curated stub shadowed the TYPED SavedSearchesScreen (ui/wishlist,
         // real saved-search rails) — fully-qualified call, t281 row pattern.
@@ -1064,8 +1064,8 @@ object NativePageRegistry {
         "deals" to entry(DealsPageMeta, tabLike = true) { onBack, openPage, _ -> com.zylod.wholesale.ui.deals.DealsScreen(onBack = onBack, openPage = openPage) },
         "explore" to entry(com.zylod.wholesale.ui.discovery.DiscoveryPageMeta, tabLike = true) { onBack, openPage, query -> com.zylod.wholesale.ui.discovery.DiscoveryScreen(com.zylod.wholesale.ui.discovery.DiscoveryMode.EXPLORE, onBack, openPage, query) },
         "explore-page" to entry(com.zylod.wholesale.ui.discovery.DiscoveryPageMeta, tabLike = true) { onBack, openPage, query -> com.zylod.wholesale.ui.discovery.DiscoveryScreen(com.zylod.wholesale.ui.discovery.DiscoveryMode.EXPLORE, onBack, openPage, query) },
-        "favorites" to entry(WishlistPageMeta, tabLike = false) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.WishlistScreen(onBack = onBack, openPage = openPage) },
-        "favorites-page" to entry(WishlistPageMeta, tabLike = false) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.WishlistScreen(onBack = onBack, openPage = openPage) },
+        "favorites" to entry(WishlistPageMeta, tabLike = false) { back, open, q -> com.zylod.wholesale.ui.wishlist.OwnerShelfScreen("favorites",back,open,q) },
+        "favorites-page" to entry(WishlistPageMeta, tabLike = false) { back, open, q -> com.zylod.wholesale.ui.wishlist.OwnerShelfScreen("favorites",back,open,q) },
         "flash-deals" to entry(DealsPageMeta, tabLike = true) { onBack, openPage, _ -> com.zylod.wholesale.ui.deals.DealsScreen(onBack = onBack, openPage = openPage) },
         "global-search" to entry(SearchPageMeta, tabLike = true) { onBack, openPage, _ -> com.zylod.wholesale.ui.search.SearchScreen(onBack = onBack, openPage = openPage) },
         "global-search-page" to entry(SearchPageMeta, tabLike = true) { onBack, openPage, _ -> com.zylod.wholesale.ui.search.SearchScreen(onBack = onBack, openPage = openPage) },
@@ -1081,8 +1081,8 @@ object NativePageRegistry {
         // typed search (saved-search taps + ?page=search-results deep links
         // landed on the bare search tab with the query discarded).
         "search-results" to entry(SearchPageMeta, tabLike = true) { onBack, openPage, query -> com.zylod.wholesale.ui.search.SearchScreen(onBack = onBack, openPage = openPage, initialQuery = com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query, "query").ifBlank { com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query, "search") }, initialCategory = com.zylod.wholesale.ui.nav.RouteOwnership.queryParam(query, "category").takeIf(String::isNotBlank)) },
-        "wishlist" to entry(WishlistPageMeta, tabLike = false) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.WishlistScreen(onBack = onBack, openPage = openPage) },
-        "wishlist-page" to entry(WishlistPageMeta, tabLike = false) { onBack, openPage, _ -> com.zylod.wholesale.ui.wishlist.WishlistScreen(onBack = onBack, openPage = openPage) },
+        "wishlist" to entry(WishlistPageMeta, tabLike = false) { back, open, q -> com.zylod.wholesale.ui.wishlist.OwnerShelfScreen("wishlist",back,open,q) },
+        "wishlist-page" to entry(WishlistPageMeta, tabLike = false) { back, open, q -> com.zylod.wholesale.ui.wishlist.OwnerShelfScreen("wishlist",back,open,q) },
     )
 
     /** Registry size (diagnostics: "the whole SPA, in Kotlin"). */

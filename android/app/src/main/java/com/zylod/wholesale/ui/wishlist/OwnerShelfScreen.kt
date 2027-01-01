@@ -1,0 +1,165 @@
+package com.zylod.wholesale.ui.wishlist
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import com.zylod.wholesale.ZylodApp
+import com.zylod.wholesale.data.api.*
+import com.zylod.wholesale.ui.auth.AuthReferenceFrame
+import com.zylod.wholesale.ui.finance.*
+import com.zylod.wholesale.ui.icons.Icon
+import com.zylod.wholesale.ui.icons.ZylodIcons
+import com.zylod.wholesale.ui.profile.*
+import com.zylod.wholesale.ui.theme.*
+import java.math.BigDecimal
+
+private fun decimals(n:Double?,l:ZylodLanguage)=n?.takeIf{it.isFinite()}?.let{l.digits(BigDecimal.valueOf(it).stripTrailingZeros().toPlainString())}?:l.choose("নথিভুক্ত নেই","Not recorded")
+internal fun nativeShelfUnit(p:ShelfProduct,l:ZylodLanguage):String{
+ val raw=p.unit?:return l.choose("একক অনিশ্চিত","Unit unconfirmed")
+ if(l!=ZylodLanguage.Bengali)return p.purchasingUnit?:raw
+ val u=when(raw.lowercase()){ "pcs","piece","pieces"->"পিস";"kg"->"কেজি";"g","gram"->"গ্রাম";"l","liter","litre"->"লিটার";"set"->"সেট";"box"->"বাক্স";"dozen"->"ডজন";else->raw}
+ return if((p.bundleSize?:0.0)>1)decimals(p.bundleSize,l)+" "+u+" / প্যাক"else u
+}
+private fun shelfName(k:String,l:ZylodLanguage)=when(k){"wishlist"->l.choose("পছন্দের তালিকা","Wishlist");"products"->l.choose("প্রিয় পণ্য","Favorite products");"suppliers"->l.choose("প্রিয় সরবরাহকারী","Favorite suppliers");"categories"->l.choose("প্রিয় ক্যাটাগরি","Favorite categories");else->l.choose("পরে কিনব","Saved for later")}
+private fun productTitle(p:ShelfProduct,l:ZylodLanguage)=p.name?:if(p.publication=="retired")l.choose("প্রত্যাহার করা পণ্য","Retired listing")else l.choose("প্রকাশিত নয়","Unpublished listing")
+private fun shelfQuote(p:ShelfProduct,l:ZylodLanguage):String{
+ val q=p.minimumQuote?:return when(p.quoteState){"not_a_bdt_listing"->l.choose("টাকায় দর নেই","No BDT quote");"retired","not_approved"->l.choose("বর্তমান দর প্রযোজ্য নয়","No current offer");else->l.choose("ন্যূনতম পরিমাণে দর নিশ্চিত নয়","No confirmed quote at minimum")}
+ return "৳"+decimals(q.low,l)+(if(q.low!=q.high)"–৳"+decimals(q.high,l)else "")+" / "+nativeShelfUnit(p,l)
+}
+@Composable private fun ShelfCard(row:ShelfRow,l:ZylodLanguage,tag:String,select:(()->Unit)?){
+ val p=row.product;val cat=row.category
+ Surface(Modifier.fillMaxWidth().testTag(tag).then(if(select==null)Modifier else Modifier.clickable(onClick=select)),shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        val path=p?.image?:cat?.icon;val ctx=LocalContext.current
+        val url=remember(path){when{path.isNullOrBlank()->null;path.startsWith("/")&&!path.startsWith("//")->ServerConfig.cached(ctx)?.trimEnd('/')?.plus(path);path.startsWith("https://")->path;else->null}}
+        Box(Modifier.size(64.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center){
+            if(url!=null)AsyncImage(model=url,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            else Icon(ZylodIcons.glyph(if(cat==null)"Inventory" else "GridView"),null,Modifier.size(23.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+           Text(if(p!=null)productTitle(p,l)else cat?.name?:l.choose("বন্ধ ক্যাটাগরি","Inactive category"),fontWeight=FontWeight.Bold)
+           if(p!=null){p.supplier?.companyName?.let{Text(it,style=MaterialTheme.typography.bodySmall)}
+              Text(if(row.savedQuote!=null)"৳"+decimals(row.savedQuote.goods,l)+" · "+l.choose("সংরক্ষিত পরিমাণ","Saved quantity")else if(row.source=="saved_for_later")l.choose("সংরক্ষিত বিকল্পে দর নেই","Saved configuration not quotable") else shelfQuote(p,l),color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.SemiBold)
+              p.moq?.let{Text(l.choose("ন্যূনতম ","MOQ ")+decimals(it,l)+" "+nativeShelfUnit(p,l),style=MaterialTheme.typography.bodySmall)}
+           }else Text(l.choose("নিজে অনুসরণ করেছেন","Explicitly followed"),style=MaterialTheme.typography.bodySmall)}
+    }
+ }
+}
+private fun savedEntry(q:String):String?{
+ if(q.isBlank())return null
+ val raw=q.removePrefix("?");if(raw.split('&').size!=1 || raw.substringBefore('=')!="itemId")return ""
+ return Uri.decode(raw.substringAfter('=',"")).takeIf{it.isNotBlank()&&it.length<=190} ?: ""
+}
+@Composable internal fun OwnerShelfScreen(page:String,onBack:(()->Unit)?,open:(String,String)->Unit,query:String=""){
+ val ctx=LocalContext.current.applicationContext;val l=LocalZylodLanguage.current;val t=l::choose
+ val first=when(page){"wishlist"->"wishlist";"save-for-later"->"later";"favorite-suppliers","buyer-favorites"->"suppliers";"favorite-categories"->"categories";else->"products"}
+ var kind by remember(page){mutableStateOf(first)};var panel by remember(page,kind,query){mutableStateOf("list")};val initial=remember(query){savedEntry(query)}
+ val vm:OwnerShelfViewModel=viewModel(key="native-saved-register-"+page){OwnerShelfViewModel(ctx)};val s by vm.state.collectAsStateWithLifecycle()
+ val owner=s.owner?.takeIf{vm.live()&&s.kind==kind};val d=s.detail?.takeIf{it.ownerId==owner};val row=d?.row;val pending=s.pending?.takeIf{it.request.ownerId==owner};val receipt=s.receipt?.takeIf{it.ownerId==owner}
+ val move:SavedMoveReviewViewModel=viewModel(key="saved-move-register-"+page+"-"+owner){SavedMoveReviewViewModel(ctx)}
+ val ms by move.state.collectAsStateWithLifecycle()
+ DisposableEffect(vm,kind,initial){
+    val auth=ZylodApp.instance.securePrefs;val cfg=ctx.getSharedPreferences("zylod_config",Context.MODE_PRIVATE)
+    val listen=SharedPreferences.OnSharedPreferenceChangeListener{_,k->if(k=="auth_token"||k=="native_base_url"){panel="list";vm.enter(kind,initial)}}
+    auth.registerOnSharedPreferenceChangeListener(listen);cfg.registerOnSharedPreferenceChangeListener(listen);vm.enter(kind,initial)
+    onDispose{auth.unregisterOnSharedPreferenceChangeListener(listen);cfg.unregisterOnSharedPreferenceChangeListener(listen);vm.leave()}}
+ LaunchedEffect(owner,kind){if(owner!=null&&kind=="later")move.resume()}
+ LaunchedEffect(pending?.key,receipt?.removedAt){if(pending!=null)panel="original"}
+ LaunchedEffect(d?.row?.id){if(d!=null && pending==null)panel="detail"}
+ if(ms.visible && owner!=null&&kind=="later")SavedMoveReviewPanel(ms,move){open("cart","")}
+ fun back(){when{
+    receipt!=null->{panel="list";vm.finish()}
+    pending!=null->onBack?.invoke()
+    panel in setOf("remove","bulk","sort")->{panel=if(d!=null)"detail"else"list"}
+    s.selected!=null->{if(initial!=null)onBack?.invoke()else{panel="list";vm.list()}}
+    else->onBack?.invoke()
+ }}
+ BackHandler(panel!="list"||s.selected!=null||pending!=null){back()}
+ fun primary(){when{
+    s.problem=="login"->open("login","");receipt!=null->back();pending!=null&&s.refused->vm.finish()
+    pending!=null&&panel!="remove"->vm.recover()
+    panel=="remove"&&d!=null->vm.remove(d)
+    panel=="bulk"->back()
+    s.problem=="scope"||s.problem=="denied"->back()
+    s.problem!=null->if(s.selected!=null&&s.owner!=null)vm.open(s.selected!!)else vm.enter(kind,initial)
+    row?.product?.publication=="published"->open("product-detail","productId="+Uri.encode(row.product.productId))
+    row?.category?.active==true->open("category-products","categoryId="+Uri.encode(row.category.id))
+    d!=null->back();else->vm.refresh()
+ }}
+ var start by remember(kind,owner){mutableIntStateOf(0)}
+ LaunchedEffect(s.sort,s.query,s.total){val count=if(kind=="suppliers")s.shops.size else s.rows.size;if(start>=count)start=0}
+ val title=if(page=="favorites")t("প্রিয় তালিকা","Favorites")else shelfName(kind,l)
+ val primaryLabel=when{s.problem=="login"->t("প্রবেশ করুন","Sign in");receipt!=null->t("তালিকায় ফিরুন","Return to list")
+    pending!=null&&s.refused->t("তালিকা আবার পড়ুন","Read shelf again");pending!=null&&panel!="remove"->t("মূল রসিদ পড়ুন","Read original receipt")
+    panel=="remove"->t("নিশ্চিতভাবে সরান","Confirm removal");panel=="bulk"->t("তালিকায় ফিরুন","Return to list")
+    s.problem in setOf("scope","denied")->t("ফিরে যান","Go back");s.problem!=null->t("আবার পড়ুন","Read again")
+    row?.product?.publication=="published"->t("পণ্যের বিস্তারিত","Product details");row?.category?.active==true->t("ক্যাটাগরির পণ্য","Category products");d!=null->t("ফিরে যান","Go back");else->t("তালিকা নতুন করে পড়ুন","Refresh shelf")}
+ key(kind,panel,s.selected){AuthReferenceFrame(title,::back,primaryLabel,::primary,busy=s.busy){
+    when{
+       receipt!=null->{Text(t("সরানোর মূল রসিদ","Original removal receipt"),Modifier.testTag("saved-removal-original"),style=MaterialTheme.typography.titleLarge)
+         EvidenceCard{EvidenceFact(t("সংরক্ষিত রেকর্ড","Saved row"),receipt.itemId);HorizontalDivider();EvidenceFact(t("পণ্য বা ক্যাটাগরি","Item"),receipt.entityId)}
+         Text(t("শুধু এই তালিকা থেকে সরেছে। কার্ট বা অর্ডার বদলায়নি। পুনরায় সংরক্ষণ করলে সেটি আলাদা রেকর্ড।","Only this saved row was removed. The cart and orders did not change. Saving it again makes a separate record."))}
+       pending!=null&&panel!="remove"->{Text(t("মূল অনুরোধ যাচাই","Check original removal"),Modifier.testTag("saved-removal-recovery"));Text(t("রসিদ পড়লে কিছু সরবে না।","Checking the receipt does not remove anything."))
+         if(s.absent&&!s.refused)OutlinedButton(onClick={panel="remove";vm.reviewAgain()}){Text(t("ঠিক একই নির্বাচন আবার পর্যালোচনা","Review the exact same selection again"))}}
+       s.problem!=null && (d==null || s.problem!="unknown")->Text(when(s.problem){"login"->t("নিজের সংরক্ষিত তালিকা দেখতে প্রবেশ করুন।","Sign in to view your saved items.");"denied","scope"->t("এই তালিকা বা লিংকটি প্রযোজ্য নয়।","This shelf or link is unavailable.")
+           "missing"->t("নিজের নির্বাচিত রেকর্ডটি পাওয়া যায়নি।","Your selected record was not found.");"changed"->t("নির্বাচিত রেকর্ড বদলেছে। নতুন তথ্য না দেখে কিছু সরানো হবে না।","The selected row changed. Nothing else will be removed without a new review.")
+           "throttled"->t("কিছুক্ষণ পরে আবার দেখুন।","Wait before trying again.");else->t("তালিকার বর্তমান তথ্য পড়া যায়নি।","Could not read the current shelf.")},Modifier.testTag("saved-shelf-problem"))
+       d!=null&&row!=null&&panel=="remove"->{Text(t("তালিকা থেকে সরান","Remove from this shelf"),Modifier.testTag("saved-removal-review"),style=MaterialTheme.typography.titleLarge)
+           EvidenceCard{EvidenceFact(t("পণ্য বা ক্যাটাগরি","Selected item"),row.product?.let{productTitle(it,l)}?:row.category?.name?:t("বন্ধ ক্যাটাগরি","Inactive category"));HorizontalDivider();EvidenceFact(t("সংরক্ষিত রেকর্ড","Saved row"),row.id)}
+           Text(t("এই নির্দিষ্ট রেকর্ডটি আপনার তালিকা থেকে সরবে। কার্ট, স্টক বা অর্ডার বদলাবে না।","Only this selected saved row will be removed. Cart, stock and orders stay unchanged."))}
+       d!=null&&row!=null->{Text(if(kind=="later")t("পরে কেনার পণ্যের বিস্তারিত","Saved-for-later details")else if(kind=="categories")t("অনুসরণ করা ক্যাটাগরি","Followed category")else t("পছন্দের পণ্যের বিস্তারিত","Saved product details"),Modifier.testTag("saved-detail-"+kind),style=MaterialTheme.typography.titleLarge)
+           row.product?.let{p->ShelfCard(row,l,"saved-detail-card",null);EvidenceCard{EvidenceFact(t("সংরক্ষণ","Selection"),if(kind=="later")t("নির্দিষ্ট পণ্য ও পরিমাণ","Saved product and quantity")else t("শুধু পণ্য; বিকল্প বা পরিমাণ বাছা হয়নি","Listing only; no variant or quantity selected"))
+               p.sku?.let{EvidenceFact(t("পণ্যের এসকেইউ","Listing SKU"),it)};p.supplier?.companyName?.let{EvidenceFact(t("সরবরাহকারী","Supplier"),it)}
+               if(kind=="later"){EvidenceFact(t("সংরক্ষিত পরিমাণ","Saved quantity"),decimals(row.quantity,l));row.storedVariantId?.let{EvidenceFact(t("সংরক্ষিত বিকল্প","Saved option"),row.selectedVariantSku?:it)}
+                  EvidenceFact(t("পণ্যমূল্য, পরিবহন ছাড়া","Goods before freight"),row.savedQuote?.let{"৳"+decimals(it.goods,l)}?:t("বর্তমান দর নেই","Not quotable"))}}
+               if(kind=="later")OutlinedButton(onClick={move.open(SaveForLaterRowDto(id=row.id,userId=owner,productId=p.productId,variantId=row.storedVariantId,quantity=row.quantity))},
+                  enabled=row.moveReviewAvailable==true,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("saved-move-review")){Text(t("কার্টে নেওয়ার আগে পর্যালোচনা","Review move to cart"))}
+               row.note?.takeIf{it.isNotBlank()}?.let{Text(t("নিজের নোট","Your private note"),fontWeight=FontWeight.Bold);Text(it)}
+           }
+           row.category?.let{c->EvidenceCard{EvidenceFact(t("ক্যাটাগরি","Category"),c.name?:t("বন্ধ","Inactive"));EvidenceFact(t("নতুন পণ্যের বিজ্ঞপ্তি","New product notifications"),if(row.notifyOnNew==true)t("পছন্দ চালু","Preference on")else t("পছন্দ বন্ধ","Preference off"))}}
+           AccountRow(t("তালিকা থেকে সরান","Remove from shelf"),null,"Delete","saved-open-remove"){panel="remove"}}
+       panel=="bulk"->{Text(t("পছন্দের পণ্য একসঙ্গে কার্টে","Move selected products to cart"),Modifier.testTag("saved-bulk-review"),style=MaterialTheme.typography.titleLarge)
+           Text(t("কোনো পণ্য স্বয়ংক্রিয়ভাবে কার্টে যায় না। প্রতিটি পণ্যের নির্দিষ্ট বিকল্প, পরিমাণ ও বর্তমান দর পর্যালোচনা করতে হবে।","No item is automatically added. Review the exact variant, quantity and current price for each selected product."))
+           Text(t("একসঙ্গে পর্যালোচনার ব্যবস্থা এখানে এখনও সক্রিয় নয়। পণ্যের বিস্তারিত খুলে একটি করে পর্যালোচনা করা যায়।","Group review is not enabled here yet. Open each product to review it individually."))}
+       owner!=null->{Text(if(kind=="later")t("পরে কেনার জন্য রাখা পণ্য","Items saved for later")else shelfName(kind,l),Modifier.testTag("saved-shelf-"+kind),style=MaterialTheme.typography.titleLarge)
+           if(first in setOf("products","categories","suppliers"))Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+               listOf("products","suppliers","categories").forEach{v->FilterChip(selected=kind==v,onClick={kind=v},label={Text(shelfName(v,l))},modifier=Modifier.testTag("shelf-tab-"+v))}}
+           s.total?.let{EvidenceFact(t("মোট সংরক্ষণ","Matching saved records"),l.digits(it.toString()))}
+           if(kind=="wishlist")AccountRow(t("পছন্দের পণ্য একসঙ্গে কার্টে","Review group cart"),null,"ShoppingCart","saved-open-bulk"){panel="bulk"}
+           if(kind=="suppliers"){
+               var search by remember(owner){mutableStateOf(s.query)};var sort by remember(owner){mutableStateOf(s.sort)}
+               OutlinedTextField(search,{if(it.length<=160)search=it},Modifier.fillMaxWidth(),label={Text(t("সরবরাহকারী বা জেলা","Supplier or district"))},singleLine=true)
+               Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){listOf("recent","rating","listings").forEach{m->FilterChip(selected=sort==m,onClick={sort=m},label={Text(when(m){"recent"->t("সাম্প্রতিক","Recent");"rating"->t("রেটিং","Rating");else->t("পণ্য","Listings")})})}}
+               OutlinedButton(onClick={vm.enter(kind,sort=sort,query=search.trim())}){Text(t("বাছাই প্রয়োগ","Apply filter"))}
+               s.shops.drop(start).take(20).forEachIndexed{idx,x->AccountRow(x.name,if(x.available)listOf(x.district,x.city).filter{it.isNotBlank()}.joinToString(" · ")else t("দোকান অনুপলভ্য","Store unavailable"),"Storefront","followed-shop-"+idx){
+                   if(x.available)open("supplier-storefront","supplierId="+Uri.encode(x.id))}}
+           }else s.rows.drop(start).take(20).forEachIndexed{idx,x->ShelfCard(x,l,"saved-shelf-row-"+idx){vm.open(x.id)}}
+           if(s.total==0)Text(t("এই তালিকায় কোনো রেকর্ড নেই।","No records on this shelf."),Modifier.testTag("saved-empty"))
+           val loaded=if(kind=="suppliers")s.shops.size else s.rows.size
+           if(loaded>0)Text(l.digits((start+1).coerceAtMost(loaded).toString())+"–"+l.digits((start+20).coerceAtMost(loaded).toString()),style=MaterialTheme.typography.bodySmall)
+           if(start>0)OutlinedButton(onClick={start=(start-20).coerceAtLeast(0)},modifier=Modifier.testTag("saved-shelf-prev")){Text(t("আগের পৃষ্ঠা","Previous page"))}
+           if(start+20<loaded || s.next!=null)OutlinedButton(onClick={if(start+20<loaded)start+=20 else vm.refresh(true)},modifier=Modifier.testTag("saved-shelf-more"),enabled=!s.busy){Text(if(start+20<loaded)t("পরের পৃষ্ঠা","Next page")else t("আরও রেকর্ড পড়ুন","Read more records"))}
+       }
+    }
+ }}
+}

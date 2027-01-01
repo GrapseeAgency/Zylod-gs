@@ -236,6 +236,7 @@ fun ZylodRoot() {
         // The supplied finance flows own a fixed primary action; do not stack the marketplace tabs below it.
         "withdraw-money", "withdraw", "payment-pending", "payment-failed", "refund-to-wallet",
         "earnings-dashboard", "commission-history", "revenue-reports", "credit-limit", "credit-score", "buyer-credit",
+        "wishlist", "wishlist-page", "favorites", "favorites-page", "favorite-products", "favorite-suppliers", "buyer-favorites", "favorite-categories", "save-for-later",
     ))
 
     // ── Navigation contract (round-4: ONE navigation authority) ────────────

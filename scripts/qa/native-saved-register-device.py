@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Bangla private saved registers, exact selected row and Android public destination, no second order."""
+import hashlib,importlib.util,json,os,pathlib,secrets,sqlite3,struct,subprocess
+p=pathlib.Path(__file__);sp=importlib.util.spec_from_file_location("saved_helper",p.with_name("native-review-filing-device.py"));r=importlib.util.module_from_spec(sp);sp.loader.exec_module(r);d,h=r.d,r.h
+out=pathlib.Path("saved-register-evidence");out.mkdir(exist_ok=True);cases=[]
+def tap(tag):h.tap(d.revealid(tag))
+def capture(page,tag):
+ d.revealid(tag);b=h.adb("exec-out","screencap","-p");assert b[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",b[16:24])==(d.W,d.H)
+ sha=hashlib.sha256(b).hexdigest();assert all(x["sha256"]!=sha for x in cases),"Same frame under unrelated state labels"
+ (out/(d.V+"-"+page+".png")).write_bytes(b);cases.append({"page":page,"node":tag,"sha256":sha})
+def main():
+ assert os.environ["DATABASE_URL"]=="file:../db/native-saved-register.db" and os.environ["ZYLOD_QA_DISPOSABLE_DB"]=="1" and h.adb("shell","getprop","ro.kernel.qemu").strip()==b"1"
+ email="shelf"+secrets.token_hex(4)+"@example.invalid";pw="Test78OK"+secrets.token_hex(6)
+ subprocess.run(["bun","scripts/qa/native-saved-register-device-seed.mjs"],env={**os.environ,"QA_SHELF_EMAIL":email,"QA_SHELF_PASSWORD":pw},check=True)
+ with sqlite3.connect("file:"+str(pathlib.Path("db/native-saved-register.db").resolve(strict=True))+"?mode=ro",uri=True) as c:
+  count=lambda t:c.execute("select count(*) from "+t).fetchone()[0]
+  def money():return [count(n) for n in ("cartItems","orders","payments","walletTransactions")]
+  assert count("wishlists")==24 and count("savedForLater")==1 and money()==[0]*4
+  h.adb("shell","wm","size",str(d.W)+"x"+str(d.H));h.adb("shell","wm","density",str(d.D));h.adb("install","-r","android/app/build/outputs/apk/debug/app-debug.apk");h.adb("shell","am","start","-W","-n",h.ACTIVITY);d.consume_welcome();h.by_id("zylod-home")
+  d.route("wishlist");d.revealtext("নিজের সংরক্ষিত তালিকা দেখতে প্রবেশ করুন");tap("auth-primary-action");h.by_id("login-identity");tap("reference-more");h.tap(h.by_text("ইমেইল ও পাসওয়ার্ড"));h.tap(h.by_text("নির্বাচন করুন"));r.textin("login-identity",email);r.textin("login-password",pw);tap("auth-primary-action");h.by_id("zylod-home")
+  d.route("wishlist");d.revealtext("২৪");capture("121","saved-shelf-wishlist")
+  d.route("wishlist?itemId=wish-indigo");d.revealtext("SKU-indigo");capture("121-01","saved-detail-wishlist")
+  tap("saved-open-remove");d.revealtext("wish-indigo");capture("121-02-review","saved-removal-review");assert count("wishlists")==24 and money()==[0]*4
+  tap("auth-primary-action");d.revealid("saved-removal-original");capture("121-02-original","saved-removal-original");assert count("wishlists")==23 and money()==[0]*4
+  h.adb("shell","am","force-stop",h.PKG);h.adb("shell","am","start","-W","-n",h.ACTIVITY);h.by_id("zylod-home");d.route("wishlist")
+  d.revealid("saved-removal-original");d.revealtext("wish-indigo");assert count("wishlists")==23;tap("auth-primary-action");d.revealid("saved-shelf-wishlist")
+  d.route("favorites");d.revealtext("২৩");capture("122-03","saved-shelf-products")
+  tap("shelf-tab-suppliers");d.revealtext("QA Woven Store");capture("122-01","saved-shelf-suppliers");tap("shelf-tab-categories");d.revealtext("QA Woven fabric");capture("122-02","saved-shelf-categories")
+  d.route("save-for-later");d.revealtext("১১১.৮৩");capture("123","saved-shelf-later");tap("saved-shelf-row-0");d.revealtext("OPT-INK");capture("123-01","saved-detail-later")
+  tap("saved-move-review");d.revealid("saved-reviewed-total");capture("123-02","saved-reviewed-total");assert count("savedForLater")==1 and money()==[0]*4
+  tap("saved-confirm-move");d.revealid("saved-move-receipt");capture("123-02-moved","saved-move-receipt")
+  assert count("savedForLater")==0 and money()==[1,0,0,0] and c.execute("select productId,variantId,quantity from cartItems").fetchone()==("indigo","blue-option",1.5)
+ (out/(d.V+"-verified.json")).write_text(json.dumps(dict(sha=os.environ["GITHUB_SHA"],viewport=[d.W,d.H],cases=cases,exactRemoval=1,explicitCartMoves=1,orders=0)))
+if __name__=="__main__":main()
