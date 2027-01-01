@@ -11,7 +11,7 @@ export function historySearchContext(input:unknown):Record<string,string>|null{
   if(!(catalogFilterKeys as readonly string[]).includes(k)||typeof v!=='string'||v.length>180)return null
   if(['minPrice','maxPrice','moq'].includes(k)&&(!/^\d+(\.\d+)?$/.test(v)||!Number.isFinite(Number(v))))return null
   if(k==='sortOrder'&&!['asc','desc'].includes(v))return null
-  if(k==='sortBy'&&!['basePrice','ratingAvg','createdAt','soldCount','name'].includes(v))return null
+  if(k==='sortBy'&&!['basePrice','ratingAvg','createdAt','soldCount','name','reviewCount','stockQuantity','moq','updatedAt'].includes(v))return null
   if(k==='category'&&!v.trim())return null
   dest[k]=v
  }

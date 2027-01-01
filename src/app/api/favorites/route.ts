@@ -16,8 +16,8 @@ export async function GET(request: NextRequest) {
     if(q.get('mode')==='membership'){
       const ids=q.getAll('productId')
       if(!ids.length||ids.length>50||ids.some(id=>!id||id.length>190)||[...q.keys()].some(k=>k!=='mode'&&k!=='productId'))return NextResponse.json({error:'Select 1–50 product identities'},{status:400})
-      const saved=await db.wishlists.findMany({where:{buyerId:userId,productId:{in:ids}},select:{productId:true}})
-      return NextResponse.json({success:true,data:{ownerId:userId,productIds:saved.map(x=>x.productId)}},{headers:privateHeaders})
+      const saved=await db.wishlists.findMany({where:{buyerId:userId,productId:{in:ids}},select:{id:true,productId:true}})
+      return NextResponse.json({success:true,data:{ownerId:userId,productIds:saved.map(x=>x.productId),records:saved}},{headers:privateHeaders})
     }
     const raw=q.get('limit'),limit=raw===null?50:Number(raw),after=q.get('after')
     if(!Number.isSafeInteger(limit)||limit<1||limit>50)return NextResponse.json({error:'Invalid window'},{status:400})

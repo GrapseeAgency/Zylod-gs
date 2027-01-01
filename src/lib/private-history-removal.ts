@@ -16,9 +16,9 @@ async function snapshot(tx:Prisma.TransactionClient,owner:string,s:HistorySelect
  let after='',count=0
  for(;;){
   const byId=start?{id:start}:after?{id:{gt:after}}:{}
-  const rows=s.kind==='search'?(await tx.searchHistory.findMany({where:{userId:owner,...byId},select:{id:true,createdAt:true},orderBy:{id:'asc'},take:128})).map(r=>({id:r.id,date:r.createdAt})):
-   (await tx.browsingHistory.findMany({where:{buyerId:owner,...byId},select:{id:true,viewedAt:true},orderBy:{id:'asc'},take:128})).map(r=>({id:r.id,date:r.viewedAt}))
-  for(const r of rows){hash.update(JSON.stringify([r.id,r.date.toISOString()]));count++;after=r.id}
+  const rows=s.kind==='search'?(await tx.searchHistory.findMany({where:{userId:owner,...byId},select:{id:true,createdAt:true,query:true,searchType:true,filters:true,selectedItemId:true,selectedItemType:true,resultCount:true},orderBy:{id:'asc'},take:128})).map(r=>({id:r.id,date:r.createdAt,revision:[r.query,r.searchType,r.filters,r.selectedItemId,r.selectedItemType,r.resultCount]})):
+   (await tx.browsingHistory.findMany({where:{buyerId:owner,...byId},select:{id:true,viewedAt:true},orderBy:{id:'asc'},take:128})).map(r=>({id:r.id,date:r.viewedAt,revision:null}))
+  for(const r of rows){hash.update(JSON.stringify([r.id,r.date.toISOString(),r.revision]));count++;after=r.id}
   if(start||rows.length<128)break
  }
  if(start&&!count)throw new HistoryIssue(404,'HISTORY_ITEM_NOT_FOUND')

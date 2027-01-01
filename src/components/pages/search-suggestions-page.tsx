@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import {useAuthStore} from '@/store/auth-store'
 import { useNavigationStore } from '@/store/navigation-store'
 import {optionDetailParams} from '@/lib/catalog-option-match'
 import { SuggestionPurchaseTerms, type SuggestionPurchaseQuote } from '@/components/shared/suggestion-purchase-terms'
@@ -42,7 +43,8 @@ interface HistoryItem {
   createdAt: string
 }
 
-export function SearchSuggestionsPage() {
+export function SearchSuggestionsPage(){const owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null),token=useAuthStore(s=>s.token);return <Suggestions key={JSON.stringify([owner,token])} owner={owner??null} token={token}/>}
+function Suggestions({owner,token}:{owner:string|null;token:string|null}){
   const { navigate, goBack, pageParams } = useNavigationStore()
   const initialQuery = pageParams.query || ''
   const [query, setQuery] = useState(initialQuery)
@@ -54,10 +56,10 @@ export function SearchSuggestionsPage() {
 
   async function fetchHistory() {
     try {
-      const res = await fetch('/api/search/history')
+      if(!owner)return;const res=await fetch('/api/search/history?limit=6',{credentials:'include',cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{}})
       if (res.ok) {
         const json = await res.json()
-        setHistory((json.data || []).slice(0, 6))
+        setHistory(json.meta?.ownerId===owner?(json.data || []).slice(0,6):[])
       }
     } catch {}
   }
@@ -90,10 +92,7 @@ export function SearchSuggestionsPage() {
     navigate('search-results', { query: q.trim() })
   }
 
-  function deleteHistory(term: string) {
-    setHistory(prev => prev.filter(h => h.query !== term))
-    fetch(`/api/search/history?term=${encodeURIComponent(term)}`, { method: 'DELETE' }).catch(() => {})
-  }
+  const manageHistory=(id:string)=>navigate('search-history',{itemId:id})
 
   const hasSuggestions = suggestions && (
     suggestions.products.length > 0 ||
@@ -151,10 +150,10 @@ export function SearchSuggestionsPage() {
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 dark:text-gray-500 uppercase tracking-wide">Recent</p>
                   <button
-                    onClick={() => { setHistory([]); fetch('/api/search/history', { method: 'DELETE' }).catch(() => {}) }}
+                    onClick={() => navigate('search-history')}
                     className="text-xs text-red-500"
                   >
-                    Clear all
+                    Manage history
                   </button>
                 </div>
                 {history.map((item, idx) => (
@@ -169,7 +168,7 @@ export function SearchSuggestionsPage() {
                     <Clock className="w-4 h-4 text-gray-300 flex-shrink-0" />
                     <span className="flex-1 text-sm text-gray-700 dark:text-gray-300">{item.query}</span>
                     <button
-                      onClick={e => { e.stopPropagation(); deleteHistory(item.query) }}
+                      onClick={e => { e.stopPropagation(); manageHistory(item.id) }}
                       className="opacity-0 group-hover:opacity-100"
                     >
                       <X className="w-3.5 h-3.5 text-gray-300" />

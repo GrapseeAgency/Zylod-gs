@@ -3,6 +3,8 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import type { CatalogCardTerms } from '@/lib/search-listing-terms'
 import { formatSettlementBdt, purchasableUnitLabel } from '@/lib/settlement-display'
+import {ViewedHistoryReview,type ViewedSelection} from './viewed-history-review'
+import {useWebLocale} from '@/lib/web-locale'
 import { useNavigationStore } from '@/store/navigation-store';
 import { useCartStore, type CartItemData } from '@/store/cart-store'
 import { useAuthStore } from '@/store/auth-store';
@@ -63,7 +65,9 @@ interface WishlistRow {
   product: { id: string };
 }
 
-export function RecentlyViewedPage() {
+export function RecentlyViewedPage(){const owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null),token=useAuthStore(s=>s.token);return <ViewedPage key={JSON.stringify([owner,token])} owner={owner??null} token={token}/>}
+function ViewedPage({owner,token}:{owner:string|null;token:string|null}){
+  const [selection,select]=useState<ViewedSelection|null>(null),bn=useWebLocale().language==='bn',t=(en:string,b:string)=>bn?b:en;
   const { goBack, navigate } = useNavigationStore();
   const { toast } = useToast();
   const addItem = useCartStore((s) => s.addItem);
@@ -86,9 +90,9 @@ export function RecentlyViewedPage() {
   const fetchItems = useCallback(async (cursor?: string | null) => {
     try {
       const url = new URL('/api/products/recently-viewed', window.location.origin);
-      if (cursor) url.searchParams.set('cursor', cursor);
+      if (cursor) url.searchParams.set('after', cursor);
 
-      const res = await fetch(url.toString(), { credentials: 'include' });
+      const res = await fetch(url.toString(), { credentials: 'include',cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{} });
       if (res.status === 401) {
         setUnauth(true);
         return;
@@ -97,13 +101,14 @@ export function RecentlyViewedPage() {
 
       const { data, meta } = await res.json();
 
+      if(!owner||meta?.ownerId!==owner)throw Error('Account changed');
       if (cursor) {
         setItems((prev) => [...prev, ...data]);
       } else {
         setItems(data);
       }
 
-      setNextCursor(meta.nextCursor);
+      setNextCursor(meta.next);
       setHasMore(meta.hasMore);
     } catch (error) {
       console.error('Error fetching recently viewed:', error);
@@ -112,24 +117,14 @@ export function RecentlyViewedPage() {
       setLoading(false);
       setLoadingMore(false);
     }
-  }, [toast]);
+  }, [toast,owner,token]);
 
-  // Real wishlist state for the hearts (first page is plenty for context).
-  useEffect(() => {
-    if (unauth) return;
-    fetch('/api/wishlist?limit=50', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => {
-        if (!j?.data) return;
-        const map: Record<string, string | null> = {};
-        for (const row of j.data as WishlistRow[]) {
-          if (row?.product?.id) map[row.product.id] = row.id;
-        }
-        setWishlistIds(map);
-      })
-      .catch(() => { /* hearts default to unwishlisted; the toggle still works */ });
-  }, [unauth]);
-
+  // Resolve the actual displayed product identities, never the first 50 unrelated saves.
+  useEffect(()=>{if(!owner||!items.length)return;const a=new AbortController()
+    void(async()=>{const ids=[...new Set(items.map(r=>r.product.id))],fresh:Record<string,string|null>={}
+      try{for(let i=0;i<ids.length;i+=50){const chunk=ids.slice(i,i+50),q=new URLSearchParams({mode:'membership'});chunk.forEach(id=>q.append('productId',id));const r=await fetch('/api/favorites?'+q,{credentials:'include',cache:'no-store',headers:token?{Authorization:'Bearer '+token}:{},signal:a.signal}),j=await r.json();if(!r.ok||j.data?.ownerId!==owner||!Array.isArray(j.data?.records))throw Error();chunk.forEach(id=>fresh[id]=null);for(const row of j.data.records)fresh[row.productId]=row.id}if(!a.signal.aborted)setWishlistIds(fresh)}catch{/* Inconclusive membership stays unknown, never an instruction to add/remove. */}
+    })();return()=>a.abort()
+  },[items,owner,token])
   useEffect(() => {
     fetchItems();
   }, [fetchItems]);
@@ -152,40 +147,11 @@ export function RecentlyViewedPage() {
     return () => observer.disconnect();
   }, [hasMore, loading, loadingMore, nextCursor, fetchItems]);
 
-  const clearAll = async () => {
-    try {
-      const res = await fetch('/api/products/recently-viewed', { method: 'DELETE', credentials: 'include' });
-      if (!res.ok) throw new Error('clear failed');
-      setItems([]);
-      setHasMore(false);
-      setNextCursor(null);
-      toast({ title: 'History cleared', description: 'Your viewing history is empty now.' });
-    } catch (error) {
-      console.error('Error clearing history:', error);
-      toast({ title: 'Could not clear history', description: 'Please try again.' });
-    }
-  };
-
-  const removeOne = async (item: RecentlyViewedItem) => {
-    setBusyIds((m) => ({ ...m, [item.id]: true }));
-    try {
-      const res = await fetch(`/api/products/recently-viewed?productId=${encodeURIComponent(item.product.id)}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      });
-      if (!res.ok) throw new Error('remove failed');
-      setItems((prev) => prev.filter((i) => i.id !== item.id));
-      toast({ title: 'Removed', description: `${item.product.name} removed from your history.` });
-    } catch (error) {
-      console.error('Error removing history item:', error);
-      toast({ title: 'Could not remove', description: 'Please try again.' });
-    } finally {
-      setBusyIds((m) => ({ ...m, [item.id]: false }));
-    }
-  };
-
+  const clearAll=()=>select({id:null,name:null})
+  const removeOne=(r:RecentlyViewedItem)=>select({id:r.id,name:r.product.name})
   const toggleWishlist = async (item: RecentlyViewedItem) => {
     const p = item.product;
+    if(!Object.prototype.hasOwnProperty.call(wishlistIds,p.id))return;
     const existingId = wishlistIds[p.id];
     setBusyIds((m) => ({ ...m, [`w-${item.id}`]: true }));
     try {
@@ -269,10 +235,10 @@ export function RecentlyViewedPage() {
       Older: [],
     };
 
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const dayMs = 24 * 60 * 60 * 1000;
-
+    const dhakaOffset=6*60*60*1000;
+    const startOfToday=new Date(Math.floor((Date.now()+dhakaOffset)/dayMs)*dayMs-dhakaOffset);
+    
     items.forEach((item) => {
       const d = new Date(item.viewedAt);
       if (d >= startOfToday) groups['Today'].push(item);
@@ -310,7 +276,7 @@ export function RecentlyViewedPage() {
             <button onClick={() => goBack()} className="md:hidden p-1 -ml-1" aria-label="Go back">
               <ArrowLeft className="w-6 h-6 text-gray-800 dark:text-gray-200" />
             </button>
-            <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100">Recently Viewed</h1>
+            <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100">{t("Recently viewed","সম্প্রতি দেখা")}</h1>
           </div>
         </header>
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center mt-10">
@@ -339,11 +305,11 @@ export function RecentlyViewedPage() {
           <button onClick={() => goBack()} className="md:hidden p-1 -ml-1" aria-label="Go back">
             <ArrowLeft className="w-6 h-6 text-gray-800 dark:text-gray-200" />
           </button>
-          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100">Recently Viewed</h1>
+          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100">{t("Recently viewed","সম্প্রতি দেখা")}</h1>
         </div>
         {items.length > 0 && (
           <button
-            onClick={clearAll}
+            data-viewed-open-all onClick={clearAll}
             aria-label="Clear all history"
             className="p-2 text-gray-500 dark:text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 rounded-full transition-colors"
           >
@@ -389,7 +355,7 @@ export function RecentlyViewedPage() {
                         onClick={() => navigate('product-detail', { productId: item.product.id })}
                       >
                         <button
-                          onClick={(e) => { e.stopPropagation(); removeOne(item); }}
+                          data-viewed-id={item.id} onClick={(e) => { e.stopPropagation(); removeOne(item); }}
                           disabled={!!busyIds[item.id]}
                           aria-label={`Remove ${item.product.name} from history`}
                           className="absolute top-2 right-2 p-1 text-gray-300 hover:text-gray-600 dark:text-gray-400 dark:text-gray-500 rounded-full hover:bg-gray-100 dark:bg-gray-900 dark:hover:bg-gray-800 transition-colors"
@@ -431,7 +397,7 @@ export function RecentlyViewedPage() {
                             <div className="flex items-center gap-2">
                               <button
                                 className={`p-1.5 rounded-full transition-colors ${wished ? 'text-primary bg-red-50' : 'text-gray-400 dark:text-gray-500 hover:text-primary hover:bg-red-50'}`}
-                                disabled={!!busyIds[`w-${item.id}`]}
+                                disabled={!!busyIds[`w-${item.id}`]||!Object.prototype.hasOwnProperty.call(wishlistIds,item.product.id)}
                                 aria-label={wished ? 'Remove from wishlist' : 'Add to wishlist'}
                                 onClick={(e) => { e.stopPropagation(); toggleWishlist(item); }}
                               >
@@ -461,6 +427,7 @@ export function RecentlyViewedPage() {
           </div>
         </div>
       )}
+      {owner&&<ViewedHistoryReview owner={owner} token={token} selection={selection} select={select} changed={()=>void fetchItems()}/>}
     </div>
   );
 }
