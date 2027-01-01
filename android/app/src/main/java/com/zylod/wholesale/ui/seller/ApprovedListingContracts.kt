@@ -22,12 +22,12 @@ private fun marketPath(s:String?,type:String)=s!=null&&s.startsWith(if(type=="im
 @Serializable internal data class AuthorPreview(val ownerId:String,val supplier:AuthorStore,val categoryPath:List<AuthorCategory>,val payload:JsonObject,val reviewRevision:String,val listingAfterFiling:String,val published:Boolean){
  fun valid(g:AuthorGate,submitted:JsonObject)=g.valid()&&ownerId==g.ownerId&&supplier==g.supplier&&listingAfterFiling==g.listingAfterFiling&&!published&&authorRevision(reviewRevision)&&categoryPath.isNotEmpty()&&
     categoryPath.distinctBy{it.id}.size==categoryPath.size&&categoryPath.all{authorId(it.id)&&it.name.isNotBlank()}&&categoryPath.withIndex().all{(i,c)->c.parentId==categoryPath.getOrNull(i-1)?.id}&&categoryPath.last().id==payload["categoryId"]?.jsonPrimitive?.contentOrNull&&
-    allDeclared(submitted,payload)&&allDeclared(payload,submitted)
+    authorSameFields(submitted,payload)&&authorSameFields(payload,submitted)
 }
-private fun allDeclared(a:JsonElement,b:JsonElement):Boolean=when{
+internal fun authorSameFields(a:JsonElement,b:JsonElement):Boolean=when{
  a is JsonNull->b is JsonNull
- a is JsonObject&&b is JsonObject->a.all{(key,v)->b[key]?.let{allDeclared(v,it)}?:(v is JsonNull&&key in setOf("weightKg","bundleSize"))}
- a is JsonArray&&b is JsonArray->a.size==b.size&&a.indices.all{allDeclared(a[it],b[it])}
+ a is JsonObject&&b is JsonObject->a.all{(key,v)->b[key]?.let{authorSameFields(v,it)}?:(v is JsonNull&&key in setOf("weightKg","bundleSize"))}
+ a is JsonArray&&b is JsonArray->a.size==b.size&&a.indices.all{authorSameFields(a[it],b[it])}
  a is JsonPrimitive&&b is JsonPrimitive->if(!a.isString&&!b.isString&&a.doubleOrNull!=null&&b.doubleOrNull!=null)runCatching{BigDecimal(a.content).compareTo(BigDecimal(b.content))==0}.getOrDefault(false)else a==b
  else->false
 }
@@ -63,6 +63,7 @@ private fun originalShape(p:JsonObject):String=normalized(buildJsonObject{
   put(field,JsonArray(rows))
  }
 })
+internal fun authorTermsFingerprint(p:JsonObject)=hash(originalShape(p))
 @Serializable internal data class ListingKey(val owner:String,val supplier:String,val key:String,val revision:String,val termsHash:String){
  fun valid()=authorId(owner)&&authorId(supplier)&&key.matches(Regex("[A-Za-z0-9_-]{16,100}"))&&authorRevision(revision)&&authorRevision(termsHash)
  fun matches(r:ListingOriginal)=runCatching{valid()&&r.success&&r.ownerId==owner&&r.replayed==true&&!r.filedAt.isNullOrBlank()&&authorId(atom(r.data,"id"))&&atom(r.data,"supplierId")==supplier&&r.data["isApproved"]?.jsonPrimitive?.booleanOrNull==false&&hash(originalShape(r.data))==termsHash&&

@@ -47,7 +47,7 @@ private fun name(l:ZylodLanguage,k:String)=when(k){
 }
 internal fun <T> List<T>.repl(i:Int,v:T)=mapIndexed{n,x->if(n==i)v else x}
 internal fun <T> List<T>.up(i:Int)=toMutableList().apply{if(i in 1 until size)add(i-1,removeAt(i))}
-@Composable private fun Selector(label:String,tag:String,options:List<Pair<String,String>>,onPick:(String,String)->Unit){
+@Composable internal fun Selector(label:String,tag:String,options:List<Pair<String,String>>,onPick:(String,String)->Unit){
  val l=LocalZylodLanguage.current;var open by remember{mutableStateOf(false)};var q by remember{mutableStateOf("")}
  Link(label,"author-"+tag){open=true;q=""}
  if(open)AlertDialog(onDismissRequest={open=false},title={Text(label)},text={
