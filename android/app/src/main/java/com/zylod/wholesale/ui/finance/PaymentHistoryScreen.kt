@@ -51,15 +51,39 @@ internal fun StatementLabels.attemptStatus(s:String?)=when(s){
     val valid=ledgerValidDate(draft.from)&&ledgerValidDate(draft.to)&&(draft.from.isBlank()||draft.to.isBlank()||draft.from<=draft.to)
     val scroll=rememberLazyListState()
     var chooseHint by remember{mutableStateOf(false)}
-    fun apply(f:PaymentReadFilters){chosen=null;vm.clearSelection();vm.filter(f);panel="list"}
+    var window by rememberSaveable {mutableIntStateOf(0)}
+    var awaiting by remember {mutableStateOf<Int?>(null)}
+    val start=(window*20).coerceAtMost(((rows.size-1).coerceAtLeast(0)/20)*20)
+    val pageRows=rows.drop(start).take(20)
+    LaunchedEffect(awaiting,rows.size,list.reading,list.code){
+        val wanted=awaiting?:return@LaunchedEffect
+        if(!list.reading){
+            if(wanted*20<rows.size && list.code==null)window=wanted
+            awaiting=null
+        }
+    }
+    LaunchedEffect(start,list.filters){scroll.scrollToItem(0)}
+    fun apply(f:PaymentReadFilters){window=0;awaiting=null;chosen=null;vm.clearSelection();vm.filter(f);panel="list"}
     fun choose(id:String){chooseHint=false;chosen=id;vm.choose(id);panel="detail"}
     val actions:List<Pair<String,()->Unit>> = if(panel=="list")listOf(l.t("পেমেন্ট ফিল্টার","Payment filters") to filters,l.t("আবার পড়ুন","Refresh") to {vm.filter(list.filters)})else emptyList()
     Scaffold(topBar={StatementHeader(l.t("পেমেন্ট ইতিহাস","Payment history"),l,back,actions=actions)},bottomBar={
-        Surface{Box(Modifier.fillMaxWidth().padding(14.dp)){
+        Surface{Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp)){
             when(panel){
                 "filters"->StatementButton(l.t("নির্বাচন করুন","Apply filters"),valid){apply(draft)}
                 "detail"->StatementButton(l.t("ফিরে যান","Go back")){back()}
-                else->StatementButton(l.t("বিস্তারিত","Details"),rows.isNotEmpty()){val id=chosen?.takeIf{ref->rows.any{it.id==ref}};if(id!=null)choose(id)else chooseHint=true}
+                else->{
+                    if(rows.isNotEmpty() && (start>0||rows.size>20||list.next!=null)){
+                        val range=l.digits("${start+1}–${start+pageRows.size} / ${list.total}")
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                            TextButton(enabled=start>0 && !list.reading,onClick={awaiting=null;window=start/20-1}){Text(l.t("আগের","Previous"))}
+                            Text(range,style=MaterialTheme.typography.labelMedium)
+                            TextButton(enabled=!list.reading && (start+20<rows.size||list.next!=null),onClick={
+                                if(start+20<rows.size)window=start/20+1 else {awaiting=start/20+1;vm.more()}
+                            }){Text(l.t("পরের","Next"))}
+                        }
+                    }
+                    StatementButton(l.t("বিস্তারিত","Details"),rows.isNotEmpty()){val id=chosen?.takeIf{ref->pageRows.any{it.id==ref}};if(id!=null)choose(id)else chooseHint=true}
+                }
             }
         }}
     }){padding->
@@ -71,7 +95,7 @@ internal fun StatementLabels.attemptStatus(s:String?)=when(s){
                 }
             }}
             if(chooseHint)item{StatementNotice(l.t("বিস্তারিত দেখতে তালিকা থেকে একটি পেমেন্ট বেছে নিন।","Choose a payment record from this list to view its details."))}
-            items(rows,key={it.id!!}){p->
+            items(pageRows,key={it.id!!}){p->
                 Surface(shape=RoundedCornerShape(11.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
                     Row(Modifier.fillMaxWidth().clickable(role=Role.Button){choose(p.id!!)}.heightIn(min=58.dp).padding(12.dp),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f)){Text(p.orderNumber.orEmpty(),fontWeight=FontWeight.Bold);Text(l.ledgerMoney(p.amount,p.currency)+" · "+l.attemptStatus(p.status),style=MaterialTheme.typography.bodySmall)}
@@ -82,7 +106,6 @@ internal fun StatementLabels.attemptStatus(s:String?)=when(s){
             if(list.reading)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
             list.code?.let{code->item{StatementProblem(code,l,vm::retry){openPage("login","")}}}
             if(!list.reading && list.code==null && rows.isEmpty())item{StatementNotice(l.t("এই নির্বাচনে পেমেন্ট রেকর্ড নেই।","No payment records match this selection."));TextButton(onClick=filters,modifier=Modifier.heightIn(min=48.dp)){Text(l.t("ফিল্টার বদলান","Change filters"))}}
-            if(!list.reading && list.code==null && list.next!=null)item{StatementButton(l.t("আরও পেমেন্ট দেখুন","Load more payment records")){vm.more()}}
         }else if(panel=="filters")Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(l.t("পেমেন্ট ফিল্টার","Payment filters"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
             Text(l.t("অবস্থা","Payment record status"))

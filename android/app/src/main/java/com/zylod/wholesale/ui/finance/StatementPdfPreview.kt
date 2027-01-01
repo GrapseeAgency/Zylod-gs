@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -54,12 +58,18 @@ internal fun renderStatementPage(cacheDir: File, pdf: StatementPdfPayload, index
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { onFailure() }
             }
-            if (bitmap==null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else Image(bitmap!!.asImageBitmap(),pageLabel,Modifier.fillMaxWidth().aspectRatio(595f/842f))
+            // Reserve the final PDF bounds from the first frame: delayed rasterization
+            // must not move an already visible page control away from a finger or TalkBack.
+            Box(Modifier.fillMaxWidth().aspectRatio(595f/842f),contentAlignment=Alignment.Center){
+                val rendered=bitmap
+                if (rendered==null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else Image(rendered.asImageBitmap(),pageLabel,Modifier.fillMaxSize())
+            }
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick={index=page-1},enabled=page>0,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(l.t("আগের পৃষ্ঠা","Previous page"))}
-            OutlinedButton(onClick={index=page+1},enabled=page+1<pdf.pages,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(l.t("পরের পৃষ্ঠা","Next page"))}
+            val previous=l.t("আগের পৃষ্ঠা","Previous page");val next=l.t("পরের পৃষ্ঠা","Next page")
+            OutlinedButton(onClick={index=page-1},enabled=page>0,modifier=Modifier.weight(1f).heightIn(min=48.dp).semantics{contentDescription=previous}){Text(previous,Modifier.clearAndSetSemantics{})}
+            OutlinedButton(onClick={index=page+1},enabled=page+1<pdf.pages,modifier=Modifier.weight(1f).heightIn(min=48.dp).semantics{contentDescription=next}){Text(next,Modifier.clearAndSetSemantics{})}
         }
     }
 }

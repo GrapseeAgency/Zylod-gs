@@ -171,8 +171,9 @@ class WalletLedgerFlowDeviceTest{
         signInFixture("wallet-ledger@example.invalid")
         withRegisteredFinanceLink(pageIntent("transaction-detail&id=qa-b-SAME1234")){
             shows("qa-b-SAME1234");click("পেমেন্ট ইতিহাস");shows("অর্ডারের পেমেন্ট রেকর্ড");shows("BOOK-ORDER-12");capture("112-history")
-            scrollTo("আরও পেমেন্ট দেখুন");click("আরও পেমেন্ট দেখুন")
-            scrollTo("আরও পেমেন্ট দেখুন");click("আরও পেমেন্ট দেখুন");scrollTo("REGISTER-001");shows("REGISTER-001")
+            shows("১–২০ / ৪৫");click("পরের");shows("২১–৪০ / ৪৫");click("পরের");shows("৪১–৪৫ / ৪৫")
+            scrollTo("REGISTER-001");click("REGISTER-001");shows("wallet-payment-old-001");capture("112-oldest-receipt");click("ফিরে যান")
+            click("আগের");shows("২১–৪০ / ৪৫");click("আগের");shows("১–২০ / ৪৫")
             menu("পেমেন্ট ফিল্টার");shows("পেমেন্ট ফিল্টার");click("অপেক্ষমাণ");capture("112-01-filter");click("নির্বাচন করুন")
             shows("৳৫.২৫");click("BOOK-ORDER-12");shows("পেমেন্টের বিবরণ");shows("device-pending-9");shows("SYNTHETIC-REMIT-9");shows("৳১৫.০০");capture("112-02-payment")
             scrollTo("এটি সফল পেমেন্টের রসিদ নয়।");click("ফিরে যান");shows("৳৫.২৫")
