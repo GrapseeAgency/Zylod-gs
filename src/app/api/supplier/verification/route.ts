@@ -1,4 +1,4 @@
-import {releaseSupplierImage} from '@/lib/release-supplier-evidence'
+import {releaseSupplierImage,hasRetainedSupplierFiling} from '@/lib/release-supplier-evidence'
 import {latestDocument} from '@/lib/profile-verification-evidence'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -104,6 +104,7 @@ export async function POST(request: NextRequest) {
     const documentType = typeResult.data
 
     if(documentType==='tin_certificate'&&await db.sellerVerificationDocuments.count({where:{supplierId:profile.id,documentType}}))return NextResponse.json({error:'Review the existing certificate history before adding a version.',code:'REVIEW_TAX_CERTIFICATE',path:'/api/profile/tax/documents/filings'},{status:428})
+    if(documentType!=='tin_certificate'&&await hasRetainedSupplierFiling(db,profile.id,documentType))return reviewedHistoryResponse()
     const file = formData.get('file')
     if (!(file instanceof File) || file.size === 0) {
       return NextResponse.json({ error: 'No document file provided' }, { status: 400 })
@@ -131,6 +132,9 @@ export async function POST(request: NextRequest) {
       // Legacy onboarding can file the FIRST TIN image. It must never erase
       // older evidence or overwrite a concurrent reviewed submission.
       if(documentType==='tin_certificate'&&await tx.sellerVerificationDocuments.count({where:{supplierId:profile.id,documentType}}))throw Error('REVIEW_TAX_CERTIFICATE')
+      // Re-read inside the transaction: a protected reviewed version may
+      // have been filed after multipart validation and staging the new image.
+      if(documentType!=='tin_certificate'&&await hasRetainedSupplierFiling(tx,profile.id,documentType))throw Error('REVIEW_EXISTING_SELLER_EVIDENCE')
       await revokeApproval(tx,profile.id)
       if(documentType!=='tin_certificate')await tx.sellerVerificationDocuments.deleteMany({
         where: { supplierId: profile.id, documentType },
@@ -166,6 +170,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: {...row,fileUrl:reviewDocumentUrl(row.id,row.fileUrl)} }, { status: 201 })
   } catch (error) {
+    if(error instanceof Error&&error.message==='REVIEW_EXISTING_SELLER_EVIDENCE')return reviewedHistoryResponse()
     if(error instanceof Error&&error.message==='REVIEW_TAX_CERTIFICATE')return NextResponse.json({error:'Review the current certificate history first.',code:'REVIEW_TAX_CERTIFICATE'},{status:428})
     if (error instanceof Error && error.message==='INVALID_KYC_IMAGE') return NextResponse.json({error:'Upload a valid JPEG, PNG or WebP image'},{status:400})
     if (error instanceof Error && error.message==='KYC_STORAGE_UNCONFIGURED') return NextResponse.json({error:'Private verification storage is unavailable'},{status:503})
@@ -173,3 +178,5 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
+
+function reviewedHistoryResponse(){return NextResponse.json({error:'Open the current private verification history to review a new filing. No existing document was removed.',code:'REVIEW_EXISTING_SELLER_EVIDENCE',path:'/api/supplier/verification-register'},{status:428,headers:{'Cache-Control':'private, no-store'}})}
