@@ -3,7 +3,7 @@ import {realpathSync} from 'node:fs'
 import bcrypt from 'bcryptjs'
 const uri=process.env.DATABASE_URL
 assert.equal(process.env.ZYLOD_QA_DISPOSABLE_DB,'1')
-const register=process.argv.includes('--visibility-register');const stock=process.argv.includes('--owned-stock');const file=register?'native-listings-manager.db':stock?'native-owned-stock.db':'native-owned-edit.db';
+const register=process.argv.includes('--visibility-register');const stock=process.argv.includes('--owned-stock');const ship=process.argv.includes('--seller-shipment');const file=ship?'native-seller-shipment.db':register?'native-listings-manager.db':stock?'native-owned-stock.db':'native-owned-edit.db';
 if(uri==='file:../db/'+file)assert(realpathSync('db/'+file).endsWith('/db/'+file))
 else {const path=uri?.replace(/^file:/,'');assert(/^file:\/tmp\/zylod-native-edit-[\w-]+\/fixture\.db$/.test(uri)&&path===realpathSync(path))}
 const email=process.env.QA_EDIT_EMAIL,pw=process.env.QA_EDIT_PASSWORD;assert(/^editor[a-f0-9]+@example\.invalid$/.test(email)&&pw.length>=12)
@@ -23,6 +23,18 @@ try{
  const order=await db.orders.create({data:{id:'old-order',buyerId:'edit-historical-buyer',orderNumber:'OLD-TOWELS',totalAmount:113.13,paymentStatus:'unpaid'}})
  const leg=await db.subOrders.create({data:{id:'old-shipment',orderId:order.id,supplierId:'edit-owner-shop',status:'delivered',subtotal:113.13}})
  await db.orderItems.create({data:{id:'old-line',subOrderId:leg.id,productId:'edit-cotton',variantId:'edit-blue',quantity:1.25,unitPrice:90.5,totalPrice:113.13}})
+ if(ship){
+   const buyer='edit-historical-buyer',shop='edit-owner-shop',oid='shipment-order-137',sid='shipment-own-137',lid='shipment-line-137';
+   const identity={id:lid,productName:'Original cotton packing slip',variant:'Indigo at purchase',productSku:'ORIG-COTTON',variantSku:'ORIG-INDIGO',sku:'ORIG-INDIGO',quantity:1.5,unitPrice:74.55,totalPrice:111.83,unit:'bundle',baseUnit:'pcs',bundleSize:12};
+   await db.products.update({where:{id:'edit-cotton'},data:{soldCount:1.5}})
+   await db.orders.create({data:{id:oid,buyerId:buyer,orderNumber:'PACKING-137',totalAmount:128.03,shippingAddressSnapshot:JSON.stringify({contactName:'Original receiver',city:'Dhaka',addressLine1:'Synthetic packing destination'}),financialSnapshot:JSON.stringify({version:2,shipments:[{id:sid,supplierId:shop,items:[identity]}]})}})
+   await db.subOrders.create({data:{id:sid,orderId:oid,supplierId:shop,status:'pending',subtotal:111.83,shippingCost:16.2,shippingMethodName:'Recorded method'}})
+   await db.orderItems.create({data:{id:lid,productId:'edit-cotton',variantId:'edit-blue',subOrderId:sid,quantity:1.5,unitPrice:74.55,totalPrice:111.83}})
+   await db.payments.create({data:{orderId:oid,method:'cod',status:'pending',amount:128.03}})
+   await db.sellerSupportTickets.create({data:{id:'own-ticket-137',supplierId:shop,category:'orders',subject:'Packing question',description:'Exact seller ticket details',priority:'medium',relatedOrderId:oid,relatedShipmentId:sid,relatedOrderNumber:'PACKING-137'}})
+   for(const [id,userId] of [['own-notice-137','edit-owner'],['neighbor-notice-137','edit-neighbor']])await db.notifications.create({data:{id,userId,type:'system',title:'Shipment update',body:'Original addressed notice',relatedEntityId:'synthetic-case-id',relatedShipmentId:sid,relatedComplaintOrderId:oid,relatedComplaintTargetKind:'shipment'}})
+   const {seedNativeWholesaleDemand}=await import('./native-seller-shipment-demand-seed.mjs');await seedNativeWholesaleDemand(db,shop,buyer)
+ }
  if(stock){
    await db.products.update({where:{id:'edit-cotton'},data:{stockAlertThreshold:3}})
    await db.warehouseLocations.create({data:{id:'stock-dhaka',name:'Dhaka storehouse',supplierId:'edit-owner-shop',addressLine1:'Synthetic demo',city:'Dhaka',district:'Dhaka'}})
