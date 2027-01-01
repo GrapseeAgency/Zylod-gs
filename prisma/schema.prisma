@@ -3846,3 +3846,44 @@ model buyerPartnerSheetMembers {
   sheet     buyerPartnerSheets @relation(fields:[sheetId],references:[id],onDelete:Cascade)
   @@id([sheetId, productId])
 }
+// Private application intake: not a supplier profile, role, verified bank, or authority decision.
+model buyerSellerApplications {
+  id String @id @default(cuid())
+  ownerId String @unique
+  companyName String
+  ownerName String
+  contactPhone String
+  businessType String
+  district String
+  area String
+  bankReferenceId String?
+  bankReferenceSummary String?
+  state String @default("awaiting_marketplace_review")
+  filedAt DateTime @default(now())
+  termsRevision String
+  privacyRevision String
+  wholesaleRevision String
+  uiLanguage String
+  reviewRevision Int @default(1)
+  decisionBy String?
+  decisionAt DateTime?
+  decisionReason String?
+  documents buyerSellerApplicationDocuments[]
+  @@index([state,filedAt,id])
+}
+
+model buyerSellerApplicationDocuments {
+  id String @id @default(cuid())
+  applicationId String
+  documentType String
+  privateRef String
+  byteLength Int
+  mimeType String
+  filedAt DateTime @default(now())
+  decision String @default("pending")
+  reviewedBy String?
+  reviewedAt DateTime?
+  reason String?
+  application buyerSellerApplications @relation(fields:[applicationId],references:[id],onDelete:Cascade)
+  @@index([applicationId,documentType,filedAt,id])
+}

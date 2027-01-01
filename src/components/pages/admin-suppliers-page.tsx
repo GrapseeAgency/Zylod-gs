@@ -1,5 +1,6 @@
 'use client'
 
+import {ApplicationReviewQueue} from './application-review-queue'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -377,6 +378,7 @@ export function AdminSuppliersPage() {
         </Button>
       </div>
 
+      <ApplicationReviewQueue/>
       {/* Tabs + search */}
       <div className="flex flex-wrap items-center gap-2">
         {(Object.keys(TAB_LABELS) as SupplierTab[]).map((t) => (

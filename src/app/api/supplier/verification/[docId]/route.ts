@@ -1,7 +1,8 @@
+import {releaseSupplierImage} from '@/lib/release-supplier-evidence'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
-import { invalidateKycCaches, revokeApproval, removeKyc, readKyc } from '@/lib/kyc-private'
+import { invalidateKycCaches, revokeApproval,  readKyc } from '@/lib/kyc-private'
 import { requireUserType } from '@/lib/auth'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { sendNotification } from '@/lib/notifications'
@@ -91,7 +92,7 @@ export async function DELETE(
       await revokeApproval(tx,supplier.id)
       await tx.auditLogs.create({data:{actorId:auth.user!.id,action:'verification_document_removed',entityType:'sellerVerificationDocuments',entityId:doc.id}})
     })
-    await removeKyc(doc.fileUrl)
+    await releaseSupplierImage(doc.fileUrl)
     invalidateKycCaches()
 
     return NextResponse.json({

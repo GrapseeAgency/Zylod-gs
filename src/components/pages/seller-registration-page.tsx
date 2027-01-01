@@ -1,432 +1,54 @@
 'use client'
-
-import React, { useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
-import { useNavigationStore } from '@/store/navigation-store'
-import {
-  Building2, MapPin, CreditCard, FileCheck2, ArrowRight,
-  ArrowLeft, Check, ShieldCheck, UploadCloud, AlertCircle
-} from 'lucide-react'
-
-export function SellerRegistrationPage() {
-  const { navigate } = useNavigationStore()
-
-  const [step, setStep] = useState(1)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
-
-  // Form State
-  const [formData, setFormData] = useState({
-    companyName: '',
-    tradeLicenseNo: '',
-    tinNumber: '',
-    businessType: 'MANUFACTURER',
-    contactPerson: '',
-    email: '',
-    phone: '',
-    warehouseAddress: '',
-    city: 'Dhaka',
-    division: 'Dhaka',
-    postalCode: '',
-    bankAccountName: '',
-    bankAccountNumber: '',
-    bankName: '',
-    branchName: '',
-    routingNumber: '',
-    bkashMerchant: '',
-    agreeToWholesaleTerms: true
-  })
-
-  const handleChange = (field: string, value: string | boolean) => {
-    setFormData(prev => ({ ...prev, [field]: value }))
-  }
-
-  const handleNext = () => {
-    setError(null)
-    if (step === 1) {
-      if (!formData.companyName || !formData.tradeLicenseNo || !formData.phone) {
-        setError('Please fill in Company Name, Trade License, and Phone Number')
-        return
-      }
-    } else if (step === 2) {
-      if (!formData.warehouseAddress || !formData.city) {
-        setError('Please enter your primary factory/warehouse address')
-        return
-      }
-    } else if (step === 3) {
-      if (!formData.bankAccountNumber && !formData.bkashMerchant) {
-        setError('Please provide at least one payout method (Bank Account or bKash Merchant)')
-        return
-      }
-    }
-    setStep(prev => prev + 1)
-  }
-
-  const handleSubmit = async () => {
-    try {
-      setLoading(true)
-      setError(null)
-      const res = await fetch('/api/suppliers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
-      })
-      const data = await res.json()
-      if (res.ok && data.success) {
-        setSuccess(true)
-        setTimeout(() => {
-          navigate('seller-dashboard')
-        }, 2000)
-      } else {
-        setError(data.error || 'Failed to submit registration. Please try again.')
-      }
-    } catch (err: any) {
-      setError(err.message || 'An error occurred during submission')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 pb-20 md:pb-8">
-      {/* Header */}
-      <div className="sticky top-0 z-30 bg-white/90 dark:bg-neutral-900/90 backdrop-blur border-b border-neutral-200 dark:border-neutral-800 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => step > 1 ? setStep(step - 1) : navigate('home')}
-            className="p-2 -ml-2 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <h1 className="font-bold text-base sm:text-lg text-neutral-900 dark:text-neutral-100">
-              Wholesale Merchant Registration
-            </h1>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">Step {step} of 4 — Onboarding Wizard</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          {[1, 2, 3, 4].map(s => (
-            <div
-              key={s}
-              className={`w-5 h-1.5 rounded-full transition-all ${
-                s <= step ? 'bg-primary' : 'bg-neutral-200 dark:bg-neutral-800'
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-
-      <div className="max-w-xl mx-auto px-4 py-6 md:max-w-2xl md:px-6 md:py-6">
-        {error && (
-          <div className="mb-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-xl p-3 flex items-center gap-2.5 text-red-600 dark:text-red-300 text-xs sm:text-sm">
-            <AlertCircle className="w-4 h-4 shrink-0 text-red-500 dark:text-red-400" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {success ? (
-          <motion.div
-            initial={{ scale: 0.9, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="text-center py-12 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-6 shadow-sm"
-          >
-            <div className="w-16 h-16 bg-emerald-500/20 border border-emerald-500/40 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Check className="w-8 h-8 text-emerald-500 dark:text-emerald-400" />
-            </div>
-            <h2 className="text-xl font-bold text-neutral-900 dark:text-neutral-100">Registration Submitted!</h2>
-            <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 mt-2 mb-6 max-w-sm mx-auto">
-              Your merchant application has been received. Redirecting you to the Seller Hub to upload verification credentials...
-            </p>
-            <Button
-              onClick={() => navigate('seller-dashboard')}
-              className="bg-primary hover:bg-primary/90 text-white text-xs px-6"
-            >
-              Go to Seller Dashboard
-            </Button>
-          </motion.div>
-        ) : (
-          <Card className="bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800 shadow-sm">
-            <CardContent className="p-5 sm:p-6">
-              <AnimatePresence mode="wait">
-                {step === 1 && (
-                  <motion.div
-                    key="step1"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    className="space-y-4"
-                  >
-                    <div className="flex items-center gap-2.5 pb-2 border-b border-neutral-200 dark:border-neutral-800">
-                      <Building2 className="w-5 h-5 text-primary" />
-                      <div>
-                        <h2 className="font-bold text-sm sm:text-base text-neutral-800 dark:text-neutral-200">Company & Legal Information</h2>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">Registered entity trade details</p>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Company / Factory Name *</label>
-                      <Input
-                        value={formData.companyName}
-                        onChange={e => handleChange('companyName', e.target.value)}
-                        placeholder="e.g. Apex Industrial Garments Ltd."
-                        className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Trade License No *</label>
-                        <Input
-                          value={formData.tradeLicenseNo}
-                          onChange={e => handleChange('tradeLicenseNo', e.target.value)}
-                          placeholder="e.g. TRAD/DNCC/12345"
-                          className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Tax TIN Number</label>
-                        <Input
-                          value={formData.tinNumber}
-                          onChange={e => handleChange('tinNumber', e.target.value)}
-                          placeholder="12-digit eTIN"
-                          className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Official Contact Person</label>
-                        <Input
-                          value={formData.contactPerson}
-                          onChange={e => handleChange('contactPerson', e.target.value)}
-                          placeholder="Full Name"
-                          className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Official Phone / WhatsApp *</label>
-                        <Input
-                          value={formData.phone}
-                          onChange={e => handleChange('phone', e.target.value)}
-                          placeholder="+880 1700 000000"
-                          className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                        />
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-
-                {step === 2 && (
-                  <motion.div
-                    key="step2"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    className="space-y-4"
-                  >
-                    <div className="flex items-center gap-2.5 pb-2 border-b border-neutral-200 dark:border-neutral-800">
-                      <MapPin className="w-5 h-5 text-emerald-500 dark:text-emerald-400" />
-                      <div>
-                        <h2 className="font-bold text-sm sm:text-base text-neutral-800 dark:text-neutral-200">Warehouse & Dispatch Address</h2>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">Where couriers will collect wholesale orders</p>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Warehouse / Factory Address *</label>
-                      <Textarea
-                        rows={3}
-                        value={formData.warehouseAddress}
-                        onChange={e => handleChange('warehouseAddress', e.target.value)}
-                        placeholder="Plot #, Street, Industrial Zone, Area..."
-                        className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">City / Thana *</label>
-                        <Input
-                          value={formData.city}
-                          onChange={e => handleChange('city', e.target.value)}
-                          placeholder="e.g. Gazipur, Narayanganj"
-                          className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Postal Code</label>
-                        <Input
-                          value={formData.postalCode}
-                          onChange={e => handleChange('postalCode', e.target.value)}
-                          placeholder="e.g. 1700"
-                          className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                        />
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-
-                {step === 3 && (
-                  <motion.div
-                    key="step3"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    className="space-y-4"
-                  >
-                    <div className="flex items-center gap-2.5 pb-2 border-b border-neutral-200 dark:border-neutral-800">
-                      <CreditCard className="w-5 h-5 text-amber-500 dark:text-amber-400" />
-                      <div>
-                        <h2 className="font-bold text-sm sm:text-base text-neutral-800 dark:text-neutral-200">Payout & Banking Details</h2>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">Where wholesale sales revenue will be deposited</p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Bank Name</label>
-                        <Input
-                          value={formData.bankName}
-                          onChange={e => handleChange('bankName', e.target.value)}
-                          placeholder="e.g. BRAC Bank Ltd."
-                          className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Account Number</label>
-                        <Input
-                          value={formData.bankAccountNumber}
-                          onChange={e => handleChange('bankAccountNumber', e.target.value)}
-                          placeholder="13-16 digit account"
-                          className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">Account Holder Title</label>
-                      <Input
-                        value={formData.bankAccountName}
-                        onChange={e => handleChange('bankAccountName', e.target.value)}
-                        placeholder="Must match Company or Proprietor name"
-                        className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1 block">bKash Merchant / Wallet (Optional)</label>
-                      <Input
-                        value={formData.bkashMerchant}
-                        onChange={e => handleChange('bkashMerchant', e.target.value)}
-                        placeholder="01XXXXXXXXX"
-                        className="bg-white dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-sm focus-visible:ring-primary"
-                      />
-                    </div>
-                  </motion.div>
-                )}
-
-                {step === 4 && (
-                  <motion.div
-                    key="step4"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    className="space-y-4"
-                  >
-                    <div className="flex items-center gap-2.5 pb-2 border-b border-neutral-200 dark:border-neutral-800">
-                      <FileCheck2 className="w-5 h-5 text-purple-500 dark:text-purple-400" />
-                      <div>
-                        <h2 className="font-bold text-sm sm:text-base text-neutral-800 dark:text-neutral-200">Review & Confirmation</h2>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">Confirm terms and finalize onboarding</p>
-                      </div>
-                    </div>
-
-                    <div className="bg-neutral-100 dark:bg-neutral-950 rounded-xl p-4 space-y-2 text-xs border border-neutral-200 dark:border-neutral-800">
-                      <div className="flex justify-between">
-                        <span className="text-neutral-500 dark:text-neutral-400">Entity Name:</span>
-                        <span className="font-semibold text-neutral-800 dark:text-neutral-200">{formData.companyName}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-neutral-500 dark:text-neutral-400">Trade License:</span>
-                        <span className="font-semibold text-neutral-800 dark:text-neutral-200">{formData.tradeLicenseNo}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-neutral-500 dark:text-neutral-400">Warehouse:</span>
-                        <span className="font-semibold text-neutral-800 dark:text-neutral-200">{formData.city}, {formData.division}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-neutral-500 dark:text-neutral-400">Payout Target:</span>
-                        <span className="font-semibold text-neutral-800 dark:text-neutral-200">{formData.bankName || 'bKash Merchant'}</span>
-                      </div>
-                    </div>
-
-                    <label className="flex items-start gap-2.5 text-xs text-neutral-700 dark:text-neutral-300 pt-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.agreeToWholesaleTerms}
-                        onChange={e => handleChange('agreeToWholesaleTerms', e.target.checked)}
-                        className="mt-0.5 rounded border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-primary focus:ring-primary"
-                      />
-                      <span>
-                        I agree to the Zylod Wholesale Supplier Agreement, Code of Conduct, and standard 5% platform commission schedule.
-                      </span>
-                    </label>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-between gap-3 pt-6 mt-6 border-t border-neutral-200 dark:border-neutral-800">
-                {step > 1 ? (
-                  <Button
-                    variant="outline"
-                    onClick={() => setStep(step - 1)}
-                    className="border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-xs px-4"
-                  >
-                    Back
-                  </Button>
-                ) : <div />}
-
-                {step < 4 ? (
-                  <Button
-                    onClick={handleNext}
-                    className="bg-primary hover:bg-primary/90 text-white text-xs font-semibold px-5 flex items-center gap-1.5"
-                  >
-                    Continue
-                    <ArrowRight className="w-4 h-4" />
-                  </Button>
-                ) : (
-                  <Button
-                    onClick={handleSubmit}
-                    disabled={loading || !formData.agreeToWholesaleTerms}
-                    className="bg-primary hover:bg-primary/90 text-white text-xs font-semibold px-6 flex items-center gap-1.5"
-                  >
-                    {loading ? (
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <>
-                        <ShieldCheck className="w-4 h-4" />
-                        Complete Application
-                      </>
-                    )}
-                  </Button>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-      </div>
-    </div>
-  )
+import {useCallback,useEffect,useRef,useState} from 'react'
+import {Button} from '@/components/ui/button'
+import {useAuthStore} from '@/store/auth-store'
+import {useWebLocale} from '@/lib/web-locale'
+import {useNavigationStore} from '@/store/navigation-store'
+type Doc={id:string;documentType:string;decision:string;filedAt:string;reason:string|null;privateFileRoute:string}
+type Policy={kind:string;available:boolean;titleEn?:string;titleBn?:string;contentEn?:string;contentBn?:string;version?:string}
+type Fields={companyName:string;ownerName:string;businessType:string;district:string;area:string;bankReferenceId:string|null}
+type Status={ownerId:string;accountRole:string;verifiedPhone:string|null;requiredEvidence:string[];privateStorageAvailable:boolean;policies:Policy[];application:(Fields&{id:string;state:string;decisionReason:string|null})|null;documents:Doc[];next:string|null}
+type Draft=Fields&{ownerId:string;uiLanguage:string;documentType:string;documentMime:string;documentBytes:number;documentDigest:string}
+type Review={ownerId:string;action:string;reviewKey:string;priorAcceptedDocumentsWillReopen:boolean;intent:Draft;verifiedContact:string;bankReference:{bankName:string|null;last4:string|null}|null}
+type Receipt={ownerId:string;applicationId:string;documentId:string;documentType:string;stateAtFiling:string;filedAt:string;roleGranted:false}
+const blank:Fields={companyName:'',ownerName:'',businessType:'manufacturer',district:'',area:'',bankReferenceId:null},api='/api/buyer/seller-application',ev:Record<string,[string,string]>={trade_license:['Trade licence','ট্রেড লাইসেন্স'],tin_certificate:['TIN certificate','টিআইএন সনদ'],nid_front:['National ID · front','জাতীয় পরিচয়পত্র · সামনে'],bank_statement:['Bank statement','ব্যাংক বিবরণী']},biz:Record<string,[string,string]>={manufacturer:['Manufacturer','প্রস্তুতকারক'],wholesaler:['Wholesaler','পাইকার'],distributor:['Distributor','পরিবেশক'],other:['Other','অন্যান্য']},phases:Record<string,[string,string]>={pending:['Pending','অপেক্ষমাণ'],accepted:['Accepted for marketplace review','মার্কেটপ্লেসে গৃহীত'],rejected:['Rejected','প্রত্যাখ্যাত'],approved:['Marketplace approved','মার্কেটপ্লেসে অনুমোদিত'],awaiting_marketplace_review:['Awaiting marketplace review','মার্কেটপ্লেস পর্যালোচনার অপেক্ষায়']}
+export function SellerRegistrationPage(){const owner=useAuthStore(s=>s.isAuthenticated?s.user?.id:null),token=useAuthStore(s=>s.token);return <Application key={JSON.stringify([owner,token])} owner={owner??null} token={token}/>}
+function Application({owner,token}:{owner:string|null;token:string|null}){
+ const bn=useWebLocale().language==='bn',t=(en:string,b:string)=>bn?b:en,i=bn?1:0,{navigate,goBack}=useNavigationStore(),slot='zylod:seller-application-key:'+owner
+ const [view,V]=useState<Status|null>(null),[docs,D]=useState<Doc[]>([]),[fields,F]=useState<Fields>(blank),[kind,K]=useState('trade_license'),[file,A]=useState<File|null>(null),[review,R]=useState<Review|null>(null),[stage,S]=useState(1),[terms,C]=useState(false),[consent,P]=useState(false),[confirmRole,G]=useState(false),[pending,U]=useState<string|null>(null),[receipt,O]=useState<Receipt|null>(null),[busy,B]=useState(false),[error,E]=useState(''),[banks,H]=useState<{id:string;bankName:string|null;last4:string|null}[]>([])
+ const ctl=useRef<AbortController|null>(null),life=useRef(true),heads=useCallback((key?:string):Record<string,string>=>({...token?{Authorization:'Bearer '+token}:{},...key?{'Idempotency-Key':key}:{}}),[token])
+ const read=useCallback(async(after:string|null=null,restore=false)=>{if(!owner)return;ctl.current?.abort();const c=new AbortController();ctl.current=c;B(true);E('');try{const r=await fetch(api+'?'+new URLSearchParams({limit:'10',...(after?{after}:{})}),{signal:c.signal,credentials:'include',cache:'no-store',headers:heads()}),j=await r.json();if(c.signal.aborted)return;if(!r.ok||j.data?.ownerId!==owner)throw Error(j.code||'UNAVAILABLE')
+  const x=j.data as Status;V(x);D(old=>after?[...old,...x.documents.filter(d=>!old.some(s=>s.id===d.id))]:x.documents);if(restore&&x.application){const f=x.application;F({companyName:f.companyName,ownerName:f.ownerName,businessType:f.businessType,district:f.district,area:f.area,bankReferenceId:f.bankReferenceId})}}
+  catch(e){if(!c.signal.aborted)E((e as Error).message)}finally{if(!c.signal.aborted)B(false)}},[heads,owner])
+ useEffect(()=>{life.current=true;try{U(sessionStorage.getItem(slot))}catch{}void read(null,true);return()=>{life.current=false;ctl.current?.abort()}},[read,slot])
+ useEffect(()=>{if(!owner)return;const c=new AbortController();void(async()=>{try{const r=await fetch('/api/bank-accounts',{signal:c.signal,headers:heads(),credentials:'include',cache:'no-store'}),j=await r.json();if(!c.signal.aborted&&r.ok&&Array.isArray(j.data))H(j.data)}catch{/* Optional reference; never synthesize one. */}})();return()=>c.abort()},[heads,owner])
+ const patch=(key:keyof Fields,value:string|null)=>F(x=>({...x,[key]:value})),label=(k:string)=>ev[k]?.[i]??k,phase=(k:string)=>phases[k]?.[i]??k,locked=busy||!!pending
+ async function preview(){if(!file||!view||!owner)return;B(true);E('');try{const bytes=await file.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');if(!life.current)return
+ const draft:Draft={...fields,ownerId:owner,uiLanguage:bn?'bn-BD':'en',documentType:kind,documentBytes:file.size,documentMime:file.type,documentDigest:digest}
+ const r=await fetch(api+'/preview',{method:'POST',headers:{...heads(),'Content-Type':'application/json'},credentials:'include',body:JSON.stringify(draft)}),j=await r.json();if(!life.current)return;if(!r.ok||j.data?.ownerId!==owner)throw Error(j.code||'UNAVAILABLE');R(j.data);C(false);P(false);G(false);S(3)}catch(e){if(life.current)E((e as Error).message)}finally{if(life.current)B(false)}}
+ function got(x:Receipt){if(!life.current||x.ownerId!==owner)return;O(x);U(null);sessionStorage.removeItem(slot);R(null);C(false);P(false);G(false);A(null);S(1);void read(null,true)}
+ async function submit(recover:boolean){if(busy||!owner||(!recover&&(!file||!review||!terms||!consent||!confirmRole||pending)))return;const key=recover?pending:crypto.randomUUID();if(!key)return;B(true);E('');try{if(!recover)sessionStorage.setItem(slot,key);U(key);let form:FormData|undefined;if(!recover&&file&&review){form=new FormData;form.set('file',file);form.set('review',JSON.stringify({intent:review.intent,reviewKey:review.reviewKey,acceptPrivateMarketplaceReview:consent,acceptPublishedPolicies:terms,acceptSupplierRoleAndPublicCompanyAfterApproval:confirmRole}))}
+ const r=await fetch(api+(recover?'/receipt':'/file'),{headers:heads(key),method:recover?'GET':'POST',credentials:'include',cache:'no-store',body:form}),j=await r.json();if(!life.current)return;if(!r.ok||j.data?.ownerId!==owner){if(!recover&&[400,403,409,413,415,422,428,429].includes(r.status)&&j.code!=='READ_APPLICATION_ORIGINAL'){sessionStorage.removeItem(slot);U(null);R(null);C(false);P(false);G(false);S(2);await read()}throw Error(j.code||'UNCONFIRMED')}got(j.data)}catch(e){if(life.current)E((e as Error).message)}finally{if(life.current)B(false)}}
+ const byField=(key:'companyName'|'ownerName'|'district'|'area',en:string,b:string,max:number)=><label className="block min-w-0 text-sm font-medium">{t(en,b)}<input data-app-field={key} required maxLength={max} className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-3" value={fields[key]} onChange={e=>patch(key,e.target.value)}/></label>
+ const desk=view?.application,blocked=!view?.verifiedPhone||!view.privateStorageAvailable||view.policies.some(p=>!p.available)
+ return <main data-seller-application className="mx-auto w-full min-w-0 max-w-2xl space-y-4 p-4 pb-24 [overflow-wrap:anywhere]"><Button variant="ghost" onClick={goBack}>{t('Back','ফিরুন')}</Button><header><h1 className="text-2xl font-semibold">{t('Wholesale seller registration','পাইকারি বিক্রেতা নিবন্ধন')}</h1><p>{t('Apply using your existing account. Filing does not open a public store or approve a payout.','বিদ্যমান অ্যাকাউন্ট দিয়ে আবেদন করুন। জমা দিলেই প্রকাশ্য দোকান চালু বা পেআউট অনুমোদন হয় না।')}</p></header>
+ {!owner?<Button onClick={()=>navigate('login')}>{t('Sign in','প্রবেশ করুন')}</Button>:<>
+ {busy&&<p role="status">{t('Checking…','দেখা হচ্ছে…')}</p>}{error&&<p role="alert" className="rounded-xl border p-3">{error==='APPLICATION_ORIGINAL_NOT_FOUND'?t('No original was recorded under this key yet. Nothing was resubmitted.','এই চাবিতে এখনো মূল জমা নেই। আবার জমা দেওয়া হয়নি।'):error==='ALREADY_SUPPLIER'?t('This account is already a supplier.','এই অ্যাকাউন্ট ইতিমধ্যে সরবরাহকারীর।'):t('Could not confirm these details. Check the current application.','এই তথ্য নিশ্চিত হয়নি। বর্তমান আবেদন দেখুন।')} <small>{error}</small></p>}
+ {error==='ALREADY_SUPPLIER'&&<Button onClick={()=>navigate('seller-verification')}>{t('Open seller verification','বিক্রেতা যাচাই খুলুন')}</Button>}
+ {pending&&<Button data-application-original disabled={busy} onClick={()=>submit(true)}>{t('Look up original filing','মূল জমার রসিদ দেখুন')}</Button>}{pending&&error==='APPLICATION_ORIGINAL_NOT_FOUND'&&<Button variant="outline" onClick={()=>{U(null);sessionStorage.removeItem(slot);R(null);A(null);S(1);void read()}}>{t('Begin a fresh review','নতুন পর্যালোচনা শুরু করুন')}</Button>}
+ {receipt&&<section data-application-receipt className="rounded-xl border p-3"><h2 className="font-semibold">{t('Original private filing','মূল ব্যক্তিগত জমা')}</h2><p>{label(receipt.documentType)} · {phase(receipt.stateAtFiling)}</p><p>{t('No account promotion or payout was made by this filing.','এই জমার মাধ্যমে পদ পরিবর্তন বা টাকা দেওয়া হয়নি।')}</p></section>}
+ {!view&&!busy&&!pending&&error!=='ALREADY_SUPPLIER'&&<Button onClick={()=>read()}>{t('Retry','আবার চেষ্টা করুন')}</Button>}
+ {view&&<>{desk&&<section className="space-y-1 rounded-xl border p-3"><h2 className="font-semibold">{desk.companyName}</h2><p data-application-state={desk.state}>{phase(desk.state)}</p>{desk.decisionReason&&<p>{desk.decisionReason}</p>}{desk.state==='approved'&&<Button onClick={()=>navigate('seller-verification')}>{t('Open supplier verification','বিক্রেতা যাচাই খুলুন')}</Button>}</section>}
+ {desk&&docs.length>0&&<section className="space-y-2"><h2 className="font-semibold">{t('Private document history','ব্যক্তিগত নথির ইতিহাস')}</h2>{docs.map(d=><div data-application-document={d.id} className="rounded-lg border p-3" key={d.id}><strong>{label(d.documentType)}</strong> · {phase(d.decision)}<p>{d.reason}</p><a className="underline" href={d.privateFileRoute} target="_blank" rel="noreferrer">{t('Open private file','ব্যক্তিগত ফাইল খুলুন')}</a></div>)}{view.next&&<Button disabled={busy} onClick={()=>read(view.next)}>{t('More documents','আরও নথি')}</Button>}</section>}
+ {(!desk||desk.state==='awaiting_marketplace_review')&&<>{!view.verifiedPhone&&<section><p>{t('A verified mobile number is required. Do not upload a document yet.','যাচাইকৃত মোবাইল নম্বর প্রয়োজন। এখন নথি পাঠাবেন না।')}</p><Button onClick={()=>navigate('phone-verification')}>{t('Verify your number','নম্বর যাচাই করুন')}</Button></section>}{!view.privateStorageAvailable&&<p>{t('Private storage unavailable; filing is closed.','ব্যক্তিগত স্টোরেজ নেই; জমা বন্ধ।')}</p>}{view.policies.some(p=>!p.available)&&<p>{t('The required published policies are not all available.','প্রয়োজনীয় সব প্রকাশিত নীতি পাওয়া যাচ্ছে না।')}</p>}
+ {!blocked&&<><p>{t('Step','ধাপ')} {stage.toLocaleString(bn?'bn-BD':'en-BD')} / {bn?'৩':'3'}</p>
+ {stage===1&&<form className="space-y-3" onSubmit={e=>{e.preventDefault();if(!locked)S(2)}}><h2 className="font-semibold">{t('Business information','ব্যবসার তথ্য')}</h2>{byField('companyName','Company name','প্রতিষ্ঠানের নাম',160)}{byField('ownerName','Owner name','মালিকের নাম',120)}<p>{t('Verified mobile: ','যাচাইকৃত মোবাইল: ')}{view.verifiedPhone}</p><label className="block">{t('Business type','ব্যবসার ধরন')}<select data-business-type value={fields.businessType} onChange={e=>patch('businessType',e.target.value)} className="block min-h-11 w-full rounded-lg border bg-background p-2">{Object.keys(biz).map(k=><option key={k} value={k}>{biz[k][i]}</option>)}</select></label>{byField('district','District','জেলা',100)}{byField('area','Area','এলাকা',200)}<Button data-application-next disabled={locked}>{t('Continue','পরবর্তী ধাপ')}</Button></form>}
+ {stage===2&&<section className="space-y-3"><h2 className="font-semibold">{t('Documents and bank reference','নথি ও ব্যাংক তথ্য')}</h2><label className="block">{t('Evidence type','নথির ধরন')}<select data-application-type value={kind} onChange={e=>{K(e.target.value);A(null)}} disabled={!desk||locked} className="block min-h-11 w-full rounded-lg border bg-background p-2">{(desk?view.requiredEvidence:['trade_license']).map(k=><option key={k} value={k}>{label(k)}</option>)}</select></label><p>{t('Only your account and authorized marketplace reviewers can read these original files. JPG, PNG or WebP, up to 5 MiB.','শুধু আপনি ও অনুমোদিত পর্যালোচক এই মূল ফাইল দেখতে পারবেন। JPG, PNG বা WebP, সর্বোচ্চ ৫ MiB।')}</p><input data-application-image type="file" key={kind} disabled={locked} accept="image/jpeg,image/png,image/webp" className="block max-w-full" onChange={e=>{const f=e.target.files?.[0];A(null);E('');if(f){if(!f.size||f.size>5*1024*1024||!['image/png','image/jpeg','image/webp'].includes(f.type))E('PRIVATE_IMAGE_REQUIRED');else A(f)}}}/>
+ <label>{t('Optional saved bank reference','ঐচ্ছিক সংরক্ষিত ব্যাংক রেফারেন্স')}<select data-application-bank value={fields.bankReferenceId??''} onChange={e=>patch('bankReferenceId',e.target.value||null)} className="block min-h-11 w-full rounded-lg border bg-background p-2"><option value="">{t('No bank reference','ব্যাংক রেফারেন্স নেই')}</option>{banks.map(b=><option key={b.id} value={b.id}>{b.bankName??t('Bank','ব্যাংক')} {b.last4?'•••• '+b.last4:''}</option>)}</select></label><p>{t('A saved reference is not bank verification or permission to transfer.','সংরক্ষিত রেফারেন্স ব্যাংক যাচাই বা টাকা পাঠানোর অনুমতি নয়।')}</p><Button variant="outline" onClick={()=>navigate('bank-accounts')}>{t('Manage bank references','ব্যাংক রেফারেন্স দেখুন')}</Button><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={locked} onClick={()=>S(1)}>{t('Back','ফিরুন')}</Button><Button data-application-preview disabled={locked||!file} onClick={preview}>{t('Review filing','জমার পর্যালোচনা')}</Button></div></section>}
+ {stage===3&&review&&file&&<section data-application-review className="space-y-3 rounded-xl border p-4"><h2 className="font-semibold">{t('Registration review','নিবন্ধন পর্যালোচনা')}</h2><p>{fields.companyName} · {fields.ownerName}</p><p>{fields.area}, {fields.district} · {review.verifiedContact}</p><p>{label(kind)} · {file.name}</p>{review.bankReference&&<p>{review.bankReference.bankName} · •••• {review.bankReference.last4}</p>}
+ {review.priorAcceptedDocumentsWillReopen&&<p>{t('Business or contact details changed. Earlier accepted evidence must be reviewed again.','ব্যবসা বা যোগাযোগের তথ্য বদলেছে। আগে গৃহীত নথি আবার পর্যালোচনা করতে হবে।')}</p>}
+ {view.policies.map(p=><details key={p.kind} className="rounded-lg border p-2"><summary>{bn?p.titleBn||p.titleEn:p.titleEn||p.titleBn} · {p.version}</summary><p className="whitespace-pre-wrap">{bn?p.contentBn||p.contentEn:p.contentEn||p.contentBn}</p></details>)}
+ <label className="flex items-start gap-2"><input type="checkbox" data-application-policy checked={terms} disabled={locked} onChange={e=>C(e.target.checked)}/>{t('I accept the displayed terms, privacy and wholesale policies.','দেখানো শর্ত, গোপনীয়তা ও পাইকারি নীতিতে সম্মত।')}</label><label className="flex items-start gap-2"><input type="checkbox" data-application-consent checked={consent} disabled={locked} onChange={e=>P(e.target.checked)}/>{t('Keep this file private for marketplace review and retain previous filings.','ব্যক্তিগত পর্যালোচনার জন্য ফাইল রাখুন, আগের নথিও বহাল থাকবে।')}</label><label className="flex items-start gap-2"><input type="checkbox" data-application-role checked={confirmRole} disabled={locked} onChange={e=>G(e.target.checked)}/>{t('Only after approval, switch my account to supplier and list my company name publicly. Do not publish my documents or bank details.','শুধু অনুমোদনের পর অ্যাকাউন্ট সরবরাহকারীতে বদলান এবং প্রতিষ্ঠানের নাম প্রকাশ করুন। নথি বা ব্যাংকের তথ্য প্রকাশ করবেন না।')}</label>
+ <div className="flex flex-wrap gap-2"><Button data-application-cancel variant="outline" disabled={locked} onClick={()=>{R(null);S(2);C(false);P(false);G(false)}}>{t('Cancel review','পর্যালোচনা বাতিল')}</Button><Button data-application-file disabled={locked||!terms||!consent||!confirmRole} onClick={()=>submit(false)}>{t('File privately','ব্যক্তিগতভাবে জমা দিন')}</Button></div></section>}</>}</>}</>}</>}</main>
 }
-
 export default SellerRegistrationPage

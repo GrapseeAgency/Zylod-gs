@@ -1,3 +1,4 @@
+import {releaseSupplierImage} from '@/lib/release-supplier-evidence'
 import {latestDocument} from '@/lib/profile-verification-evidence'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -146,7 +147,7 @@ export async function POST(request: NextRequest) {
         },
       })
     }).catch(async err=>{await removeKyc(reference);throw err})
-    if(documentType!=='tin_certificate')await Promise.all(previous.map(d=>removeKyc(d.fileUrl)))
+    if(documentType!=='tin_certificate')await Promise.all(previous.map(d=>releaseSupplierImage(d.fileUrl)))
     invalidateKycCaches()
 
     await db.auditLogs.create({
