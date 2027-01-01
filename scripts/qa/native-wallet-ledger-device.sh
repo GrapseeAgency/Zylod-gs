@@ -2,12 +2,21 @@
 set -euo pipefail
 # The APK built by this job only permits the emulator localhost fixture.
 # Screenshots, reports and files below contain generated synthetic data only.
+server=
+restore_fixture() {
+  if test -n "${server:-}"; then kill "$server" 2>/dev/null || true; fi
+  previous="${RUNNER_TEMP:?}/zylod-register-home-${QA_LEDGER_HEIGHT:?}"
+  if test -f "$previous"; then
+    original=$(cat "$previous")
+    case "$original" in com.android.launcher3/*|com.google.android.apps.nexuslauncher/*) adb shell cmd package set-home-activity --user 0 "$original" >/dev/null;; esac
+  fi
+}
+trap restore_fixture EXIT
 bash scripts/qa/native-register-emulator-ready.sh "${QA_LEDGER_HEIGHT:?Expected physical height}"
 out=android/app/build/outputs
 mkdir -p "$out/wallet-device-evidence"
 bun scripts/qa/wallet-ledger-read-smoke.ts --emulator > "${RUNNER_TEMP:-/tmp}/wallet-ledger-fixture.log" 2>&1 &
 server=$!
-trap 'kill "$server" 2>/dev/null || true' EXIT
 for _ in $(seq 1 180); do
   if curl --fail --silent http://127.0.0.1:3188/health/wallet-ledger | grep -q ready; then break; fi
   kill -0 "$server"; sleep 1
@@ -16,8 +25,6 @@ curl --fail --silent http://127.0.0.1:3188/health/wallet-ledger | grep -q ready
 adb reverse tcp:3000 tcp:3188
 adb shell svc wifi disable
 adb shell svc data disable
-adb install -r "$out/apk/debug/app-debug.apk"
-adb install -r -t "$out/apk/androidTest/debug/app-debug-androidTest.apk"
 runner=$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*androidx.test.runner.AndroidJUnitRunner\).*/\1/p' | head -1)
 test -n "$runner"
 labels=(105-home 105-01-filter 105-02-list 105-03-empty 106-debit 106-01-reference 106-02-issue 106-review-unsent 106-linked-payout 112-history 112-01-filter 112-02-payment)
